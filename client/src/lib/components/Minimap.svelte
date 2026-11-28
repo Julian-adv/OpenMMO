@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n'
+  import { hintTooltip } from '../actions/hintTooltip'
   import { gameStore } from '../stores/gameStore'
   import { worldMapVisible } from '../stores/debugStore'
   import { minimapVersion } from '../stores/editorStore'
@@ -170,7 +171,7 @@
   <div class="minimap" class:lowered={$calendarShown}>
     <button
       class="open"
-      title={$t('map.openShortcut', { key: 'M' })}
+      use:hintTooltip={$t('map.openShortcut', { key: 'M' })}
       aria-label={$t('map.open')}
       onclick={() => worldMapVisible.set(true)}
     >

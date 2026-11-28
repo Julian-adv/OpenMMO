@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { hintTooltip } from '../actions/hintTooltip'
+
   let {
     left,
     top,
@@ -20,7 +22,7 @@
   this={onclick ? 'button' : 'span'}
   class="north-marker"
   style="transform: translate({left - SIZE / 2}px, {top - SIZE / 2}px);"
-  {title}
+  use:hintTooltip={title}
   aria-label={title}
   role={onclick ? undefined : 'img'}
   {onclick}
