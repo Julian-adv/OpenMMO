@@ -80,3 +80,36 @@ fn handshake_buckets_unknown_client_kinds() {
 
     assert_eq!(state.client_kind, Some(ClientKind::Other));
 }
+
+#[test]
+fn an_undecodable_message_names_the_variant_it_claims() {
+    let unit_for_struct = rmp_serde::to_vec(&"RequestRespawn").unwrap();
+    let error = onlinerpg_shared::messages::deserialize_client_msg(&unit_for_struct).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid type: unit variant, expected struct variant"
+    );
+    assert_eq!(
+        super::protocol::claimed_variant(&unit_for_struct),
+        Some("RequestRespawn")
+    );
+
+    let structured =
+        onlinerpg_shared::messages::serialize_client_msg(&ClientMessage::StopPlayerAttack {
+            request_id: 7,
+        })
+        .unwrap();
+    assert_eq!(
+        super::protocol::claimed_variant(&structured),
+        Some("StopPlayerAttack")
+    );
+    assert_eq!(super::protocol::claimed_variant(&[0x92, 0x01]), None);
+    assert_eq!(super::protocol::claimed_variant(&[]), None);
+}
+
+#[test]
+fn the_logged_head_stops_at_24_bytes() {
+    let head = super::protocol::message_head_hex(&[0xab; 100]);
+    assert_eq!(head.len(), 48);
+    assert!(head.chars().all(|c| c == 'a' || c == 'b'));
+}

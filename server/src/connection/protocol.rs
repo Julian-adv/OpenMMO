@@ -94,3 +94,31 @@ pub(super) fn handle_handshake(
     }
     None
 }
+
+/// The variant name an undecodable message claims, read off its msgpack head:
+/// a bare string for a unit variant, a one-key map for the rest.
+pub(super) fn claimed_variant(bytes: &[u8]) -> Option<&str> {
+    let (&first, rest) = bytes.split_first()?;
+    let key = match first {
+        0xa0..=0xbf | 0xd9 | 0xda => bytes,
+        0x81 => rest,
+        0xde if rest.get(..2) == Some(&[0, 1]) => &rest[2..],
+        _ => return None,
+    };
+    let (&tag, rest) = key.split_first()?;
+    let (len, rest) = match tag {
+        0xa0..=0xbf => (usize::from(tag & 0x1f), rest),
+        0xd9 => (usize::from(*rest.first()?), &rest[1..]),
+        0xda => (
+            usize::from(u16::from_be_bytes([*rest.first()?, *rest.get(1)?])),
+            &rest[2..],
+        ),
+        _ => return None,
+    };
+    std::str::from_utf8(rest.get(..len)?).ok()
+}
+
+/// The first bytes as hex, short enough to keep chat text out of the log.
+pub(super) fn message_head_hex(bytes: &[u8]) -> String {
+    bytes.iter().take(24).map(|b| format!("{b:02x}")).collect()
+}

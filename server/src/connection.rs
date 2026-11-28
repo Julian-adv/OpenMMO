@@ -34,7 +34,7 @@ mod throttle;
 
 pub use auth_context::{token_matches, AuthContext};
 use entry::{end_entry_grace, ends_entry_grace};
-use protocol::handle_handshake;
+use protocol::{claimed_variant, handle_handshake, message_head_hex};
 use state::ConnectionState;
 use throttle::RATE_LIMIT_LOG;
 pub use throttle::{flush_refusal_logs, REFUSAL_LOG_WINDOW};
@@ -286,6 +286,8 @@ pub async fn handle_connection(
                                 error!(ip = %state.client_ip, account = state.account_name.as_deref(),
                                     character = state.character_name.as_deref(),
                                     player_id = state.player_id.map(PlayerId::get), error = %e,
+                                    variant = claimed_variant(&bytes),
+                                    len = bytes.len(), head = %message_head_hex(&bytes),
                                     "Closing connection: undecodable client message");
                                 let _ = ws_sender
                                     .send(close_frame(
