@@ -256,6 +256,50 @@ async fn the_stand_in_stops_blocking_while_its_boss_is_up() {
     assert!(blocked(&game));
 }
 
+/// The sleeping body drops back over whatever crowded the boss: a monster
+/// caught inside must walk out cell by cell, as a player would, while one
+/// outside still cannot walk in.
+#[tokio::test]
+async fn a_monster_caught_under_the_returning_stand_in_walks_out() {
+    let (game, id, _rx) = setup(full_moon(), 1).await;
+    let boss = wake(&game, &id).await;
+    kill(&game, &boss).await;
+
+    let z = terraclash().z.floor() + 0.5;
+    let walk_east = |name: &'static str, from_x: f32, steps: usize| {
+        let game = &game;
+        async move {
+            let mut at = Position {
+                x: from_x,
+                y: GROUND,
+                z,
+            };
+            game.monsters
+                .write()
+                .await
+                .insert(name.into(), make_monster(name, at, 0));
+            for _ in 0..steps {
+                at.x += 0.5;
+                game.apply_ai_move(name, 0, at, 0.0, MonsterState::Run, at, None)
+                    .await;
+            }
+            game.monsters.read().await[name].position.x
+        }
+    };
+
+    let inside_x = (terraclash().x + 3.0).floor() + 0.8;
+    assert_eq!(
+        walk_east("trapped", inside_x, 1).await,
+        inside_x + 0.5,
+        "a step out of a sealed cell under the stand-in must be let through"
+    );
+    let outside_x = terraclash().x - 8.0;
+    assert!(
+        walk_east("outsider", outside_x, 10).await < terraclash().x - 5.0,
+        "a monster outside still cannot walk into the stand-in"
+    );
+}
+
 #[tokio::test]
 async fn the_offering_tells_those_around_the_boss_is_waking() {
     let (game, id, mut rx) = setup(full_moon(), 1).await;

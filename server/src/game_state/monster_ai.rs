@@ -7,7 +7,9 @@ use onlinerpg_shared::monster_ai::{
     self, AiCommand, AiState, BehaviorTree, ChaseAim, MonsterBrain, NearbyMonster, NearbyPlayer,
     SwingReach, AGGRESSIVE_BEHAVIOR, AMBUSH_BEHAVIOR, DEFAULT_BEHAVIOR,
 };
-use onlinerpg_shared::pathfinding::{is_movement_blocked, segment_touches_box, PathTermination};
+use onlinerpg_shared::pathfinding::{
+    is_movement_blocked_for_mover, segment_touches_box, PathTermination,
+};
 use onlinerpg_shared::shortest_world_delta_x;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -918,11 +920,13 @@ impl super::GameState {
         };
         // A brain step through a wall means its path and the cache disagree;
         // refuse it and pull the brain back so it re-plans from the truth.
+        // Same sealed-cell waiver as the planner, so a monster under furniture
+        // walks out instead of re-planning the refused step forever.
         let blocked = (from.x != position.x || from.z != position.z) && {
             let cache = self.passability_read();
             let to_x = from.x + shortest_world_delta_x(from.x, position.x);
             let floor = passability_floor_for_level(floor_level);
-            is_movement_blocked(&cache, from.x, from.z, to_x, position.z, floor, None)
+            is_movement_blocked_for_mover(&cache, from.x, from.z, to_x, position.z, floor, None)
         };
         if blocked {
             let mut brains = self.monster_brains.lock().await;
