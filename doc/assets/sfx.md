@@ -405,7 +405,7 @@ Both were generated and processed exactly like the monster cries above.
   [ElevenLabs Sound Effects](https://elevenlabs.io/sound-effects) API로 2026-11-22 직접 생성. Starter 유료 플랜,
   [유료 플랜 상업 이용 라이선스](https://help.elevenlabs.io/hc/en-us/articles/13313564601361-Can-I-publish-the-content-I-generate-on-the-platform) 적용.
   프롬프트 `wood_footsteps`(4초, `prompt_influence=0.4`)로 걷는 소리 3개를 만들고 take 2에서 걸음 네 개를 잘라 냈다.
-  걸음마다 300 ms, 끝 60 ms 페이드, 모노, 피크 −6 dB, 44.1 kHz OGG Vorbis. 뛸 때는 0.75 m, 걷기 모드에서는 1.55 m마다 하나씩 무작위로 재생.
+  걸음마다 300 ms, 끝 60 ms 페이드, 모노, 피크 −6 dB, 44.1 kHz OGG Vorbis. 움직이는 동안 이동 클립의 발 디딤 간격(걷기 0.52초·조깅 0.42초·달리기 0.32초)마다 하나씩 무작위로 재생.
   원본과 처리 기록은 `assets/sfx/wood-step-2026-11-22/`.
 
 - cart-roll.ogg, cart-crash.ogg — 검은맥 광산 철로 수레가 굴러가는 소리와 멈출 때 부딪히는 소리.

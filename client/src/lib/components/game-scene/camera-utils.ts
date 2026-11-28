@@ -78,10 +78,10 @@ export function updateOrthographicFrustum(
 
 export function calculateCameraOffset(
   camera: THREE.OrthographicCamera | undefined,
-  playerPos: Vector3Like | null,
+  target: Vector3Like | null,
   defaultOffset: CameraOffset
 ): CameraOffset {
-  if (!camera || !playerPos) {
+  if (!camera || !target) {
     return {
       x: defaultOffset.x,
       y: defaultOffset.y,
@@ -90,9 +90,9 @@ export function calculateCameraOffset(
   }
 
   return {
-    x: camera.position.x - playerPos.x,
-    y: camera.position.y - playerPos.y,
-    z: camera.position.z - playerPos.z,
+    x: camera.position.x - target.x,
+    y: camera.position.y - target.y,
+    z: camera.position.z - target.z,
   }
 }
 

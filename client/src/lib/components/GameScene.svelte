@@ -963,6 +963,7 @@
       // Age footprints and stamp new trails.
       footprintsRef?.update(deltaTime, snowCover.value)
       footsteps.update(
+        deltaTime / 1000,
         currentPlayer
           ? {
               ...currentPlayer.position,
@@ -1111,10 +1112,13 @@
     gameLoopId = requestAnimationFrame(gameLoop)
   }
 
+  // From the last aim point, not the player: a player moved outside this loop
+  // (a rejoin, a watched character switch) must not tilt the view.
   function calculateCameraOffset() {
+    const [x, y, z] = cameraTarget
     const offset = getCameraOffsetFromScene(
       camera,
-      currentPlayer?.position ?? null,
+      currentPlayer && cameraInitialized ? { x, y, z } : null,
       CAMERA_OFFSET
     )
     if (camera) {
