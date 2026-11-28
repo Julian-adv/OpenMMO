@@ -16,7 +16,7 @@ import {
   type RoomFootprint,
 } from './house-geo-utils'
 
-/** Add side panels on the camera-facing (south + west) floor slab edges, using that wall's texture. */
+/** Cover the floor slab's four edges with the matching wall texture. */
 function addFloorSidePanels(
   target: GeoEntry[],
   localX: number,
@@ -25,8 +25,7 @@ function addFloorSidePanels(
   sizeX: number,
   sizeZ: number,
   oh: number,
-  southTexIdx: number,
-  westTexIdx: number
+  tex: { north: number; south: number; east: number; west: number }
 ) {
   const totalW = sizeX + oh * 2
   const totalD = sizeZ + oh * 2
@@ -35,33 +34,29 @@ function addFloorSidePanels(
   const cx = localX + sizeX / 2
   const cz = localZ + sizeZ / 2
   const EPS = 0.001
-
-  // South side (+Z)
-  target.push({
-    geo: bakedGeo(
-      new THREE.PlaneGeometry(totalW, FLOOR_THICKNESS),
-      cx,
-      yBase,
-      z0 + totalD + EPS,
-      0,
-      totalW,
-      FLOOR_THICKNESS
-    ),
-    textureIndex: southTexIdx,
-  })
-  // West side (-X)
-  target.push({
-    geo: bakedGeo(
-      new THREE.PlaneGeometry(totalD, FLOOR_THICKNESS),
-      x0 - EPS,
-      yBase,
-      cz,
-      -Math.PI / 2,
-      totalD,
-      FLOOR_THICKNESS
-    ),
-    textureIndex: westTexIdx,
-  })
+  const panel = (
+    w: number,
+    x: number,
+    z: number,
+    rotY: number,
+    textureIndex: number
+  ) =>
+    target.push({
+      geo: bakedGeo(
+        new THREE.PlaneGeometry(w, FLOOR_THICKNESS),
+        x,
+        yBase,
+        z,
+        rotY,
+        w,
+        FLOOR_THICKNESS
+      ),
+      textureIndex,
+    })
+  panel(totalW, cx, z0 + totalD + EPS, 0, tex.south)
+  panel(totalW, cx, z0 - EPS, Math.PI, tex.north)
+  panel(totalD, x0 - EPS, cz, -Math.PI / 2, tex.west)
+  panel(totalD, x0 + totalW + EPS, cz, Math.PI / 2, tex.east)
 }
 
 function addFloorStrip(
@@ -218,17 +213,10 @@ export function collectFloorGeometry(
     const idx = wallTex % HOUSING_TEXTURES.length
     return HOUSING_TEXTURES[idx].fitSegment ? WOOD_TEXTURE_IDX : idx
   }
-  const southTexIdx = resolveEdgeTex(room.wallSouth[0]?.texture)
-  const westTexIdx = resolveEdgeTex(room.wallWest[0]?.texture)
-  addFloorSidePanels(
-    target,
-    localX,
-    yBase,
-    localZ,
-    sizeX,
-    sizeZ,
-    oh,
-    southTexIdx,
-    westTexIdx
-  )
+  addFloorSidePanels(target, localX, yBase, localZ, sizeX, sizeZ, oh, {
+    north: resolveEdgeTex(room.wallNorth[0]?.texture),
+    south: resolveEdgeTex(room.wallSouth[0]?.texture),
+    east: resolveEdgeTex(room.wallEast[0]?.texture),
+    west: resolveEdgeTex(room.wallWest[0]?.texture),
+  })
 }

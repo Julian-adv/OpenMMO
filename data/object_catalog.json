@@ -10,7 +10,12 @@
       "height": 2.3,
       "entranceWidth": 1.8
     },
-    "cutaway": "tent_front"
+    "cutawaySides": [
+      { "node": "tent_side_nx", "normal": [-1, 0] },
+      { "node": "tent_side_px", "normal": [1, 0] },
+      { "node": "tent_side_pz", "normal": [0, 1] },
+      { "node": "tent_side_nz", "normal": [0, -1] }
+    ]
   },
   {
     "id": "union_hall",
@@ -26,8 +31,16 @@
       "floor": 0,
       "wall": 1
     },
-    "cutaway": "hall_front",
-    "ground": "hall_back__flagstone",
+    "cutaway": "hall_roof",
+    "cutawaySides": [
+      { "node": "hall_side_nx", "normal": [-1, 0] },
+      { "node": "hall_tower", "normal": [-1, 0] },
+      { "node": "hall_side_px", "normal": [1, 0] },
+      { "node": "hall_side_pz", "normal": [0, 1] },
+      { "node": "hall_side_nz", "normal": [0, -1] },
+      { "node": "hall_arch", "normal": [0, -1], "at": 8.5 }
+    ],
+    "ground": "hall_floor__flagstone",
     "roofHeight": 13,
     "blocks": [
       { "x": [-11.1, -6.6], "z": [4.6, 9.1], "height": 26 },
@@ -48,8 +61,7 @@
         "z": [-14.1, -8.5],
         "opening": 6,
         "floor": 0.45,
-        "height": 9.5,
-        "cutaway": "hall_arch"
+        "height": 9.5
       }
     ],
     "swingDoor": {

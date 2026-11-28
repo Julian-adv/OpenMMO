@@ -4,10 +4,11 @@
  * Geometries are grouped by (isFront, textureIndex) and merged into one mesh
  * per group. Each mesh uses a shared MeshStandardMaterial from housing-textures.ts.
  *
- * Front group: south walls + west walls + roofs (hidden when player is inside)
- * Back group:  north walls + east walls + floors (always visible)
+ * Front group: walls facing the camera's `viewQuadrant` + roofs (hidden when
+ * the player is inside). Back group: the other walls (always visible).
  */
 import * as THREE from 'three'
+import { facesView } from './house-dimensions'
 import type { HouseData, RoomData } from '../types/housing'
 import {
   addMergedMeshes,
@@ -17,7 +18,6 @@ import {
   type RoofSpan,
   getOrCreateFloorEntries,
   OFFSCREEN_Y,
-  WALL_DIR_INFO,
   type DoorMeshInfo,
   type FloorEntries,
   type HouseGroupResult,
@@ -53,8 +53,9 @@ export { getStairwellYOffset } from './house-geo-stairwell'
 export function buildHouseGroup(
   house: HouseData,
   roomsHash?: string,
-  opts?: { roofs?: boolean }
+  opts?: { roofs?: boolean; quadrant?: number }
 ): HouseGroupResult {
+  const quadrant = opts?.quadrant ?? 0
   const houseGroup = new THREE.Group()
   houseGroup.position.set(house.origin.x, house.origin.y, house.origin.z)
   houseGroup.name = `house_${house.id}`
@@ -92,7 +93,7 @@ export function buildHouseGroup(
   for (let ri = 0; ri < house.rooms.length; ri++) {
     const room = house.rooms[ri]
     const fl = room.floorLevel
-    const entries = getOrCreateFloorEntries(perFloor, fl)
+    const entries = getOrCreateFloorEntries(perFloor, fl, quadrant)
 
     collectRoomGeometries(
       room,
@@ -175,6 +176,7 @@ export function buildHouseGroup(
   const roomAABBs = computeRoomAABBs(house, allSpans)
   return {
     houseGroup,
+    quadrant,
     floorGroups,
     aabb: roomAABBs.reduce((b, r) => b.union(r), new THREE.Box3()),
     roomAABBs,
@@ -206,6 +208,7 @@ function collectRoomGeometries(
       roofSpan,
       entries.front,
       entries.back,
+      entries.quadrant,
       allRooms,
       style
     )
@@ -228,7 +231,7 @@ export function applyDoorGhostMaterials(
   floor: number
 ) {
   for (const door of result.doors) {
-    const isFront = WALL_DIR_INFO[door.wallDir].isFront
+    const isFront = facesView(door.wallDir, result.quadrant)
     if (door.floorLevel > floor) {
       // Hide upper floor doors/windows entirely
       if (door.pivot.userData.originalPosY === undefined) {

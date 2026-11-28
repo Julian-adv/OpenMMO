@@ -4,13 +4,18 @@ import { unwrapWorldXNear } from '../terrain/world-wrap'
 import { LAND_PLOT_SIZE, REGION_SIZE } from '../terrain/terrain-constants'
 import { LandGrade, plotOrigin, REGION_PLOTS } from '../terrain/landPlots'
 import { OWN_LAND_COLOR } from './landPlotColors'
+import { INITIAL_YAW } from './camera-view'
 
-/** Map rotation so screen-up matches walking up (tracks the camera's initial yaw). */
-export const MAP_ROTATE_ANGLE = -Math.PI / 4
+/** Map rotation so screen-up matches walking up at the camera's initial yaw. */
+export const MAP_ROTATE_ANGLE = INITIAL_YAW
 
-/** Player rotation = atan2(dx, dz), i.e. a compass heading; convert to a screen angle. */
-export function headingToMapAngle(heading: number): number {
-  return Math.PI / 2 - heading + MAP_ROTATE_ANGLE
+/** Player rotation = atan2(dx, dz), i.e. a compass heading; convert to a
+ *  screen angle on a map turned by `mapAngle`. */
+export function headingToMapAngle(
+  heading: number,
+  mapAngle = MAP_ROTATE_ANGLE
+): number {
+  return Math.PI / 2 - heading + mapAngle
 }
 
 export interface MapCanvasTransform {

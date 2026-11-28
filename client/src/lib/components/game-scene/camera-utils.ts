@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { INITIAL_YAW } from '../../utils/camera-view'
 
 export interface Vector3Like {
   x: number
@@ -19,7 +20,6 @@ export interface ViewportSize {
 
 export const INITIAL_DISTANCE = 50
 export const INITIAL_PITCH = Math.atan(1 / Math.sqrt(2))
-export const INITIAL_YAW = -Math.PI / 4
 export const ORTHOGRAPHIC_FRUSTUM_HEIGHT = 20
 export const ORTHOGRAPHIC_FRUSTUM_VERTICAL_OFFSET = 0
 export const ORTHOGRAPHIC_DEFAULT_ZOOM = 1
@@ -27,33 +27,41 @@ export const ORTHOGRAPHIC_DEFAULT_ZOOM = 1
 const ORTHOGRAPHIC_NEAR = 0.1
 const ORTHOGRAPHIC_FAR = 500
 
-const CAMERA_OFFSET_HORIZONTAL_DISTANCE =
-  INITIAL_DISTANCE * Math.cos(INITIAL_PITCH)
+/** OrbitControls polar angle (from +Y) of the isometric pitch. */
+export const ISO_POLAR_ANGLE = Math.PI / 2 - INITIAL_PITCH
 
-export const DEFAULT_CAMERA_OFFSET: CameraOffset = {
-  x: CAMERA_OFFSET_HORIZONTAL_DISTANCE * Math.sin(INITIAL_YAW),
-  y: INITIAL_DISTANCE * Math.sin(INITIAL_PITCH),
-  z: CAMERA_OFFSET_HORIZONTAL_DISTANCE * Math.cos(INITIAL_YAW),
+/** Offset `distance` from the aim point at the isometric pitch and `yaw`. */
+export function cameraOffsetAtYaw(
+  yaw: number,
+  distance = INITIAL_DISTANCE
+): CameraOffset {
+  const horizontal = distance * Math.cos(INITIAL_PITCH)
+  return {
+    x: horizontal * Math.sin(yaw),
+    y: distance * Math.sin(INITIAL_PITCH),
+    z: horizontal * Math.cos(yaw),
+  }
 }
 
+export const DEFAULT_CAMERA_OFFSET: CameraOffset =
+  cameraOffsetAtYaw(INITIAL_YAW)
+
+/** Back to the isometric pitch at `yaw`, keeping the distance. */
 export function resetCameraRotation(
   camera: THREE.OrthographicCamera,
-  playerPos: Vector3Like
+  playerPos: Vector3Like,
+  yaw = INITIAL_YAW
 ): [number, number, number] {
-  const dx = camera.position.x - playerPos.x
-  const dy = camera.position.y - playerPos.y
-  const dz = camera.position.z - playerPos.z
-  const currentDistance = Math.sqrt(dx * dx + dy * dy + dz * dz)
-
-  const currentHorizontalDistance = currentDistance * Math.cos(INITIAL_PITCH)
-  camera.position.set(
-    playerPos.x + currentHorizontalDistance * Math.sin(INITIAL_YAW),
-    playerPos.y + currentDistance * Math.sin(INITIAL_PITCH),
-    playerPos.z + currentHorizontalDistance * Math.cos(INITIAL_YAW)
+  const distance = Math.hypot(
+    camera.position.x - playerPos.x,
+    camera.position.y - playerPos.y,
+    camera.position.z - playerPos.z
   )
-  camera.lookAt(playerPos.x, playerPos.y, playerPos.z)
-
-  return [playerPos.x, playerPos.y, playerPos.z]
+  return updateCameraWithOffset(
+    camera,
+    playerPos,
+    cameraOffsetAtYaw(yaw, distance)
+  )
 }
 
 export function updateOrthographicFrustum(

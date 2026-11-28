@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { isoCameraOccludesPlayer } from '../../utils/iso-occlusion'
+  import { viewQuadrant } from '../../utils/camera-view'
   import { T } from '@threlte/core'
   import * as THREE from 'three'
   import { onDestroy } from 'svelte'
@@ -226,13 +228,7 @@
       if (existing && existing.roomsHash === newHash) continue
       if (existing && syncDoorStates(existing, data, newHash)) continue
 
-      if (existing) {
-        housingGroup.remove(existing.houseGroup)
-        disposeHouseGroup(existing.houseGroup)
-      }
-      const result = buildHouseGroup(data, newHash, { roofs })
-      houses.set(data.id, result)
-      housingGroup.add(result.houseGroup)
+      const result = replaceHouse(data, newHash, existing)
 
       // Re-apply visibility if player is inside this house
       if (data.id === currentInsideHouseId) {
@@ -247,6 +243,25 @@
         `[housing] ${s.houses} houses | ${s.mergedMeshes} merged meshes (draw calls)`
       )
     }
+  }
+
+  /** Build `data` for the camera's current side in place of `existing`. */
+  function replaceHouse(
+    data: HouseData,
+    hash: string,
+    existing?: HouseGroupResult
+  ) {
+    if (existing) {
+      housingGroup.remove(existing.houseGroup)
+      disposeHouseGroup(existing.houseGroup)
+    }
+    const result = buildHouseGroup(data, hash, {
+      roofs,
+      quadrant: viewQuadrant(),
+    })
+    houses.set(data.id, result)
+    housingGroup.add(result.houseGroup)
+    return result
   }
 
   const isOpenReplacer = (_k: string, v: unknown) =>
@@ -316,6 +331,15 @@
       break
     }
     wasOnStairs = onStairsNow
+
+    if (insideId) {
+      const curr = houses.get(insideId)
+      const data = housingManager.getHouseById(insideId)
+      if (curr && data && curr.quadrant !== viewQuadrant()) {
+        replaceHouse(data, curr.roomsHash, curr)
+        renderedInsideFloor = -1
+      }
+    }
 
     // Update visibility when house or floor changes
     if (
@@ -436,25 +460,9 @@
   }
 
   /**
-   * Check if a house occludes the player from the isometric SW camera.
-   *
-   * Camera pitch = atan(1/√2), forward in XZ = (1,0,−1)/√2.
-   * A camera ray from (px, py, pz) toward the camera hits a room volume
-   * iff there exists s ∈ [sLow, sHigh] such that the room footprint shifted
-   * by (s, −s) in XZ contains (px, pz).
-   *
-   *   sHigh = aabb.max.y − py  (top of room vs player height)
-   *   sLow  = max(aabb.min.y − py, 0)
-   *
-   * Tests each room AABB rather than the merged house AABB so that
-   * concave shapes (L/T/U) don't falsely occlude when the player stands
-   * in the outdoor concave gap — the ray passes through the gap and
-   * misses every room.
-   *
-   * Requires MIN_OCCLUSION_DEPTH of ray inside the AABB before counting
-   * it as occluding. The AABB extends ROOF_OVERHANG past walls, so a
-   * player standing right at a wall grazes the AABB without the wall
-   * actually being between them and the camera.
+   * True when the camera ray from the player runs MIN_OCCLUSION_DEPTH inside a
+   * room AABB. Per-room boxes keep L/T/U gaps from occluding, and the depth
+   * keeps a player grazing the roof overhang from counting.
    */
   const MIN_OCCLUSION_DEPTH = ROOF_OVERHANG + WALL_THICKNESS
   function houseOccludesPlayer(
@@ -463,14 +471,9 @@
     py: number,
     pz: number
   ): boolean {
-    for (const aabb of roomAABBs) {
-      const sHigh = aabb.max.y - py
-      if (sHigh <= 0) continue
-      const sLow = Math.max(aabb.min.y - py, 0)
-      const sMin = Math.max(px - aabb.max.x, aabb.min.z - pz, sLow)
-      const sMax = Math.min(px - aabb.min.x, aabb.max.z - pz, sHigh)
-      if (sMax - sMin > MIN_OCCLUSION_DEPTH) return true
-    }
+    for (const aabb of roomAABBs)
+      if (isoCameraOccludesPlayer(aabb, px, py, pz, MIN_OCCLUSION_DEPTH))
+        return true
     return false
   }
 

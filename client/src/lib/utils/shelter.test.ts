@@ -5,6 +5,7 @@ import {
   isInsideShelter,
   normalizeYaw,
   shelterRoomAt,
+  shelterSideBlocksView,
 } from './shelter'
 import type { ObjectPlacement } from '../stores/editorStore'
 import { WORLD_WIDTH_X } from '../terrain/world-wrap'
@@ -118,5 +119,41 @@ describe('object doorway', () => {
     expect((side.ax + side.bx) / 2).toBeCloseTo(-1431.8)
     expect(side.az).toBeCloseTo(4801.27)
     expect(side.bz).toBeCloseTo(4801.27)
+  })
+})
+
+describe('camera-facing walls', () => {
+  const hall = { ...placement, rotation: 270 }
+  const at = (x: number, z: number) => ({
+    x: hall.x + x,
+    y: hall.y,
+    z: hall.z + z,
+  })
+  const south = { node: 's', normal: [1, 0] as [number, number] }
+  const entrance = { node: 'w', normal: [0, 1] as [number, number] }
+  const arch = { node: 'a', normal: [0, -1] as [number, number], at: 8.5 }
+  const fromSouthWest = { x: -1, z: 1 }
+  const fromNorthEast = { x: 1, z: -1 }
+
+  it('hides the walls whose outer face looks at the camera', () => {
+    for (const side of [south, entrance]) {
+      expect(shelterSideBlocksView(side, at(0, 0), hall, fromSouthWest)).toBe(
+        true
+      )
+      expect(shelterSideBlocksView(side, at(0, 0), hall, fromNorthEast)).toBe(
+        false
+      )
+    }
+  })
+
+  it('hides a partition only while it is between viewer and camera', () => {
+    const nave = at(0, 0)
+    const chancel = at(10, 0)
+    expect(shelterSideBlocksView(arch, nave, hall, fromSouthWest)).toBe(false)
+    expect(shelterSideBlocksView(arch, chancel, hall, fromSouthWest)).toBe(true)
+    expect(shelterSideBlocksView(arch, nave, hall, fromNorthEast)).toBe(true)
+    expect(shelterSideBlocksView(arch, chancel, hall, fromNorthEast)).toBe(
+      false
+    )
   })
 })

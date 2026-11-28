@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { RoomData } from '../types/housing'
 import { getHousingMaterial, HOUSING_TEXTURES } from './housing-textures'
 import { floorYBase, type WallDirection } from './house-dimensions'
+import { viewRay } from './camera-view'
 export {
   FLOOR_THICKNESS,
   LANDING_DEPTH,
@@ -65,6 +66,8 @@ export interface DoorMeshInfo {
 
 export interface HouseGroupResult {
   houseGroup: THREE.Group
+  /** `viewQuadrant` whose camera-facing walls and roof make up `front`. */
+  quadrant: number
   /** Per-floor groups: key = floorLevel, value = { front, back, floor, stair } */
   floorGroups: Map<
     number,
@@ -129,6 +132,8 @@ export interface InteriorWallGroup {
 }
 
 export type FloorEntries = {
+  /** `viewQuadrant` the front/back split was made for. */
+  quadrant: number
   front: GeoEntry[]
   back: GeoEntry[]
   floor: GeoEntry[]
@@ -157,18 +162,19 @@ export function interiorWall(
   return bucket
 }
 
-/** True when `wall` stands between the isometric SW camera and a player at
- *  room-local (px, pz): the view ray toward the camera climbs 1m per 1m of
- *  north→south (or east→west) travel, so the wall hides the player only
- *  within `height` metres, and only where a span covers the crossing. */
+/** True when `wall` stands between the camera and a player at room-local
+ *  (px, pz): the view ray climbs 1m per `viewRay` step, so the wall hides the
+ *  player only within `height` metres of rise, where a span covers the crossing. */
 export function interiorWallOccludes(
   wall: InteriorWall,
   px: number,
   pz: number
 ): boolean {
-  const d = wall.isNS ? wall.line - pz : px - wall.line
+  const v = wall.isNS ? viewRay.z : viewRay.x
+  if (Math.abs(v) < 1e-6) return false
+  const d = (wall.line - (wall.isNS ? pz : px)) / v
   if (d <= 0 || d >= wall.height) return false
-  const a = wall.isNS ? px - d : pz + d
+  const a = wall.isNS ? px + d * viewRay.x : pz + d * viewRay.z
   const margin = 0.6
   return wall.spans.some(([s0, s1]) => a >= s0 - margin && a <= s1 + margin)
 }
@@ -297,11 +303,13 @@ export function cellInFootprint(
 
 export function getOrCreateFloorEntries(
   perFloor: Map<number, FloorEntries>,
-  fl: number
+  fl: number,
+  quadrant: number
 ): FloorEntries {
   let entries = perFloor.get(fl)
   if (!entries) {
     entries = {
+      quadrant,
       front: [],
       back: [],
       floor: [],

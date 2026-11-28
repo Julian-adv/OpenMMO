@@ -23,8 +23,8 @@
     WORLD_MIN_REGION_Z,
     WORLD_MAX_REGION_Z,
   } from '../terrain/world-wrap'
+  import { cameraYaw } from '../utils/camera-view'
   import {
-    MAP_ROTATE_ANGLE,
     drawDungeonEntranceMarkers,
     drawHouseMapFootprints,
     headingToMapAngle,
@@ -56,8 +56,10 @@
   let playerZ = $derived($gameStore.currentPlayer?.position.z ?? 0)
   let qx = $derived(Math.round(playerX / REDRAW_STEP_M))
   let qz = $derived(Math.round(playerZ / REDRAW_STEP_M))
+  const ANGLE_STEP = Math.PI / 360
+  let mapAngle = $derived(Math.round($cameraYaw / ANGLE_STEP) * ANGLE_STEP)
   let markerAngle = $derived(
-    headingToMapAngle($gameStore.currentPlayer?.rotation ?? 0)
+    headingToMapAngle($gameStore.currentPlayer?.rotation ?? 0, $cameraYaw)
   )
 
   let renderGeneration = 0
@@ -71,6 +73,7 @@
     const ver = $minimapVersion
     const houses = $houseMapFootprints
     const knownDungeons = $discoveredDungeonIds
+    const angle = mapAngle
     const gen = ++renderGeneration
 
     const dpr = Math.min(
@@ -106,7 +109,7 @@
     const rotated = (draw: () => void) => {
       ctx.save()
       ctx.translate(SIZE / 2, SIZE / 2)
-      ctx.rotate(MAP_ROTATE_ANGLE)
+      ctx.rotate(angle)
       ctx.translate(-SIZE / 2, -SIZE / 2)
       draw()
       ctx.restore()
