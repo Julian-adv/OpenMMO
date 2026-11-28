@@ -96,6 +96,7 @@ async fn acting_before_world_ready_is_logged_once_and_ends_the_grace() {
     let auth = Arc::new(crate::game_state::tests::make_test_auth("act_before_ready"));
     let auth_ctx = test_auth_ctx();
     let player = crate::types::new_player(
+        crate::types::PlayerId::from(1),
         "Actor".into(),
         1,
         10,
@@ -322,6 +323,55 @@ async fn reentry_resumes_a_body_left_mid_fight() {
         !game.mark_world_ready(&id).await,
         "no entry grace on resume"
     );
+}
+
+/// A character's player id is its database id, so anything keyed by it
+/// before a reconnect (a monster's damage log) still finds the character.
+#[tokio::test]
+async fn a_reentry_keeps_the_character_id_as_the_player_id() {
+    let game = Arc::new(crate::game_state::tests::make_test_game_state(
+        "reentry_same_id",
+    ));
+    let auth = Arc::new(crate::game_state::tests::make_test_auth("reentry_same_id"));
+    let auth_ctx = test_auth_ctx();
+    let account = auth.login_google("reentry-same-id").unwrap();
+    let character_id = auth
+        .create_character(
+            &account,
+            "Returner",
+            &roll_character_attributes(&CharacterClass::Knight, crate::types::Gender::Male),
+            16,
+            CharacterClass::Knight,
+            crate::types::Gender::Male,
+        )
+        .unwrap()
+        .id;
+    let enter = async || {
+        let mut state = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
+        handle_handshake(
+            &client_info(onlinerpg_shared::PROTOCOL_VERSION, "web"),
+            &mut state,
+        );
+        finish_auth(&game, &auth, &mut state, account.clone(), false).await;
+        let encoded =
+            onlinerpg_shared::serialize_client_msg(&ClientMessage::EnterGame { character_id })
+                .unwrap();
+        handle_client_message(&encoded, &game, &auth, &auth_ctx, &mut state)
+            .await
+            .unwrap();
+        state
+    };
+
+    let first = enter().await;
+    let id = first.player_id.unwrap();
+    assert_eq!(id, PlayerId::from(character_id as u64));
+    game.end_account_session(&account, first.account_session_id.unwrap(), &auth)
+        .await;
+    assert_eq!(game.player_name_of(&id).await, id.to_string(), "left");
+
+    let second = enter().await;
+    assert_eq!(second.player_id, Some(id));
+    assert_eq!(game.player_name_of(&id).await, "Returner");
 }
 
 #[tokio::test]

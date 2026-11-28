@@ -2077,6 +2077,7 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let session = game.register_account_session("browser", tx, &auth).await;
         let player = new_player(
+            crate::types::PlayerId::from(1),
             "browser".into(),
             1,
             10,

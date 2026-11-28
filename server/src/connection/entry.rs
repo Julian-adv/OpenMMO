@@ -265,6 +265,7 @@ pub(super) async fn enter_game(
     attributes.guard = attributes.guard.max(npc_def.map_or(0, |def| def.min_guard));
 
     let mut player = new_player(
+        PlayerId::from(character_id as u64),
         selected_character.name.clone(),
         selected_character
             .level

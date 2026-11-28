@@ -78,8 +78,8 @@ impl AccountWatch {
         *self.player.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
     }
 
-    /// A replacement session may have entered first; only the current
-    /// player's exit sends the watchers back to waiting.
+    /// Only the current player's exit sends the watchers back to waiting. A
+    /// replaced connection keeps the same id and skips this (`connection.rs`).
     pub(crate) fn left(&self, id: PlayerId) {
         {
             let mut player = self.player.lock().unwrap_or_else(|e| e.into_inner());

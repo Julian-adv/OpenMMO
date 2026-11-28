@@ -142,6 +142,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         AuthService::ensure_statue_schema(&conn).unwrap();
         let mut look = serde_json::to_value(crate::types::new_player(
+            crate::types::PlayerId::from(1),
             "old".into(),
             1,
             10,

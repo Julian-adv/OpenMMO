@@ -11,15 +11,15 @@ use crate::character::{CharacterClass, Gender};
 use crate::mount::MountKind;
 use crate::world::Position;
 
-/// A player's session handle, minted on login and never persisted.
-/// The newtype keeps player identities distinct from other entity ids.
+/// A player in the world: the character's database id, so a reconnect keeps
+/// it. The newtype keeps player identities distinct from other entity ids.
 ///
 /// `#[serde(transparent)]` puts a bare integer on the wire. Two invariants
 /// follow from that, and this is the one place they are stated:
 ///
-/// 1. Ids are minted from a counter starting at 1 (the server's
-///    `next_player_id`), so they stay far below 2^53 and survive the JS number
-///    boundary exactly. `0` is therefore free to mean "no player".
+/// 1. Character ids are SQLite rowids starting at 1, so they stay far below
+///    2^53 and survive the JS number boundary exactly. `0` is therefore free
+///    to mean "no player".
 /// 2. Never use this as a map key in a type that crosses `wasm_api::to_js`.
 ///    `serialize_maps_as_objects` rejects non-string keys outright and the
 ///    client swallows the resulting error, so the whole frame silently

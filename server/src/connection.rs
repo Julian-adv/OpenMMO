@@ -376,7 +376,15 @@ pub async fn handle_connection(
 
     if let Some(account_name) = state.account_name.as_deref() {
         if let Some(watch) = state.owner_watch.take() {
-            if let Some(id) = state.player_id {
+            let current = match state.account_session_id {
+                Some(session_id) => {
+                    game_state
+                        .is_current_account_session(account_name, session_id)
+                        .await
+                }
+                None => true,
+            };
+            if let Some(id) = state.player_id.filter(|_| current) {
                 watch.left(id);
                 game_state.unwatch_player(id);
             }
