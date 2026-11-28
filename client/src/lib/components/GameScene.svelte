@@ -120,7 +120,11 @@
     type SunLightSnapshot,
     type CalendarDate,
   } from '../utils/celestialSimulation'
-  import { cameraDistance, cameraResetNonce } from '../stores/cameraStore'
+  import {
+    cameraDistance,
+    cameraResetNonce,
+    cameraYawResetNonce,
+  } from '../stores/cameraStore'
   import { cameraYaw, setCameraView } from '../utils/camera-view'
   import {
     timeScale,
@@ -1296,6 +1300,10 @@
       }
     })
 
+    const unsubscribeYawReset = cameraYawResetNonce.subscribe((nonce) => {
+      if (nonce > 0) resetCameraRotation()
+    })
+
     const sceneRes = initScene(
       renderer,
       scene,
@@ -1389,6 +1397,7 @@
       scene.environment = null
       unsubscribeViewportSize()
       unsubscribeCameraReset()
+      unsubscribeYawReset()
       unsubscribeServerGameTime()
       unsubscribeSunTimeScale()
       stopGameLoop()

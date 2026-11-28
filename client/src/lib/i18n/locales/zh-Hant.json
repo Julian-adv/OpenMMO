@@ -297,6 +297,8 @@
   "map.title": "世界地圖",
   "map.open": "開啟世界地圖",
   "map.openShortcut": "開啟世界地圖（{{key}}）",
+  "map.resetDirection": "重置鏡頭方向",
+  "map.north": "北",
   "map.close": "關閉世界地圖",
   "map.zoomIn": "放大",
   "map.zoomOut": "縮小",

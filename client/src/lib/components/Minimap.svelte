@@ -24,12 +24,14 @@
     WORLD_MAX_REGION_Z,
   } from '../terrain/world-wrap'
   import { cameraYaw } from '../utils/camera-view'
+  import { requestCameraYawReset } from '../stores/cameraStore'
   import {
     drawDungeonEntranceMarkers,
     drawHouseMapFootprints,
     headingToMapAngle,
   } from '../utils/map-structures'
   import SelfMarker from './SelfMarker.svelte'
+  import NorthMarker from './NorthMarker.svelte'
 
   const SIZE = 180
   // Fixed view width in world meters.
@@ -38,6 +40,7 @@
   const REDRAW_STEP_M = 2
   /** ~4 regions cover the rotated view; keep a little slack for movement. */
   const IMAGE_CACHE_LIMIT = 12
+  const NORTH_INSET = 16
 
   const graphicsPreset = $derived(getEffectivePreset($graphicsQuality))
 
@@ -61,6 +64,13 @@
   let markerAngle = $derived(
     headingToMapAngle($gameStore.currentPlayer?.rotation ?? 0, $cameraYaw)
   )
+
+  let north = $derived.by(() => {
+    const x = Math.sin($cameraYaw)
+    const y = -Math.cos($cameraYaw)
+    const reach = (SIZE / 2 - NORTH_INSET) / Math.max(Math.abs(x), Math.abs(y))
+    return { left: SIZE / 2 + x * reach, top: SIZE / 2 + y * reach }
+  })
 
   let renderGeneration = 0
 
@@ -157,17 +167,30 @@
 </script>
 
 {#if onSurface}
-  <button
-    class="minimap"
-    class:lowered={$calendarShown}
-    title={$t('map.openShortcut', { key: 'M' })}
-    aria-label={$t('map.open')}
-    onclick={() => worldMapVisible.set(true)}
-  >
-    <canvas bind:this={canvasEl} style="width: {SIZE}px; height: {SIZE}px;"
-    ></canvas>
-    <SelfMarker left={SIZE / 2} top={SIZE / 2} angle={markerAngle} size={16} />
-  </button>
+  <div class="minimap" class:lowered={$calendarShown}>
+    <button
+      class="open"
+      title={$t('map.openShortcut', { key: 'M' })}
+      aria-label={$t('map.open')}
+      onclick={() => worldMapVisible.set(true)}
+    >
+      <canvas bind:this={canvasEl} style="width: {SIZE}px; height: {SIZE}px;"
+      ></canvas>
+      <SelfMarker
+        left={SIZE / 2}
+        top={SIZE / 2}
+        angle={markerAngle}
+        size={16}
+      />
+    </button>
+    <NorthMarker
+      left={north.left}
+      top={north.top}
+      mapRotation={$cameraYaw}
+      title={$t('map.resetDirection')}
+      onclick={requestCameraYawReset}
+    />
+  </div>
 {/if}
 
 <style>
@@ -178,14 +201,20 @@
     right: 9px;
     width: 180px;
     height: 180px;
-    padding: 0;
     border: 1px solid rgba(255, 255, 255, 0.25);
     border-radius: 8px;
     overflow: hidden;
-    cursor: pointer;
     background: #000;
     opacity: 0.92;
     pointer-events: auto;
+  }
+  .open {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
   }
   .minimap.lowered {
     top: 58px;
