@@ -145,6 +145,10 @@ export interface ObjectDef {
   model?: string
   /** Node hidden while the viewer stands inside `perimeter`. */
   cutaway?: string
+  /** Wall nodes hidden while the viewer is inside and the camera looks at their
+   *  outer face; `normal` is local `[x, z]`. With `at` (the wall's offset along
+   *  `normal`) the node is a partition, hidden while between viewer and camera. */
+  cutawaySides?: { node: string; normal: [number, number]; at?: number }[]
   /** Solid local rectangles outside `perimeter`; collision reads them in shared Rust. */
   blocks?: { x: [number, number]; z: [number, number]; height?: number }[]
   /** Walkable local rectangles joined to `perimeter` by an opening `opening`
@@ -155,8 +159,6 @@ export interface ObjectDef {
     opening: number
     floor?: number
     height?: number
-    /** Node hidden while the viewer stands in this annex. */
-    cutaway?: string
   }[]
   /** Mesh kept while the object hides for blocking the view of the player;
    *  `roofHeight` is the height of the `perimeter` volume for that test. */

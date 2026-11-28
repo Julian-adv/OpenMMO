@@ -64,7 +64,12 @@
   } from '../../stores/fieldBossWakeStore'
   import { getObjectModelPath } from '../../utils/modelPaths'
   import { createSelectionBox } from '../../utils/objectSelectionBox'
-  import { doorwaysOf, shelterRoomAt } from '../../utils/shelter'
+  import {
+    doorwaysOf,
+    shelterRoomAt,
+    shelterSideBlocksView,
+  } from '../../utils/shelter'
+  import { viewRay } from '../../utils/camera-view'
   import { isoCameraOccludesPlayer } from '../../utils/iso-occlusion'
   import { rotatedRectAabb } from '../../utils/objectFootprint'
   import { objectDoorId } from '../../network/doorId'
@@ -363,7 +368,7 @@
   /** objectId → its placement clone in `group`, so the transform-only fast path
    *  can move an existing clone instead of tearing the whole region down. */
   const cloneById = new SvelteMap<number, THREE.Object3D>()
-  /** Walled objects that hide their near side while the viewer is inside,
+  /** Walled objects that hide their camera-facing side while the viewer is inside,
    *  and all but `ground` while they stand between viewer and camera. */
   const structures = $derived(
     placements.flatMap((placement) => {
@@ -372,10 +377,11 @@
       const perimeter = def?.perimeter
       if (!def || !perimeter || !clone) return []
       const panel = def.cutaway ? clone.getObjectByName(def.cutaway) : undefined
-      const annexPanels = (def.annexes ?? []).map((annex) =>
-        annex.cutaway ? clone.getObjectByName(annex.cutaway) : undefined
-      )
-      if (!panel && !def.ground) return []
+      const sides = (def.cutawaySides ?? []).flatMap((side) => {
+        const node = clone.getObjectByName(side.node)
+        return node ? [{ side, node }] : []
+      })
+      if (!panel && !sides.length && !def.ground) return []
       const yaw = (placement.rotation * Math.PI) / 180
       const box = (
         x: [number, number],
@@ -414,7 +420,7 @@
           perimeter,
           annexes: def.annexes,
           panel,
-          annexPanels,
+          sides,
           clone,
           ground: def.ground,
           boxes,
@@ -558,9 +564,12 @@
         : null
       const inside = room !== null
       if (panel) panel.visible = !inside
-      structure.annexPanels.forEach((annexPanel, index) => {
-        if (annexPanel) annexPanel.visible = room !== index
-      })
+      for (const { side, node } of structure.sides)
+        node.visible = !(
+          viewer &&
+          inside &&
+          shelterSideBlocksView(side, viewer, placement, viewRay)
+        )
       if (!ground) continue
       const hidden =
         !!viewer &&

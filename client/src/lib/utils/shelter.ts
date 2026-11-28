@@ -48,6 +48,18 @@ export function doorwaysOf(
   }))
 }
 
+/** A world XZ offset or direction in the placement's local frame. */
+function toLocal(
+  placement: ObjectPlacement,
+  x: number,
+  z: number
+): [number, number] {
+  const yaw = (placement.rotation * Math.PI) / 180
+  const cos = Math.cos(yaw)
+  const sin = Math.sin(yaw)
+  return [x * cos - z * sin, x * sin + z * cos]
+}
+
 /** Where a point lies in a shelter: the perimeter, an annex by index, or outside. */
 export function shelterRoomAt(
   point: Position,
@@ -55,11 +67,11 @@ export function shelterRoomAt(
   perimeter: NonNullable<ObjectDef['perimeter']>,
   annexes: NonNullable<ObjectDef['annexes']> = []
 ): 'perimeter' | number | null {
-  const yaw = (placement.rotation * Math.PI) / 180
-  const dx = shortestWrappedDeltaX(placement.x, point.x)
-  const dz = point.z - placement.z
-  const x = dx * Math.cos(yaw) - dz * Math.sin(yaw)
-  const z = dx * Math.sin(yaw) + dz * Math.cos(yaw)
+  const [x, z] = toLocal(
+    placement,
+    shortestWrappedDeltaX(placement.x, point.x),
+    point.z - placement.z
+  )
   const y = point.y - placement.y
   if (y <= -0.3) return null
   if (
@@ -86,4 +98,24 @@ export function isInsideShelter(
   annexes: NonNullable<ObjectDef['annexes']> = []
 ): boolean {
   return shelterRoomAt(point, placement, perimeter, annexes) !== null
+}
+
+/** True when a `cutawaySides` wall stands between a viewer inside the shelter
+ *  and the camera; `view` is the world ray from the viewer toward the camera. */
+export function shelterSideBlocksView(
+  side: NonNullable<ObjectDef['cutawaySides']>[number],
+  point: Position,
+  placement: ObjectPlacement,
+  view: { x: number; z: number }
+): boolean {
+  const [nx, nz] = side.normal
+  const [vx, vz] = toLocal(placement, view.x, view.z)
+  const toward = nx * vx + nz * vz
+  if (side.at === undefined) return toward > 0
+  const [x, z] = toLocal(
+    placement,
+    shortestWrappedDeltaX(placement.x, point.x),
+    point.z - placement.z
+  )
+  return (side.at - (nx * x + nz * z)) * toward > 0
 }

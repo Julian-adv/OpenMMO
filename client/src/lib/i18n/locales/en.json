@@ -297,6 +297,8 @@
   "map.title": "World Map",
   "map.open": "Open world map",
   "map.openShortcut": "Open world map ({{key}})",
+  "map.resetDirection": "Reset camera direction",
+  "map.north": "North",
   "map.close": "Close world map",
   "map.zoomIn": "Zoom in",
   "map.zoomOut": "Zoom out",

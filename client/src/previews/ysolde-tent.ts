@@ -106,7 +106,9 @@ export async function showYsoldeTent(
   const front = new THREE.Group()
   const back = new THREE.Group()
   for (const child of [...tent.children])
-    (child.name === 'tent_front' ? front : back).add(child)
+    (['tent_side_px', 'tent_side_pz'].includes(child.name) ? front : back).add(
+      child
+    )
   tent.add(back, front)
   back.name = 'tent-back'
   front.name = 'tent-front'

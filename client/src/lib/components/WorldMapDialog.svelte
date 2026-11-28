@@ -124,6 +124,7 @@
   import { familyInfo } from '../stores/familyStore'
   import { getTerrainApiUrl } from '../utils/networkUtils'
   import SelfMarker from './SelfMarker.svelte'
+  import NorthMarker from './NorthMarker.svelte'
   import type { ShelterMarker } from '../stores/respawnStore'
 
   const graphicsPreset = $derived(getEffectivePreset($graphicsQuality))
@@ -1086,6 +1087,12 @@
       oncontextmenu={handleMapContextMenu}
     >
       <canvas bind:this={canvasEl} class="map-canvas"></canvas>
+      <NorthMarker
+        left={30}
+        top={30}
+        mapRotation={MAP_ROTATE_ANGLE}
+        title={$t('map.north')}
+      />
       <div class="label-layer">
         {#if destinationMarker}
           <div

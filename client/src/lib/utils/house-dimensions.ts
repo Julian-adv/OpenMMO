@@ -18,6 +18,14 @@ export const WALL_DIR_INFO: Record<WallDirection, WallDirInfo> = {
   west: { isNS: false, isFront: true, opposite: 'east' },
 }
 
+/** True when `dir`'s outer face looks toward a camera in `viewQuadrant`. */
+export function facesView(dir: WallDirection, quadrant: number): boolean {
+  if (dir === 'east') return (quadrant & 1) !== 0
+  if (dir === 'west') return (quadrant & 1) === 0
+  if (dir === 'north') return (quadrant & 2) !== 0
+  return (quadrant & 2) === 0
+}
+
 export function floorYBase(floorLevel: number, wallHeight: number): number {
   return floorLevel * (wallHeight + FLOOR_THICKNESS)
 }

@@ -5,6 +5,7 @@
   import { T, useTask, useThrelte } from '@threlte/core'
   import { OrbitControls } from '@threlte/extras'
   import * as THREE from 'three'
+  import { get } from 'svelte/store'
   import { ClippingGroup, type WebGPURenderer } from 'three/webgpu'
   import {
     createRainPuddleUniforms,
@@ -119,7 +120,12 @@
     type SunLightSnapshot,
     type CalendarDate,
   } from '../utils/celestialSimulation'
-  import { cameraDistance, cameraResetNonce } from '../stores/cameraStore'
+  import {
+    cameraDistance,
+    cameraResetNonce,
+    cameraYawResetNonce,
+  } from '../stores/cameraStore'
+  import { cameraYaw, setCameraView } from '../utils/camera-view'
   import {
     timeScale,
     sunTimeScale,
@@ -171,6 +177,8 @@
   import {
     DEFAULT_CAMERA_OFFSET,
     INITIAL_DISTANCE,
+    ISO_POLAR_ANGLE,
+    cameraOffsetAtYaw,
     ORTHOGRAPHIC_DEFAULT_ZOOM,
     ORTHOGRAPHIC_FRUSTUM_HEIGHT,
     calculateCameraOffset as getCameraOffsetFromScene,
@@ -444,16 +452,20 @@
       (prevDebugVisible && !currentDebug) ||
       (prevRotationEnabled && !currentRotation)
     ) {
-      resetCameraRotation()
+      resetCameraRotation(true)
     }
 
     prevDebugVisible = currentDebug
     prevRotationEnabled = currentRotation
   })
 
-  function resetCameraRotation() {
+  function resetCameraRotation(keepYaw = false) {
     if (!currentPlayer || !camera) return
-    cameraTarget = resetCameraRotationToDefault(camera, currentPlayer.position)
+    cameraTarget = resetCameraRotationToDefault(
+      camera,
+      currentPlayer.position,
+      keepYaw ? get(cameraYaw) : undefined
+    )
   }
 
   let prevInstrumentVisible = $state(false)
@@ -739,8 +751,7 @@
             )
         }
         teleportLoading.set(false)
-        resetCameraToInitialState()
-        cameraOffset = { ...CAMERA_OFFSET }
+        cameraOffset = resetCameraToInitialState()
       }
       loopProfiler.record(
         'playerControl',
@@ -979,6 +990,12 @@
       // Update camera with preserved offset
       const cameraUpdateStart = performance.now()
       updateCameraWithOffset(cameraOffset)
+      if (camera)
+        setCameraView(
+          camera.position.x - cameraTarget[0],
+          camera.position.y - cameraTarget[1],
+          camera.position.z - cameraTarget[2]
+        )
       if (camera && currentPlayer)
         applyCameraKick(
           camera,
@@ -1163,14 +1180,17 @@
     }
   }
 
+  /** Default zoom and pitch, keeping the player's chosen yaw. */
   function resetCameraToInitialState() {
-    if (!currentPlayer || !camera) return
+    const offset = cameraOffsetAtYaw(get(cameraYaw))
+    if (!currentPlayer || !camera) return offset
     cameraTarget = resetCameraToDefaultState(
       camera,
       currentPlayer.position,
-      CAMERA_OFFSET
+      offset
     )
     cameraDistance.set(camera.zoom)
+    return offset
   }
 
   // Use server game time, excluding the debug display offset.
@@ -1284,6 +1304,10 @@
       }
     })
 
+    const unsubscribeYawReset = cameraYawResetNonce.subscribe((nonce) => {
+      if (nonce > 0) resetCameraRotation()
+    })
+
     const sceneRes = initScene(
       renderer,
       scene,
@@ -1377,6 +1401,7 @@
       scene.environment = null
       unsubscribeViewportSize()
       unsubscribeCameraReset()
+      unsubscribeYawReset()
       unsubscribeServerGameTime()
       unsubscribeSunTimeScale()
       stopGameLoop()
@@ -1419,7 +1444,15 @@
   zoom={ORTHOGRAPHIC_DEFAULT_ZOOM}
 >
   <OrbitControls
-    enableRotate={!$instrumentPanelVisible && $cameraRotationEnabled}
+    enableRotate={!$instrumentPanelVisible}
+    mouseButtons={{
+      LEFT: $cameraRotationEnabled ? THREE.MOUSE.ROTATE : null,
+      MIDDLE: THREE.MOUSE.ROTATE,
+      RIGHT: THREE.MOUSE.PAN,
+    }}
+    touches={{ ONE: null, TWO: THREE.TOUCH.DOLLY_PAN }}
+    minPolarAngle={$cameraRotationEnabled ? 0 : ISO_POLAR_ANGLE}
+    maxPolarAngle={$cameraRotationEnabled ? Math.PI : ISO_POLAR_ANGLE}
     enablePan={false}
     enableZoom={!$mapEditorMode &&
       !$housingEditorMode &&

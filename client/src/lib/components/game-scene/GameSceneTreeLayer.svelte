@@ -12,6 +12,8 @@
   import { snowyStandardMaterial } from '../../shaders/snow-cover-nodes'
   import { leafSeason } from '../../shaders/foliage-season-nodes'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
+  import { viewRayRun } from '../../utils/iso-occlusion'
+  import { viewRay } from '../../utils/camera-view'
 
   interface Props {
     terrainTiles: TerrainTile[]
@@ -168,11 +170,9 @@
   let lastOccPx = NaN
   let lastOccPy = NaN
   let lastOccPz = NaN
+  let lastOccVx = NaN
+  let lastOccVz = NaN
 
-  /**
-   * Same isometric ray-AABB test as houseOccludesPlayer.
-   * Ray from player toward camera: R(s) = (px − s, py + s, pz + s), s >= 0.
-   */
   function treeOccludesPlayer(
     tx: number,
     ty: number,
@@ -185,12 +185,10 @@
   ): boolean {
     const h = TREE_OCCLUDE_HEIGHT[typeIdx] * scale
     const hw = TREE_OCCLUDE_HALF_W[typeIdx] * scale
-    const sHigh = ty + h - py
-    if (sHigh <= 0) return false
-    const sLow = Math.max(ty - py, 0)
-    const sMin = Math.max(px - tx - hw, tz - hw - pz, sLow)
-    const sMax = Math.min(px - tx + hw, tz + hw - pz, sHigh)
-    return sMin <= sMax
+    return (
+      viewRayRun(px, py, pz, tx - hw, ty, tz - hw, tx + hw, ty + h, tz + hw) >=
+      0
+    )
   }
 
   // ── Tile data cache ────────────────────────────────────
@@ -351,10 +349,14 @@
     const dx = px - lastOccPx
     const dy = py - lastOccPy
     const dz = pz - lastOccPz
-    if (dx * dx + dy * dy + dz * dz < 0.01) return
+    const turned =
+      Math.abs(viewRay.x - lastOccVx) + Math.abs(viewRay.z - lastOccVz) > 0.01
+    if (dx * dx + dy * dy + dz * dz < 0.01 && !turned) return
     lastOccPx = px
     lastOccPy = py
     lastOccPz = pz
+    lastOccVx = viewRay.x
+    lastOccVz = viewRay.z
 
     // Check if any tree's occlusion state changed
     let total = 0

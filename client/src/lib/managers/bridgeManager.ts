@@ -5,6 +5,7 @@ import type {
   ObjectPlacement,
 } from '../stores/editorStore'
 import { rotatedRectAabb } from '../utils/objectFootprint'
+import { viewRay } from '../utils/camera-view'
 import type { WalkSurface } from '../utils/housing-textures'
 import {
   isNeighbourRegion,
@@ -264,7 +265,7 @@ class BridgeManager {
 
   /**
    * Returns the placement id of a bridge that visually occludes the player
-   * along the isometric camera ray R(s) = (px - s, py + s, pz + s), s >= 0.
+   * along the camera ray R(s) = (px + s·vx, py + s, pz + s·vz), s >= 0, v = `viewRay`.
    * The AABB has no lower Y bound (sLow=0) so a player directly under the
    * deck still counts as occluded — otherwise the ray would exit the XZ box
    * before climbing to the bridge bottom.
@@ -295,11 +296,11 @@ class BridgeManager {
         )
           continue
       }
-      // Intersect the iso camera ray with the rotated deck rect in local
+      // Intersect the camera ray with the rotated deck rect in local
       // space. AABB-only checks false-positive at non-axis rotations because
       // the rotated rect's AABB is much larger than the rect itself.
-      const lvx = -b.cosRot - b.sinRot
-      const lvz = -b.sinRot + b.cosRot
+      const lvx = viewRay.x * b.cosRot - viewRay.z * b.sinRot
+      const lvz = viewRay.x * b.sinRot + viewRay.z * b.cosRot
       let sMin = 0
       let sMax = sHigh
       // Local X slab

@@ -2,6 +2,7 @@
  * house-geo-roof.ts — Flat and gabled roof geometry generation.
  */
 import * as THREE from 'three'
+import { facesView } from './house-dimensions'
 import type { RoomData, WallConfig } from '../types/housing'
 import {
   WALL_THICKNESS,
@@ -149,6 +150,7 @@ export function collectRoofGeometry(
   span: RoofSpan | undefined,
   frontTarget: GeoEntry[],
   backTarget: GeoEntry[],
+  quadrant: number,
   allRooms: RoomData[],
   style: ResolvedHouseStyle | null = null
 ) {
@@ -164,7 +166,15 @@ export function collectRoofGeometry(
     sizeX: span.sizeX,
     sizeZ: span.sizeZ,
   }
-  collectGabledRoof(spanRoom, span, frontTarget, backTarget, allRooms, style)
+  collectGabledRoof(
+    spanRoom,
+    span,
+    frontTarget,
+    backTarget,
+    quadrant,
+    allRooms,
+    style
+  )
 }
 
 /** True when `other`'s wall line meets `room`'s gable end at `end`. */
@@ -266,6 +276,7 @@ function collectGabledRoof(
   span: RoofSpan,
   frontTarget: GeoEntry[],
   backTarget: GeoEntry[],
+  quadrant: number,
   allRooms: RoomData[],
   style: ResolvedHouseStyle | null
 ) {
@@ -599,8 +610,11 @@ function collectGabledRoof(
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
 
-    const isFront = ridgeAlongX ? endSign === -1 : endSign === 1
-    const target = isFront ? frontTarget : backTarget
+    const ends = ridgeAlongX
+      ? (['west', 'east'] as const)
+      : (['north', 'south'] as const)
+    const endDir = ends[endSign === -1 ? 0 : 1]
+    const target = facesView(endDir, quadrant) ? frontTarget : backTarget
     target.push({
       geo,
       textureIndex: gableTexIdx,

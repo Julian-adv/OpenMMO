@@ -297,6 +297,8 @@
   "map.title": "세계 지도",
   "map.open": "세계 지도 열기",
   "map.openShortcut": "세계 지도 열기 ({{key}})",
+  "map.resetDirection": "카메라를 기본 방향으로",
+  "map.north": "북쪽",
   "map.close": "세계 지도 닫기",
   "map.zoomIn": "확대",
   "map.zoomOut": "축소",
