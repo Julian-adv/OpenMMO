@@ -469,6 +469,8 @@ pub struct SharedState {
     agent_events: Vec<String>,
     /// Quote what other players and NPCs wrote (see `player_words`).
     pub quote_player_text: bool,
+    /// Counts server echoes of our own pose, so sit and stand can wait for theirs.
+    pub self_pose_echoes: u64,
     /// Commands an agent action put on the wire, ever. Read only as a
     /// difference, so background traffic must stay out of it — see
     /// [`Self::send_background_command`].
@@ -666,6 +668,7 @@ impl SharedState {
             combat_monsters: HashMap::new(),
             agent_events: Vec::new(),
             quote_player_text: false,
+            self_pose_echoes: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
             height_sampler,

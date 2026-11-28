@@ -363,17 +363,22 @@ impl SharedState {
             .is_some_and(|until| tokio::time::Instant::now() < until)
     }
 
+    /// The chair or bed we are on, as (type, id).
+    pub fn own_furniture(&self) -> Option<(&str, u32)> {
+        let me = self.self_player.as_ref()?;
+        Some((me.object_type.as_deref()?, me.object_id?))
+    }
+
+    /// The chair we are sitting on, if any.
+    pub fn own_chair(&self) -> Option<u32> {
+        self.own_furniture()
+            .filter(|(kind, _)| *kind == SIT_OBJECT_TYPE)
+            .map(|(_, id)| id)
+    }
+
     /// Our own pose mirror. `send_command` writes it optimistically on
     /// InteractObject/StopInteraction; the server echo and rejection
     /// converge it.
-    /// The chair we are sitting on, if any.
-    pub fn own_chair(&self) -> Option<u32> {
-        self.self_player
-            .as_ref()
-            .filter(|p| p.object_type.as_deref() == Some(SIT_OBJECT_TYPE))
-            .and_then(|p| p.object_id)
-    }
-
     pub(super) fn set_self_pose(&mut self, object_type: Option<String>, object_id: Option<u32>) {
         if object_type.as_deref() != Some(MUSIC_EMOTE) {
             self.recital = None;
@@ -437,22 +442,55 @@ impl SharedState {
         })
     }
 
+    /// Free chairs within sight on our floor, in our building (or outdoors with us),
+    /// nearest first. Our own seat is left out.
+    pub fn free_chairs_in_sight(&self) -> Vec<FurniturePlacement> {
+        const SIGHT_M: f32 = 10.0;
+        let Some(me) = self.self_player.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(floor) = u8::try_from(self.self_floor_level) else {
+            return Vec::new();
+        };
+        let own = self.own_chair();
+        let chairs = self
+            .world_cache
+            .read()
+            .unwrap()
+            .chairs_near(me.position.x, me.position.z, floor, SIGHT_M)
+            .filter(|c| {
+                let dist = crate::geom::PlanarDelta::to_xz(&me.position, c.x, c.z).dist;
+                !(Some(c.id) == own && dist <= RESOLVE_RADIUS)
+            })
+            .cloned()
+            .collect();
+        self.free_nearest_first(me, chairs)
+    }
+
     /// Free dining chairs in the building holding `(x, z)`, nearest to us first.
     pub fn free_seats(&self, x: f32, z: f32, floor: u8) -> Vec<FurniturePlacement> {
         const SEARCH_RADIUS: f32 = 12.0;
         let Some(me) = self.self_player.as_ref() else {
             return Vec::new();
         };
-        let mut seats =
-            self.world_cache
-                .read()
-                .unwrap()
-                .dining_chairs_near(x, z, floor, SEARCH_RADIUS);
-        seats.retain(|c| !self.seat_taken(c));
+        let seats = self
+            .world_cache
+            .read()
+            .unwrap()
+            .dining_chairs_near(x, z, floor, SEARCH_RADIUS);
+        self.free_nearest_first(me, seats)
+    }
+
+    fn free_nearest_first(
+        &self,
+        me: &Player,
+        mut chairs: Vec<FurniturePlacement>,
+    ) -> Vec<FurniturePlacement> {
+        chairs.retain(|c| !self.seat_taken(c));
         let dist =
             |c: &FurniturePlacement| crate::geom::PlanarDelta::to_xz(&me.position, c.x, c.z).dist;
-        seats.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
-        seats
+        chairs.sort_by(|a, b| dist(a).total_cmp(&dist(b)));
+        chairs
     }
 
     pub fn walkable_near(&self, x: f32, z: f32, floor: u8) -> (f32, f32) {

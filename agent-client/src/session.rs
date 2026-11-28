@@ -1,15 +1,18 @@
 //! One game connection without a driver.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
+use onlinerpg_shared::furniture::FurniturePlacement;
 use onlinerpg_shared::{Character, ClientMessage, ServerMessage};
+use onlinerpg_terrain::coords::{tile_to_region, world_to_tile};
 use onlinerpg_terrain::height::HeightSampler;
 use onlinerpg_terrain::io::TerrainIO;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::google_auth::GoogleAuth;
 use crate::state::{SharedState, WorldCache};
@@ -20,11 +23,13 @@ pub struct World {
     pub height_sampler: Arc<HeightSampler>,
     pub splat_sampler: Arc<crate::splat::SplatSampler>,
     pub world_cache: Arc<std::sync::RwLock<WorldCache>>,
+    /// REST origin of the game server.
+    pub api_base_url: String,
 }
 
 impl World {
     /// `terrain` is a local terrain directory or an HTTP origin.
-    pub fn open(terrain: &str, cache_dir: &str) -> Self {
+    pub fn open(terrain: &str, cache_dir: &str, api_base_url: String) -> Self {
         let height_sampler = Arc::new(create_height_sampler(terrain, cache_dir));
         let sweeper = Arc::clone(&height_sampler);
         tokio::spawn(async move {
@@ -42,6 +47,7 @@ impl World {
             height_sampler,
             splat_sampler: Arc::new(create_splat_sampler(terrain, cache_dir)),
             world_cache: Arc::new(std::sync::RwLock::new(cache)),
+            api_base_url,
         }
     }
 }
@@ -209,6 +215,13 @@ impl Session {
             }
         });
 
+        let furniture_task = tokio::spawn(keep_furniture_fetched(
+            Arc::clone(&state),
+            Arc::clone(&world.world_cache),
+            world.api_base_url.clone(),
+            label.to_string(),
+        ));
+
         let maintenance_state = Arc::clone(&state);
         let maintenance_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
@@ -239,7 +252,7 @@ impl Session {
             state,
             started,
             reader,
-            tasks: vec![tx_task, maintenance_task, terrain_task],
+            tasks: vec![tx_task, maintenance_task, terrain_task, furniture_task],
             watch,
         }
     }
@@ -280,6 +293,96 @@ impl Drop for Session {
                 state.lock().await.cancel_follow();
             });
         }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct RegionObjects {
+    #[serde(default)]
+    placements: Vec<FurniturePlacement>,
+}
+
+/// Fetch the furniture regions holding `positions` that the cache lacks.
+/// False when a region could not be fetched.
+pub(crate) async fn fetch_furniture_around(
+    world_cache: &Arc<std::sync::RwLock<WorldCache>>,
+    positions: &[(f32, f32)],
+    api_base_url: &str,
+    label: &str,
+) -> bool {
+    let mut regions: HashSet<(i32, i32)> = positions
+        .iter()
+        .map(|&(x, z)| {
+            (
+                tile_to_region(world_to_tile(x)),
+                tile_to_region(world_to_tile(z)),
+            )
+        })
+        .collect();
+    let epoch = {
+        let world = world_cache.read().unwrap();
+        world.unfetched_furniture_regions(&mut regions);
+        world.world_epoch().to_owned()
+    };
+    // The first epoch wipes whatever was fetched before it.
+    if regions.is_empty() || epoch.is_empty() {
+        return true;
+    }
+
+    let client = crate::terrain_http::http_client();
+    let fetches = regions.iter().map(|&(rx, rz)| {
+        let client = &client;
+        let url = format!("{api_base_url}/api/terrain/objects/{rx}/{rz}");
+        async move {
+            let resp = match client.get(&url).send().await {
+                Ok(resp) if resp.status().is_success() => resp.json::<RegionObjects>().await.ok(),
+                _ => None,
+            };
+            (rx, rz, resp)
+        }
+    });
+    let results = futures_util::future::join_all(fetches).await;
+
+    let mut world = world_cache.write().unwrap();
+    if !world.is_current_epoch(&epoch) {
+        return true;
+    }
+    let mut synced_regions = 0usize;
+    for (rx, rz, resp) in results {
+        let Some(resp) = resp else { continue };
+        world.sync_furniture(rx, rz, resp.placements);
+        world.mark_furniture_fetched((rx, rz));
+        synced_regions += 1;
+    }
+    if synced_regions > 0 {
+        debug!("[{label}] Synced furniture for {synced_regions} region(s)");
+    }
+    synced_regions == regions.len()
+}
+
+/// Keep the furniture around the player fetched: seats to take, solids to walk around.
+async fn keep_furniture_fetched(
+    state: Arc<Mutex<SharedState>>,
+    world_cache: Arc<std::sync::RwLock<WorldCache>>,
+    api_base_url: String,
+    label: String,
+) {
+    const BORDER_REACH_M: f32 = 16.0;
+    const RETRY_AFTER: Duration = Duration::from_secs(30);
+    loop {
+        let at = {
+            let s = state.lock().await;
+            s.self_player.as_ref().map(|p| (p.position.x, p.position.z))
+        };
+        let mut wait = Duration::from_secs(1);
+        if let Some((x, z)) = at {
+            let r = BORDER_REACH_M;
+            let area = [(x, z), (x - r, z), (x + r, z), (x, z - r), (x, z + r)];
+            if !fetch_furniture_around(&world_cache, &area, &api_base_url, &label).await {
+                wait = RETRY_AFTER;
+            }
+        }
+        tokio::time::sleep(wait).await;
     }
 }
 
@@ -685,6 +788,7 @@ mod tests {
                 crate::state::tests::NoTiles,
             )),
             world_cache: Arc::new(std::sync::RwLock::new(WorldCache::new())),
+            api_base_url: "http://127.0.0.1:1".into(),
         };
         let mut configured = false;
         let session = Session::start(lobby, buffered, &world, "test", None, |s| {

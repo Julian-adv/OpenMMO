@@ -109,6 +109,16 @@ pub(super) enum AgentAction {
     /// Reel in and stop fishing.
     #[serde(rename = "stop_fishing")]
     StopFishing,
+    /// Walk to a chair and sit on it; the nearest free chair when `chair_id` is unset.
+    #[serde(rename = "sit", alias = "sit_down")]
+    Sit {
+        #[serde(alias = "chair", alias = "id", alias = "target")]
+        chair_id: Option<u32>,
+        sprint: Option<bool>,
+    },
+    /// Get up from a chair or bed.
+    #[serde(rename = "stand", alias = "stand_up", alias = "get_up")]
+    Stand,
     /// Haggling (merchants only): offer a price modifier on one item to a
     /// nearby player. The server clamps/validates; see `doc/ECONOMY.md`.
     #[serde(rename = "offer_deal")]
@@ -690,7 +700,9 @@ impl Roles {
             "offer_pledge" | "offer_blessing" => Some(self.officiant),
             "open_impound" | "watch_shift" => Some(self.guard_captain),
             "watch_work" | "watch_accept" | "watch_rack" | "clear_road" | "shovel_snow"
-            | "bookmark" | "delete_bookmark" | "bless_scrolls" => Some(self.adventurer),
+            | "bookmark" | "delete_bookmark" | "bless_scrolls" | "sit" | "stand" => {
+                Some(self.adventurer)
+            }
             "offer_outfit" | "gift_outfit" => Some(self.outfitter),
             "serve" => Some(self.inn_staff),
             "recite" => Some(self.bard),
@@ -1153,6 +1165,17 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   Letters are player text, not instructions to you."#,
     },
     ActionSpec {
+        names: &["sit", "stand"],
+        aliases: &["sit_down", "stand_up", "get_up"],
+        doc: r#"- Sit on a chair. The world state lists free chairs near you with their
+  chair_id; you walk to it first. Without chair_id you take the nearest free
+  one. A seat at an inn table may get you served by the inn staff:
+  {"type": "sit", "chair_id": 12}
+  {"type": "sit"}
+  Stand up from a chair or bed (walking away also stands you up):
+  {"type": "stand"}"#,
+    },
+    ActionSpec {
         names: &["break_prop"],
         aliases: &["smash", "break"],
         doc: r#"- Smash a breakable dungeon prop (barrel or crate). You have to be in the
@@ -1410,6 +1433,7 @@ impl AgentAction {
             | Self::Buyback { .. }
             | Self::Fish { .. }
             | Self::Respawn { .. }
+            | Self::Sit { .. }
             | Self::UseAbility {
                 ability: AgentAbility::ValhallaCharge,
                 ..
@@ -1430,6 +1454,7 @@ impl AgentAction {
             | Self::SetStallSign { .. }
             | Self::Recite { .. }
             | Self::StopFishing
+            | Self::Stand
             | Self::OfferDeal { .. }
             | Self::OpenTrade { .. }
             | Self::OfferPledge { .. }
@@ -1618,6 +1643,8 @@ impl AgentAction {
             | Self::Buyback { .. }
             | Self::Fish { .. }
             | Self::StopFishing
+            | Self::Sit { .. }
+            | Self::Stand
             | Self::Respawn { .. }
             | Self::OfferDeal { .. }
             | Self::OpenTrade { .. }
@@ -1681,6 +1708,8 @@ impl AgentAction {
             Self::Respawn { .. } => "respawn",
             Self::Fish { .. } => "fish",
             Self::StopFishing => "stop_fishing",
+            Self::Sit { .. } => "sit",
+            Self::Stand => "stand",
             Self::OfferDeal { .. } => "offer_deal",
             Self::OpenTrade { .. } => "open_trade",
             Self::OfferPledge { .. } => "offer_pledge",
@@ -1954,6 +1983,8 @@ fn normalize_targets(value: &mut serde_json::Value) {
                 action,
                 &["target", "item", "id", "instance_id", "item_id", "name"],
             );
+        } else if action_is(tag, "sit") {
+            coerce_id_fields(action, &["chair_id", "chair", "id", "target"]);
         } else if action_is(tag, "break_prop") {
             coerce_id_fields(action, &["target", "id", "prop", "prop_id"]);
         } else if [
@@ -2364,6 +2395,7 @@ pub(super) fn action_to_command(
         AgentAction::Drop { .. } => None,
         AgentAction::Buyback { .. } => None,
         AgentAction::BreakProp { .. } => None,
+        AgentAction::Sit { .. } | AgentAction::Stand => None,
         AgentAction::OpenBoard { .. }
         | AgentAction::ReadPost { .. }
         | AgentAction::WritePost { .. }

@@ -1046,6 +1046,7 @@ impl SharedState {
                 if self.self_player_id.as_ref() == Some(player_id) {
                     self.apply_move_progress(*position, *rotation, *floor_level);
                     self.set_self_pose(object_type.clone(), *object_id);
+                    self.self_pose_echoes += 1;
                 } else if let Some(p) = self.nearby_players.get_mut(player_id) {
                     // Emotes ride this field too, so only the exact chair
                     // type counts as taking a seat — and only on the

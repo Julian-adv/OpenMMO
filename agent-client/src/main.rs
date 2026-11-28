@@ -194,7 +194,11 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    let world = session::World::open(&config.terrain, &config.terrain_cache);
+    let world = session::World::open(
+        &config.terrain,
+        &config.terrain_cache,
+        agent_client::ws::api_base_url(&config.server),
+    );
 
     // No hub when the panel is off, so sessions record nothing for it.
     let watch_hub = (config.watch_port != 0).then(|| {

@@ -1712,7 +1712,7 @@ pub(super) async fn run_turn(
                     continue;
                 }
             };
-            let reached = match walk_to_point(
+            let reached = walk_to_point(
                 state,
                 chest.position,
                 chest.floor_level,
@@ -1720,11 +1720,7 @@ pub(super) async fn run_turn(
                 sprint,
             )
             .await
-            {
-                ChaseResult::InRange => None,
-                ChaseResult::Lost(loss) => Some(format!(" — {}", loss.clause())),
-                ChaseResult::Error => Some(String::new()),
-            };
+            .shortfall();
             let mut s = state.lock().await;
             if let Some(why) = reached {
                 s.push_agent_event(format!(
@@ -1756,6 +1752,21 @@ pub(super) async fn run_turn(
             // A later store or take in the same reply must see the open chest
             // and its current revision.
             wait_for_answer(state, seen, answered).await;
+            continue;
+        }
+
+        if let AgentAction::Sit { chair_id, sprint } = action {
+            sit_on_chair(state, *chair_id, *sprint).await;
+            continue;
+        }
+
+        if matches!(action, AgentAction::Stand) {
+            let event = if stand_up(state).await {
+                "[Stood] You get up."
+            } else {
+                "[StandFailed] You are not sitting or lying down."
+            };
+            state.lock().await.push_agent_event(event.to_string());
             continue;
         }
 
@@ -3076,12 +3087,138 @@ mod tests {
         assert_eq!(req.chair_object_id, 41);
         assert_eq!(req.dishes, vec!["chicken_rice".to_string()]);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn sit_keeps_the_seat_we_have_and_stand_leaves_it() {
+        let (mut s, mut rx) = test_state();
+        let mut me = crate::state::tests::test_player(-1450.0, 4754.0);
+        me.object_type = Some(crate::state::SIT_OBJECT_TYPE.to_string());
+        me.object_id = Some(41);
+        s.self_player_id = Some(me.id);
+        s.self_player = Some(me);
+        let state = Arc::new(Mutex::new(s));
+        let act = |json: &'static str| handle_response(&state, json, &None, &None, false);
+
+        act(r#"{"actions": [{"type": "sit"}]}"#).await;
+        assert!(rx.try_recv().is_err());
+        let events = state.lock().await.drain_agent_events();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.contains("already sitting on chair 41")),
+            "{events:?}"
+        );
+
+        act(r#"{"actions": [{"type": "stand"}]}"#).await;
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(onlinerpg_shared::ClientMessage::StopInteraction)
+        ));
+        let events = state.lock().await.drain_agent_events();
+        assert!(events.iter().any(|e| e.starts_with("[Stood]")));
+
+        act(r#"{"actions": [{"type": "stand"}]}"#).await;
+        assert!(rx.try_recv().is_err());
+        let events = state.lock().await.drain_agent_events();
+        assert!(events.iter().any(|e| e.starts_with("[StandFailed]")));
+    }
 }
 
 /// How far around the agent a notice board or mailbox is looked up.
 const BOARD_REACH_SEARCH_M: f32 = 64.0;
 /// Inside the server's reach of 2.5 m from the board's origin.
 const BOARD_ARRIVE_M: f32 = 1.8;
+
+/// The client's chair approach: close enough that the snap onto the seat barely shows.
+const SIT_ARRIVE_M: f32 = 1.5;
+
+/// Leave the chair or bed we are on and wait for the server to put us beside it.
+/// False when we were on neither.
+async fn stand_up(state: &Arc<Mutex<SharedState>>) -> bool {
+    let mut s = state.lock().await;
+    if s.own_furniture().is_none() {
+        return false;
+    }
+    let seen = s.self_pose_echoes;
+    if let Err(e) = s
+        .send_command(onlinerpg_shared::ClientMessage::StopInteraction)
+        .await
+    {
+        error!("Failed to send stand: {e}");
+        return false;
+    }
+    drop(s);
+    wait_for_answer(state, seen, |s| s.self_pose_echoes).await;
+    true
+}
+
+async fn sit_on_chair(
+    state: &Arc<Mutex<SharedState>>,
+    chair_id: Option<u32>,
+    sprint: Option<bool>,
+) {
+    let chair = {
+        let mut s = state.lock().await;
+        if let Some(own) = s
+            .own_chair()
+            .filter(|own| chair_id.is_none_or(|id| id == *own))
+        {
+            s.push_agent_event(format!("[Seated] You are already sitting on chair {own}."));
+            return;
+        }
+        let found = s
+            .free_chairs_in_sight()
+            .into_iter()
+            .find(|c| chair_id.is_none_or(|id| c.id == id));
+        let Some(chair) = found else {
+            s.push_agent_event(match chair_id {
+                None => "[SitFailed] There is no free chair near you.".to_string(),
+                Some(id) => format!(
+                    "[SitFailed] Chair {id} is not a free chair near you — pick one the \
+                     world state lists."
+                ),
+            });
+            return;
+        };
+        chair
+    };
+    // The server measures the way to a seat from where we are, and our own seat blocks it.
+    stand_up(state).await;
+    let pos = onlinerpg_shared::Position {
+        x: chair.x,
+        y: chair.y,
+        z: chair.z,
+    };
+    let shortfall = walk_to_point(state, pos, chair.floor_level as i8, SIT_ARRIVE_M, sprint)
+        .await
+        .shortfall();
+    let mut s = state.lock().await;
+    if let Some(why) = shortfall {
+        s.push_agent_event(format!(
+            "[SitFailed] You could not get to chair {}{why}.",
+            chair.id
+        ));
+        return;
+    }
+    let seen = s.self_pose_echoes;
+    let cmd = onlinerpg_shared::ClientMessage::InteractObject {
+        object_type: chair.type_id,
+        object_id: chair.id,
+    };
+    if let Err(e) = s.send_command(cmd).await {
+        error!("Failed to send sit: {e}");
+        return;
+    }
+    drop(s);
+    wait_for_answer(state, seen, |s| s.self_pose_echoes).await;
+    let mut s = state.lock().await;
+    let event = if s.self_pose_echoes != seen && s.own_chair() == Some(chair.id) {
+        format!("[Seated] You sit on chair {}.", chair.id)
+    } else {
+        format!("[SitFailed] You could not sit on chair {}.", chair.id)
+    };
+    s.push_agent_event(event);
+}
 
 /// Walks to a board or mailbox and sends `cmd`; `failure` starts the event when it cannot.
 async fn walk_then_send(
@@ -3092,17 +3229,18 @@ async fn walk_then_send(
     cmd: onlinerpg_shared::ClientMessage,
     failure: &str,
 ) {
-    let event = match walk_to_point(state, pos, floor_level, BOARD_ARRIVE_M, sprint).await {
-        ChaseResult::InRange => {
-            if let Err(e) = state.lock().await.send_command(cmd).await {
+    let shortfall = walk_to_point(state, pos, floor_level, BOARD_ARRIVE_M, sprint)
+        .await
+        .shortfall();
+    let mut s = state.lock().await;
+    match shortfall {
+        Some(why) => s.push_agent_event(format!("{failure}{why}.")),
+        None => {
+            if let Err(e) = s.send_command(cmd).await {
                 error!("Failed to send board or mail action: {e}");
             }
-            return;
         }
-        ChaseResult::Lost(loss) => format!("{failure} — {}.", loss.clause()),
-        ChaseResult::Error => format!("{failure}."),
-    };
-    state.lock().await.push_agent_event(event);
+    }
 }
 
 /// Until a server answer moves the `answered` counter off `seen`, or 3 s pass.

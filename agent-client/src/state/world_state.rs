@@ -201,6 +201,33 @@ impl SharedState {
         self.storey_at(position.x, position.z, self.self_floor_level)
     }
 
+    /// Your own furniture pose and the free chairs around you.
+    fn format_seating(&self, lines: &mut Vec<String>) {
+        const LISTED_CHAIRS: usize = 6;
+        match self.own_furniture() {
+            Some((super::SIT_OBJECT_TYPE, id)) => {
+                lines.push(format!("You are seated on chair {id}; stand to get up"));
+            }
+            Some((kind, _)) => lines.push(format!(
+                "You are resting on the {}; stand to get up",
+                kind.trim_start_matches("furniture_").replace('_', " ")
+            )),
+            None => {}
+        }
+        let listed: Vec<String> = self
+            .free_chairs_in_sight()
+            .iter()
+            .take(LISTED_CHAIRS)
+            .map(|c| format!("{} at ({:.1}, {:.1})", c.id, c.x, c.z))
+            .collect();
+        if !listed.is_empty() {
+            lines.push(format!(
+                "Free chairs (sit with chair_id): {}",
+                listed.join(", ")
+            ));
+        }
+    }
+
     pub fn format_world_state(&self) -> String {
         let mut lines = Vec::new();
 
@@ -218,6 +245,9 @@ impl SharedState {
             ));
             if let Some(floor) = self.indoor_floor(&p.position) {
                 lines.push(format!("You are indoors ({floor})"));
+            }
+            if !p.is_official_npc {
+                self.format_seating(&mut lines);
             }
             if p.health == 0 {
                 lines.push(
