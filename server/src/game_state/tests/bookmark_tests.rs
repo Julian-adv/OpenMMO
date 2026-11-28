@@ -12,15 +12,8 @@ async fn setup(tag: &str, gold: i64) -> (GameState, crate::auth::AuthService, i6
     let account = auth.login_google("Marker").unwrap();
     let character = create_test_character(&auth, &account, "Marker");
     game.add_player(make_player("Marker", CAMP.0, CAMP.1)).await;
-    game.register_player_character(
-        &pid("Marker"),
-        character.id,
-        0,
-        attrs_with_cha(12),
-        gold,
-        None,
-    )
-    .await;
+    game.register_player_character(&pid("Marker"), 0, attrs_with_cha(12), gold, None)
+        .await;
     let rx = game.register_direct_channel(&pid("Marker")).await;
     (game, auth, character.id, rx)
 }

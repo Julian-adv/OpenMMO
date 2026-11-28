@@ -73,12 +73,9 @@ impl GameState {
             .map(|p| (p.position, p.floor_level))
             .ok_or(AbilityRejectReason::Unavailable)?;
         let character = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .ok_or(AbilityRejectReason::Unavailable)?
-            .0;
+            .ok_or(AbilityRejectReason::Unavailable)?;
         let reach = self
             .inventories
             .read()
@@ -219,12 +216,7 @@ impl GameState {
         version: u64,
         auth: Option<&AuthService>,
     ) -> bool {
-        let same_character = self
-            .player_characters
-            .read()
-            .await
-            .get(player_id)
-            .is_some_and(|entry| entry.0 == charge.character);
+        let same_character = self.character_id_of(player_id).await == Some(charge.character);
         let ready = self.players.read().await.get(player_id).is_some_and(|p| {
             p.health > 0 && !p.is_mounted() && p.floor_level == charge.floor_level
         });

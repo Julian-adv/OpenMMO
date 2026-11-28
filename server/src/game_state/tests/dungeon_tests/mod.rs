@@ -118,7 +118,7 @@ async fn open_final_chest(
 ) -> (onlinerpg_shared::entity::Monster, Vec<String>, i64) {
     let auth = make_test_auth(name);
     let account = auth.login_npc(&format!("npc_{name}")).unwrap();
-    let character = create_test_character(&auth, &account, "Delver");
+    create_test_character(&auth, &account, "Delver");
     let game_state = make_test_game_state(name);
     let entrance = game_state.dungeon_defs.get(entrance_id).unwrap();
     game_state.ensure_dungeon_runtime(&entrance.id).await;
@@ -135,7 +135,7 @@ async fn open_final_chest(
     let id = player.id;
     game_state.add_player(player).await;
     game_state
-        .register_player_character(&id, character.id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&id, 0, attrs_with_cha(12), 0, None)
         .await;
     game_state
         .handle_player_floor_change(&id, 0, -(total as i8), &at, &at)

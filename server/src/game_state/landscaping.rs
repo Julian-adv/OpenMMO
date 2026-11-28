@@ -99,11 +99,8 @@ impl GameState {
         })?;
         let _persistence = self.persistence_lock.lock().await;
         let owner_id = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .map(|(id, _, _)| *id)
             .ok_or("Character not found.")?;
         let has_toolbox = self
             .inventories
@@ -236,11 +233,8 @@ impl GameState {
                 });
         self.finish_bag_write(player_id, hold, &[], outcome).await?;
         let owner = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .map(|(id, _, _)| *id)
             .ok_or("Character not found.")?;
         let auth = auth.clone();
         if let Ok(palette) = auth_db(move || auth.landscaping_palette(owner)).await {
@@ -290,11 +284,8 @@ impl GameState {
             return Err("Finish your player trade first.");
         }
         let owner = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .map(|(id, _, _)| *id)
             .ok_or("Character not found.")?;
         let has_toolbox = self
             .inventories

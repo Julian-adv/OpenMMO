@@ -22,7 +22,7 @@ async fn stage_delver(test_name: &str) -> (GameState, AuthService, String, i64, 
     player.health = 7;
     let id = player.id;
     game.add_player(player).await;
-    game.register_player_character(&id, character.id, 0, attrs_with_cha(12), 123, None)
+    game.register_player_character(&id, 0, attrs_with_cha(12), 123, None)
         .await;
     game.handle_player_floor_change(&id, 0, -20, &position, &position)
         .await;

@@ -1944,7 +1944,7 @@ fn make_xp_monster(id: &str, position: Position) -> crate::types::Monster {
 
 async fn register_character(game_state: &GameState, name: &str) {
     game_state
-        .register_player_character(&pid(name), 1, 0, attrs_with_cha(10), 0, Some(1000))
+        .register_player_character(&pid(name), 0, attrs_with_cha(10), 0, Some(1000))
         .await;
 }
 
@@ -2183,7 +2183,6 @@ async fn level_up_is_celebrated_to_nearby_players_only() {
     game_state
         .register_player_character(
             &pid("alice"),
-            1,
             onlinerpg_shared::xp::xp_for_level(2) - 1,
             attrs_with_cha(10),
             0,

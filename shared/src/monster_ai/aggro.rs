@@ -39,7 +39,7 @@ pub fn aggro_for(monster_type: &str) -> Option<&'static AggroRules> {
     }
 }
 
-/// Per-player tally, keyed by player id: a reconnect starts from zero.
+/// Per-player tally, keyed by player id, so it outlasts a reconnect.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Aggro {
     pub(super) rules: &'static AggroRules,

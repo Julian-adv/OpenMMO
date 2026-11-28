@@ -7,7 +7,7 @@ async fn add_mana_player(gs: &GameState, name: &str, saved: Option<u32>) -> (Pla
     let id = player.id;
     gs.register_mana(&player, 10, saved).await;
     gs.add_player(player).await;
-    gs.register_player_character(&id, 1, 0, attrs_with_cha(10), 0, Some(0))
+    gs.register_player_character(&id, 0, attrs_with_cha(10), 0, Some(0))
         .await;
     (id, gs.register_direct_channel(&id).await)
 }
@@ -98,7 +98,7 @@ async fn mana_growth_and_wis_changes_preserve_current_amount_and_clamp_decreases
         .await
         .get_mut(&id)
         .unwrap()
-        .2
+        .1
         .wis = 14;
     gs.refresh_player_mana(&id).await;
     assert_eq!(gs.mana.read().await[&id].max_mana, 194);
@@ -121,8 +121,7 @@ async fn mana_initializes_once_and_saved_zero_survives_reconnect_and_server_rest
     assert_eq!(record.mana, None);
     for amount in [7, 0] {
         let gs = make_test_game_state(&format!("mana_persist_{amount}"));
-        let (id, _rx) = add_mana_player(&gs, "caster", None).await;
-        gs.player_characters.write().await.get_mut(&id).unwrap().0 = record.id;
+        let (id, _rx) = add_mana_player(&gs, "Manaknig", None).await;
         assert_eq!(gs.mana.read().await[&id].mana, 15);
         gs.mana
             .write()
@@ -168,10 +167,10 @@ async fn official_npc_casts_guardian_ward_regenerates_and_persists_mana() {
     let record = create_test_character(&auth, &account, "Wardknig");
     assert_eq!(record.mana, None);
     let gs = make_test_game_state("npc_ward_mana");
-    let mut player = make_player("npc_knight", 100.0, 50.0);
+    let mut player = make_player("Wardknig", 100.0, 50.0);
     player.is_official_npc = true;
     let id = player.id;
-    gs.register_player_character(&id, record.id, 0, attrs_with_cha(10), 0, None)
+    gs.register_player_character(&id, 0, attrs_with_cha(10), 0, None)
         .await;
     gs.register_mana(&player, 10, record.mana).await;
     gs.add_player(player.clone()).await;

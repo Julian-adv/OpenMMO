@@ -239,7 +239,7 @@ async fn add_hungry_player(
     let id = pid(name);
     game_state.add_player(make_player(name, 100.0, 50.0)).await;
     game_state
-        .register_player_character(&id, 1, 0, attrs_with_cha(10), 0, Some(satiation))
+        .register_player_character(&id, 0, attrs_with_cha(10), 0, Some(satiation))
         .await;
     let rx = game_state.register_direct_channel(&id).await;
     (id, rx)
@@ -275,7 +275,6 @@ async fn estate_owner(
     game.add_player(player).await;
     game.register_player_character(
         &pid(name),
-        character.id,
         onlinerpg_shared::xp::xp_for_level(onlinerpg_shared::land::LAND_CLAIM_MIN_LEVEL),
         attrs_with_cha(12),
         0,
@@ -331,7 +330,7 @@ async fn add_db_player(
     let record = create_test_character(auth, account, name);
     game_state.add_player(make_player(name, x, z)).await;
     game_state
-        .register_player_character(&pid(name), record.id, 0, attrs_with_cha(12), gold, None)
+        .register_player_character(&pid(name), 0, attrs_with_cha(12), gold, None)
         .await;
     game_state
         .inventories
@@ -761,7 +760,8 @@ fn create_test_character(
     account: &str,
     name: &str,
 ) -> crate::auth::CharacterRecord {
-    auth.create_character(
+    auth.create_character_with_id(
+        pid(name).character_id(),
         account,
         name,
         &attrs_with_cha(12),

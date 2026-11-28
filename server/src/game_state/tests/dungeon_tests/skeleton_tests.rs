@@ -32,7 +32,7 @@ async fn skeleton_crypt_early_floors_spawn_weaker_skeletons() {
 async fn skeleton_crypt_spawns_its_boss_and_rewards_every_floor_key() {
     let auth = make_test_auth("skeleton_crypt_rewards");
     let account = auth.login_npc("npc_skeleton_crypt_rewards").unwrap();
-    let character = create_test_character(&auth, &account, "Delver");
+    create_test_character(&auth, &account, "Delver");
     let game_state = make_test_game_state("skeleton_crypt_rewards");
     let entrance = game_state.dungeon_defs.get("skeleton_crypt").unwrap();
     game_state.ensure_dungeon_runtime(&entrance.id).await;
@@ -48,7 +48,7 @@ async fn skeleton_crypt_spawns_its_boss_and_rewards_every_floor_key() {
     let id = player.id;
     game_state.add_player(player).await;
     game_state
-        .register_player_character(&id, character.id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&id, 0, attrs_with_cha(12), 0, None)
         .await;
     game_state
         .handle_player_floor_change(&id, 0, -20, &at, &at)

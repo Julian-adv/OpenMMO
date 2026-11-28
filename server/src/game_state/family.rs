@@ -367,7 +367,8 @@ impl super::GameState {
         let characters = self.player_characters.read().await;
         online
             .into_iter()
-            .filter_map(|id| characters.get(&id).map(|entry| (id, entry.0)))
+            .filter(|id| characters.contains_key(id))
+            .map(|id| (id, id.character_id()))
             .collect()
     }
 

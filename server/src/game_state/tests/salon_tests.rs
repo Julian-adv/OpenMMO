@@ -6,17 +6,10 @@ async fn setup(tag: &str, gold: i64) -> (GameState, crate::auth::AuthService, St
     let game = make_flat_world_game_state(tag);
     let auth = make_test_auth(tag);
     let account = auth.login_google("Client").unwrap();
-    let character = create_test_character(&auth, &account, "Client");
+    create_test_character(&auth, &account, "Client");
     game.add_player(make_player("Client", 0.0, 0.0)).await;
-    game.register_player_character(
-        &pid("Client"),
-        character.id,
-        0,
-        attrs_with_cha(12),
-        gold,
-        None,
-    )
-    .await;
+    game.register_player_character(&pid("Client"), 0, attrs_with_cha(12), gold, None)
+        .await;
     let mut odette = make_player("Odette", 1.0, 0.0);
     odette.is_official_npc = true;
     game.add_player(odette).await;

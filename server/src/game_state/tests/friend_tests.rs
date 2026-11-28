@@ -17,14 +17,7 @@ async fn enter(
     let name = record.name.as_str();
     game_state.add_player(make_player(name, x, 0.0)).await;
     game_state
-        .register_player_character(
-            &pid(name),
-            record.id,
-            record.xp,
-            attrs_with_cha(12),
-            record.gold,
-            None,
-        )
+        .register_player_character(&pid(name), record.xp, attrs_with_cha(12), record.gold, None)
         .await;
     let friends = auth.load_friends(record.id).unwrap();
     game_state.set_player_friends(&pid(name), friends).await;

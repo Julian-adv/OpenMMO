@@ -551,7 +551,7 @@ impl super::GameState {
             let chars = self.player_characters.read().await;
             chars
                 .get(player_id)
-                .map(|(_, xp, a)| {
+                .map(|(xp, a)| {
                     let stats = EffectiveStats {
                         guard: i32::from(a.guard),
                         cha: i32::from(a.cha),
@@ -1022,12 +1022,7 @@ impl super::GameState {
         monster_id: String,
     ) -> Option<DaggerAttack> {
         self.stop_bed_rest(player_id).await;
-        let character_id = self
-            .player_characters
-            .read()
-            .await
-            .get(player_id)
-            .map(|entry| entry.0);
+        let character_id = self.character_id_of(player_id).await;
         let Some(character_id) = character_id else {
             self.reject_dagger_skill(player_id, monster_id, "not_in_game", 0)
                 .await;
@@ -1141,14 +1136,7 @@ impl super::GameState {
         {
             let strike = index as u8 + 1;
             tokio::time::sleep_until(started + Duration::from_millis(anim_delay_ms(impact))).await;
-            if self
-                .player_characters
-                .read()
-                .await
-                .get(player_id)
-                .map(|entry| entry.0)
-                != Some(character_id)
-            {
+            if self.character_id_of(player_id).await != Some(character_id) {
                 break;
             }
             let ready = self.players.read().await.get(player_id).is_some_and(|p| {
@@ -1240,7 +1228,7 @@ impl super::GameState {
             let chars = self.player_characters.read().await;
             chars
                 .get(player_id)
-                .map(|(_, _, attrs)| combat::ability_modifier(weapon.attack_ability.score(attrs)))
+                .map(|(_, attrs)| combat::ability_modifier(weapon.attack_ability.score(attrs)))
                 .unwrap_or(0)
         };
 
@@ -1622,9 +1610,9 @@ impl super::GameState {
             let mut map = self.player_characters.write().await;
             for &(player_id, xp_amount) in recipients {
                 if let Some(entry) = map.get_mut(&player_id) {
-                    let old_xp = entry.1;
-                    entry.1 += u64::from(xp_amount);
-                    grants.push((player_id, xp_amount, old_xp, entry.1, entry.2.clone()));
+                    let old_xp = entry.0;
+                    entry.0 += u64::from(xp_amount);
+                    grants.push((player_id, xp_amount, old_xp, entry.0, entry.1.clone()));
                 }
             }
         }
@@ -2453,7 +2441,7 @@ impl super::GameState {
                     }
                     let con = player_chars
                         .get(player_id)
-                        .map(|(_, _, attrs)| attrs.con)
+                        .map(|(_, attrs)| attrs.con)
                         .unwrap_or(10); // Default to 10 if not found
 
                     let con_mod = (i16::from(con) - 10) / 2;
@@ -2561,7 +2549,7 @@ impl super::GameState {
         let applied = {
             let mut map = self.player_characters.write().await;
             map.get_mut(player_id).and_then(|entry| {
-                let mut penalty = xp::apply_death_penalty(entry.1);
+                let mut penalty = xp::apply_death_penalty(entry.0);
                 if let Some(def) = npc_def {
                     penalty.new_xp = penalty
                         .new_xp
@@ -2575,8 +2563,8 @@ impl super::GameState {
                 if !progression_changed {
                     return None;
                 }
-                entry.1 = penalty.new_xp;
-                Some((penalty, entry.2.clone()))
+                entry.0 = penalty.new_xp;
+                Some((penalty, entry.1.clone()))
             })
         };
         let Some((penalty, attributes)) = applied else {

@@ -795,7 +795,7 @@ async fn npcs_can_light_a_fire_grill_and_eat_without_hunger() {
     );
     // NPC registration passes None: no hunger entry.
     game_state
-        .register_player_character(&id, 7, 0, attrs_with_cha(10), 0, None)
+        .register_player_character(&id, 0, attrs_with_cha(10), 0, None)
         .await;
     let mut rx = game_state.register_direct_channel(&id).await;
 

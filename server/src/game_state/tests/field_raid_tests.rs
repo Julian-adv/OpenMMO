@@ -8,7 +8,6 @@ use onlinerpg_shared::moon::Moon;
 use onlinerpg_shared::pathfinding::is_movement_blocked;
 use onlinerpg_shared::world::GameDateTime;
 
-const SUMMONER_CHARACTER: i64 = 11;
 const GROUND: f32 = 5.0;
 
 fn terraclash() -> &'static FieldBossDef {
@@ -52,7 +51,7 @@ async fn setup(when: GameDateTime, amulets: u32) -> (GameState, PlayerId, Direct
     let boss = terraclash();
     let (rx, rz) = super::super::passability::region_of(boss.x, boss.z);
     game.sync_region_furniture(rx, rz, &[]);
-    let (id, rx) = join_raid(&game, "summoner", SUMMONER_CHARACTER).await;
+    let (id, rx) = join_raid(&game, "summoner").await;
     if amulets > 0 {
         game.inventories
             .write()
@@ -66,12 +65,12 @@ async fn setup(when: GameDateTime, amulets: u32) -> (GameState, PlayerId, Direct
 }
 
 /// A raider beside the altar, within reach of it and of the battle zone.
-async fn join_raid(game: &GameState, name: &str, character: i64) -> (PlayerId, DirectRx) {
+async fn join_raid(game: &GameState, name: &str) -> (PlayerId, DirectRx) {
     let mut player = make_player(name, altar().x - 1.5, altar().z);
     player.position.y = GROUND;
     let id = player.id;
     game.add_player(player).await;
-    game.register_player_character(&id, character, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&id, 0, attrs_with_cha(10), 0, None)
         .await;
     let rx = game.register_direct_channel(&id).await;
     game.inventories
@@ -461,11 +460,11 @@ fn the_token_is_a_bound_stack() {
 async fn raiders_alive_at_the_kill_earn_tokens_by_damage_dealt() {
     let (game, summoner, mut summoner_rx) = setup(full_moon(), 1).await;
     let boss = wake(&game, &summoner).await;
-    let (top, _) = join_raid(&game, "top", 12).await;
-    let (second, _) = join_raid(&game, "second", 13).await;
-    let (third, _) = join_raid(&game, "third", 14).await;
-    let (idle, mut idle_rx) = join_raid(&game, "idle", 15).await;
-    let (fallen, _) = join_raid(&game, "fallen", 16).await;
+    let (top, _) = join_raid(&game, "top").await;
+    let (second, _) = join_raid(&game, "second").await;
+    let (third, _) = join_raid(&game, "third").await;
+    let (idle, mut idle_rx) = join_raid(&game, "idle").await;
+    let (fallen, _) = join_raid(&game, "fallen").await;
     for (id, damage) in [
         (&summoner, 1000),
         (&top, 3500),
@@ -502,13 +501,13 @@ async fn raiders_alive_at_the_kill_earn_tokens_by_damage_dealt() {
 async fn a_reconnect_keeps_the_raiders_damage() {
     let (game, summoner, _rx) = setup(full_moon(), 1).await;
     let boss = wake(&game, &summoner).await;
-    let (before, _) = join_raid(&game, "before", 12).await;
-    let (rival, _) = join_raid(&game, "rival", 13).await;
+    let (before, _) = join_raid(&game, "before").await;
+    let (rival, _) = join_raid(&game, "rival").await;
     game.record_field_raid_hit(&before, 600).await;
     game.record_field_raid_hit(&rival, 40).await;
     game.unregister_player_character(&before).await;
     game.remove_player(&before).await;
-    let (after, _) = join_raid(&game, "after", 12).await;
+    let (after, _) = join_raid(&game, "before").await;
     game.record_field_raid_hit(&after, 500).await;
     kill(&game, &boss).await;
 
@@ -520,9 +519,9 @@ async fn a_reconnect_keeps_the_raiders_damage() {
 async fn raiders_earn_the_raid_title_and_the_last_hit_the_final_blow_too() {
     let (game, summoner, _rx) = setup(full_moon(), 1).await;
     let boss = wake(&game, &summoner).await;
-    join_raid(&game, "killer", 12).await;
-    join_raid(&game, "fallen", 13).await;
-    join_raid(&game, "idle", 14).await;
+    join_raid(&game, "killer").await;
+    join_raid(&game, "fallen").await;
+    join_raid(&game, "idle").await;
     for name in ["summoner", "killer", "fallen"] {
         game.record_field_raid_hit(&pid(name), 40).await;
     }
@@ -559,7 +558,7 @@ async fn raiders_earn_the_raid_title_and_the_last_hit_the_final_blow_too() {
 async fn the_final_blow_needs_no_place_among_the_raiders() {
     let (game, summoner, _rx) = setup(full_moon(), 1).await;
     wake(&game, &summoner).await;
-    let (killer, _) = join_raid(&game, "killer", 12).await;
+    let (killer, _) = join_raid(&game, "killer").await;
     game.record_field_raid_hit(&summoner, 40).await;
     game.players.write().await.get_mut(&killer).unwrap().health = 0;
     game.settle_field_raid_kill(&killer, 40, None).await;
@@ -592,9 +591,9 @@ fn raider<'a>(
 #[tokio::test]
 async fn a_failed_raid_records_who_was_there_and_what_each_did() {
     let (game, summoner, _rx) = setup(full_moon(), 1).await;
-    let (early, _) = join_raid(&game, "early", 12).await;
+    let (early, _) = join_raid(&game, "early").await;
     let boss = wake(&game, &summoner).await;
-    let (late, _) = join_raid(&game, "late", 13).await;
+    let (late, _) = join_raid(&game, "late").await;
     game.tick_field_raid().await;
     game.record_field_raid_hit(&summoner, 500).await;
     game.record_field_raid_hit(&late, 200).await;
@@ -609,7 +608,7 @@ async fn a_failed_raid_records_who_was_there_and_what_each_did() {
         game.record_field_raid_death(&early).await;
     }
     game.players.write().await.get_mut(&early).unwrap().health = 0;
-    let (passer, _) = join_raid(&game, "passer", 14).await;
+    let (passer, _) = join_raid(&game, "passer").await;
     game.record_field_raid_taken(&passer, 50).await;
     game.players.write().await.get_mut(&passer).unwrap().health = 0;
     game.monsters
@@ -626,7 +625,7 @@ async fn a_failed_raid_records_who_was_there_and_what_each_did() {
     };
     assert_eq!(record.boss, "terraclash");
     assert_eq!(record.outcome, FieldRaidOutcome::Dawn);
-    assert_eq!(record.summoner_id, Some(SUMMONER_CHARACTER));
+    assert_eq!(record.summoner_id, Some(pid("summoner").character_id()));
     assert_eq!(
         (record.boss_health, record.boss_max_health),
         (boss.max_health - 700, boss.max_health)
@@ -672,7 +671,7 @@ async fn a_failed_raid_records_who_was_there_and_what_each_did() {
 async fn a_raider_who_never_hit_the_boss_earns_nothing() {
     let (game, summoner, _rx) = setup(full_moon(), 1).await;
     let boss = wake(&game, &summoner).await;
-    let (watcher, _) = join_raid(&game, "watcher", 12).await;
+    let (watcher, _) = join_raid(&game, "watcher").await;
     game.tick_field_raid().await;
     game.record_field_raid_hit(&summoner, 40).await;
     kill(&game, &boss).await;

@@ -494,11 +494,11 @@ impl GameState {
         let mut eligible: HashSet<i64> = site.members.iter().copied().collect();
         eligible.insert(character_id);
         let mut targets = HashSet::new();
-        for (pid, entry) in self.player_characters.read().await.iter() {
+        for pid in self.player_characters.read().await.keys() {
             if party.contains(pid) {
-                eligible.insert(entry.0);
+                eligible.insert(pid.character_id());
             }
-            if eligible.contains(&entry.0) {
+            if eligible.contains(&pid.character_id()) {
                 targets.insert(*pid);
             }
         }
@@ -902,7 +902,7 @@ impl GameState {
     async fn living_defenders(&self, banner: &Position, eligible: &HashSet<i64>) -> Vec<PlayerId> {
         let mut living = self.living_near(banner, ZONE_RADIUS_M).await;
         let characters = self.player_characters.read().await;
-        living.retain(|id| characters.get(id).is_some_and(|c| eligible.contains(&c.0)));
+        living.retain(|id| characters.contains_key(id) && eligible.contains(&id.character_id()));
         living
     }
 
@@ -1120,7 +1120,8 @@ impl GameState {
             living
                 .into_iter()
                 .filter_map(|id| {
-                    let character = characters.get(&id)?.0;
+                    characters.get(&id)?;
+                    let character = id.character_id();
                     let dealt = defense.dealt.get(&character).copied().unwrap_or(0);
                     (dealt >= threshold).then_some((id, character, dealt))
                 })
@@ -1306,9 +1307,9 @@ impl GameState {
                 self.player_characters
                     .read()
                     .await
-                    .iter()
-                    .filter(|(_, entry)| characters.contains(&entry.0))
-                    .map(|(pid, _)| *pid),
+                    .keys()
+                    .filter(|pid| characters.contains(&pid.character_id()))
+                    .copied(),
             );
         }
         let (apply, lift) = {

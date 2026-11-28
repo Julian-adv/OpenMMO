@@ -13,7 +13,7 @@ async fn make_tipper(game_state: &GameState, name: &str, x: f32, z: f32, gold: i
         .await
         .insert(id, PlayerInventory::default());
     game_state
-        .register_player_character(&id, 1, 0, attrs_with_cha(10), gold, None)
+        .register_player_character(&id, 0, attrs_with_cha(10), gold, None)
         .await;
     id
 }

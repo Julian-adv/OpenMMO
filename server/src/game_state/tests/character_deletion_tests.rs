@@ -177,7 +177,7 @@ async fn active_character_cannot_be_scheduled_for_deletion() {
     let auth = make_test_auth("character_deletion_active");
     let account = auth.login_google("delete-active").unwrap();
     let character = create_test_character(&auth, &account, "Active");
-    game.register_player_character(&pid("Active"), character.id, 0, attrs_with_cha(12), 0, None)
+    game.register_player_character(&pid("Active"), 0, attrs_with_cha(12), 0, None)
         .await;
     assert!(game
         .change_character_deletion(&auth, &account, character.id, false)

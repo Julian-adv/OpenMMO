@@ -576,7 +576,7 @@ async fn buyback_items_batch_rejoins_one_stack() {
         .await;
     let entry_ids: Vec<u64> = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())]
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())]
             .iter()
             .map(|s| s.entry.entry_id)
             .collect()
@@ -731,7 +731,7 @@ async fn sell_items_batch_records_a_stackable_line_as_one_entry() {
         .await;
 
     let buybacks = game_state.buybacks.read().await;
-    let quantities: Vec<(&str, u32)> = buybacks[&(1, "Rica".to_string())]
+    let quantities: Vec<(&str, u32)> = buybacks[&(pid("buyer").character_id(), "Rica".to_string())]
         .iter()
         .map(|s| (s.entry.item_def_id.as_str(), s.entry.quantity))
         .collect();
@@ -772,7 +772,7 @@ async fn sell_items_batch_keeps_only_the_newest_buyback_entries() {
         .await;
 
     let buybacks = game_state.buybacks.read().await;
-    let list = &buybacks[&(1, "Rica".to_string())];
+    let list = &buybacks[&(pid("buyer").character_id(), "Rica".to_string())];
     assert_eq!(list.len(), trading::BUYBACK_CAP);
     assert_eq!(
         list.iter()

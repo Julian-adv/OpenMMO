@@ -9,19 +9,12 @@ async fn dirty_save_is_retried_after_failure() {
     let initial_inventory = auth.load_inventory(record.id).unwrap();
 
     let game_state = make_test_game_state("dirty_save_retry");
-    let player_id = pid("dirty_save_retry");
-    let mut player = make_player("dirty_save_retry", 42.0, 0.0);
-    player.name = record.name.clone();
-    game_state.add_player(player).await;
+    let player_id = pid(&record.name);
     game_state
-        .register_player_character(
-            &player_id,
-            record.id,
-            record.xp,
-            attributes,
-            record.gold,
-            None,
-        )
+        .add_player(make_player(&record.name, 42.0, 0.0))
+        .await;
+    game_state
+        .register_player_character(&player_id, record.xp, attributes, record.gold, None)
         .await;
     game_state.inventories.write().await.insert(
         player_id,
@@ -133,16 +126,16 @@ async fn kick_flushes_dropped_inventory_before_replacement_load() {
     let game_state = make_test_game_state("f015_kick_flush");
 
     // Session A enters with its account, player, and inventory registered.
-    let a = pid("session_a");
+    let a = pid(&record.name);
     let (kick_tx, mut kick_rx) = tokio::sync::mpsc::unbounded_channel();
     let session_a = game_state
         .register_account_session(&account, kick_tx, &auth)
         .await;
-    let mut player = make_player("session_a", 0.0, 0.0);
-    player.name = record.name.clone();
-    game_state.add_player(player).await;
     game_state
-        .register_player_character(&a, char_id, record.xp, attributes, record.gold, None)
+        .add_player(make_player(&record.name, 0.0, 0.0))
+        .await;
+    game_state
+        .register_player_character(&a, record.xp, attributes, record.gold, None)
         .await;
     assert!(
         game_state
@@ -361,7 +354,7 @@ async fn load_saved_inventory(
     let p = pid(name);
     game_state.add_player(make_player(name, 0.0, 0.0)).await;
     game_state
-        .register_player_character(&p, record.id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&p, 0, attrs_with_cha(12), 0, None)
         .await;
     game_state.load_player_inventory(&p, record.id, &auth).await;
     (game_state, p)

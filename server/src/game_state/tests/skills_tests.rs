@@ -6,7 +6,7 @@ async fn learning_notifies_once_and_saves_without_xp() {
     let game = make_test_game_state("skill_learning");
     let player = pid("learner");
     game.add_player(make_player("learner", 0.0, 0.0)).await;
-    game.register_player_character(&player, 42, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&player, 0, attrs_with_cha(10), 0, None)
         .await;
     game.register_player_skills(&player, Default::default())
         .await;
@@ -23,7 +23,7 @@ async fn learning_notifies_once_and_saves_without_xp() {
     let (dirty_ids, dirty) = game.collect_dirty_skill_states().await;
     assert_eq!(dirty_ids, vec![player]);
     assert_eq!(dirty.len(), 1);
-    assert_eq!(dirty[0].0, 42);
+    assert_eq!(dirty[0].0, player.character_id());
     assert_eq!(dirty[0].1.len(), 1);
     assert_eq!(dirty[0].1[0].skill_id, "fishing");
     assert!(game.collect_dirty_skill_states().await.1.is_empty());
@@ -36,14 +36,14 @@ async fn take_player_skills_snapshots_and_detaches() {
     let game = make_test_game_state("skill_detach");
     let player = pid("learner");
     game.add_player(make_player("learner", 0.0, 0.0)).await;
-    game.register_player_character(&player, 7, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&player, 0, attrs_with_cha(10), 0, None)
         .await;
     game.register_player_skills(&player, Default::default())
         .await;
     assert!(game.learn_skill(&player, SkillId::Fishing).await);
 
     let (character_id, rows) = game.take_player_skills(&player).await.unwrap();
-    assert_eq!(character_id, 7);
+    assert_eq!(character_id, player.character_id());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].skill_id, "fishing");
     assert!(crate::game_state::skills::skills_from_rows(&rows).has(SkillId::Fishing));

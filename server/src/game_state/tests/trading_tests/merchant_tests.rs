@@ -48,7 +48,7 @@ async fn grida_buys_player_items_at_ricas_rate_and_supports_buyback() {
     .await;
     assert_eq!(game.get_player_gold(&buyer).await, 4334);
     assert!(game.inventories.read().await[&buyer].bag.is_empty());
-    let buybacks = game.buybacks.read().await[&(1, "Grida".to_string())]
+    let buybacks = game.buybacks.read().await[&(pid("buyer").character_id(), "Grida".to_string())]
         .iter()
         .map(|entry| entry.entry.entry_id)
         .collect();
@@ -128,9 +128,9 @@ async fn steward_sells_land_deeds_and_burns_the_purchase_gold() {
         .add_player(make_npc("npc_steward", "Aldwin", 0.0, 0.0))
         .await;
     game_state.add_player(make_player("buyer", 1.0, 0.0)).await;
-    for (player, character_id, gold) in [(&buyer, 1, 50_000), (&steward, 2, 0)] {
+    for (player, gold) in [(&buyer, 50_000), (&steward, 0)] {
         game_state
-            .register_player_character(player, character_id, 0, attrs_with_cha(10), gold, None)
+            .register_player_character(player, 0, attrs_with_cha(10), gold, None)
             .await;
     }
     game_state
@@ -179,7 +179,7 @@ async fn estate_architect_sells_landscaping_supplies() {
     game.add_player(make_npc("npc_estate_architect", "Rowan", 0.0, 0.0))
         .await;
     game.add_player(make_player("buyer", 1.0, 0.0)).await;
-    game.register_player_character(&buyer, 1, 0, attrs_with_cha(10), 2_000_000, None)
+    game.register_player_character(&buyer, 0, attrs_with_cha(10), 2_000_000, None)
         .await;
     game.inventories
         .write()
@@ -760,7 +760,9 @@ async fn cross_floor_shop_actions_leave_economy_state_unchanged() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
     set_floor(&game_state, "buyer", 1).await;
 
@@ -793,7 +795,7 @@ async fn cross_floor_shop_actions_leave_economy_state_unchanged() {
         "a rejected shop open must not register a hold"
     );
     assert_eq!(
-        game_state.buybacks.read().await[&(1, "Rica".to_string())].len(),
+        game_state.buybacks.read().await[&(pid("buyer").character_id(), "Rica".to_string())].len(),
         1,
         "a rejected buyback must remain available"
     );

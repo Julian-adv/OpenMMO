@@ -466,9 +466,8 @@ pub struct PartyMemberPosition {
     pub floor_level: i8,
 }
 
-/// One friend as listed in `FriendList`. Keyed by character id, not the
-/// per-session `PlayerId`: a friendship outlives both sessions, and offline
-/// friends have no player id at all.
+/// One friend as listed in `FriendList`, keyed by character id: offline
+/// friends are not in the world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FriendEntry {
     pub character_id: i64,

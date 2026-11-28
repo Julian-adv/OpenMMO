@@ -33,6 +33,14 @@ impl PlayerId {
     pub fn get(self) -> u64 {
         self.0
     }
+
+    pub fn of_character(character_id: i64) -> Self {
+        Self(character_id as u64)
+    }
+
+    pub fn character_id(self) -> i64 {
+        self.0 as i64
+    }
 }
 
 impl From<u64> for PlayerId {

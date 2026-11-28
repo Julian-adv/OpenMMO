@@ -711,7 +711,7 @@ async fn loadout_gear_is_not_for_sale_even_from_the_bag() {
     )
     .await;
     game_state
-        .register_player_character(&pid("seller"), 1, 0, attrs_with_cha(10), 50_000, None)
+        .register_player_character(&pid("seller"), 0, attrs_with_cha(10), 50_000, None)
         .await;
     let mut seller_rx = game_state.register_direct_channel(&pid("seller")).await;
 
@@ -748,7 +748,7 @@ async fn an_npc_never_sells_its_issued_gear_to_a_merchant() {
         .add_player(make_npc("npc_karl", "Karl", 1.0, 0.0))
         .await;
     game_state
-        .register_player_character(&pid("npc_karl"), 2, 0, attrs_with_cha(10), 0, None)
+        .register_player_character(&pid("npc_karl"), 0, attrs_with_cha(10), 0, None)
         .await;
     {
         let mut inventories = game_state.inventories.write().await;

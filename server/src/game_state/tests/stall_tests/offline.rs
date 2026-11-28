@@ -2,7 +2,7 @@ use super::*;
 
 async fn logout(market: &Market) -> (i64, Player) {
     let g = &market.game_state;
-    let character_id = g.player_characters.read().await[&market.owner].0;
+    let character_id = market.owner.character_id();
     let player = g.players.read().await[&market.owner].clone();
     g.kick_player(&market.owner, "Logged out", None, &market.auth)
         .await;
@@ -16,9 +16,9 @@ async fn logout(market: &Market) -> (i64, Player) {
 async fn reconnect(market: &Market, character_id: i64, mut player: Player) -> PlayerId {
     let g = &market.game_state;
     let persistence = g.lock_player_persistence().await;
-    player.id = pid("Reconnected Sella");
+    player.id = PlayerId::of_character(character_id);
     let id = player.id;
-    g.register_player_character(&id, character_id, 0, attrs_with_cha(12), 0, None)
+    g.register_player_character(&id, 0, attrs_with_cha(12), 0, None)
         .await;
     assert!(g.reconnect_stall_owner(&player, character_id).await);
     drop(persistence);
@@ -78,7 +78,6 @@ async fn offline_sales_persist_and_reconnect_preserves_stall_and_item_reservatio
     assert_gold_consumption(g, GoldSink::StallTax, 1, 5).await;
 
     let new_id = reconnect(&m, character_id, player).await;
-    assert!(g.stall_of(&m.owner).await.is_none());
     let stall = g.stall_of(&new_id).await.unwrap();
     assert_eq!(stall.id, id);
     assert_eq!(stall.owner, new_id);
@@ -262,7 +261,7 @@ async fn failed_logout_saves_are_retried_for_offline_stall_owners() {
         give(g, &m.owner, bag_item(1, "peddler_stall", 1)).await;
         give(g, &m.owner, bag_item(2, "apple", 3)).await;
         g.use_item(&m.owner, 1).await;
-        let character_id = g.player_characters.read().await[&m.owner].0;
+        let character_id = m.owner.character_id();
         let broken = make_test_auth(&format!("stall_offline_retry_empty_{shutdown}"));
         g.kick_player(&m.owner, "Logged out", None, &broken).await;
         assert!(g.stall_of(&m.owner).await.is_some());

@@ -376,9 +376,59 @@ impl AuthService {
         )
     }
 
+    /// Tests: the character gets `id`, so a fixture's `pid(name)` is its
+    /// player id as in the game.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_character_with_id(
+        &self,
+        id: i64,
+        account_name: &str,
+        character_name: &str,
+        attributes: &CharacterAttributes,
+        max_hp: u32,
+        class: CharacterClass,
+        gender: Gender,
+    ) -> Result<CharacterRecord, AuthError> {
+        self.insert_character(
+            Some(id),
+            account_name,
+            character_name,
+            attributes,
+            max_hp,
+            class,
+            gender,
+            CharacterAppearance::default(),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn create_character_with_appearance(
         &self,
+        account_name: &str,
+        character_name: &str,
+        attributes: &CharacterAttributes,
+        max_hp: u32,
+        class: CharacterClass,
+        gender: Gender,
+        appearance: CharacterAppearance,
+    ) -> Result<CharacterRecord, AuthError> {
+        self.insert_character(
+            None,
+            account_name,
+            character_name,
+            attributes,
+            max_hp,
+            class,
+            gender,
+            appearance,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_character(
+        &self,
+        id: Option<i64>,
         account_name: &str,
         character_name: &str,
         attributes: &CharacterAttributes,
@@ -423,6 +473,7 @@ impl AuthService {
 
         conn.execute(
             "INSERT INTO characters (
+                id,
                 account_name,
                 character_name,
                 level,
@@ -442,7 +493,7 @@ impl AuthService {
                 last_rotation,
                 gold,
                 appearance
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, ?18)",
+            ) VALUES (?19, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 0, ?18)",
             params![
                 account_name,
                 character_name,
@@ -462,6 +513,7 @@ impl AuthService {
                 f64::from(world_config().spawn_position.z),
                 f64::from(world_config().spawn_position.rotation),
                 serde_json::to_string(&appearance).expect("appearance serializes"),
+                id,
             ],
         )?;
 

@@ -269,7 +269,7 @@ async fn golden_sturgeon_title_is_persisted_before_disconnect() {
     let game_state = make_test_game_state("fishing_title_disconnect");
     let (id, mut rx) = make_angler(&game_state, "Sturgeon").await;
     game_state
-        .register_player_character(&id, character.id, 0, attrs_with_cha(10), 0, None)
+        .register_player_character(&id, 0, attrs_with_cha(10), 0, None)
         .await;
     game_state.set_player_titles(&id, Vec::new()).await;
 

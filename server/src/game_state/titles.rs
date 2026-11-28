@@ -207,12 +207,10 @@ impl GameState {
         }
     }
 
-    pub(super) async fn player_id_of_character(&self, character_id: i64) -> Option<PlayerId> {
+    pub(crate) async fn player_id_of_character(&self, character_id: i64) -> Option<PlayerId> {
+        let player_id = PlayerId::of_character(character_id);
         let characters = self.player_characters.read().await;
-        characters
-            .iter()
-            .find(|(_, (id, _, _))| *id == character_id)
-            .map(|(pid, _)| *pid)
+        characters.contains_key(&player_id).then_some(player_id)
     }
 
     /// The title the player picked, even while a disgrace covers it.

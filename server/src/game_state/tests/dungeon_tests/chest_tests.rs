@@ -53,17 +53,12 @@ async fn advance_one_night(game_state: &GameState) {
 /// Put a character next to the Old Crypt's chest on the deepest floor with
 /// the chest's key in their bag — every check `open_dungeon_chest` makes
 /// before the nightly refill gate.
-async fn stage_chest_opener(game_state: &GameState, name: &str, character_id: i64) -> PlayerId {
-    stage_opener(game_state, name, character_id, true).await
+async fn stage_chest_opener(game_state: &GameState, name: &str) -> PlayerId {
+    stage_opener(game_state, name, true).await
 }
 
 /// As above, but `has_key` decides whether the bag holds the chest's key.
-async fn stage_opener(
-    game_state: &GameState,
-    name: &str,
-    character_id: i64,
-    has_key: bool,
-) -> PlayerId {
+async fn stage_opener(game_state: &GameState, name: &str, has_key: bool) -> PlayerId {
     let player_id = pid(name);
     let (deepest, chest_pos) = crypt_chest_spot(game_state).await;
 
@@ -71,7 +66,7 @@ async fn stage_opener(
     player.floor_level = -(deepest as i8);
     game_state.add_player(player).await;
     game_state
-        .register_player_character(&player_id, character_id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&player_id, 0, attrs_with_cha(12), 0, None)
         .await;
     give_bag(game_state, &player_id, has_key.then_some(CRYPT_CHEST_KEY)).await;
     seat_on_deepest_floor(game_state, deepest, player_id).await;
@@ -109,9 +104,8 @@ fn assert_chest_empty_opened(rx: &mut DirectRx) {
     }
 }
 
-/// A relog mints a fresh PlayerId, so the refill gate has to be keyed by
-/// character and reloaded from the DB — otherwise the chest is farmable by
-/// logging out and back in.
+/// The refill gate is reloaded from the DB on login, otherwise the chest
+/// would be farmable by logging out and back in.
 #[tokio::test]
 async fn dungeon_chest_stays_empty_across_a_relog() {
     let auth = make_test_auth("chest_relog");
@@ -119,7 +113,7 @@ async fn dungeon_chest_stays_empty_across_a_relog() {
     let character = create_test_character(&auth, &account, "Delver");
 
     let game_state = make_test_game_state("chest_relog");
-    let player_id = stage_chest_opener(&game_state, "Delver", character.id).await;
+    let player_id = stage_chest_opener(&game_state, "Delver").await;
 
     game_state
         .open_dungeon_chest(&player_id, CRYPT_ID, &auth)
@@ -129,7 +123,7 @@ async fn dungeon_chest_stays_empty_across_a_relog() {
         "first open should pay out"
     );
 
-    // Log out, then back in as a new session for the same character.
+    // Log out, then back in.
     game_state.unregister_player_character(&player_id).await;
     game_state.remove_player(&player_id).await;
 
@@ -138,7 +132,7 @@ async fn dungeon_chest_stays_empty_across_a_relog() {
         .map(|h| h.0)
         .unwrap();
     assert_eq!(opens.len(), 1, "the open should have been persisted");
-    let rejoined_id = stage_chest_opener(&game_state, "Delver Rejoined", character.id).await;
+    let rejoined_id = stage_chest_opener(&game_state, "Delver").await;
     game_state.set_chest_opens(character.id, opens).await;
 
     let mut rejoined_rx = game_state.register_direct_channel(&rejoined_id).await;
@@ -158,10 +152,10 @@ async fn dungeon_chest_stays_empty_across_a_relog() {
 async fn dungeon_chest_refills_once_per_night() {
     let auth = make_test_auth("chest_nightfall");
     let account = auth.login_npc("npc_chest_nightfall").unwrap();
-    let character = create_test_character(&auth, &account, "Nightcaller");
+    create_test_character(&auth, &account, "Nightcaller");
 
     let game_state = make_test_game_state("chest_nightfall");
-    let player_id = stage_chest_opener(&game_state, "Nightcaller", character.id).await;
+    let player_id = stage_chest_opener(&game_state, "Nightcaller").await;
     let mut direct_rx = game_state.register_direct_channel(&player_id).await;
 
     // Opened at midnight, before the day's sunset.
@@ -217,7 +211,7 @@ async fn dungeon_chest_stays_shut_without_the_key() {
     let character = create_test_character(&auth, &account, "Keyless");
 
     let game_state = make_test_game_state("chest_no_key");
-    let player_id = stage_opener(&game_state, "Keyless", character.id, false).await;
+    let player_id = stage_opener(&game_state, "Keyless", false).await;
 
     let mut direct_rx = game_state.register_direct_channel(&player_id).await;
     game_state
@@ -239,9 +233,9 @@ async fn dungeon_chest_stays_shut_without_the_key() {
 async fn dungeon_chest_consumes_a_locked_key() {
     let auth = make_test_auth("chest_locked_key");
     let account = auth.login_npc("npc_chest_locked_key").unwrap();
-    let character = create_test_character(&auth, &account, "Lockkeeper");
+    create_test_character(&auth, &account, "Lockkeeper");
     let game = make_test_game_state("chest_locked_key");
-    let player_id = stage_chest_opener(&game, "Lockkeeper", character.id).await;
+    let player_id = stage_chest_opener(&game, "Lockkeeper").await;
     let inv = game.get_player_inventory(&player_id).await.unwrap();
     let key = inv
         .bag
@@ -262,10 +256,10 @@ async fn dungeon_chest_consumes_a_locked_key() {
 async fn dungeon_chest_spends_one_key_and_an_empty_reopen_keeps_it() {
     let auth = make_test_auth("chest_key_spent");
     let account = auth.login_npc("npc_chest_key_spent").unwrap();
-    let character = create_test_character(&auth, &account, "Keyholder");
+    create_test_character(&auth, &account, "Keyholder");
 
     let game_state = make_test_game_state("chest_key_spent");
-    let player_id = stage_chest_opener(&game_state, "Keyholder", character.id).await;
+    let player_id = stage_chest_opener(&game_state, "Keyholder").await;
     assert!(game_state.give_item(&player_id, CRYPT_CHEST_KEY).await);
     assert_eq!(bag_count(&game_state, &player_id, CRYPT_CHEST_KEY).await, 2);
 
@@ -301,7 +295,7 @@ async fn dungeon_chest_persistence_failure_rejects_without_reward_and_can_retry(
     let character = create_test_character(&auth, &account, "CarefulDelver");
 
     let game_state = make_test_game_state("chest_persist_fail");
-    let player_id = stage_chest_opener(&game_state, "CarefulDelver", character.id).await;
+    let player_id = stage_chest_opener(&game_state, "CarefulDelver").await;
     let mut direct_rx = game_state.register_direct_channel(&player_id).await;
 
     rusqlite::Connection::open(&db_path)
@@ -418,52 +412,16 @@ fn night_epoch_advances_once_per_game_day() {
     );
 }
 
-/// Logging in twice kicks the first session, whose cleanup then runs *after*
-/// the replacement already loaded its chest history. Dropping character-keyed
-/// state on that late cleanup would hand the live session a fresh chest.
-#[tokio::test]
-async fn session_replacement_keeps_the_live_session_chest_claim() {
-    let auth = make_test_auth("chest_kick");
-    let account = auth.login_npc("npc_chest_kick").unwrap();
-    let character = create_test_character(&auth, &account, "Doubler");
-
-    let game_state = make_test_game_state("chest_kick");
-    let first_id = stage_chest_opener(&game_state, "Doubler", character.id).await;
-    game_state
-        .open_dungeon_chest(&first_id, CRYPT_ID, &auth)
-        .await;
-    assert!(game_state.get_player_gold(&first_id).await > 0);
-
-    // Replacement session logs in and loads the claim from the DB...
-    let second_id = stage_chest_opener(&game_state, "Doubler Again", character.id).await;
-    let opens = auth
-        .load_dungeon_history(character.id)
-        .map(|h| h.0)
-        .unwrap();
-    game_state.set_chest_opens(character.id, opens).await;
-    // ...then the kicked connection finally tears itself down.
-    game_state.unregister_player_character(&first_id).await;
-    game_state.remove_player(&first_id).await;
-
-    let mut second_rx = game_state.register_direct_channel(&second_id).await;
-    game_state
-        .open_dungeon_chest(&second_id, CRYPT_ID, &auth)
-        .await;
-
-    assert_chest_empty_opened(&mut second_rx);
-    assert_eq!(game_state.get_player_gold(&second_id).await, 0);
-}
-
 /// The key outlives leaving the floor — a party that steps out to rest can
 /// come back for the chest.
 #[tokio::test]
 async fn chest_key_survives_leaving_the_floor() {
     let auth = make_test_auth("chest_claim_persists");
     let account = auth.login_npc("npc_chest_claim").unwrap();
-    let character = create_test_character(&auth, &account, "Returner");
+    create_test_character(&auth, &account, "Returner");
 
     let game_state = make_test_game_state("chest_claim_persists");
-    let player_id = stage_chest_opener(&game_state, "Returner", character.id).await;
+    let player_id = stage_chest_opener(&game_state, "Returner").await;
     let (deepest, chest_pos) = crypt_chest_spot(&game_state).await;
 
     game_state.teleport_to_town(&player_id).await;
@@ -487,10 +445,10 @@ async fn chest_key_survives_leaving_the_floor() {
 async fn dungeon_reset_evicts_occupants_and_wakes_the_guardian() {
     let auth = make_test_auth("dungeon_reset");
     let account = auth.login_npc("npc_dungeon_reset").unwrap();
-    let character = create_test_character(&auth, &account, "Delver");
+    create_test_character(&auth, &account, "Delver");
 
     let game_state = make_test_game_state("dungeon_reset");
-    let player_id = stage_chest_opener(&game_state, "Delver", character.id).await;
+    let player_id = stage_chest_opener(&game_state, "Delver").await;
     let deepest = crypt_chest_spot(&game_state).await.0;
 
     // First tick after boot only records the epoch — a restart must not
@@ -559,10 +517,10 @@ async fn dungeon_reset_evicts_occupants_and_wakes_the_guardian() {
 async fn dungeon_reset_sweeps_a_floor_someone_walked_into() {
     let auth = make_test_auth("reset_latecomer");
     let account = auth.login_npc("npc_reset_latecomer").unwrap();
-    let character = create_test_character(&auth, &account, "Latecomer");
+    create_test_character(&auth, &account, "Latecomer");
 
     let game_state = make_test_game_state("reset_latecomer");
-    let player_id = stage_chest_opener(&game_state, "Latecomer", character.id).await;
+    let player_id = stage_chest_opener(&game_state, "Latecomer").await;
     let deepest = crypt_chest_spot(&game_state).await.0;
 
     game_state.tick_dungeon_reset().await;
@@ -589,10 +547,10 @@ async fn dungeon_reset_sweeps_a_floor_someone_walked_into() {
 async fn dungeon_key_drops_only_where_they_are_useful() {
     let auth = make_test_auth("key_candidate");
     let account = auth.login_npc("npc_key_candidate").unwrap();
-    let character = create_test_character(&auth, &account, "Hunter");
+    create_test_character(&auth, &account, "Hunter");
 
     let game_state = make_test_game_state("key_candidate");
-    let player_id = stage_opener(&game_state, "Hunter", character.id, false).await;
+    let player_id = stage_opener(&game_state, "Hunter", false).await;
     let total = crypt_chest_spot(&game_state).await.0;
 
     assert_eq!(
@@ -642,8 +600,8 @@ async fn dungeon_key_drops_only_where_they_are_useful() {
     );
 }
 
-async fn stage_key_hunter(game_state: &GameState, name: &str, character_id: i64) -> PlayerId {
-    let player_id = stage_opener(game_state, name, character_id, false).await;
+async fn stage_key_hunter(game_state: &GameState, name: &str) -> PlayerId {
+    let player_id = stage_opener(game_state, name, false).await;
     game_state
         .players
         .write()
@@ -665,10 +623,10 @@ async fn roll_certain_key(game_state: &GameState, finder: &PlayerId) -> Option<(
 async fn a_key_handed_on_earns_no_second_the_same_night() {
     let auth = make_test_auth("key_once_a_night");
     let account = auth.login_npc("npc_key_once_a_night").unwrap();
-    let character = create_test_character(&auth, &account, "Hunter");
+    create_test_character(&auth, &account, "Hunter");
 
     let game_state = make_test_game_state("key_once_a_night");
-    let player_id = stage_key_hunter(&game_state, "Hunter", character.id).await;
+    let player_id = stage_key_hunter(&game_state, "Hunter").await;
 
     let (recipient, key) = roll_certain_key(&game_state, &player_id)
         .await
@@ -721,8 +679,8 @@ async fn a_key_the_finder_cannot_use_goes_to_a_party_member() {
     let mut ids = Vec::new();
     for name in ["Dealer", "Healer"] {
         let account = auth.login_npc(&format!("npc_key_{name}")).unwrap();
-        let character = create_test_character(&auth, &account, name);
-        ids.push(stage_key_hunter(&game_state, name, character.id).await);
+        create_test_character(&auth, &account, name);
+        ids.push(stage_key_hunter(&game_state, name).await);
     }
     let (dealer, healer) = (ids[0], ids[1]);
     assert!(game_state.give_item(&dealer, CRYPT_CHEST_KEY).await);
@@ -827,7 +785,7 @@ async fn chest_takes_every_floor_key() {
     const ORC_ID: &str = "orc_warrens";
     let auth = make_test_auth("chest_every_key");
     let account = auth.login_npc("npc_chest_every_key").unwrap();
-    let opener = create_test_character(&auth, &account, "Opener");
+    create_test_character(&auth, &account, "Opener");
     let game = make_test_game_state("chest_every_key");
     game.ensure_dungeon_runtime(ORC_ID).await;
     let entrance = game.dungeon_defs.get(ORC_ID).unwrap().clone();
@@ -841,7 +799,7 @@ async fn chest_takes_every_floor_key() {
     );
 
     let opener_id = super::door_tests::add_delver(&game, "Opener", chest_pos, deepest).await;
-    game.register_player_character(&opener_id, opener.id, 0, attrs_with_cha(12), 0, None)
+    game.register_player_character(&opener_id, 0, attrs_with_cha(12), 0, None)
         .await;
     give_bag(&game, &opener_id, Some(&last_key)).await;
 

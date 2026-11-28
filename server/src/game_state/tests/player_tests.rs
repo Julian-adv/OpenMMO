@@ -20,7 +20,6 @@ async fn ysolde_respawns_at_camp_and_keeps_her_minimum_level() {
         let id = player.id;
         game.register_player_character(
             &id,
-            1,
             onlinerpg_shared::xp::xp_for_level(30),
             attrs_with_cha(10),
             0,
@@ -646,7 +645,7 @@ async fn active_character_cannot_be_deleted_from_another_session() {
     let account = auth.login_npc("npc_active_delete").unwrap();
     let record = create_test_character(&auth, &account, "StillPlaying");
     let game_state = Arc::new(make_test_game_state("active_character_delete_guard"));
-    let player_id = pid("active_character");
+    let player_id = pid("StillPlaying");
 
     // Deletion must wait for admission, then reject the registered character.
     let admission = game_state.lock_character_sessions().await;
@@ -665,7 +664,7 @@ async fn active_character_cannot_be_deleted_from_another_session() {
     assert!(!delete.is_finished());
 
     game_state
-        .register_player_character(&player_id, record.id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&player_id, 0, attrs_with_cha(12), 0, None)
         .await;
     drop(admission);
 

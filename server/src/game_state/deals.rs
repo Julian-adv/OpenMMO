@@ -136,7 +136,7 @@ pub(crate) struct DealEntry {
 }
 
 /// Daily haggling ledgers, reset when the game day rolls over. Keyed by
-/// character name (stable across sessions), not session player id.
+/// character name.
 #[derive(Default)]
 pub(crate) struct DealLedgers {
     game_day: i64,

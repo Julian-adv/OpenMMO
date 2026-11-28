@@ -5,7 +5,7 @@ async fn setup_exchange(game: &GameState, shards: u32) -> DirectRx {
     game.add_player(make_npc("npc_ysolde", "Ysolde", 0.0, 0.0))
         .await;
     game.add_player(make_player("buyer", 1.0, 0.0)).await;
-    game.register_player_character(&pid("buyer"), 1, 0, attrs_with_cha(20), 100_000, None)
+    game.register_player_character(&pid("buyer"), 0, attrs_with_cha(20), 100_000, None)
         .await;
     game.inventories.write().await.insert(
         pid("buyer"),

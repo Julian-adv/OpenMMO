@@ -157,12 +157,7 @@ impl GameState {
     }
 
     pub async fn ability_cooldown_message(&self, player_id: &PlayerId) -> ServerMessage {
-        let character = self
-            .player_characters
-            .read()
-            .await
-            .get(player_id)
-            .map(|c| c.0);
+        let character = self.character_id_of(player_id).await;
         let mut cooldowns = {
             let state = self.abilities.read().await;
             [
@@ -393,8 +388,8 @@ impl GameState {
         let chars = self.player_characters.read().await;
         let character = chars
             .get(player_id)
-            .ok_or(AbilityRejectReason::Unavailable)?
-            .0;
+            .map(|_| player_id.character_id())
+            .ok_or(AbilityRejectReason::Unavailable)?;
         let inventories = self.inventories.read().await;
         if !inventories
             .get(player_id)
@@ -447,10 +442,7 @@ impl GameState {
                         enchant: item.enchant,
                     })
                     .collect();
-                let guard = chars
-                    .get(id)
-                    .map(|(_, _, a)| i32::from(a.guard))
-                    .unwrap_or(10)
+                let guard = chars.get(id).map(|(_, a)| i32::from(a.guard)).unwrap_or(10)
                     + inv.map(|inv| self.equipped_guard(inv)).unwrap_or(0);
                 (
                     player.position,
@@ -562,8 +554,8 @@ impl GameState {
         let chars = self.player_characters.read().await;
         let character = chars
             .get(player_id)
-            .ok_or(AbilityRejectReason::Unavailable)?
-            .0;
+            .map(|_| player_id.character_id())
+            .ok_or(AbilityRejectReason::Unavailable)?;
         let inventories = self.inventories.read().await;
         let weapon = inventories
             .get(player_id)
@@ -644,8 +636,8 @@ impl GameState {
         let chars = self.player_characters.read().await;
         let character = chars
             .get(player_id)
-            .ok_or(AbilityRejectReason::Unavailable)?
-            .0;
+            .map(|_| player_id.character_id())
+            .ok_or(AbilityRejectReason::Unavailable)?;
         let mut state = self.abilities.write().await;
         if state.cooldown_ms(character, AbilityId::Radiance) > 0 {
             return Err(AbilityRejectReason::Cooldown);
@@ -683,8 +675,8 @@ impl GameState {
         let chars = self.player_characters.read().await;
         let character = chars
             .get(player_id)
-            .ok_or(AbilityRejectReason::Unavailable)?
-            .0;
+            .map(|_| player_id.character_id())
+            .ok_or(AbilityRejectReason::Unavailable)?;
         let inventories = self.inventories.read().await;
         let inv = inventories
             .get(player_id)
@@ -761,8 +753,8 @@ impl GameState {
         let chars = self.player_characters.read().await;
         let character = chars
             .get(player_id)
-            .ok_or(AbilityRejectReason::Unavailable)?
-            .0;
+            .map(|_| player_id.character_id())
+            .ok_or(AbilityRejectReason::Unavailable)?;
         if !self
             .inventories
             .read()
@@ -803,12 +795,9 @@ impl GameState {
                 })
                 .ok_or(AbilityRejectReason::Unavailable)?;
             let character = self
-                .player_characters
-                .read()
+                .character_id_of(player_id)
                 .await
-                .get(player_id)
-                .ok_or(AbilityRejectReason::Unavailable)?
-                .0;
+                .ok_or(AbilityRejectReason::Unavailable)?;
             let mut state = self.abilities.write().await;
             if state.cooldown_ms(character, AbilityId::PrimalRoar) > 0 {
                 return Err(AbilityRejectReason::Cooldown);

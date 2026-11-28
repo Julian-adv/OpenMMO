@@ -28,10 +28,11 @@ fn rows(dir: &Path) -> Vec<Value> {
 }
 
 async fn tracked_player(game: &GameState, name: &str, character_id: i64, hp: u32) -> PlayerId {
-    let id = pid(name);
-    game.register_player_character(&id, character_id, 0, attrs_with_cha(10), 0, Some(500))
+    let id = PlayerId::of_character(character_id);
+    game.register_player_character(&id, 0, attrs_with_cha(10), 0, Some(500))
         .await;
     let mut player = make_player(name, 100.0, 50.0);
+    player.id = id;
     player.health = hp;
     game.add_player(player).await;
     game.inventories.write().await.insert(
@@ -136,7 +137,7 @@ async fn combat_audit_tracks_real_overkill_death_revive_and_unanswered_kill() {
         .await
         .get_mut(&id)
         .unwrap()
-        .2
+        .1
         .r#str = 255;
     let mut target = make_monster("target", position, 0);
     target.health = 1;

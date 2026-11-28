@@ -83,9 +83,7 @@ impl GameState {
                 chars.get(player_id),
                 mana.get_mut(player_id),
             ) {
-                (Some(player), Some((_, _, attrs)), Some(data)) => {
-                    data.recalculate(player, attrs.wis)
-                }
+                (Some(player), Some((_, attrs)), Some(data)) => data.recalculate(player, attrs.wis),
                 _ => false,
             }
         };
@@ -104,7 +102,7 @@ impl GameState {
             let now = Instant::now();
             let now_ms = Self::now_ms();
             for (id, data) in mana.iter_mut() {
-                let (Some(player), Some((_, _, attrs))) = (players.get(id), chars.get(id)) else {
+                let (Some(player), Some((_, attrs))) = (players.get(id), chars.get(id)) else {
                     continue;
                 };
                 let recalculated = data.recalculate(player, attrs.wis);

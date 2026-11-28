@@ -6,11 +6,11 @@ async fn gold_sinks_record_actual_purchases_and_survive_flush_failures_logout_an
     let game = make_test_game_state("gold_sinks_persistence");
     let (auth, path) = make_test_auth_with_path("gold_sinks_persistence");
     let account = auth.login_google("gold-sinks-buyer").unwrap();
-    let character = create_test_character(&auth, &account, "Buyer");
+    create_test_character(&auth, &account, "buyer");
     let (_rx, _npc_rx) = setup_haggle(&game, 18, 100_000).await;
     let buyer = pid("buyer");
     let merchant = pid("npc_rica");
-    game.register_player_character(&buyer, character.id, 0, attrs_with_cha(18), 100_000, None)
+    game.register_player_character(&buyer, 0, attrs_with_cha(18), 100_000, None)
         .await;
     game.inventories
         .write()
@@ -111,7 +111,7 @@ async fn gold_sinks_separate_buybacks_and_ignore_resident_transfers() {
     )
     .await;
     let payout = game.get_player_gold(&buyer).await;
-    let entries: Vec<_> = game.buybacks.read().await[&(1, "Rica".into())]
+    let entries: Vec<_> = game.buybacks.read().await[&(pid("buyer").character_id(), "Rica".into())]
         .iter()
         .map(|stored| stored.entry.entry_id)
         .collect();

@@ -73,10 +73,7 @@ impl GameState {
         &self,
         player_id: &PlayerId,
     ) -> Option<(i64, Vec<SkillRow>)> {
-        let character_id = {
-            let characters = self.player_characters.read().await;
-            characters.get(player_id).map(|(id, _, _)| *id)?
-        };
+        let character_id = self.character_id_of(player_id).await?;
         {
             let mut dirty = self.dirty_skills.write().await;
             dirty.remove(player_id);
@@ -105,13 +102,13 @@ impl GameState {
         let skills_map = self.player_skills.read().await;
         let mut rows = Vec::with_capacity(dirty.len());
         for player_id in &dirty {
-            let Some((character_id, _, _)) = characters.get(player_id) else {
+            if !characters.contains_key(player_id) {
                 continue;
-            };
+            }
             let Some(skills) = skills_map.get(player_id) else {
                 continue;
             };
-            rows.push((*character_id, skills_to_rows(skills)));
+            rows.push((player_id.character_id(), skills_to_rows(skills)));
         }
         rows.sort_by_key(|(character_id, _)| *character_id);
         (dirty, rows)
@@ -131,10 +128,10 @@ impl GameState {
         let skills_map = self.player_skills.read().await;
         let mut rows = Vec::with_capacity(skills_map.len());
         for (player_id, skills) in skills_map.iter() {
-            let Some((character_id, _, _)) = characters.get(player_id) else {
+            if !characters.contains_key(player_id) {
                 continue;
-            };
-            rows.push((*character_id, skills_to_rows(skills)));
+            }
+            rows.push((player_id.character_id(), skills_to_rows(skills)));
         }
         rows.sort_by_key(|(character_id, _)| *character_id);
         rows

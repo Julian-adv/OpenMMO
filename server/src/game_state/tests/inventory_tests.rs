@@ -66,7 +66,7 @@ async fn ground_item_audit_links_single_and_batch_drops_to_merged_pickups() {
     let game = make_test_game_state("item_audit");
     let id = pid("keeper");
     game.add_player(make_player("keeper", 0.0, 0.0)).await;
-    game.register_player_character(&id, 42, 0, attrs_with_cha(12), 0, None)
+    game.register_player_character(&id, 0, attrs_with_cha(12), 0, None)
         .await;
     game.inventories.write().await.insert(
         id,
@@ -122,10 +122,10 @@ async fn ground_item_audit_links_single_and_batch_drops_to_merged_pickups() {
             .count(),
         2
     );
+    let character = format!("character_id=Some({})", id.character_id());
     assert!(events
         .iter()
-        .all(|line| line.contains("character_id=Some(42)")
-            && line.contains("bag_instance_id=Some(11)")));
+        .all(|line| line.contains(&character) && line.contains("bag_instance_id=Some(11)")));
     assert!(events
         .iter()
         .all(|line| line.contains("item_def_id=\"apple\"")
@@ -355,7 +355,7 @@ async fn item_locks_survive_save_and_reload_in_bag_and_equipment() {
     let record = create_test_character(&auth, &account, "Lockkeeper");
     let id = pid("Lockkeeper");
     game.add_player(make_player("Lockkeeper", 0.0, 0.0)).await;
-    game.register_player_character(&id, record.id, 0, attrs_with_cha(12), 0, None)
+    game.register_player_character(&id, 0, attrs_with_cha(12), 0, None)
         .await;
     game.inventories.write().await.insert(
         id,
@@ -739,7 +739,7 @@ async fn helm_of_brilliance_raises_reported_int() {
     let game = make_test_game_state("helm_int");
     let id = pid("scholar");
     game.add_player(make_player("scholar", 0.0, 0.0)).await;
-    game.register_player_character(&id, 42, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&id, 0, attrs_with_cha(10), 0, None)
         .await;
     game.inventories.write().await.insert(
         id,
@@ -837,7 +837,6 @@ async fn join_stats_carry_the_gear_max_hp_bonus_before_add_player() {
     game_state
         .register_player_character(
             &id,
-            1,
             onlinerpg_shared::xp::xp_for_level(13),
             attrs_with_cha(10),
             0,

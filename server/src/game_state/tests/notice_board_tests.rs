@@ -26,7 +26,7 @@ async fn enter_with_paper(
 ) -> DirectRx {
     let name = record.name.as_str();
     game.add_player(make_player(name, x, 0.0)).await;
-    game.register_player_character(&pid(name), record.id, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&pid(name), 0, attrs_with_cha(10), 0, None)
         .await;
     let mut inv = PlayerInventory::default();
     if papers > 0 {
@@ -254,20 +254,13 @@ async fn peeking_shows_papers_and_the_registrar_takes_down_expired_ones() {
     });
     assert_eq!(papers.map(|p| (p.len(), p[0].expired)), Some((1, false)));
 
-    let registrar_record = character(&auth, "aldwin");
+    character(&auth, "aldwin");
     let mut npc = make_player("npc_steward", 10.5, 0.0);
     npc.name = "Aldwin".into();
     npc.is_official_npc = true;
     game.add_player(npc).await;
-    game.register_player_character(
-        &pid("npc_steward"),
-        registrar_record.id,
-        0,
-        attrs_with_cha(10),
-        0,
-        None,
-    )
-    .await;
+    game.register_player_character(&pid("npc_steward"), 0, attrs_with_cha(10), 0, None)
+        .await;
     let mut npc_rx = game.register_direct_channel(&pid("npc_steward")).await;
 
     game.take_down_notices(&pid("npc_steward"), BOARD, &auth)

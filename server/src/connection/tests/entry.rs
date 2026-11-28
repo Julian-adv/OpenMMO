@@ -364,7 +364,7 @@ async fn a_reentry_keeps_the_character_id_as_the_player_id() {
 
     let first = enter().await;
     let id = first.player_id.unwrap();
-    assert_eq!(id, PlayerId::from(character_id as u64));
+    assert_eq!(id, PlayerId::of_character(character_id));
     game.end_account_session(&account, first.account_session_id.unwrap(), &auth)
         .await;
     assert_eq!(game.player_name_of(&id).await, id.to_string(), "left");

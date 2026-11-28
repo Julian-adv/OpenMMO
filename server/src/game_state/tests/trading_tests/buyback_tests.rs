@@ -26,7 +26,7 @@ async fn sell_to_merchant_records_buyback_and_restores_item() {
     assert_eq!(game_state.get_player_gold(&pid("buyer")).await, 4_000);
     let entry = {
         let buybacks = game_state.buybacks.read().await;
-        let list = &buybacks[&(1, "Rica".to_string())];
+        let list = &buybacks[&(pid("buyer").character_id(), "Rica".to_string())];
         assert_eq!(list.len(), 1);
         list[0].entry.clone()
     };
@@ -47,7 +47,7 @@ async fn sell_to_merchant_records_buyback_and_restores_item() {
     }
     let buybacks = game_state.buybacks.read().await;
     assert!(buybacks
-        .get(&(1, "Rica".to_string()))
+        .get(&(pid("buyer").character_id(), "Rica".to_string()))
         .is_none_or(|list| list.is_empty()));
 }
 
@@ -67,7 +67,9 @@ async fn buyback_returns_the_unit_into_its_stack() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
 
     game_state
@@ -99,7 +101,7 @@ async fn repeated_stackable_sales_share_one_buyback_entry() {
     }
     let entry = {
         let buybacks = game_state.buybacks.read().await;
-        let list = &buybacks[&(1, "Rica".to_string())];
+        let list = &buybacks[&(pid("buyer").character_id(), "Rica".to_string())];
         assert_eq!(list.len(), 1);
         list[0].entry.clone()
     };
@@ -134,7 +136,7 @@ async fn stackable_sales_of_different_units_stay_separate() {
             .await;
     }
     let buybacks = game_state.buybacks.read().await;
-    let list = &buybacks[&(1, "Rica".to_string())];
+    let list = &buybacks[&(pid("buyer").character_id(), "Rica".to_string())];
     let enchants: Vec<i32> = list.iter().map(|s| s.entry.enchant).collect();
     assert_eq!(enchants, [0, 1, 0], "only the newest entry absorbs a sale");
     assert!(list.iter().all(|s| s.entry.quantity == 1));
@@ -156,7 +158,9 @@ async fn buyback_rejects_without_enough_gold() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
     {
         let mut gold = game_state.player_gold.write().await;
@@ -173,7 +177,10 @@ async fn buyback_rejects_without_enough_gold() {
     }
     // The entry survives a failed buyback.
     let buybacks = game_state.buybacks.read().await;
-    assert_eq!(buybacks[&(1, "Rica".to_string())].len(), 1);
+    assert_eq!(
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())].len(),
+        1
+    );
     drop(buybacks);
     for msg in drain(&mut buyer_rx) {
         if let ServerMessage::TradeError {
@@ -210,7 +217,7 @@ async fn buyback_list_keeps_only_the_newest_entries() {
     }
     let buybacks = game_state.buybacks.read().await;
     assert_eq!(
-        buybacks[&(1, "Rica".to_string())].len(),
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())].len(),
         trading::BUYBACK_CAP
     );
 }
@@ -276,7 +283,9 @@ async fn expired_buyback_cannot_be_repurchased() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
     let gold_after_sell = game_state.get_player_gold(&pid("buyer")).await;
 
@@ -310,29 +319,30 @@ async fn buyback_survives_a_reconnect() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
 
-    // Disconnect: the session's player id and registration go away.
+    // Disconnect, then come back as the same character.
     game_state.remove_player(&pid("buyer")).await;
     game_state.unregister_player_character(&pid("buyer")).await;
 
-    // Reconnect under a fresh player id but the same character (id 1).
-    game_state.add_player(make_player("buyer2", 1.0, 0.0)).await;
+    game_state.add_player(make_player("buyer", 1.0, 0.0)).await;
     game_state
-        .register_player_character(&pid("buyer2"), 1, 0, attrs_with_cha(10), 4_000, None)
+        .register_player_character(&pid("buyer"), 0, attrs_with_cha(10), 4_000, None)
         .await;
     {
         let mut inventories = game_state.inventories.write().await;
-        inventories.insert(pid("buyer2"), Default::default());
+        inventories.insert(pid("buyer"), Default::default());
     }
 
     game_state
-        .buyback_item(&pid("buyer2"), &pid("npc_rica"), entry_id)
+        .buyback_item(&pid("buyer"), &pid("npc_rica"), entry_id)
         .await;
-    assert_eq!(game_state.get_player_gold(&pid("buyer2")).await, 0);
+    assert_eq!(game_state.get_player_gold(&pid("buyer")).await, 0);
     let inventories = game_state.inventories.read().await;
-    assert_eq!(inventories[&pid("buyer2")].bag[0].item_def_id, "iron_sword");
+    assert_eq!(inventories[&pid("buyer")].bag[0].item_def_id, "iron_sword");
 }
 
 /// The entry is consumed inside the gold/inventory critical section, so two
@@ -352,7 +362,9 @@ async fn concurrent_buybacks_of_one_entry_restore_a_single_unit() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
     // Fund a second purchase, so only the entry consumption — not the gold
     // check — can stop a duplicate.
@@ -379,7 +391,7 @@ async fn concurrent_buybacks_of_one_entry_restore_a_single_unit() {
         .buybacks
         .read()
         .await
-        .get(&(1, "Rica".to_string()))
+        .get(&(pid("buyer").character_id(), "Rica".to_string()))
         .is_none_or(|list| list.is_empty()));
 }
 
@@ -412,7 +424,7 @@ async fn buyback_after_haggled_sell_is_gold_neutral() {
     assert_eq!(game_state.get_player_gold(&pid("buyer")).await, 5_000);
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        let entry = &buybacks[&(1, "Rica".to_string())][0].entry;
+        let entry = &buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0].entry;
         assert_eq!(entry.price, 5_000);
         entry.entry_id
     };
@@ -439,7 +451,9 @@ async fn buyback_rejects_when_too_heavy_and_keeps_the_entry() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
 
     // Fill the bag right up to the carry limit so the returning sword
@@ -458,7 +472,10 @@ async fn buyback_rejects_when_too_heavy_and_keeps_the_entry() {
         .await;
     assert_eq!(game_state.get_player_gold(&pid("buyer")).await, gold_before);
     let buybacks = game_state.buybacks.read().await;
-    assert_eq!(buybacks[&(1, "Rica".to_string())].len(), 1);
+    assert_eq!(
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())].len(),
+        1
+    );
     drop(buybacks);
     for msg in drain(&mut buyer_rx) {
         if let ServerMessage::TradeError { message, .. } = msg {
@@ -484,14 +501,16 @@ async fn buyback_is_scoped_to_the_selling_character() {
         .await;
     let entry_id = {
         let buybacks = game_state.buybacks.read().await;
-        buybacks[&(1, "Rica".to_string())][0].entry.entry_id
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())][0]
+            .entry
+            .entry_id
     };
 
     // A different character (id 2) cannot take the seller's entry, even
     // with the exact entry id and enough gold.
     game_state.add_player(make_player("other", 1.0, 0.5)).await;
     game_state
-        .register_player_character(&pid("other"), 2, 0, attrs_with_cha(10), 100_000, None)
+        .register_player_character(&pid("other"), 0, attrs_with_cha(10), 100_000, None)
         .await;
     {
         let mut inventories = game_state.inventories.write().await;
@@ -503,7 +522,10 @@ async fn buyback_is_scoped_to_the_selling_character() {
         .await;
     assert_eq!(game_state.get_player_gold(&pid("other")).await, 100_000);
     let buybacks = game_state.buybacks.read().await;
-    assert_eq!(buybacks[&(1, "Rica".to_string())].len(), 1);
+    assert_eq!(
+        buybacks[&(pid("buyer").character_id(), "Rica".to_string())].len(),
+        1
+    );
     drop(buybacks);
     for msg in drain(&mut other_rx) {
         if let ServerMessage::TradeError { message, .. } = msg {

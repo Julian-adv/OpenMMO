@@ -43,7 +43,7 @@ async fn sale_and_buy_orders_share_a_stall_and_persist_taxed_transfers() {
     }
     let account = m.auth.login_npc("npc_stall_orders_settle").unwrap();
     for (player, expected_gold, expected_qty) in [(m.owner, 700, 3), (m.customer, 285, 2)] {
-        let character = g.player_characters.read().await[&player].0;
+        let character = player.character_id();
         assert_eq!(
             m.auth
                 .get_character_for_account(&account, character)

@@ -94,7 +94,7 @@ impl GameState {
             .read()
             .await
             .get(player_id)
-            .map(|(id, _, attrs)| (*id, attrs.wis))
+            .map(|(_, attrs)| (player_id.character_id(), attrs.wis))
             .ok_or(AbilityRejectReason::Unavailable)?;
         // Where to reach for, unless praying for yourself.
         let reach = match &target {

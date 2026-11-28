@@ -1,9 +1,9 @@
 use super::*;
 
-async fn enter(game_state: &GameState, name: &str, character_id: i64) -> DirectRx {
+async fn enter(game_state: &GameState, name: &str) -> DirectRx {
     game_state.add_player(make_player(name, 0.0, 0.0)).await;
     game_state
-        .register_player_character(&pid(name), character_id, 0, attrs_with_cha(10), 0, None)
+        .register_player_character(&pid(name), 0, attrs_with_cha(10), 0, None)
         .await;
     game_state.set_player_titles(&pid(name), Vec::new()).await;
     game_state.register_direct_channel(&pid(name)).await
@@ -24,8 +24,8 @@ async fn boss(game_state: &GameState, id: &str) {
 #[tokio::test]
 async fn the_main_contributor_earns_the_title_and_a_near_solo_kill_the_solo_tier() {
     let game_state = make_test_game_state("titles_grant");
-    let mut ann = enter(&game_state, "Ann", 1).await;
-    let mut bob = enter(&game_state, "Bob", 2).await;
+    let mut ann = enter(&game_state, "Ann").await;
+    let mut bob = enter(&game_state, "Bob").await;
     boss(&game_state, "boss-1").await;
 
     game_state
@@ -72,9 +72,9 @@ async fn the_main_contributor_earns_the_title_and_a_near_solo_kill_the_solo_tier
 #[tokio::test]
 async fn an_even_split_earns_nobody_a_title_and_a_regular_monster_logs_nothing() {
     let game_state = make_test_game_state("titles_split");
-    enter(&game_state, "Ann", 1).await;
-    enter(&game_state, "Bob", 2).await;
-    enter(&game_state, "Cat", 3).await;
+    enter(&game_state, "Ann").await;
+    enter(&game_state, "Bob").await;
+    enter(&game_state, "Cat").await;
     boss(&game_state, "boss-1").await;
 
     for name in ["Ann", "Bob", "Cat"] {
@@ -98,7 +98,7 @@ async fn an_even_split_earns_nobody_a_title_and_a_regular_monster_logs_nothing()
 #[tokio::test]
 async fn landing_the_golden_sturgeon_earns_the_angler_title_once() {
     let game_state = make_test_game_state("titles_fishing");
-    let mut ann = enter(&game_state, "Ann", 1).await;
+    let mut ann = enter(&game_state, "Ann").await;
     drain(&mut ann);
 
     game_state
@@ -128,8 +128,8 @@ async fn landing_the_golden_sturgeon_earns_the_angler_title_once() {
 #[tokio::test]
 async fn a_player_picks_among_earned_titles_and_cannot_show_an_unearned_one() {
     let game_state = make_test_game_state("titles_pick");
-    let mut ann = enter(&game_state, "Ann", 1).await;
-    let mut bob = enter(&game_state, "Bob", 2).await;
+    let mut ann = enter(&game_state, "Ann").await;
+    let mut bob = enter(&game_state, "Bob").await;
     game_state
         .set_player_titles(
             &pid("Ann"),

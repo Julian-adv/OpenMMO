@@ -518,13 +518,7 @@ impl GameState {
             return true;
         }
         self.tick_land_taxes(auth).await;
-        let Some(owner_id) = self
-            .player_characters
-            .read()
-            .await
-            .get(player_id)
-            .map(|entry| entry.0)
-        else {
+        let Some(owner_id) = self.character_id_of(player_id).await else {
             return true;
         };
         let auth = auth.clone();
@@ -859,13 +853,7 @@ impl GameState {
         chest_id: i64,
         auth: &AuthService,
     ) {
-        let Some(character_id) = self
-            .player_characters
-            .read()
-            .await
-            .get(player_id)
-            .map(|entry| entry.0)
-        else {
+        let Some(character_id) = self.character_id_of(player_id).await else {
             return;
         };
         let auth = auth.clone();
@@ -938,11 +926,8 @@ impl GameState {
             return Err("This furniture has no text label.");
         }
         let owner_id = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .map(|entry| entry.0)
             .ok_or("Character not found.")?;
         let text = text.trim().to_string();
         let saved_text = text.clone();
@@ -1029,13 +1014,7 @@ impl GameState {
         let max_weight = self.max_carry_weight(player_id).await;
         let armor_mult = self.armor_weight_mult(player_id).await;
         let _persistence = self.persistence_lock.lock().await;
-        let Some(character_id) = self
-            .player_characters
-            .read()
-            .await
-            .get(player_id)
-            .map(|entry| entry.0)
-        else {
+        let Some(character_id) = self.character_id_of(player_id).await else {
             return Err("Character not found.");
         };
         let auth_read = auth.clone();

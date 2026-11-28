@@ -55,7 +55,7 @@ async fn make_guest(
         .await
         .insert(id, PlayerInventory::default());
     game_state
-        .register_player_character(&id, 1, 0, attrs_with_cha(10), 0, Some(satiation))
+        .register_player_character(&id, 0, attrs_with_cha(10), 0, Some(satiation))
         .await;
     id
 }

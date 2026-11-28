@@ -319,7 +319,7 @@ async fn enchant_armor_scroll_destroys_over_enchanted_armor() {
         .player_characters
         .write()
         .await
-        .insert(reader, (1, 0, attrs_with_cha(10)));
+        .insert(reader, (0, attrs_with_cha(10)));
     for _ in 0..100 {
         game_state.use_item(&reader, SCROLL_ID).await;
         let inv = game_state.get_player_inventory(&reader).await.unwrap();
@@ -392,7 +392,7 @@ async fn weapon_enchant_failures_record_each_loss_and_exclude_official_npcs() {
             game.player_characters
                 .write()
                 .await
-                .insert(reader, (1, 0, attrs_with_cha(10)));
+                .insert(reader, (0, attrs_with_cha(10)));
             game.players
                 .write()
                 .await
@@ -427,7 +427,7 @@ async fn weapon_enchant_failures_record_each_loss_and_exclude_official_npcs() {
             );
             assert_ne!(failures[0].id, failures[1].id);
             for failure in failures.iter() {
-                assert_eq!(failure.character_id, 1);
+                assert_eq!(failure.character_id, pid("reader").character_id());
                 assert_eq!(failure.name, "reader");
                 assert_eq!(failure.item_def_id, "iron_sword");
                 assert_eq!(failure.item_name, game.item_name("iron_sword"));

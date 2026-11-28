@@ -68,7 +68,7 @@ async fn setup_haggle(game_state: &GameState, cha: u8, gold: i64) -> (DirectRx, 
         .await;
     game_state.add_player(make_player("buyer", 1.0, 0.0)).await;
     game_state
-        .register_player_character(&pid("buyer"), 1, 0, attrs_with_cha(cha), gold, None)
+        .register_player_character(&pid("buyer"), 0, attrs_with_cha(cha), gold, None)
         .await;
     let buyer_rx = game_state.register_direct_channel(&pid("buyer")).await;
     let npc_rx = game_state.register_direct_channel(&pid("npc_rica")).await;
@@ -89,10 +89,10 @@ async fn setup_resident_trade(
         .await;
     game_state.add_player(make_player("seller", 1.0, 0.0)).await;
     game_state
-        .register_player_character(&pid("seller"), 1, 0, attrs_with_cha(10), 0, None)
+        .register_player_character(&pid("seller"), 0, attrs_with_cha(10), 0, None)
         .await;
     game_state
-        .register_player_character(&pid("npc_karl"), 2, 0, attrs_with_cha(10), npc_gold, None)
+        .register_player_character(&pid("npc_karl"), 0, attrs_with_cha(10), npc_gold, None)
         .await;
     let mut inventories = game_state.inventories.write().await;
     inventories.insert(
@@ -119,10 +119,10 @@ async fn setup_keepsake_trade(game_state: &GameState, npc_bag: Vec<ItemInstance>
         .await;
     game_state.add_player(make_player("buyer", 1.0, 0.0)).await;
     game_state
-        .register_player_character(&pid("buyer"), 1, 0, attrs_with_cha(10), buyer_gold, None)
+        .register_player_character(&pid("buyer"), 0, attrs_with_cha(10), buyer_gold, None)
         .await;
     game_state
-        .register_player_character(&pid("npc_signe"), 2, 0, attrs_with_cha(10), 0, None)
+        .register_player_character(&pid("npc_signe"), 0, attrs_with_cha(10), 0, None)
         .await;
     let mut inventories = game_state.inventories.write().await;
     inventories.insert(

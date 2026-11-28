@@ -339,7 +339,8 @@ impl GameState {
         let players = self.players.read().await;
         let characters = self.player_characters.read().await;
         ids.iter()
-            .filter_map(|id| Some((characters.get(id)?.0, players.get(id)?.name.clone())))
+            .filter(|id| characters.contains_key(id))
+            .filter_map(|id| Some((id.character_id(), players.get(id)?.name.clone())))
             .collect()
     }
 

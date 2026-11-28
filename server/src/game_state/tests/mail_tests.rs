@@ -14,7 +14,7 @@ fn character(auth: &AuthService, name: &str) -> CharacterRecord {
 async fn enter(game: &GameState, record: &CharacterRecord, x: f32, letters: u32) -> DirectRx {
     let name = record.name.as_str();
     game.add_player(make_player(name, x, 0.0)).await;
-    game.register_player_character(&pid(name), record.id, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&pid(name), 0, attrs_with_cha(10), 0, None)
         .await;
     let mut inv = PlayerInventory::default();
     if letters > 0 {

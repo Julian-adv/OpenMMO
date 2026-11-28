@@ -559,7 +559,7 @@ async fn setup_archer_with_ammo(
         .player_characters
         .write()
         .await
-        .insert(player_id, (1, 0, attrs));
+        .insert(player_id, (0, attrs));
     game_state.register_direct_channel(&player_id).await
 }
 
@@ -653,7 +653,11 @@ async fn dagger_skill_rejects_missing_or_ambiguous_ability_targets() {
             message,
             ServerMessage::DaggerDoubleSlashStarted { .. } | ServerMessage::PlayerAttacked { .. }
         )));
-        assert_eq!(game.dagger_skill_cooldown_ms(1).await, 0);
+        assert_eq!(
+            game.dagger_skill_cooldown_ms(pid("archer").character_id())
+                .await,
+            0
+        );
         assert_eq!(game.monsters.read().await["skill_target"].health, 500);
     }
 }
@@ -672,11 +676,11 @@ async fn dagger_skill_reconnect_reports_and_enforces_remaining_cooldown() {
     game.remove_player(&old_id).await;
     game.unregister_player_character(&old_id).await;
 
-    let id = pid("reconnected");
-    let mut player = make_player("reconnected", 0.0, 0.5);
+    let id = pid("archer");
+    let mut player = make_player("archer", 0.0, 0.5);
     player.class = CharacterClass::Rogue;
     game.add_player(player).await;
-    game.register_player_character(&id, 1, 0, attrs_with(10, 30), 0, None)
+    game.register_player_character(&id, 0, attrs_with(10, 30), 0, None)
         .await;
     game.inventories.write().await.insert(id, inventory);
     let mut rx = game.register_direct_channel(&id).await;
@@ -703,13 +707,13 @@ async fn dagger_skill_reconnect_reports_and_enforces_remaining_cooldown() {
         .any(|message| matches!(message, ServerMessage::PlayerAttacked { .. })));
 
     let other_id = pid("other_character");
-    game.register_player_character(&other_id, 2, 0, attrs_with(10, 30), 0, None)
+    game.register_player_character(&other_id, 0, attrs_with(10, 30), 0, None)
         .await;
     assert_eq!(remaining(game.ability_cooldown_message(&other_id).await), 0);
     game.last_dagger_skills
         .write()
         .await
-        .insert(1, GameState::now_ms() - 10_000);
+        .insert(id.character_id(), GameState::now_ms() - 10_000);
     assert_eq!(remaining(game.ability_cooldown_message(&id).await), 0);
     use_dagger_skill(&game, &id).await;
     let messages = drain(&mut rx);

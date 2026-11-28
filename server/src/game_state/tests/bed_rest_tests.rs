@@ -8,7 +8,7 @@ async fn sleeper(game: &GameState, kind: &str) -> PlayerId {
     let id = player.id;
     game.register_mana(&player, 10, Some(0)).await;
     game.add_player(player).await;
-    game.register_player_character(&id, 1, 0, attrs_with_cha(10), 0, Some(500))
+    game.register_player_character(&id, 0, attrs_with_cha(10), 0, Some(500))
         .await;
     game.players.write().await.get_mut(&id).unwrap().max_health = 100;
     game.sync_region_furniture(

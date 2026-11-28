@@ -74,7 +74,7 @@ async fn a_pillar_of_the_hall_breaks_medusas_gaze() {
         player.max_health = 600;
         game_state.add_player(player).await;
         game_state
-            .register_player_character(&pid(name), 1, 0, attrs_with_cha(10), 0, Some(100))
+            .register_player_character(&pid(name), 0, attrs_with_cha(10), 0, Some(100))
             .await;
     }
     let east = std::f32::consts::FRAC_PI_2;
@@ -126,7 +126,7 @@ async fn gazed_at(tag: &str, gear: &[&str], rotation: f32) -> (GameState, String
     let id = player.id;
     game_state.add_player(player).await;
     game_state
-        .register_player_character(&id, 1, 0, attrs_with_cha(10), 0, Some(100))
+        .register_player_character(&id, 0, attrs_with_cha(10), 0, Some(100))
         .await;
     let bag = gear
         .iter()
@@ -639,7 +639,7 @@ async fn statues_broken_to_death_join_the_floors_statues() {
     victim.max_health = 200;
     game_state.add_player(victim).await;
     game_state
-        .register_player_character(&pid("Victim"), 1, 0, attrs_with_cha(10), 0, Some(100))
+        .register_player_character(&pid("Victim"), 0, attrs_with_cha(10), 0, Some(100))
         .await;
     let east = std::f32::consts::FRAC_PI_2;
     for skill in [
@@ -689,13 +689,13 @@ async fn a_floor_keeps_its_newest_statues_across_a_restart() {
     let game_state = make_test_game_state("garden_statue_cap");
     let auth = make_test_auth("garden_statue_cap");
     let account = auth.login_google("Mason").unwrap();
-    let character = create_test_character(&auth, &account, "Mason");
+    create_test_character(&auth, &account, "Mason");
     game_state.ensure_dungeon_runtime("stone_garden").await;
     for (i, name) in ["Ann", "Bo", "Cy", "Di", "Mason"].into_iter().enumerate() {
         let id = garden_delver(&game_state, name, 1, i as f32).await;
         if name == "Mason" {
             game_state
-                .register_player_character(&id, character.id, 0, attrs_with_cha(10), 0, None)
+                .register_player_character(&id, 0, attrs_with_cha(10), 0, None)
                 .await;
         }
         game_state.keep_statue_of(&id).await;

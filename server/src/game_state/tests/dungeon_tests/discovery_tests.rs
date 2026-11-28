@@ -12,7 +12,6 @@ fn discovery_snapshots(msgs: Vec<ServerMessage>) -> Vec<Vec<String>> {
 async fn stage_wanderer(
     game_state: &GameState,
     name: &str,
-    character_id: i64,
     x: f32,
     z: f32,
     known: Vec<String>,
@@ -20,7 +19,7 @@ async fn stage_wanderer(
     let player_id = pid(name);
     game_state.add_player(make_player(name, x, z)).await;
     game_state
-        .register_player_character(&player_id, character_id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&player_id, 0, attrs_with_cha(12), 0, None)
         .await;
     game_state.set_dungeon_discoveries(&player_id, known).await;
     let rx = game_state.register_direct_channel(&player_id).await;
@@ -47,7 +46,6 @@ async fn entrance_discovery_fires_once_and_survives_a_relog() {
     let (player_id, mut rx) = stage_wanderer(
         &game_state,
         "Wayfarer",
-        character.id,
         entrance.x - 60.0,
         entrance.z,
         Vec::new(),
@@ -82,8 +80,7 @@ async fn entrance_discovery_fires_once_and_survives_a_relog() {
 
     let (rejoined_id, mut rejoined_rx) = stage_wanderer(
         &game_state,
-        "Wayfarer Rejoined",
-        character.id,
+        "Wayfarer",
         entrance.x - 60.0,
         entrance.z,
         stored,
@@ -148,7 +145,7 @@ async fn unseeded_player_still_discovers() {
         .add_player(make_player("Unseeded", entrance.x - 60.0, entrance.z))
         .await;
     game_state
-        .register_player_character(&player_id, character.id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&player_id, 0, attrs_with_cha(12), 0, None)
         .await;
     let mut rx = game_state.register_direct_channel(&player_id).await;
 

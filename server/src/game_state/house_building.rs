@@ -579,11 +579,8 @@ impl GameState {
         self.tick_land_taxes(auth).await;
         let _persistence = self.persistence_lock.lock().await;
         let character_id = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .map(|(id, _, _)| *id)
             .ok_or("Character not found.")?;
         if !self.holds_item(player_id, TOOLBOX_ITEM).await {
             return Err("Carry a Landscaper's Toolbox to demolish a house.".to_string());
@@ -731,11 +728,8 @@ impl GameState {
             return Err("Finish your player trade first.".to_string());
         }
         let character_id = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .map(|(id, _, _)| *id)
             .ok_or("Character not found.")?;
         let player_position = {
             let players = self.players.read().await;

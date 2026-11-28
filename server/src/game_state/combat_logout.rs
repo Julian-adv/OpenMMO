@@ -49,7 +49,7 @@ impl GameState {
     }
 
     async fn begin_linger(&self, id: &PlayerId, account: &str, auth: &AuthService) -> bool {
-        let Some(character_id) = self.player_characters.read().await.get(id).map(|c| c.0) else {
+        let Some(character_id) = self.character_id_of(id).await else {
             return false;
         };
         let name = {

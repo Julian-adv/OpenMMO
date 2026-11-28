@@ -1989,10 +1989,12 @@ impl super::GameState {
         }
     }
 
-    /// The character behind a live player session, if any.
+    /// The player's character id while it is in the world.
     pub(crate) async fn character_id_of(&self, player_id: &PlayerId) -> Option<i64> {
         let characters = self.player_characters.read().await;
-        characters.get(player_id).map(|(char_id, _, _)| *char_id)
+        characters
+            .contains_key(player_id)
+            .then(|| player_id.character_id())
     }
 
     /// Reclaim expired entries globally — an offline character's pair is

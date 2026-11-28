@@ -14,9 +14,9 @@ async fn abilities_and_save_complete_with_queued_writers() {
     for ability in [WARD, RADIANCE, MARK, AbilityId::Auscultation] {
         let gs = make_test_game_state(&format!("ability_save_locks_{ability:?}"));
         let _rx = if ability == MARK {
-            add_mark_player(&gs, "caster", 1).await
+            add_mark_player(&gs, "caster").await
         } else {
-            add_ward_player(&gs, "caster", 0.0, 1).await
+            add_ward_player(&gs, "caster", 0.0).await
         };
         if ability == AbilityId::Auscultation {
             gs.inventories
@@ -63,8 +63,8 @@ async fn abilities_and_save_complete_with_queued_writers() {
     }
 }
 
-async fn add_mark_player(gs: &GameState, name: &str, character: i64) -> DirectRx {
-    let rx = add_ward_player(gs, name, 0.0, character).await;
+async fn add_mark_player(gs: &GameState, name: &str) -> DirectRx {
+    let rx = add_ward_player(gs, name, 0.0).await;
     let mut inventories = gs.inventories.write().await;
     let inv = inventories.get_mut(&pid(name)).unwrap();
     inv.equipped.clear();
@@ -84,7 +84,7 @@ async fn add_mark_target(gs: &GameState, id: &str, x: f32) {
 #[tokio::test]
 async fn bow_mark_does_not_bypass_attack_reach_ammo_or_line_of_sight() {
     let gs = make_test_game_state("bow_mark_attack_gates");
-    let mut rx = add_mark_player(&gs, "caster", 1).await;
+    let mut rx = add_mark_player(&gs, "caster").await;
     add_mark_target(&gs, "target", 8.5).await;
     gs.players
         .write()
@@ -205,7 +205,7 @@ async fn bow_mark_does_not_bypass_attack_reach_ammo_or_line_of_sight() {
 #[tokio::test]
 async fn bow_mark_rejects_dead_loading_and_mounted_casters() {
     let gs = make_test_game_state("bow_mark_caster_gates");
-    let mut rx = add_mark_player(&gs, "caster", 1).await;
+    let mut rx = add_mark_player(&gs, "caster").await;
     add_mark_target(&gs, "target", 5.0).await;
     for (health, ready_at, mounted) in [
         (0, 0, false),
@@ -241,8 +241,8 @@ async fn bow_mark_rejects_dead_loading_and_mounted_casters() {
 #[tokio::test(start_paused = true)]
 async fn bow_mark_is_private_and_only_guarantees_its_casters_selected_target() {
     let gs = make_test_game_state("bow_mark_private");
-    let mut caster_rx = add_mark_player(&gs, "caster", 1).await;
-    let mut party_rx = add_mark_player(&gs, "party", 2).await;
+    let mut caster_rx = add_mark_player(&gs, "caster").await;
+    let mut party_rx = add_mark_player(&gs, "party").await;
     party(&gs, "caster", "party").await;
     add_mark_target(&gs, "target", 5.0).await;
     drain(&mut caster_rx);
@@ -287,7 +287,7 @@ async fn bow_mark_is_private_and_only_guarantees_its_casters_selected_target() {
 #[tokio::test(start_paused = true)]
 async fn bow_mark_cooldown_is_atomic_and_survives_reconnect() {
     let gs = make_test_game_state("bow_mark_cooldown");
-    let mut rx = add_mark_player(&gs, "caster", 1).await;
+    let mut rx = add_mark_player(&gs, "caster").await;
     add_mark_target(&gs, "target", 5.0).await;
     let caster = pid("caster");
     tokio::join!(
@@ -318,26 +318,22 @@ async fn bow_mark_cooldown_is_atomic_and_survives_reconnect() {
     gs.add_player(make_player("spectator", 0.0, 0.0)).await;
     gs.remove_player(&caster).await;
     assert!(!gs.abilities.read().await.marks_target(&caster, "target"));
-    let mut rx = add_mark_player(&gs, "reconnected", 1).await;
+    let mut rx = add_mark_player(&gs, "caster").await;
     tokio::time::advance(Duration::from_millis(9999)).await;
-    gs.use_targeted_ability(&pid("reconnected"), MARK, Some("target"), None, None)
+    gs.use_targeted_ability(&caster, MARK, Some("target"), None, None)
         .await;
     rejected(&mut rx, AbilityRejectReason::Cooldown);
     tokio::time::advance(Duration::from_millis(1)).await;
-    gs.use_targeted_ability(&pid("reconnected"), MARK, Some("target"), None, None)
+    gs.use_targeted_ability(&caster, MARK, Some("target"), None, None)
         .await;
-    assert!(gs
-        .abilities
-        .read()
-        .await
-        .marks_target(&pid("reconnected"), "target"));
+    assert!(gs.abilities.read().await.marks_target(&caster, "target"));
 }
 
 #[tokio::test]
 async fn bow_mark_rejects_wrong_equipment_missing_dead_far_or_other_floor_targets_without_cooldown()
 {
     let gs = make_test_game_state("bow_mark_validation");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     add_mark_target(&gs, "target", 5.0).await;
     gs.use_targeted_ability(&pid("caster"), MARK, Some("target"), None, None)
         .await;
@@ -394,7 +390,7 @@ async fn bow_mark_rejects_wrong_equipment_missing_dead_far_or_other_floor_target
 async fn bow_mark_clears_when_target_dies_disappears_or_caster_changes_floor() {
     for change in ["dead", "despawn", "floor", "caster_dead"] {
         let gs = make_test_game_state(&format!("bow_mark_clear_{change}"));
-        let mut rx = add_mark_player(&gs, "caster", 1).await;
+        let mut rx = add_mark_player(&gs, "caster").await;
         add_mark_target(&gs, "target", 5.0).await;
         gs.use_targeted_ability(&pid("caster"), MARK, Some("target"), None, None)
             .await;
@@ -450,7 +446,7 @@ async fn radiance_accepts_every_weapon_and_empty_hands_without_a_shield() {
     .enumerate()
     {
         let name = format!("light{i}");
-        let mut rx = add_ward_player(&gs, &name, 0.0, i as i64 + 1).await;
+        let mut rx = add_ward_player(&gs, &name, 0.0).await;
         {
             let mut inventories = gs.inventories.write().await;
             let inventory = inventories.get_mut(&pid(&name)).unwrap();
@@ -472,7 +468,7 @@ async fn radiance_accepts_every_weapon_and_empty_hands_without_a_shield() {
 #[tokio::test(start_paused = true)]
 async fn radiance_toggle_is_atomic_and_has_an_eight_hundred_ms_cooldown_both_ways() {
     let gs = make_test_game_state("radiance_toggle");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     let caster = pid("caster");
     tokio::join!(
         gs.use_ability(&caster, RADIANCE),
@@ -510,7 +506,7 @@ async fn radiance_toggle_is_atomic_and_has_an_eight_hundred_ms_cooldown_both_way
 #[tokio::test(start_paused = true)]
 async fn radiance_expires_at_two_minutes_without_clearing_a_later_ward() {
     let gs = make_test_game_state("radiance_expiry");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     gs.use_ability(&pid("caster"), RADIANCE).await;
     tokio::time::advance(Duration::from_secs(80)).await;
     gs.use_ability(&pid("caster"), WARD).await;
@@ -530,7 +526,7 @@ async fn radiance_expires_at_two_minutes_without_clearing_a_later_ward() {
 #[tokio::test(start_paused = true)]
 async fn ward_expiry_does_not_remove_radiance() {
     let gs = make_test_game_state("radiance_independent");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     gs.use_ability(&pid("caster"), WARD).await;
     gs.use_ability(&pid("caster"), RADIANCE).await;
     drain(&mut rx);
@@ -544,10 +540,10 @@ async fn ward_expiry_does_not_remove_radiance() {
 #[tokio::test(start_paused = true)]
 async fn radiance_replicates_light_and_cast_only_to_nearby_same_floor_players() {
     let gs = make_test_game_state("radiance_visibility");
-    add_ward_player(&gs, "caster", 0.0, 1).await;
-    let mut nearby = add_ward_player(&gs, "nearby", 2.0, 2).await;
-    let mut downstairs = add_ward_player(&gs, "downstairs", 2.0, 3).await;
-    let mut far = add_ward_player(&gs, "far", 1000.0, 4).await;
+    add_ward_player(&gs, "caster", 0.0).await;
+    let mut nearby = add_ward_player(&gs, "nearby", 2.0).await;
+    let mut downstairs = add_ward_player(&gs, "downstairs", 2.0).await;
+    let mut far = add_ward_player(&gs, "far", 1000.0).await;
     gs.players
         .write()
         .await
@@ -574,7 +570,7 @@ async fn radiance_replicates_light_and_cast_only_to_nearby_same_floor_players() 
         )));
     }
     assert!(!gs.get_all_players().await[&pid("nearby")].radiance_on);
-    add_ward_player(&gs, "late", 1.0, 5).await;
+    add_ward_player(&gs, "late", 1.0).await;
     assert!(gs.get_all_players().await[&pid("caster")].radiance_on);
     tokio::time::advance(Duration::from_millis(800)).await;
     gs.use_ability(&pid("caster"), RADIANCE).await;
@@ -587,7 +583,7 @@ async fn radiance_replicates_light_and_cast_only_to_nearby_same_floor_players() 
 #[tokio::test(start_paused = true)]
 async fn radiance_rejects_dead_loading_and_mounted_casters_and_clears_on_death_or_logout() {
     let gs = make_test_game_state("radiance_cleanup");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     for state in 0..3 {
         {
             let mut players = gs.players.write().await;
@@ -628,13 +624,13 @@ async fn radiance_rejects_dead_loading_and_mounted_casters_and_clears_on_death_o
         .health = 10;
     gs.use_ability(&pid("caster"), RADIANCE).await;
     gs.remove_player(&pid("caster")).await;
-    let mut next = add_ward_player(&gs, "reconnected", 0.0, 1).await;
-    assert!(!gs.get_all_players().await[&pid("reconnected")].radiance_on);
-    gs.use_ability(&pid("reconnected"), RADIANCE).await;
+    let mut next = add_ward_player(&gs, "caster", 0.0).await;
+    assert!(!gs.get_all_players().await[&pid("caster")].radiance_on);
+    gs.use_ability(&pid("caster"), RADIANCE).await;
     rejected(&mut next, AbilityRejectReason::Cooldown);
 }
 
-async fn add_ward_player(gs: &GameState, name: &str, x: f32, character: i64) -> DirectRx {
+async fn add_ward_player(gs: &GameState, name: &str, x: f32) -> DirectRx {
     gs.add_player(make_player(name, x, 0.0)).await;
     gs.mark_world_ready(&pid(name)).await;
     gs.register_hunger(&pid(name), SATIATION_START).await;
@@ -644,7 +640,7 @@ async fn add_ward_player(gs: &GameState, name: &str, x: f32, character: i64) -> 
     gs.player_characters
         .write()
         .await
-        .insert(pid(name), (character, 0, attrs));
+        .insert(pid(name), (0, attrs));
     let mut inv = PlayerInventory::default();
     inv.equipped
         .insert(EquipSlot::MainHand, bag_item(1, "iron_sword", 1));
@@ -671,7 +667,7 @@ async fn party(gs: &GameState, leader: &str, member: &str) {
 async fn ward_spends_two_mana_and_syncs_and_saves_the_new_state() {
     for before in [15, 3, 2] {
         let gs = make_test_game_state(&format!("ward_mana_{before}"));
-        let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+        let mut rx = add_ward_player(&gs, "caster", 0.0).await;
         let id = pid("caster");
         gs.mana.write().await.get_mut(&id).unwrap().mana = before;
         gs.register_hunger(&id, 0).await;
@@ -699,7 +695,7 @@ async fn ward_spends_two_mana_and_syncs_and_saves_the_new_state() {
 async fn ward_rejects_insufficient_mana_without_buff_cost_or_cooldown() {
     for before in [0, 1] {
         let gs = make_test_game_state(&format!("ward_empty_mana_{before}"));
-        let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+        let mut rx = add_ward_player(&gs, "caster", 0.0).await;
         let id = pid("caster");
         gs.mana.write().await.get_mut(&id).unwrap().mana = before;
         gs.remove_dirty(&id).await;
@@ -718,7 +714,7 @@ async fn ward_rejects_insufficient_mana_without_buff_cost_or_cooldown() {
 #[tokio::test]
 async fn ward_cost_is_unaffected_by_activity_drain_modifiers() {
     let gs = make_test_game_state("ward_fixed_mana_cost");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     let id = pid("caster");
     gs.inflict_debuff(&id, "food_poisoning", Some(true)).await;
     gs.inventories
@@ -740,7 +736,7 @@ async fn ward_cost_is_unaffected_by_activity_drain_modifiers() {
 #[tokio::test]
 async fn ward_rejects_other_classes_without_buff_or_cooldown() {
     let gs = make_test_game_state("ward_class_requirement");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     let id = pid("caster");
     for class in [
         CharacterClass::Rogue,
@@ -789,7 +785,7 @@ async fn ward_checks_weapon_classification_and_off_hand_armor_type() {
     .enumerate()
     {
         let name = format!("ward{i}");
-        let mut rx = add_ward_player(&gs, &name, 0.0, i as i64 + 1).await;
+        let mut rx = add_ward_player(&gs, &name, 0.0).await;
         {
             let mut invs = gs.inventories.write().await;
             let inv = invs.get_mut(&pid(&name)).unwrap();
@@ -832,7 +828,7 @@ async fn ward_affects_caster_and_living_party_members_within_twenty_meters_on_sa
     .into_iter()
     .enumerate()
     {
-        receivers.push(add_ward_player(&gs, name, x, i as i64 + 1).await);
+        receivers.push(add_ward_player(&gs, name, x).await);
         if i > 0 && i < 5 {
             party(&gs, "caster", name).await;
         }
@@ -869,7 +865,7 @@ async fn ward_affects_caster_and_living_party_members_within_twenty_meters_on_sa
 #[tokio::test(start_paused = true)]
 async fn ward_expires_at_sixty_seconds_and_restores_reported_guard() {
     let gs = make_test_game_state("ward_expiry");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     gs.use_ability(&pid("caster"), WARD).await;
     assert_eq!(gs.effective_guard(&pid("caster")).await, 33);
     tokio::time::advance(Duration::from_secs(59)).await;
@@ -890,7 +886,7 @@ async fn ward_expires_at_sixty_seconds_and_restores_reported_guard() {
 #[tokio::test(start_paused = true)]
 async fn ward_cooldown_is_atomic_and_recast_refreshes_without_stacking() {
     let gs = make_test_game_state("ward_refresh");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     let caster = pid("caster");
     tokio::time::advance(Duration::from_secs(16)).await;
     tokio::join!(
@@ -924,8 +920,8 @@ async fn ward_cooldown_is_atomic_and_recast_refreshes_without_stacking() {
 #[tokio::test(start_paused = true)]
 async fn ward_from_another_caster_refreshes_and_uses_current_equipment_guard() {
     let gs = make_test_game_state("ward_party_refresh");
-    add_ward_player(&gs, "first", 0.0, 1).await;
-    add_ward_player(&gs, "second", 1.0, 2).await;
+    add_ward_player(&gs, "first", 0.0).await;
+    add_ward_player(&gs, "second", 1.0).await;
     party(&gs, "first", "second").await;
     gs.use_ability(&pid("first"), WARD).await;
     tokio::time::advance(Duration::from_secs(30)).await;
@@ -941,8 +937,8 @@ async fn ward_from_another_caster_refreshes_and_uses_current_equipment_guard() {
 #[tokio::test(start_paused = true)]
 async fn ward_bonus_follows_caster_level_and_a_weaker_recast_keeps_it() {
     let gs = make_test_game_state("ward_caster_level");
-    add_ward_player(&gs, "veteran", 0.0, 1).await;
-    add_ward_player(&gs, "novice", 1.0, 2).await;
+    add_ward_player(&gs, "veteran", 0.0).await;
+    add_ward_player(&gs, "novice", 1.0).await;
     party(&gs, "veteran", "novice").await;
     gs.players
         .write()
@@ -965,7 +961,7 @@ async fn ward_bonus_follows_caster_level_and_a_weaker_recast_keeps_it() {
 #[tokio::test]
 async fn dead_or_loading_caster_cannot_apply_ward_or_consume_cooldown() {
     let gs = make_test_game_state("ward_dead_loading");
-    let mut rx = add_ward_player(&gs, "caster", 0.0, 1).await;
+    let mut rx = add_ward_player(&gs, "caster", 0.0).await;
     gs.players
         .write()
         .await
@@ -998,20 +994,20 @@ async fn dead_or_loading_caster_cannot_apply_ward_or_consume_cooldown() {
 #[tokio::test(start_paused = true)]
 async fn reconnect_removes_ward_but_preserves_character_cooldown() {
     let gs = make_test_game_state("ward_reconnect");
-    add_ward_player(&gs, "old", 0.0, 1).await;
+    add_ward_player(&gs, "old", 0.0).await;
     gs.use_ability(&pid("old"), WARD).await;
     gs.remove_player(&pid("old")).await;
-    let mut rx = add_ward_player(&gs, "new", 0.0, 1).await;
-    assert_eq!(gs.effective_guard(&pid("new")).await, 31);
-    gs.use_ability(&pid("new"), WARD).await;
+    let mut rx = add_ward_player(&gs, "old", 0.0).await;
+    assert_eq!(gs.effective_guard(&pid("old")).await, 31);
+    gs.use_ability(&pid("old"), WARD).await;
     rejected(&mut rx, AbilityRejectReason::Cooldown);
     tokio::time::advance(Duration::from_secs(45)).await;
-    gs.use_ability(&pid("new"), WARD).await;
-    assert_eq!(gs.effective_guard(&pid("new")).await, 33);
+    gs.use_ability(&pid("old"), WARD).await;
+    assert_eq!(gs.effective_guard(&pid("old")).await, 33);
 }
 
 async fn add_examiner(gs: &GameState) -> DirectRx {
-    let rx = add_ward_player(gs, "examiner", 0.0, 1).await;
+    let rx = add_ward_player(gs, "examiner", 0.0).await;
     gs.inventories
         .write()
         .await
@@ -1057,7 +1053,7 @@ fn inspection_rejected(rx: &mut DirectRx, reason: AbilityRejectReason) {
 async fn auscultation_reports_live_player_stats_and_only_equipped_items_privately() {
     let gs = make_test_game_state("auscultation_player");
     let mut rx = add_examiner(&gs).await;
-    let mut target_rx = add_ward_player(&gs, "target", 2.0, 2).await;
+    let mut target_rx = add_ward_player(&gs, "target", 2.0).await;
     let target_id = pid("target");
     {
         let mut players = gs.players.write().await;
@@ -1116,7 +1112,7 @@ async fn auscultation_reports_live_player_stats_and_only_equipped_items_privatel
 async fn auscultation_can_examine_signe_without_interrupting_her_performance() {
     let gs = make_test_game_state("auscultation_signe_performance");
     let mut rx = add_examiner(&gs).await;
-    let mut signe_rx = add_ward_player(&gs, "Signe", 1.0, 2).await;
+    let mut signe_rx = add_ward_player(&gs, "Signe", 1.0).await;
     let signe = pid("Signe");
     {
         let mut players = gs.players.write().await;
@@ -1153,7 +1149,7 @@ async fn auscultation_can_examine_signe_without_interrupting_her_performance() {
 async fn auscultation_preserves_seated_and_resting_player_poses() {
     let gs = make_test_game_state("auscultation_target_pose");
     let mut rx = add_examiner(&gs).await;
-    let _target_rx = add_ward_player(&gs, "target", 1.0, 2).await;
+    let _target_rx = add_ward_player(&gs, "target", 1.0).await;
     let target = pid("target");
     for kind in ["chair", "bed"] {
         let player = gs.players.read().await[&target].clone();
@@ -1233,7 +1229,7 @@ async fn auscultation_reports_depth_scaled_monster_level_and_current_hp() {
 async fn auscultation_requires_neck_equipment_even_if_carried_or_removed_after_selection() {
     let gs = make_test_game_state("auscultation_equipment");
     let mut rx = add_examiner(&gs).await;
-    let _target_rx = add_ward_player(&gs, "target", 1.0, 2).await;
+    let _target_rx = add_ward_player(&gs, "target", 1.0).await;
     gs.unequip_item(&pid("examiner"), EquipSlot::Neck).await;
     drain(&mut rx);
     examine(&gs, None, Some(pid("target"))).await;
@@ -1252,7 +1248,7 @@ async fn auscultation_requires_neck_equipment_even_if_carried_or_removed_after_s
 async fn auscultation_rejects_missing_ambiguous_dead_distant_or_other_floor_players() {
     let gs = make_test_game_state("auscultation_player_gates");
     let mut rx = add_examiner(&gs).await;
-    let _target_rx = add_ward_player(&gs, "target", 1.0, 2).await;
+    let _target_rx = add_ward_player(&gs, "target", 1.0).await;
     for (monster, player) in [
         (None, None),
         (None, Some(pid("missing"))),
@@ -1324,7 +1320,7 @@ async fn auscultation_rejects_invalid_monsters_and_obstructed_targets_without_sp
 async fn auscultation_is_class_independent_but_rejects_dead_loading_or_mounted_casters() {
     let gs = make_test_game_state("auscultation_caster_gates");
     let mut rx = add_examiner(&gs).await;
-    let _target_rx = add_ward_player(&gs, "target", 1.0, 2).await;
+    let _target_rx = add_ward_player(&gs, "target", 1.0).await;
     for (health, mount, ready_at) in [
         (0, None, 0),
         (100, Some(onlinerpg_shared::mount::MountKind::Horse), 0),
@@ -1363,7 +1359,7 @@ async fn auscultation_is_class_independent_but_rejects_dead_loading_or_mounted_c
 async fn auscultation_serializes_simultaneous_casts_and_releases_cooldown_after_800ms() {
     let gs = make_test_game_state("auscultation_cooldown");
     let mut rx = add_examiner(&gs).await;
-    let _target_rx = add_ward_player(&gs, "target", 1.0, 2).await;
+    let _target_rx = add_ward_player(&gs, "target", 1.0).await;
     tokio::join!(
         examine(&gs, None, Some(pid("target"))),
         examine(&gs, None, Some(pid("target")))
@@ -1393,8 +1389,8 @@ async fn auscultation_serializes_simultaneous_casts_and_releases_cooldown_after_
 
 const RAGE: AbilityId = AbilityId::Rage;
 
-async fn add_rage_player(gs: &GameState, name: &str, character: i64) -> DirectRx {
-    let rx = add_ward_player(gs, name, 0.0, character).await;
+async fn add_rage_player(gs: &GameState, name: &str) -> DirectRx {
+    let rx = add_ward_player(gs, name, 0.0).await;
     gs.players.write().await.get_mut(&pid(name)).unwrap().class = CharacterClass::Barbarian;
     rx
 }
@@ -1402,7 +1398,7 @@ async fn add_rage_player(gs: &GameState, name: &str, character: i64) -> DirectRx
 #[tokio::test(start_paused = true)]
 async fn rage_spends_one_mana_lowers_guard_and_expires_after_ten_seconds() {
     let gs = make_test_game_state("rage_cast");
-    let mut rx = add_rage_player(&gs, "caster", 1).await;
+    let mut rx = add_rage_player(&gs, "caster").await;
     let id = pid("caster");
     gs.remove_dirty(&id).await;
     gs.use_ability(&id, RAGE).await;
@@ -1435,8 +1431,8 @@ async fn rage_spends_one_mana_lowers_guard_and_expires_after_ten_seconds() {
 #[tokio::test]
 async fn rage_is_visible_to_nearby_players_and_clears_on_weapon_loss() {
     let gs = make_test_game_state("rage_visible");
-    add_rage_player(&gs, "caster", 1).await;
-    let mut watcher = add_ward_player(&gs, "watcher", 3.0, 2).await;
+    add_rage_player(&gs, "caster").await;
+    let mut watcher = add_ward_player(&gs, "watcher", 3.0).await;
     let id = pid("caster");
     gs.use_ability(&id, RAGE).await;
     assert!(drain(&mut watcher).iter().any(|m| matches!(m,
@@ -1449,7 +1445,7 @@ async fn rage_is_visible_to_nearby_players_and_clears_on_weapon_loss() {
 #[tokio::test]
 async fn rage_rejects_other_classes_missing_melee_weapon_and_mana_without_cost() {
     let gs = make_test_game_state("rage_requirements");
-    let mut rx = add_rage_player(&gs, "caster", 1).await;
+    let mut rx = add_rage_player(&gs, "caster").await;
     let id = pid("caster");
     let expect_rejected = |rx: &mut DirectRx, reason| {
         let responses = drain(rx);
@@ -1499,7 +1495,7 @@ async fn rage_rejects_other_classes_missing_melee_weapon_and_mana_without_cost()
 #[tokio::test(start_paused = true)]
 async fn rage_has_a_twenty_second_character_cooldown() {
     let gs = make_test_game_state("rage_cooldown");
-    let mut rx = add_rage_player(&gs, "caster", 1).await;
+    let mut rx = add_rage_player(&gs, "caster").await;
     let id = pid("caster");
     tokio::join!(gs.use_ability(&id, RAGE), gs.use_ability(&id, RAGE));
     assert_eq!(gs.mana.read().await[&id].mana, 14);
@@ -1509,7 +1505,7 @@ async fn rage_has_a_twenty_second_character_cooldown() {
     rejected(&mut rx, AbilityRejectReason::Cooldown);
     assert_eq!(gs.mana.read().await[&id].mana, 14);
     gs.remove_player(&id).await;
-    let mut rx = add_rage_player(&gs, "caster", 1).await;
+    let mut rx = add_rage_player(&gs, "caster").await;
     gs.use_ability(&id, RAGE).await;
     rejected(&mut rx, AbilityRejectReason::Cooldown);
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -1521,8 +1517,8 @@ async fn rage_has_a_twenty_second_character_cooldown() {
 async fn each_successful_cast_logs_one_ability_use_line() {
     use tracing::instrument::WithSubscriber;
     let gs = make_test_game_state("ability_use_log");
-    add_ward_player(&gs, "knight", 0.0, 1).await;
-    add_ward_player(&gs, "squire", 1.0, 2).await;
+    add_ward_player(&gs, "knight", 0.0).await;
+    add_ward_player(&gs, "squire", 1.0).await;
     party(&gs, "knight", "squire").await;
     let (subscriber, buffer) = crate::test_util::capture_logs();
     async {
@@ -1549,8 +1545,8 @@ async fn each_successful_cast_logs_one_ability_use_line() {
 #[tokio::test]
 async fn rage_guard_penalty_comes_off_the_warded_guard() {
     let gs = make_test_game_state("rage_with_ward");
-    add_rage_player(&gs, "barbarian", 1).await;
-    add_ward_player(&gs, "knight", 1.0, 2).await;
+    add_rage_player(&gs, "barbarian").await;
+    add_ward_player(&gs, "knight", 1.0).await;
     party(&gs, "knight", "barbarian").await;
     gs.use_ability(&pid("knight"), WARD).await;
     assert_eq!(gs.effective_guard(&pid("barbarian")).await, 33);
@@ -1561,7 +1557,7 @@ async fn rage_guard_penalty_comes_off_the_warded_guard() {
 #[tokio::test]
 async fn rage_survives_melee_swaps_but_ends_without_a_melee_weapon() {
     let gs = make_test_game_state("rage_weapon_loss");
-    let mut rx = add_rage_player(&gs, "caster", 1).await;
+    let mut rx = add_rage_player(&gs, "caster").await;
     let id = pid("caster");
     {
         let mut inventories = gs.inventories.write().await;
@@ -1580,7 +1576,7 @@ async fn rage_survives_melee_swaps_but_ends_without_a_melee_weapon() {
         .any(|m| matches!(m, ServerMessage::BuffUpdate { buffs } if buffs.is_empty())));
 
     let gs = make_test_game_state("rage_weapon_unequip");
-    add_rage_player(&gs, "caster", 1).await;
+    add_rage_player(&gs, "caster").await;
     gs.use_ability(&id, RAGE).await;
     gs.unequip_item(&id, EquipSlot::OffHand).await;
     assert!(gs.abilities.read().await.raging(&id));
@@ -1591,7 +1587,7 @@ async fn rage_survives_melee_swaps_but_ends_without_a_melee_weapon() {
 #[tokio::test]
 async fn rage_ends_on_death() {
     let gs = make_test_game_state("rage_death");
-    add_rage_player(&gs, "caster", 1).await;
+    add_rage_player(&gs, "caster").await;
     let id = pid("caster");
     gs.use_ability(&id, RAGE).await;
     gs.players.write().await.get_mut(&id).unwrap().health = 0;
@@ -1608,7 +1604,7 @@ async fn rage_adds_level_scaled_damage_to_melee_hits() {
         let mut hits = 0;
         for attempt in 0..12 {
             let gs = make_test_game_state(&format!("rage_damage_{raging}_{attempt}"));
-            add_rage_player(&gs, "caster", 1).await;
+            add_rage_player(&gs, "caster").await;
             let id = pid("caster");
             gs.players.write().await.get_mut(&id).unwrap().level = 50;
             gs.inventories
@@ -1641,8 +1637,8 @@ async fn rage_adds_level_scaled_damage_to_melee_hits() {
 
 const ROAR: AbilityId = AbilityId::PrimalRoar;
 
-async fn add_roar_player(gs: &GameState, name: &str, character: i64) -> DirectRx {
-    let rx = add_ward_player(gs, name, 0.0, character).await;
+async fn add_roar_player(gs: &GameState, name: &str) -> DirectRx {
+    let rx = add_ward_player(gs, name, 0.0).await;
     let mut players = gs.players.write().await;
     let player = players.get_mut(&pid(name)).unwrap();
     player.class = CharacterClass::Caveman;
@@ -1670,7 +1666,7 @@ fn temp_health_updates(rx: &mut DirectRx) -> Vec<u32> {
 #[tokio::test(start_paused = true)]
 async fn primal_roar_spends_one_mana_and_shields_for_ten_seconds() {
     let gs = make_test_game_state("roar_cast");
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     gs.remove_dirty(&id).await;
     gs.use_ability(&id, ROAR).await;
@@ -1698,7 +1694,7 @@ async fn primal_roar_spends_one_mana_and_shields_for_ten_seconds() {
 #[tokio::test]
 async fn primal_roar_shield_is_at_least_four_and_spent_before_health() {
     let gs = make_test_game_state("roar_minimum");
-    add_roar_player(&gs, "caster", 1).await;
+    add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     gs.players.write().await.get_mut(&id).unwrap().max_health = 14;
     gs.use_ability(&id, ROAR).await;
@@ -1716,7 +1712,7 @@ async fn primal_roar_shield_is_at_least_four_and_spent_before_health() {
 #[tokio::test]
 async fn primal_roar_shield_takes_monster_blows_before_health() {
     let gs = make_test_game_state("roar_absorb");
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     let mut attacker = make_monster(
         "attacker",
@@ -1758,7 +1754,7 @@ async fn primal_roar_shield_takes_monster_blows_before_health() {
 #[tokio::test]
 async fn primal_roar_ends_when_the_shield_is_spent_or_the_caster_dies() {
     let gs = make_test_game_state("roar_spent");
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     gs.use_ability(&id, ROAR).await;
     drain(&mut rx);
@@ -1770,7 +1766,7 @@ async fn primal_roar_ends_when_the_shield_is_spent_or_the_caster_dies() {
         .any(|m| matches!(m, ServerMessage::BuffUpdate { buffs } if buffs.is_empty())));
 
     let gs = make_test_game_state("roar_death");
-    add_roar_player(&gs, "caster", 1).await;
+    add_roar_player(&gs, "caster").await;
     gs.use_ability(&id, ROAR).await;
     gs.players.write().await.get_mut(&id).unwrap().health = 0;
     gs.on_player_died(&id, "test").await;
@@ -1787,7 +1783,7 @@ async fn wait_for_stomp() {
 #[tokio::test(start_paused = true)]
 async fn primal_roar_staggers_and_provokes_monsters_within_reach() {
     let gs = make_test_game_state("roar_stagger");
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     add_roar_target(&gs, "near", 3.5, 0, true).await;
     add_roar_target(&gs, "far", 4.5, 0, true).await;
@@ -1821,7 +1817,7 @@ async fn primal_roar_staggers_and_provokes_monsters_within_reach() {
 #[tokio::test(start_paused = true)]
 async fn primal_roar_with_nothing_near_leaves_the_caster_out_of_combat() {
     let gs = make_test_game_state("roar_alone");
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     gs.use_ability(&id, ROAR).await;
     wait_for_stomp().await;
@@ -1834,7 +1830,7 @@ async fn primal_roar_with_nothing_near_leaves_the_caster_out_of_combat() {
 #[tokio::test]
 async fn primal_roar_rejects_other_classes_and_mana_without_cost() {
     let gs = make_test_game_state("roar_requirements");
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     gs.players.write().await.get_mut(&id).unwrap().class = CharacterClass::Barbarian;
     gs.use_ability(&id, ROAR).await;
@@ -1859,7 +1855,7 @@ async fn primal_roar_rejects_other_classes_and_mana_without_cost() {
 #[tokio::test(start_paused = true)]
 async fn primal_roar_has_a_thirty_second_character_cooldown() {
     let gs = make_test_game_state("roar_cooldown");
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     tokio::join!(gs.use_ability(&id, ROAR), gs.use_ability(&id, ROAR));
     assert_eq!(gs.mana.read().await[&id].mana, 14);
@@ -1868,7 +1864,7 @@ async fn primal_roar_has_a_thirty_second_character_cooldown() {
     gs.use_ability(&id, ROAR).await;
     rejected(&mut rx, AbilityRejectReason::Cooldown);
     gs.remove_player(&id).await;
-    let mut rx = add_roar_player(&gs, "caster", 1).await;
+    let mut rx = add_roar_player(&gs, "caster").await;
     gs.use_ability(&id, ROAR).await;
     rejected(&mut rx, AbilityRejectReason::Cooldown);
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -1879,7 +1875,7 @@ async fn primal_roar_has_a_thirty_second_character_cooldown() {
 #[tokio::test(start_paused = true)]
 async fn primal_roar_does_not_reach_through_walls() {
     let gs = make_test_game_state("roar_wall");
-    add_roar_player(&gs, "caster", 1).await;
+    add_roar_player(&gs, "caster").await;
     let id = pid("caster");
     gs.players.write().await.get_mut(&id).unwrap().position.z = 0.5;
     add_roar_target(&gs, "behind", 3.5, 0, true).await;
@@ -1899,8 +1895,8 @@ async fn primal_roar_does_not_reach_through_walls() {
 #[tokio::test]
 async fn primal_roar_holds_the_casters_next_swing_through_the_roar() {
     let gs = make_test_game_state("roar_swing_hold");
-    add_roar_player(&gs, "caster", 1).await;
-    add_ward_player(&gs, "other", 2.0, 2).await;
+    add_roar_player(&gs, "caster").await;
+    add_ward_player(&gs, "other", 2.0).await;
     let id = pid("caster");
     assert!(gs.player_attack_ready(&id).await);
     gs.use_ability(&id, ROAR).await;
@@ -1913,8 +1909,8 @@ async fn primal_roar_holds_the_casters_next_swing_through_the_roar() {
 
 const CHARGE: AbilityId = AbilityId::ValhallaCharge;
 
-async fn add_charge_player(gs: &GameState, name: &str, character: i64) -> DirectRx {
-    let rx = add_ward_player(gs, name, 0.0, character).await;
+async fn add_charge_player(gs: &GameState, name: &str) -> DirectRx {
+    let rx = add_ward_player(gs, name, 0.0).await;
     gs.players.write().await.get_mut(&pid(name)).unwrap().class = CharacterClass::Valkyrie;
     rx
 }
@@ -1949,8 +1945,8 @@ fn charge_cooldown_ms(updates: &[ServerMessage]) -> Option<u64> {
 #[tokio::test(start_paused = true)]
 async fn valhalla_charge_dashes_into_reach_and_strikes_once() {
     let gs = make_test_game_state("charge_cast");
-    let mut rx = add_charge_player(&gs, "caster", 1).await;
-    let mut watcher = add_ward_player(&gs, "watcher", 3.0, 2).await;
+    let mut rx = add_charge_player(&gs, "caster").await;
+    let mut watcher = add_ward_player(&gs, "watcher", 3.0).await;
     add_charge_target(&gs, "target", 7.0).await;
     let id = pid("caster");
     gs.remove_dirty(&id).await;
@@ -1997,7 +1993,7 @@ async fn valhalla_charge_dashes_into_reach_and_strikes_once() {
 #[tokio::test(start_paused = true)]
 async fn valhalla_charge_slows_bosses_and_stagger_immune_monsters_for_half_as_long() {
     let gs = make_test_game_state("charge_boss_slow");
-    let mut rx = add_charge_player(&gs, "caster", 1).await;
+    let mut rx = add_charge_player(&gs, "caster").await;
     for (id, monster_type, duration) in [
         ("plain", "test_monster", 3_000),
         ("boss", "goblin_boss", 1_500),
@@ -2021,7 +2017,7 @@ async fn valhalla_charge_slows_bosses_and_stagger_immune_monsters_for_half_as_lo
 #[tokio::test]
 async fn valhalla_charge_rejects_without_spending_mana_or_cooldown() {
     let gs = make_test_game_state("charge_requirements");
-    let mut rx = add_charge_player(&gs, "caster", 1).await;
+    let mut rx = add_charge_player(&gs, "caster").await;
     let id = pid("caster");
     add_charge_target(&gs, "target", 7.0).await;
     add_charge_target(&gs, "close", 3.5).await;
@@ -2097,7 +2093,7 @@ async fn valhalla_charge_rejects_without_spending_mana_or_cooldown() {
 #[tokio::test(start_paused = true)]
 async fn valhalla_charge_cut_short_keeps_its_cooldown_and_skips_the_swing() {
     let gs = make_test_game_state("charge_cut_short");
-    let mut rx = add_charge_player(&gs, "caster", 1).await;
+    let mut rx = add_charge_player(&gs, "caster").await;
     let id = pid("caster");
     add_charge_target(&gs, "target", 7.0).await;
     charge(&gs, "caster", "target").await;
@@ -2125,14 +2121,14 @@ async fn valhalla_charge_cut_short_keeps_its_cooldown_and_skips_the_swing() {
 
 const PRAYER: AbilityId = AbilityId::HealingPrayer;
 
-async fn add_priest(gs: &GameState, name: &str, character: i64) -> DirectRx {
-    let rx = add_ward_player(gs, name, 0.0, character).await;
+async fn add_priest(gs: &GameState, name: &str) -> DirectRx {
+    let rx = add_ward_player(gs, name, 0.0).await;
     gs.players.write().await.get_mut(&pid(name)).unwrap().class = CharacterClass::Priest;
     rx
 }
 
-async fn add_wounded(gs: &GameState, name: &str, x: f32, character: i64) -> DirectRx {
-    let rx = add_ward_player(gs, name, x, character).await;
+async fn add_wounded(gs: &GameState, name: &str, x: f32) -> DirectRx {
+    let rx = add_ward_player(gs, name, x).await;
     let mut players = gs.players.write().await;
     let player = players.get_mut(&pid(name)).unwrap();
     player.health = 10;
@@ -2167,8 +2163,8 @@ fn health_seen(updates: &[ServerMessage], name: &str) -> Option<(u32, u32)> {
 #[tokio::test(start_paused = true)]
 async fn healing_prayer_heals_two_d6_plus_level_and_wisdom_for_six_mana() {
     let gs = make_test_game_state("prayer_heal");
-    let mut rx = add_priest(&gs, "caster", 1).await;
-    let mut ally = add_wounded(&gs, "ally", 5.0, 2).await;
+    let mut rx = add_priest(&gs, "caster").await;
+    let mut ally = add_wounded(&gs, "ally", 5.0).await;
     let id = pid("caster");
     gs.players.write().await.get_mut(&id).unwrap().level = 30;
     gs.player_characters
@@ -2176,7 +2172,7 @@ async fn healing_prayer_heals_two_d6_plus_level_and_wisdom_for_six_mana() {
         .await
         .get_mut(&id)
         .unwrap()
-        .2
+        .1
         .wis = 17;
     pray(&gs, None, Some("ally")).await;
     let health = gs.players.read().await[&pid("ally")].health;
@@ -2205,7 +2201,7 @@ async fn healing_prayer_heals_two_d6_plus_level_and_wisdom_for_six_mana() {
 #[tokio::test]
 async fn healing_prayer_heals_the_caster_by_default_and_discards_overflow() {
     let gs = make_test_game_state("prayer_self");
-    let mut rx = add_priest(&gs, "caster", 1).await;
+    let mut rx = add_priest(&gs, "caster").await;
     let id = pid("caster");
     gs.players.write().await.get_mut(&id).unwrap().health = 9;
     gs.use_ability(&id, PRAYER).await;
@@ -2218,8 +2214,8 @@ async fn healing_prayer_heals_the_caster_by_default_and_discards_overflow() {
 #[tokio::test]
 async fn healing_prayer_rejects_without_cost() {
     let gs = make_test_game_state("prayer_rejects");
-    let mut rx = add_priest(&gs, "caster", 1).await;
-    add_wounded(&gs, "ally", 5.0, 2).await;
+    let mut rx = add_priest(&gs, "caster").await;
+    add_wounded(&gs, "ally", 5.0).await;
     let set_ally = |x: f32, floor: i8, health: u32| {
         let gs = gs.clone();
         async move {
@@ -2273,7 +2269,7 @@ async fn healing_prayer_rejects_without_cost() {
 #[tokio::test]
 async fn healing_prayer_harms_only_undead_monsters_and_can_kill_them() {
     let gs = make_test_game_state("prayer_undead");
-    let mut rx = add_priest(&gs, "caster", 1).await;
+    let mut rx = add_priest(&gs, "caster").await;
     add_charge_target(&gs, "target", 6.0).await;
     gs.monsters
         .write()
@@ -2308,7 +2304,10 @@ async fn healing_prayer_harms_only_undead_monsters_and_can_kill_them() {
         weak.monster_type = "skeleton_weak".into();
         weak.health = 1;
     }
-    gs.abilities.write().await.start_cooldown(1, PRAYER, 0);
+    gs.abilities
+        .write()
+        .await
+        .start_cooldown(pid("caster").character_id(), PRAYER, 0);
     pray(&gs, Some("weak"), None).await;
     assert_eq!(gs.monsters.read().await["weak"].state, MonsterState::Dead);
 }
@@ -2316,12 +2315,15 @@ async fn healing_prayer_harms_only_undead_monsters_and_can_kill_them() {
 #[tokio::test]
 async fn healing_prayer_puts_the_caster_in_combat_only_when_the_target_fights() {
     let gs = make_test_game_state("prayer_combat_time");
-    add_priest(&gs, "caster", 1).await;
-    add_wounded(&gs, "ally", 5.0, 2).await;
+    add_priest(&gs, "caster").await;
+    add_wounded(&gs, "ally", 5.0).await;
     pray(&gs, None, Some("ally")).await;
     assert_eq!(gs.players.read().await[&pid("caster")].last_combat_at, 0);
 
-    gs.abilities.write().await.start_cooldown(1, PRAYER, 0);
+    gs.abilities
+        .write()
+        .await
+        .start_cooldown(pid("caster").character_id(), PRAYER, 0);
     gs.players
         .write()
         .await
@@ -2337,10 +2339,10 @@ async fn healing_prayer_puts_the_caster_in_combat_only_when_the_target_fights() 
 #[tokio::test]
 async fn other_players_hp_reaches_only_themselves_and_stethoscope_wearers() {
     let gs = make_test_game_state("hp_privacy");
-    add_priest(&gs, "caster", 1).await;
-    let mut ally = add_wounded(&gs, "ally", 5.0, 2).await;
-    let mut watcher = add_ward_player(&gs, "watcher", 3.0, 3).await;
-    let mut doctor = add_ward_player(&gs, "doctor", 4.0, 4).await;
+    add_priest(&gs, "caster").await;
+    let mut ally = add_wounded(&gs, "ally", 5.0).await;
+    let mut watcher = add_ward_player(&gs, "watcher", 3.0).await;
+    let mut doctor = add_ward_player(&gs, "doctor", 4.0).await;
     let mut gear = gs.inventories.read().await[&pid("doctor")].clone();
     gear.equipped
         .insert(EquipSlot::Neck, bag_item(9, "stethoscope", 1));
@@ -2408,8 +2410,8 @@ async fn other_players_hp_reaches_only_themselves_and_stethoscope_wearers() {
 const HYMN: AbilityId = AbilityId::BattleHymn;
 const MUSIC: &str = onlinerpg_shared::messages::MUSIC_EMOTE;
 
-async fn add_bard(gs: &GameState, name: &str, x: f32, character: i64) -> DirectRx {
-    let rx = add_ward_player(gs, name, x, character).await;
+async fn add_bard(gs: &GameState, name: &str, x: f32) -> DirectRx {
+    let rx = add_ward_player(gs, name, x).await;
     gs.players.write().await.get_mut(&pid(name)).unwrap().class = CharacterClass::Bard;
     give(gs, &pid(name), bag_item(9, "worn_mandolin", 1)).await;
     rx
@@ -2442,10 +2444,10 @@ async fn finish_playing(gs: &GameState) {
 #[tokio::test(start_paused = true)]
 async fn battle_hymn_plays_ten_seconds_then_speeds_up_the_party_for_ten_minutes() {
     let gs = make_test_game_state("hymn_cast");
-    let mut bard_rx = add_bard(&gs, "bard", 0.0, 1).await;
-    let mut near_rx = add_ward_player(&gs, "near", 19.0, 2).await;
-    add_ward_player(&gs, "far", 21.0, 3).await;
-    add_ward_player(&gs, "stranger", 3.0, 4).await;
+    let mut bard_rx = add_bard(&gs, "bard", 0.0).await;
+    let mut near_rx = add_ward_player(&gs, "near", 19.0).await;
+    add_ward_player(&gs, "far", 21.0).await;
+    add_ward_player(&gs, "stranger", 3.0).await;
     party(&gs, "bard", "near").await;
     party(&gs, "bard", "far").await;
     drain(&mut near_rx);
@@ -2529,7 +2531,7 @@ async fn battle_hymn_plays_ten_seconds_then_speeds_up_the_party_for_ten_minutes(
 #[tokio::test(start_paused = true)]
 async fn stopping_the_tune_interrupts_the_hymn_at_no_cost() {
     let gs = make_test_game_state("hymn_interrupt");
-    let mut rx = add_bard(&gs, "bard", 0.0, 1).await;
+    let mut rx = add_bard(&gs, "bard", 0.0).await;
     let id = pid("bard");
     gs.use_ability(&id, HYMN).await;
     gs.use_ability(&id, HYMN).await;
@@ -2551,7 +2553,7 @@ async fn stopping_the_tune_interrupts_the_hymn_at_no_cost() {
 #[tokio::test]
 async fn a_landed_blow_interrupts_the_hymn() {
     let gs = make_test_game_state("hymn_hit");
-    add_bard(&gs, "bard", 0.0, 1).await;
+    add_bard(&gs, "bard", 0.0).await;
     let id = pid("bard");
     {
         let mut players = gs.players.write().await;
@@ -2591,7 +2593,7 @@ async fn a_landed_blow_interrupts_the_hymn() {
 #[tokio::test(start_paused = true)]
 async fn battle_hymn_takes_over_a_live_performance() {
     let gs = make_test_game_state("hymn_live");
-    let mut rx = add_bard(&gs, "bard", 0.0, 1).await;
+    let mut rx = add_bard(&gs, "bard", 0.0).await;
     let id = pid("bard");
     gs.start_live_instrument(&id).await;
     drain(&mut rx);
@@ -2612,7 +2614,7 @@ async fn battle_hymn_takes_over_a_live_performance() {
 async fn battle_hymn_takes_over_a_play_music_tune() {
     let gs = make_test_game_state("hymn_play_music");
     let auth = make_test_auth("hymn_play_music");
-    add_bard(&gs, "bard", 0.0, 1).await;
+    add_bard(&gs, "bard", 0.0).await;
     let id = pid("bard");
     gs.send_chat_message(&id, "/play_music twilight".to_string(), &auth)
         .await;
@@ -2631,12 +2633,12 @@ async fn battle_hymn_takes_over_a_play_music_tune() {
 #[tokio::test(start_paused = true)]
 async fn battle_hymn_needs_a_bard_an_instrument_and_mana_at_both_ends() {
     let gs = make_test_game_state("hymn_reject");
-    let mut knight = add_ward_player(&gs, "knight", 0.0, 1).await;
+    let mut knight = add_ward_player(&gs, "knight", 0.0).await;
     give(&gs, &pid("knight"), bag_item(9, "worn_mandolin", 1)).await;
     gs.use_ability(&pid("knight"), HYMN).await;
     rejected(&mut knight, AbilityRejectReason::Unavailable);
 
-    let mut bard = add_bard(&gs, "bard", 5.0, 2).await;
+    let mut bard = add_bard(&gs, "bard", 5.0).await;
     let id = pid("bard");
     gs.inventories
         .write()
@@ -2666,9 +2668,9 @@ async fn battle_hymn_needs_a_bard_an_instrument_and_mana_at_both_ends() {
 #[tokio::test(start_paused = true)]
 async fn another_hymn_renews_the_buff_without_stacking() {
     let gs = make_test_game_state("hymn_stack");
-    add_bard(&gs, "bard", 0.0, 1).await;
-    add_bard(&gs, "minstrel", 4.0, 2).await;
-    let mut member_rx = add_ward_player(&gs, "member", 2.0, 3).await;
+    add_bard(&gs, "bard", 0.0).await;
+    add_bard(&gs, "minstrel", 4.0).await;
+    let mut member_rx = add_ward_player(&gs, "member", 2.0).await;
     party(&gs, "bard", "minstrel").await;
     party(&gs, "bard", "member").await;
     gs.use_ability(&pid("bard"), HYMN).await;
@@ -2686,7 +2688,7 @@ async fn another_hymn_renews_the_buff_without_stacking() {
 #[tokio::test(start_paused = true)]
 async fn death_drops_the_hymn_buff() {
     let gs = make_test_game_state("hymn_death");
-    add_bard(&gs, "bard", 0.0, 1).await;
+    add_bard(&gs, "bard", 0.0).await;
     gs.use_ability(&pid("bard"), HYMN).await;
     finish_playing(&gs).await;
     assert_eq!(hymn_speed(&gs, "bard").await, 1.08);
@@ -2697,8 +2699,8 @@ async fn death_drops_the_hymn_buff() {
 #[tokio::test]
 async fn monster_hp_reaches_only_stethoscope_wearers() {
     let gs = make_test_game_state("monster_hp_privacy");
-    let mut watcher = add_ward_player(&gs, "watcher", 3.0, 3).await;
-    let mut doctor = add_ward_player(&gs, "doctor", 4.0, 4).await;
+    let mut watcher = add_ward_player(&gs, "watcher", 3.0).await;
+    let mut doctor = add_ward_player(&gs, "doctor", 4.0).await;
     let mut gear = gs.inventories.read().await[&pid("doctor")].clone();
     gear.equipped
         .insert(EquipSlot::Neck, bag_item(9, "stethoscope", 1));

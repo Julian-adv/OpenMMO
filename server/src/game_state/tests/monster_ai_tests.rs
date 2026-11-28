@@ -866,7 +866,7 @@ async fn medusas_gaze_strikes_those_in_sight_in_the_fan() {
         player.max_health = 600;
         drop(players);
         game_state
-            .register_player_character(&pid(name), 1, 0, attrs_with_cha(10), 0, Some(100))
+            .register_player_character(&pid(name), 0, attrs_with_cha(10), 0, Some(100))
             .await;
     }
     let medusa = game_state

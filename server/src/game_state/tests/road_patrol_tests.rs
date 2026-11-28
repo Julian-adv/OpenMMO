@@ -377,7 +377,7 @@ async fn a_penned_guard_forfeits_every_ring_around_it_without_warning() {
         0,
         Some(5.05)
     ));
-    let owner_id = game.player_characters.read().await[&pid("Builder")].0;
+    let owner_id = pid("Builder").character_id();
     assert!(auth.impounded_items(owner_id).unwrap().is_empty());
     assert_eq!(fences(&game, "Builder").await, 83);
     let mail = drain(&mut owner_rx)
@@ -867,11 +867,11 @@ async fn a_recruit_on_watch_clears_the_road_under_the_sergeants_lap() {
     use onlinerpg_shared::schedule::WATCH_GEAR_RACK;
     let (game, auth, _owner_rx, _guard_rx) = setup("recruit_sweep").await;
     build(&game, &auth).await;
-    let recruit = create_test_character(&auth, &auth.login_google("Recruit").unwrap(), "Recruit");
+    create_test_character(&auth, &auth.login_google("Recruit").unwrap(), "Recruit");
     let mut walker = make_player("Recruit", 3.0, 2.0);
     walker.position.y = 5.05;
     game.add_player(walker).await;
-    game.register_player_character(&pid("Recruit"), recruit.id, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&pid("Recruit"), 0, attrs_with_cha(10), 0, None)
         .await;
     game.inventories
         .write()

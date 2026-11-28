@@ -435,9 +435,8 @@ pub struct GameState {
     direct_channels: Arc<RwLock<HashMap<PlayerId, mpsc::UnboundedSender<Bytes>>>>,
     account_watches: Arc<std::sync::Mutex<HashMap<String, Arc<watch::AccountWatch>>>>,
     player_watches: Arc<std::sync::Mutex<HashMap<PlayerId, Arc<watch::AccountWatch>>>>,
-    // player_id → (character_id, current_xp, attributes)
-    #[allow(clippy::type_complexity)]
-    player_characters: Arc<RwLock<HashMap<PlayerId, (i64, u64, CharacterAttributes)>>>,
+    // player_id → (current_xp, attributes)
+    player_characters: Arc<RwLock<HashMap<PlayerId, (u64, CharacterAttributes)>>>,
     /// player_id → current gold (smallest currency unit). Kept out of the
     /// broadcast `Player` struct: gold is private to its owner.
     player_gold: Arc<RwLock<HashMap<PlayerId, i64>>>,
@@ -584,9 +583,7 @@ pub struct GameState {
     parties: Arc<RwLock<party::Parties>>,
     abilities: Arc<RwLock<abilities::Abilities>>,
     /// (character_id, merchant npc name) → units that character sold to
-    /// that merchant, repurchasable at the recorded payout. Keyed by
-    /// character (not the per-session player id) so the list survives a
-    /// reconnect. Capped per pair (oldest dropped) and in-memory only.
+    /// that merchant, repurchasable at the recorded payout. Capped per pair (oldest dropped) and in-memory only.
     /// Entries expire after `BUYBACK_TTL_MS`; reads filter expiry inline and
     /// `tick_buyback_expiry` drops them along with pairs left empty, so the
     /// map stays bounded on a long uptime — nothing else ever removes a key.
@@ -609,9 +606,8 @@ pub struct GameState {
     /// restart does. Expired entries are pruned on mute/unmute and on lookup.
     muted_until: Arc<RwLock<HashMap<String, (String, Instant)>>>,
     /// (character_id, dungeon entrance id) → world clock seconds at that
-    /// character's last chest open. Keyed by character (not the per-session
-    /// player id) and DB-backed, so the refill gate survives a reconnect and
-    /// a restart. Seeded at login; entries are dropped once the night they
+    /// character's last chest open. DB-backed, so the refill gate survives a
+    /// restart. Seeded at login; entries are dropped once the night they
     /// record has passed (`claim_chest_open`), not on logout — a logout hook
     /// would race the session replacement that clears it.
     #[allow(clippy::type_complexity)]

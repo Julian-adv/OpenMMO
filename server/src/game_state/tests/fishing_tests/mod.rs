@@ -34,7 +34,7 @@ async fn make_angler(game_state: &GameState, name: &str) -> (PlayerId, DirectRx)
         },
     );
     game_state
-        .register_player_character(&id, 1, 0, attrs_with_cha(10), 0, None)
+        .register_player_character(&id, 0, attrs_with_cha(10), 0, None)
         .await;
     let mut skills = onlinerpg_shared::skills::Skills::default();
     skills.learn(onlinerpg_shared::skills::SkillId::Fishing);

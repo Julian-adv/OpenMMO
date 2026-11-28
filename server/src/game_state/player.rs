@@ -194,7 +194,6 @@ impl super::GameState {
     pub async fn register_player_character(
         &self,
         player_id: &PlayerId,
-        character_id: i64,
         xp: u64,
         attributes: CharacterAttributes,
         gold: i64,
@@ -202,9 +201,10 @@ impl super::GameState {
     ) {
         {
             let mut map = self.player_characters.write().await;
-            map.insert(*player_id, (character_id, xp, attributes));
+            map.insert(*player_id, (xp, attributes));
         }
-        self.combat_audit.register(*player_id, character_id);
+        self.combat_audit
+            .register(*player_id, player_id.character_id());
         if let Some(player) = self.players.read().await.get(player_id) {
             self.combat_audit.observe(player);
         }
@@ -416,11 +416,7 @@ impl super::GameState {
 
     /// Includes a body still lingering after its owner disconnected.
     pub(crate) async fn character_in_game(&self, character_id: i64) -> bool {
-        self.player_characters
-            .read()
-            .await
-            .values()
-            .any(|(id, _, _)| *id == character_id)
+        self.player_id_of_character(character_id).await.is_some()
     }
 
     pub(crate) async fn change_character_deletion(
@@ -761,11 +757,11 @@ impl super::GameState {
         let mut characters = Vec::with_capacity(player_characters.len());
         let mut inventory_rows = Vec::with_capacity(player_characters.len());
 
-        for (player_id, (character_id, xp, _)) in player_characters.iter() {
+        for (player_id, (xp, _)) in player_characters.iter() {
             if let Some(player) = players.get(player_id) {
                 characters.push(build_save_data(
                     player,
-                    *character_id,
+                    player_id.character_id(),
                     *xp,
                     player_gold.get(player_id).copied().unwrap_or(0),
                     super::hunger::satiation_for_save(&hunger, player_id),
@@ -778,7 +774,7 @@ impl super::GameState {
             }
             if let Some(inventory) = inventories.get(player_id) {
                 inventory_rows.push((
-                    *character_id,
+                    player_id.character_id(),
                     super::inventory::serialize_inventory(inventory),
                 ));
             }
@@ -1602,15 +1598,13 @@ impl super::GameState {
         let mut result = Vec::with_capacity(dirty_ids.len());
         let dungeon_epoch = self.dungeon_save_epoch().await;
         for pid in &dirty_ids {
-            if let (Some(player), Some((char_id, xp, _))) =
-                (players.get(pid), player_chars.get(pid))
-            {
+            if let (Some(player), Some((xp, _))) = (players.get(pid), player_chars.get(pid)) {
                 let gold = gold_map.get(pid).copied().unwrap_or(0);
                 let satiation = super::hunger::satiation_for_save(&hunger, pid);
                 let ammo = inventories.get(pid).and_then(|inv| inv.active_ammo.clone());
                 result.push(build_save_data(
                     player,
-                    *char_id,
+                    pid.character_id(),
                     *xp,
                     gold,
                     satiation,
@@ -1631,7 +1625,7 @@ impl super::GameState {
         let hunger = self.hunger.read().await;
 
         let player = players.get(player_id)?;
-        let (char_id, xp, _) = player_chars.get(player_id)?;
+        let (xp, _) = player_chars.get(player_id)?;
         let gold = gold_map.get(player_id).copied().unwrap_or(0);
         let satiation = super::hunger::satiation_for_save(&hunger, player_id);
         let ammo = self
@@ -1645,7 +1639,7 @@ impl super::GameState {
         let dungeon_epoch = self.dungeon_save_epoch().await;
         Some(build_save_data(
             player,
-            *char_id,
+            player_id.character_id(),
             *xp,
             gold,
             satiation,

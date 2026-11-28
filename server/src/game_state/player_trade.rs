@@ -945,8 +945,8 @@ impl super::GameState {
         let characters = {
             let chars = self.player_characters.read().await;
             match (chars.get(&a_id), chars.get(&b_id)) {
-                (Some((a_char, a_xp, _)), Some((b_char, b_xp, _))) => {
-                    Some((*a_char, *a_xp, *b_char, *b_xp))
+                (Some((a_xp, _)), Some((b_xp, _))) => {
+                    Some((a_id.character_id(), *a_xp, b_id.character_id(), *b_xp))
                 }
                 _ => None,
             }

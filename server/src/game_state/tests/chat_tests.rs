@@ -617,7 +617,7 @@ async fn block_command_persists_resolves_case_and_unblocks() {
     let auth = make_test_auth("block_command_flow");
     let account = auth.login_npc("npc_block_cmd_test").unwrap();
     let blocker_char = create_test_character(&auth, &account, "Blocker");
-    let abuser_char = create_test_character(&auth, &account, "Abuser");
+    create_test_character(&auth, &account, "Abuser");
 
     let game_state = make_test_game_state("block_command_flow");
     let blocker_id = pid("Blocker");
@@ -627,10 +627,10 @@ async fn block_command_persists_resolves_case_and_unblocks() {
         .await;
     game_state.add_player(make_player("Abuser", 5.0, 0.0)).await;
     game_state
-        .register_player_character(&blocker_id, blocker_char.id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&blocker_id, 0, attrs_with_cha(12), 0, None)
         .await;
     game_state
-        .register_player_character(&abuser_id, abuser_char.id, 0, attrs_with_cha(12), 0, None)
+        .register_player_character(&abuser_id, 0, attrs_with_cha(12), 0, None)
         .await;
 
     let mut blocker_rx = game_state.register_direct_channel(&blocker_id).await;

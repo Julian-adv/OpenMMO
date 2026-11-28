@@ -594,11 +594,10 @@ async fn house_demolition_rejects_a_non_owner() {
         .clone();
 
     let account = auth.login_google("house-intruder").unwrap();
-    let character = create_test_character(&auth, &account, "Intruder");
+    create_test_character(&auth, &account, "Intruder");
     game.add_player(make_player("Intruder", 5.0, 5.0)).await;
     game.register_player_character(
         &pid("Intruder"),
-        character.id,
         onlinerpg_shared::xp::xp_for_level(10),
         attrs_with_cha(12),
         0,

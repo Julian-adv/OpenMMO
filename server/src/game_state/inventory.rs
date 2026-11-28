@@ -545,7 +545,7 @@ impl super::GameState {
             .read()
             .await
             .get(player_id)
-            .map_or(10, |(_, _, attrs)| attrs.r#str);
+            .map_or(10, |(_, attrs)| attrs.r#str);
         let hunger = self.hunger_carry_mult(player_id).await;
         let gear = self
             .inventories
@@ -711,11 +711,7 @@ impl super::GameState {
     /// the items in one step, stopping a departing session from mutating them
     /// between the read and the detach (F-015).
     pub async fn take_player_inventory(&self, player_id: &PlayerId) -> Option<(i64, Vec<ItemRow>)> {
-        let char_id = {
-            let player_chars = self.player_characters.read().await;
-            let (char_id, _, _) = player_chars.get(player_id)?;
-            *char_id
-        };
+        let char_id = self.character_id_of(player_id).await?;
         let removed = {
             let mut inventories = self.inventories.write().await;
             inventories.remove(player_id)
@@ -984,12 +980,7 @@ impl super::GameState {
     }
 
     async fn item_audit_actor(&self, player_id: &PlayerId) -> ItemAuditActor {
-        let character_id = self
-            .player_characters
-            .read()
-            .await
-            .get(player_id)
-            .map(|entry| entry.0);
+        let character_id = self.character_id_of(player_id).await;
         let name = self.player_name_of(player_id).await;
         ItemAuditActor {
             character_id,
@@ -2883,10 +2874,8 @@ impl super::GameState {
 
         let mut result = Vec::with_capacity(dirty_ids.len());
         for pid in &dirty_ids {
-            if let (Some(inv), Some((char_id, _, _))) =
-                (inventories.get(pid), player_chars.get(pid))
-            {
-                result.push((*char_id, serialize_inventory(inv)));
+            if let (Some(inv), Some(_)) = (inventories.get(pid), player_chars.get(pid)) {
+                result.push((pid.character_id(), serialize_inventory(inv)));
             }
         }
 

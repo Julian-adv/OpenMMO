@@ -9,7 +9,7 @@ async fn unpriced_starter_gear_cannot_mint_gold_from_single_or_batch_sales() {
     game.add_player(make_npc("npc_rica", "Rica", 0.0, 0.0))
         .await;
     game.add_player(make_player("seller", 1.0, 0.0)).await;
-    game.register_player_character(&seller, 1, 0, attrs_with_cha(18), 0, None)
+    game.register_player_character(&seller, 0, attrs_with_cha(18), 0, None)
         .await;
     let items = [
         "worn_breastplate",
@@ -95,11 +95,11 @@ async fn gold_sources_wait_for_hourly_flush_and_survive_logout_retries_and_shutd
     let game = make_test_game_state("item_sales_persistence");
     let (auth, path) = make_test_auth_with_path("item_sales_persistence");
     let account = auth.login_npc("npc_seller").unwrap();
-    let character = create_test_character(&auth, &account, "Seller");
+    let character = create_test_character(&auth, &account, "seller");
     game.add_player(make_npc("npc_rica", "Rica", 0.0, 0.0))
         .await;
     game.add_player(make_player("seller", 1.0, 0.0)).await;
-    game.register_player_character(&pid("seller"), character.id, 0, attrs_with_cha(18), 0, None)
+    game.register_player_character(&pid("seller"), 0, attrs_with_cha(18), 0, None)
         .await;
     game.inventories.write().await.insert(
         pid("seller"),

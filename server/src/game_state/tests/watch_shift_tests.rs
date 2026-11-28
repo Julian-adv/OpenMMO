@@ -16,9 +16,9 @@ fn set_minute(game: &GameState, minute: i64) {
     game.debug_set_datetime(&datetime);
 }
 
-async fn enter(game: &GameState, name: &str, character_id: i64, x: f32) -> DirectRx {
+async fn enter(game: &GameState, name: &str, x: f32) -> DirectRx {
     game.add_player(make_player(name, x, 3.0)).await;
-    game.register_player_character(&pid(name), character_id, 0, attrs_with_cha(10), 0, None)
+    game.register_player_character(&pid(name), 0, attrs_with_cha(10), 0, None)
         .await;
     game.inventories
         .write()
@@ -70,7 +70,7 @@ async fn setup(tag: &str) -> (GameState, crate::auth::AuthService, DirectRx, Dir
     let game = make_flat_world_game_state(tag);
     let (auth, _) = make_test_auth_with_path(tag);
     let recruit = create_test_character(&auth, &auth.login_google("Recruit").unwrap(), "Recruit");
-    let recruit_rx = enter(&game, "Recruit", recruit.id, 2.0).await;
+    let recruit_rx = enter(&game, "Recruit", 2.0).await;
     let karl_rx = world(&game).await;
     set_minute(&game, 0);
     (game, auth, recruit_rx, karl_rx, recruit.id)
@@ -270,10 +270,10 @@ async fn the_whole_sequence_from_terms_to_rack_to_pay() {
 #[tokio::test]
 async fn each_watch_takes_one_recruit() {
     let (game, auth, mut recruit_rx, mut karl_rx, _) = setup("watch_full").await;
-    let second = create_test_character(&auth, &auth.login_google("Second").unwrap(), "Second");
-    let mut second_rx = enter(&game, "Second", second.id, 2.5).await;
-    let third = create_test_character(&auth, &auth.login_google("Third").unwrap(), "Third");
-    let mut third_rx = enter(&game, "Third", third.id, 2.5).await;
+    create_test_character(&auth, &auth.login_google("Second").unwrap(), "Second");
+    let mut second_rx = enter(&game, "Second", 2.5).await;
+    create_test_character(&auth, &auth.login_google("Third").unwrap(), "Third");
+    let mut third_rx = enter(&game, "Third", 2.5).await;
 
     hire(&game, &auth, &mut recruit_rx).await;
     game.watch_shift_visit(&pid("Second"), &pid("Karl"), true, &auth)
@@ -530,7 +530,7 @@ async fn lost_gear_docks_a_clean_watch_to_a_silver() {
 
 #[tokio::test]
 async fn a_watch_survives_a_restart_without_a_mark_against_the_recruit() {
-    let (game, auth, mut recruit_rx, _karl_rx, character_id) = setup("watch_restart").await;
+    let (game, auth, mut recruit_rx, _karl_rx, _) = setup("watch_restart").await;
     hire_and_draw(&game, &auth, &mut recruit_rx).await;
     call(&game, &auth, 10, PatrolMuster::Out).await;
     // A login re-issues every item's instance id.
@@ -540,7 +540,7 @@ async fn a_watch_survives_a_restart_without_a_mark_against_the_recruit() {
     }
 
     let game = make_flat_world_game_state("watch_restart_again");
-    let mut recruit_rx = enter(&game, "Recruit", character_id, 30.0).await;
+    let mut recruit_rx = enter(&game, "Recruit", 30.0).await;
     game.inventories.write().await.insert(pid("Recruit"), kit);
     let _karl_rx = world(&game).await;
     call(&game, &auth, 20, PatrolMuster::Stop).await;
@@ -582,8 +582,8 @@ async fn one_character_of_an_account_is_on_the_roll_at_a_time() {
     let (game, auth, mut recruit_rx, mut karl_rx, _) = setup("watch_account").await;
     let (alt, karl) = (pid("Alt"), pid("Karl"));
     let account = auth.login_google("Recruit").unwrap();
-    let alt_id = create_test_character(&auth, &account, "Alt").id;
-    let mut alt_rx = enter(&game, "Alt", alt_id, 2.5).await;
+    create_test_character(&auth, &account, "Alt");
+    let mut alt_rx = enter(&game, "Alt", 2.5).await;
 
     hire(&game, &auth, &mut recruit_rx).await;
     walk_watch(&game, &auth, 60).await;

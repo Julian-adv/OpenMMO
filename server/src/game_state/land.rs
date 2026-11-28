@@ -34,8 +34,8 @@ impl GameState {
                 .player_characters
                 .read()
                 .await
-                .values()
-                .map(|(id, _, _)| *id)
+                .keys()
+                .map(|id| id.character_id())
                 .collect::<Vec<_>>();
             let auth_copy = auth.clone();
             match auth_db(move || auth_copy.collect_land_taxes(month, &online)).await {
@@ -120,11 +120,8 @@ impl GameState {
         let auth = auth.clone();
         let Some((amount, deposit)) = transfer else {
             let character_id = self
-                .player_characters
-                .read()
+                .character_id_of(player_id)
                 .await
-                .get(player_id)
-                .map(|(id, _, _)| *id)
                 .ok_or("Character not found.")?;
             return auth_db(move || auth.land_account(character_id))
                 .await
@@ -281,11 +278,8 @@ impl GameState {
         let addr = claim_location(player, plot)?;
         self.check_land_grade(addr).await?;
         let character_id = self
-            .player_characters
-            .read()
+            .character_id_of(player_id)
             .await
-            .get(player_id)
-            .map(|(id, _, _)| *id)
             .ok_or("Character not found.")?;
         let auth = auth.clone();
         auth_db(move || auth.check_homestead_claim(character_id, plot))

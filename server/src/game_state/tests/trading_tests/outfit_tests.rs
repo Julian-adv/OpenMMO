@@ -23,7 +23,7 @@ async fn scene(name: &str, gender: Gender, gold: i64) -> Scene {
     buyer.gender = gender;
     game.add_player(buyer).await;
     let (buyer, rica) = (pid("buyer"), pid("npc_rica"));
-    game.register_player_character(&buyer, character.id, 0, attrs_with_cha(10), gold, None)
+    game.register_player_character(&buyer, 0, attrs_with_cha(10), gold, None)
         .await;
     game.inventories
         .write()
@@ -53,7 +53,7 @@ impl Scene {
         self.game.add_player(second).await;
         let second = pid("second");
         self.game
-            .register_player_character(&second, character.id, 0, attrs_with_cha(10), gold, None)
+            .register_player_character(&second, 0, attrs_with_cha(10), gold, None)
             .await;
         self.game
             .inventories

@@ -342,6 +342,10 @@ async fn a_family_outlives_its_head_and_dissolves_with_its_last_member() {
     let (_, _later_rx) = enter(&game, &auth, "Later", 0).await;
     join(&game, &auth, "Head", "Elder").await;
     join(&game, &auth, "Head", "Later").await;
+    // Both joined this second; the rank, not the id, picks the heir.
+    let later = pid("Later").character_id();
+    game.set_family_member_rank(&pid("Head"), later, FAMILY_RANK_GUEST, &auth)
+        .await;
 
     game.claim_family_head(&pid("Elder"), &auth).await;
     assert!(has_line(&drain(&mut elder_rx), "not been away long enough"));

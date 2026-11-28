@@ -709,7 +709,7 @@ async fn wet_path_cost_at_scale() {
         let id = pid(&name);
         game_state.add_player(make_player(&name, 100.0, 50.0)).await;
         game_state
-            .register_player_character(&id, 1, 0, attrs_with_cha(10), 0, Some(700))
+            .register_player_character(&id, 0, attrs_with_cha(10), 0, Some(700))
             .await;
         ids.push(id);
     }
