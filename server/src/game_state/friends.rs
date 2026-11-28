@@ -5,11 +5,10 @@ use crate::types::{PlayerId, ServerMessage};
 use onlinerpg_shared::character::CharacterClass;
 use onlinerpg_shared::messages::{FriendEntry, OnlineFriend, FRIEND_REQUEST_TTL};
 use std::collections::HashMap;
-use std::sync::Arc;
 use tracing::{error, info, warn};
 
 /// Upper bound on one character's friend list, so the per-session snapshot and
-/// the poll's name lookups stay bounded at 5,000 concurrent users.
+/// the poll's lookups stay bounded at 5,000 concurrent users.
 pub(crate) const MAX_FRIENDS: usize = 100;
 
 /// Outstanding requests one player may have pending at once (spam brake),
@@ -20,9 +19,6 @@ const FRIEND_PENDING_REQUEST_CAP: usize = 5;
 pub(crate) struct FriendSnapshot {
     character_id: i64,
     name: String,
-    /// Lowercased `name`, shared: a poll clones a refcount, not a String, for
-    /// up to 100 names on every one of 5,000 players.
-    lower_name: Arc<str>,
     /// Level as of this session's login. Only offline friends are shown with
     /// it — an online friend's live level rides `FriendsOnline`.
     level: u32,
@@ -75,7 +71,6 @@ impl FriendParty {
         FriendSnapshot {
             character_id: self.character_id,
             name: self.name.clone(),
-            lower_name: self.name.to_ascii_lowercase().into(),
             level: self.level,
             class: self.class.clone(),
             family: self.family.clone(),
@@ -95,7 +90,6 @@ impl super::GameState {
             .into_iter()
             .map(|f| FriendSnapshot {
                 character_id: f.character_id,
-                lower_name: f.name.to_ascii_lowercase().into(),
                 name: f.name,
                 level: f.level,
                 class: f.class,
@@ -119,41 +113,29 @@ impl super::GameState {
     /// batch and again after every change. Online friends carry their live
     /// family, offline ones the snapshot's.
     pub async fn friend_list_message(&self, player_id: &PlayerId) -> ServerMessage {
-        let mut friends: Vec<(FriendEntry, Arc<str>)> = {
+        let mut friends: Vec<FriendEntry> = {
             let state = self.friends.read().await;
             state
                 .list(player_id)
                 .iter()
-                .map(|f| {
-                    let entry = FriendEntry {
-                        character_id: f.character_id,
-                        name: f.name.clone(),
-                        level: f.level,
-                        class: f.class.clone(),
-                        family: f.family.clone(),
-                    };
-                    (entry, f.lower_name.clone())
+                .map(|f| FriendEntry {
+                    character_id: f.character_id,
+                    name: f.name.clone(),
+                    level: f.level,
+                    class: f.class.clone(),
+                    family: f.family.clone(),
                 })
                 .collect()
         };
-        let online: Vec<Option<PlayerId>> = {
-            let names = self.player_ids_by_name.read().await;
-            friends
-                .iter()
-                .map(|(_, lower)| names.get(lower.as_ref()).copied())
-                .collect()
-        };
-        if online.iter().any(Option::is_some) {
+        if !friends.is_empty() {
             let players = self.players.read().await;
-            for ((entry, _), id) in friends.iter_mut().zip(&online) {
-                if let Some(player) = id.and_then(|id| players.get(&id)) {
+            for entry in &mut friends {
+                if let Some(player) = players.get(&PlayerId::of_character(entry.character_id)) {
                     entry.family = player.family.clone();
                 }
             }
         }
-        ServerMessage::FriendList {
-            friends: friends.into_iter().map(|(entry, _)| entry).collect(),
-        }
+        ServerMessage::FriendList { friends }
     }
 
     pub async fn send_friend_list(&self, player_id: &PlayerId) {
@@ -161,42 +143,32 @@ impl super::GameState {
         self.send_direct_message(player_id, message).await;
     }
 
-    /// Answer a presence poll. Resolution goes name → online id → level, so
-    /// the cost is one hash lookup per friend rather than a scan of the
-    /// roster; a friendless player is answered with nothing at all.
+    /// Answer a presence poll: one hash lookup per friend, since a friend's
+    /// character id is their player id. A friendless player gets nothing.
     pub async fn send_friends_online(&self, player_id: &PlayerId) {
-        let snapshot: Vec<(i64, Arc<str>)> = {
+        let snapshot: Vec<i64> = {
             let state = self.friends.read().await;
             state
                 .list(player_id)
                 .iter()
-                .map(|f| (f.character_id, f.lower_name.clone()))
+                .map(|f| f.character_id)
                 .collect()
         };
         if snapshot.is_empty() {
             return;
         }
-        // Names are globally unique, so the id under a friend's name is that
-        // friend, never a namesake.
-        let online: Vec<(i64, PlayerId)> = {
-            let names = self.player_ids_by_name.read().await;
-            snapshot
-                .iter()
-                .filter_map(|(character_id, lower)| {
-                    names.get(lower.as_ref()).map(|id| (*character_id, *id))
-                })
-                .collect()
-        };
         let friends: Vec<OnlineFriend> = {
             let players = self.players.read().await;
-            online
+            snapshot
                 .into_iter()
-                .filter_map(|(character_id, id)| {
-                    players.get(&id).map(|p| OnlineFriend {
-                        character_id,
-                        level: p.level,
-                        family: p.family.clone(),
-                    })
+                .filter_map(|character_id| {
+                    players
+                        .get(&PlayerId::of_character(character_id))
+                        .map(|p| OnlineFriend {
+                            character_id,
+                            level: p.level,
+                            family: p.family.clone(),
+                        })
                 })
                 .collect()
         };
@@ -205,12 +177,12 @@ impl super::GameState {
     }
 
     pub async fn describe_friends(&self, player_id: &PlayerId) -> String {
-        let entries: Vec<(String, Arc<str>)> = {
+        let entries: Vec<(i64, String)> = {
             let state = self.friends.read().await;
             state
                 .list(player_id)
                 .iter()
-                .map(|f| (f.name.clone(), f.lower_name.clone()))
+                .map(|f| (f.character_id, f.name.clone()))
                 .collect()
         };
         if entries.is_empty() {
@@ -218,10 +190,10 @@ impl super::GameState {
         }
         // Online first, then by name — the panel's order, in text.
         let mut listed: Vec<(bool, String)> = {
-            let names = self.player_ids_by_name.read().await;
+            let players = self.players.read().await;
             entries
                 .into_iter()
-                .map(|(name, lower)| (!names.contains_key(lower.as_ref()), name))
+                .map(|(id, name)| (!players.contains_key(&PlayerId::of_character(id)), name))
                 .collect()
         };
         listed.sort_unstable();
@@ -664,31 +636,25 @@ impl super::GameState {
                 return false;
             }
         }
-        let friend_name = {
+        let was_friend = {
             let mut state = self.friends.write().await;
-            let name = state
+            let listed = state
                 .list(player_id)
                 .iter()
-                .find(|f| f.character_id == friend_character_id)
-                .map(|f| f.lower_name.clone());
+                .any(|f| f.character_id == friend_character_id);
             state.remove(player_id, friend_character_id);
-            name
+            listed
         };
         self.send_friend_list(player_id).await;
 
         // The other side keeps a snapshot of its own; leaving it stale would
         // show a phantom friend until their next login.
-        let Some(lower_name) = friend_name else {
-            return true;
-        };
-        let Some(friend_player_id) = self.player_id_by_name(&lower_name).await else {
-            return true;
-        };
-        let still_theirs =
-            self.character_id_of(&friend_player_id).await == Some(friend_character_id);
-        if !still_theirs {
+        if !was_friend {
             return true;
         }
+        let Some(friend_player_id) = self.player_id_of_character(friend_character_id).await else {
+            return true;
+        };
         self.friends
             .write()
             .await

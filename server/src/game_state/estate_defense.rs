@@ -493,15 +493,20 @@ impl GameState {
             .unwrap_or_default();
         let mut eligible: HashSet<i64> = site.members.iter().copied().collect();
         eligible.insert(character_id);
-        let mut targets = HashSet::new();
-        for pid in self.player_characters.read().await.keys() {
-            if party.contains(pid) {
-                eligible.insert(pid.character_id());
-            }
-            if eligible.contains(&pid.character_id()) {
-                targets.insert(*pid);
-            }
-        }
+        let online = self.player_characters.read().await;
+        eligible.extend(
+            party
+                .iter()
+                .filter(|pid| online.contains_key(pid))
+                .map(|pid| pid.character_id()),
+        );
+        let targets: HashSet<PlayerId> = eligible
+            .iter()
+            .copied()
+            .map(PlayerId::of_character)
+            .filter(|pid| online.contains_key(pid))
+            .collect();
+        drop(online);
         Ok(EstateDefense {
             grade,
             banner,
@@ -1286,12 +1291,7 @@ impl GameState {
             state.active.characters.retain(|_, until| *until > time);
             (
                 state.active.families.keys().copied().collect::<Vec<_>>(),
-                state
-                    .active
-                    .characters
-                    .keys()
-                    .copied()
-                    .collect::<HashSet<_>>(),
+                state.active.characters.keys().copied().collect::<Vec<_>>(),
                 !state.shown.is_empty(),
             )
         };
@@ -1303,13 +1303,12 @@ impl GameState {
             wanted.extend(self.online_family_player_ids(family_id).await);
         }
         if !characters.is_empty() {
+            let online = self.player_characters.read().await;
             wanted.extend(
-                self.player_characters
-                    .read()
-                    .await
-                    .keys()
-                    .filter(|pid| characters.contains(&pid.character_id()))
-                    .copied(),
+                characters
+                    .into_iter()
+                    .map(PlayerId::of_character)
+                    .filter(|pid| online.contains_key(pid)),
             );
         }
         let (apply, lift) = {

@@ -203,8 +203,7 @@ impl super::GameState {
             let mut map = self.player_characters.write().await;
             map.insert(*player_id, (xp, attributes));
         }
-        self.combat_audit
-            .register(*player_id, player_id.character_id());
+        self.combat_audit.register(*player_id);
         if let Some(player) = self.players.read().await.get(player_id) {
             self.combat_audit.observe(player);
         }

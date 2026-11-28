@@ -79,10 +79,10 @@ struct Window {
 }
 
 impl Window {
-    fn new(character_id: i64, p: &Player, now: u64) -> Self {
+    fn new(p: &Player, now: u64) -> Self {
         Self {
             schema: 3,
-            character_id,
+            character_id: p.id.character_id(),
             player_id: p.id,
             name: p.name.clone(),
             start_ms: now,
@@ -135,7 +135,7 @@ struct State {
     config: Option<Config>,
     config_error: Option<String>,
     next_config_read: Option<tokio::time::Instant>,
-    characters: HashMap<PlayerId, i64>,
+    registered: HashSet<PlayerId>,
     sessions: HashMap<PlayerId, Session>,
     pending: VecDeque<Window>,
     last_pruned: Option<(String, u16)>,
@@ -158,16 +158,16 @@ impl State {
     }
 
     fn observe(&mut self, p: &Player, now: u64) {
-        let Some(&character_id) = self.characters.get(&p.id) else {
+        if !self.registered.contains(&p.id) {
             return;
-        };
+        }
         if self
             .config
             .as_ref()
-            .is_some_and(|c| c.character_ids.contains(&character_id))
+            .is_some_and(|c| c.character_ids.contains(&p.id.character_id()))
         {
             self.sessions.entry(p.id).or_insert_with(|| Session {
-                window: Window::new(character_id, p, now),
+                window: Window::new(p, now),
                 attempted: HashSet::new(),
                 tracking_started_ms: now,
                 last_player_request_ms: None,
@@ -184,12 +184,12 @@ pub(super) struct CombatAudit {
 }
 
 impl CombatAudit {
-    pub(super) fn register(&self, id: PlayerId, character_id: i64) {
+    pub(super) fn register(&self, id: PlayerId) {
         self.state
             .lock()
             .expect("audit state")
-            .characters
-            .insert(id, character_id);
+            .registered
+            .insert(id);
     }
 
     pub(super) fn observe(&self, p: &Player) {
@@ -203,7 +203,7 @@ impl CombatAudit {
 
     pub(super) fn logout(&self, id: &PlayerId) {
         let mut state = self.state.lock().expect("audit state");
-        state.characters.remove(id);
+        state.registered.remove(id);
         if let Some(session) = state.sessions.remove(id) {
             state.queue(session.window, GameState::now_ms(), "logout");
         }
@@ -331,7 +331,7 @@ impl CombatAudit {
                 };
                 if enabled && !finish {
                     if let Some(p) = players.get(&id) {
-                        let mut window = Window::new(session.window.character_id, p, now);
+                        let mut window = Window::new(p, now);
                         window.history_overflow = session.window.history_overflow;
                         state.sessions.insert(
                             id,
@@ -683,8 +683,9 @@ mod tests {
 
     fn setup() -> (CombatAudit, HashMap<PlayerId, Player>) {
         let audit = CombatAudit::default();
-        let player = make_player("watched", 0.0, 0.0);
-        audit.register(player.id, 6229);
+        let mut player = make_player("watched", 0.0, 0.0);
+        player.id = PlayerId::of_character(6229);
+        audit.register(player.id);
         let players = HashMap::from([(player.id, player)]);
         audit.refresh(
             Some(Config {
