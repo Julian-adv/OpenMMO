@@ -33,7 +33,8 @@ the planned restart; the script does not discover or transfer village data.
   for the English body). Match the existing files' habits: include the
   server-restart notice ("업데이트 적용을 위해 서버가 잠시 재시작됩니다…"), write from
   the player's point of view (what they saw, not the mechanism), and if the fix is
-  unverified in live play, say so. Then copy it up:
+  unverified in live play, say so. Show the full draft to the user and wait for
+  their approval before launching the deploy; apply their edits, then copy it up:
   ```bash
   scp data/announcements/<file>.md prod:~/work/OnlineRPG/data/announcements/
   ```
@@ -185,11 +186,6 @@ pure server/web-client work does not — say so and skip.
    Installed copies self-update from the bare binaries; the .mcpb is for new
    Claude Desktop installs (doc/OPENMMO_MCP.md points at it). `--latest=false`
    keeps the agent-client release as GitHub's "Latest".
-   **Once, in the first agent-client release after v0.92.0:** also attach copies of
-   both bare binaries renamed to `openmmo-mcp-vX.Y.0-*` (the agent-client
-   version). Copies installed from v0.92.0 look only at `agent-client-v*` tags and
-   need that bridge to reach the new tags; their updater reads only the 10 newest
-   releases, so it reaches them for about five deploys. Delete this paragraph afterwards.
 6. Add an in-game announcement telling agent operators to re-download (step 1's
    announcement flow; a server restart is needed to show it).
 
