@@ -47,7 +47,6 @@ const SPAWN_RETRY_MS: u64 = 10 * 1000;
 const CHEST_LOOT_SCATTER_MIN: f32 = 0.8;
 const CHEST_LOOT_SCATTER_MAX: f32 = 3.0;
 pub(super) const DUNGEON_RESET_WARNING_DURATION: Duration = Duration::from_millis(4_640);
-const DUNGEON_RESET_EVICTION_PASSES: usize = 3;
 
 #[derive(Default)]
 pub(super) struct DungeonResetState {
@@ -167,8 +166,19 @@ impl DungeonRuntime {
         (broken, carts)
     }
 
-    pub(super) fn occupied(&self) -> bool {
-        self.floors.values().any(|fr| !fr.players.is_empty())
+    /// Sunset: empty every floor and reset its slots. Returns the occupants
+    /// and the monsters still alive down here.
+    pub(super) fn evict_all(&mut self) -> (Vec<PlayerId>, Vec<String>) {
+        let mut occupants = Vec::new();
+        let mut monsters = Vec::new();
+        for fr in self.floors.values_mut() {
+            occupants.extend(fr.players.drain().map(|(id, _)| id));
+            for slot in &mut fr.slots {
+                monsters.extend(slot.alive_monster_id.take().filter(|id| !id.is_empty()));
+                slot.respawn_at_ms = 0;
+            }
+        }
+        (occupants, monsters)
     }
 
     /// Swap in a new maze and drop everything keyed to the old one; the
@@ -1562,44 +1572,20 @@ impl GameState {
                 tokio::time::sleep(DUNGEON_RESET_WARNING_DURATION).await;
             }
         };
-        // Build tonight's mazes during the warning so the swap is instant.
-        let (_, mut mazes) = tokio::join!(warning, self.prepare_night_mazes(epoch));
+        let (_, mazes) = tokio::join!(warning, self.prepare_night_mazes(epoch));
 
         // Finish in-flight logins before collecting occupants.
         let _sessions = self.lock_character_sessions().await;
-        let mut evicted = Vec::new();
-        for attempt in 0..DUNGEON_RESET_EVICTION_PASSES {
-            let occupants: Vec<(PlayerId, Position)> = {
-                let dungeons = self.dungeons.read().await;
-                dungeons
-                    .iter()
-                    .filter_map(|(id, rt)| {
-                        self.dungeon_defs.get(id).map(|def| (def.position(), rt))
-                    })
-                    .flat_map(|(at, rt)| {
-                        rt.floors
-                            .values()
-                            .flat_map(move |fr| fr.players.keys().map(move |id| (*id, at)))
-                    })
-                    .collect()
-            };
-            for (player_id, at) in occupants {
-                // The normal exit path: hands off the floor's monsters, and a
-                // corpse revives at the entrance rather than where it fell.
-                self.teleport_player(&player_id, at, 0.0, 0).await;
-                evicted.push(player_id);
-                // Sunset can empty every dungeon at once; don't hold the tick.
-                tokio::task::yield_now().await;
-            }
-            // Evictees stand at the entrance and can walk straight back in;
-            // evict again until the swap finds every maze empty.
-            let last = attempt + 1 == DUNGEON_RESET_EVICTION_PASSES;
-            if self.swap_night_mazes(epoch, &mut mazes, last).await {
-                break;
-            }
+        let evicted = self.evict_and_swap_dungeons(epoch, mazes).await;
+        for (player_id, at) in &evicted {
+            // A corpse revives at the entrance rather than where it fell.
+            self.teleport_player(player_id, *at, 0.0, 0).await;
+            // Sunset can empty every dungeon at once; don't hold the tick.
+            tokio::task::yield_now().await;
         }
+        let evicted_ids: Vec<PlayerId> = evicted.iter().map(|(id, _)| *id).collect();
         self.send_direct_message_to_players(
-            &evicted,
+            &evicted_ids,
             ServerMessage::SystemMessage {
                 localization: None,
                 message: "A roar wakes far below, the dark takes you, and you come to at the \
@@ -1610,16 +1596,6 @@ impl GameState {
         .await;
 
         self.clear_boss_damage().await;
-        let mut dungeons = self.dungeons.write().await;
-        for rt in dungeons.values_mut() {
-            for fr in rt.floors.values_mut().filter(|fr| fr.players.is_empty()) {
-                for slot in fr.slots.iter_mut() {
-                    slot.alive_monster_id = None;
-                    slot.respawn_at_ms = 0;
-                }
-            }
-        }
-        drop(dungeons);
         self.restore_mine_props().await;
         self.dungeon_reset.write().await.completed_epoch = Some(epoch);
         info!(
@@ -1649,13 +1625,17 @@ impl GameState {
                 .collect::<Vec<_>>()
         };
 
+        self.despawn_dungeon_monsters(alive_ids).await;
+    }
+
+    pub(super) async fn despawn_dungeon_monsters(&self, ids: Vec<String>) {
         {
             let mut index = self.dungeon_monsters.write().await;
-            for id in &alive_ids {
+            for id in &ids {
                 index.remove(id);
             }
         }
-        self.despawn_monsters(alive_ids).await;
+        self.despawn_monsters(ids).await;
     }
 
     /// Periodic tick: refill expired spawn slots on occupied floors so

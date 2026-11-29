@@ -6,7 +6,7 @@ use onlinerpg_shared::dungeon::{
 };
 use onlinerpg_shared::fnv::{fnv1a64, FNV_OFFSET};
 use onlinerpg_shared::pathfinding::{dungeon_passability_with_doorways, RuntimePassability};
-use onlinerpg_shared::ServerMessage;
+use onlinerpg_shared::{PlayerId, Position, ServerMessage};
 use tracing::{info, warn};
 
 use super::GameState;
@@ -16,6 +16,8 @@ const VARIANT_ATTEMPTS: u8 = 16;
 
 pub(super) struct NightMaze {
     def: &'static DungeonEntranceDef,
+    old_variant: u32,
+    old_layouts: Vec<FloorLayout>,
     variant: u32,
     layouts: Vec<FloorLayout>,
     passability: RuntimePassability,
@@ -94,22 +96,21 @@ impl GameState {
         }
     }
 
-    /// During the sunset warning: build the night's mazes and their
-    /// passability so the swap after the eviction takes no time.
+    /// During the sunset warning: build the night's mazes, their passability
+    /// and the mazes they replace, so the swap takes no time.
     pub(super) async fn prepare_night_mazes(&self, epoch: i64) -> Vec<NightMaze> {
         let mut mazes = Vec::new();
         for def in self.dungeon_defs.all().filter(|def| def.nightly_layout) {
-            let current = self.dungeon_variant(&def.id);
+            let old_variant = self.dungeon_variant(&def.id);
             let Ok(built) = tokio::task::spawn_blocking(move || {
                 let (variant, layouts) = night_variant(def, epoch);
-                (variant != current).then(|| {
-                    let passability = dungeon_passability_with_doorways(&def.position(), &layouts);
-                    NightMaze {
-                        def,
-                        variant,
-                        layouts,
-                        passability,
-                    }
+                (variant != old_variant).then(|| NightMaze {
+                    def,
+                    old_variant,
+                    old_layouts: generate_dungeon_variant(&def.id, old_variant),
+                    variant,
+                    passability: dungeon_passability_with_doorways(&def.position(), &layouts),
+                    layouts,
                 })
             })
             .await
@@ -122,88 +123,78 @@ impl GameState {
         mazes
     }
 
-    /// Swap every prepared maze under one runtime lock, so nobody can step
-    /// into an old maze between the eviction and the swap. Returns false and
-    /// keeps the mazes while one of their dungeons is occupied; on the `last`
-    /// pass an occupied dungeon keeps its old maze tonight.
-    pub(super) async fn swap_night_mazes(
+    /// Take every occupant out and swap in the prepared mazes under one
+    /// runtime lock, so whoever walks in next lands in tonight's maze.
+    /// Returns the occupants with their entrance; the caller moves them.
+    pub(super) async fn evict_and_swap_dungeons(
         &self,
         epoch: i64,
-        mazes: &mut Vec<NightMaze>,
-        last: bool,
-    ) -> bool {
-        let mut unseeded = Vec::new();
+        mazes: Vec<NightMaze>,
+    ) -> Vec<(PlayerId, Position)> {
+        let mut occupants = Vec::new();
+        let mut monsters = Vec::new();
         let mut swapped = Vec::new();
         {
             let mut dungeons = self.dungeons.write().await;
-            let occupied =
-                |maze: &NightMaze| dungeons.get(&maze.def.id).is_some_and(|rt| rt.occupied());
-            if !last && mazes.iter().any(occupied) {
-                return false;
+            for (id, rt) in dungeons.iter_mut() {
+                let (players, alive) = rt.evict_all();
+                if let Some(def) = self.dungeon_defs.get(id) {
+                    occupants.extend(players.into_iter().map(|p| (p, def.position())));
+                }
+                monsters.extend(alive);
             }
-            for maze in mazes.drain(..) {
-                let NightMaze {
-                    def,
-                    variant,
-                    layouts,
-                    passability,
-                } = maze;
-                let old_variant = self.dungeon_variant(&def.id);
-                match dungeons.get_mut(&def.id) {
-                    Some(rt) if rt.occupied() => {
-                        warn!(
-                            "Dungeon '{}' still occupied after the reset; keeping variant {old_variant}",
-                            def.id
-                        );
-                        continue;
-                    }
-                    Some(rt) => {
-                        let old_layouts = rt.redraw(layouts);
-                        let mut interest = self.interest_lock();
-                        interest.remove_dungeon_floors(&def.id, &old_layouts);
-                        interest.seed_dungeon(&def.id, &def.position(), &rt.layouts);
-                    }
-                    None => unseeded.push((def, old_variant, layouts)),
+            for maze in mazes {
+                let def = maze.def;
+                {
+                    let mut interest = self.interest_lock();
+                    interest.remove_dungeon_floors(&def.id, &maze.old_layouts);
+                    interest.seed_dungeon(&def.id, &def.position(), &maze.layouts);
+                }
+                self.passability_write()
+                    .insert(dungeon_cache_key(&def.id), maze.passability);
+                if let Some(rt) = dungeons.get_mut(&def.id) {
+                    rt.redraw(maze.layouts);
                 }
                 // Under the runtime lock so `ensure_dungeon_runtime` cannot
                 // install the old maze after the swap.
-                self.set_dungeon_variant(&def.id, variant);
-                swapped.push((def, old_variant, variant, passability));
+                self.set_dungeon_variant(&def.id, maze.variant);
+                swapped.push((def, maze.old_variant, maze.variant));
             }
         }
-        for (def, old_variant, layouts) in unseeded {
-            let old_layouts = generate_dungeon_variant(&def.id, old_variant);
-            let mut interest = self.interest_lock();
-            interest.remove_dungeon_floors(&def.id, &old_layouts);
-            interest.seed_dungeon(&def.id, &def.position(), &layouts);
+        self.despawn_dungeon_monsters(monsters).await;
+        if swapped.is_empty() {
+            return occupants;
         }
-        let redrawn = !swapped.is_empty();
-        for (def, old_variant, variant, passability) in swapped {
-            self.passability_write()
-                .insert(dungeon_cache_key(&def.id), passability);
-            let cleared = self.clear_dungeon_ground_items(def).await;
+        let defs: Vec<_> = swapped.iter().map(|(def, ..)| *def).collect();
+        let cleared = self.clear_dungeon_ground_items(&defs).await;
+        for ((def, old_variant, variant), cleared) in swapped.into_iter().zip(cleared) {
             info!(
                 "Dungeon '{}' redrawn for night {epoch}: variant {old_variant} -> {variant}, {cleared} ground item(s) cleared",
                 def.id
             );
         }
-        if redrawn {
-            self.broadcast(self.dungeon_layout_variants_message());
-        }
-        true
+        self.broadcast(self.dungeon_layout_variants_message());
+        occupants
     }
 
-    /// Loot left underground would sit inside the new maze's rock.
-    async fn clear_dungeon_ground_items(&self, def: &DungeonEntranceDef) -> usize {
+    /// Loot left underground would sit inside the new mazes' rock. Returns
+    /// how many items each dungeon lost.
+    async fn clear_dungeon_ground_items(&self, defs: &[&DungeonEntranceDef]) -> Vec<usize> {
+        let mut cleared = vec![0; defs.len()];
         let mut removed = Vec::new();
         self.ground_items.write().await.retain(|id, sgi| {
             let item = &sgi.item;
-            let buried =
-                item.floor_level < 0 && def.footprint_contains(item.position.x, item.position.z);
-            if buried {
+            let buried = (item.floor_level < 0)
+                .then(|| {
+                    defs.iter()
+                        .position(|def| def.footprint_contains(item.position.x, item.position.z))
+                })
+                .flatten();
+            if let Some(index) = buried {
+                cleared[index] += 1;
                 removed.push((*id, item.position, item.floor_level));
             }
-            !buried
+            buried.is_none()
         });
         for (id, position, floor_level) in &removed {
             self.publish_nearby(
@@ -217,6 +208,6 @@ impl GameState {
             )
             .await;
         }
-        removed.len()
+        cleared
     }
 }
