@@ -51,6 +51,25 @@ fn country_collection_started_at(conn: &Connection) -> Result<i64, rusqlite::Err
     )
 }
 
+fn client_kind_collection_started_at(conn: &Connection) -> Result<i64, rusqlite::Error> {
+    conn.query_row(
+        "SELECT client_kind_started_at FROM unique_account_collection WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Column prefix of the daily rollup for a 1/7/30/180/365-day window.
+fn window_period(days: u32) -> &'static str {
+    match days {
+        1 => "day",
+        7 => "week",
+        30 => "month",
+        180 => "half_year",
+        _ => "year",
+    }
+}
+
 fn active_cutoff(now: i64, active_days: u32) -> i64 {
     now - i64::from(active_days) * 86_400
 }
@@ -831,30 +850,37 @@ impl AuthService {
                 month_accounts INTEGER NOT NULL
              );",
         )?;
-        // NULL marks sessions recorded before country collection began.
-        if !Self::table_columns(conn, "account_activity_sessions")?.contains("country") {
-            conn.execute(
-                "ALTER TABLE account_activity_sessions ADD COLUMN country TEXT",
-                [],
-            )?;
+        // NULL marks sessions recorded before country or client kind collection began.
+        for (table, column, ty) in [
+            ("account_activity_sessions", "country", "TEXT"),
+            ("account_activity_sessions", "client_kind", "TEXT"),
+            ("unique_account_collection", "country_started_at", "INTEGER"),
+            (
+                "unique_account_collection",
+                "client_kind_started_at",
+                "INTEGER",
+            ),
+        ] {
+            if !Self::table_columns(conn, table)?.contains(column) {
+                conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {ty}"), [])?;
+            }
         }
-        if !Self::table_columns(conn, "unique_account_collection")?.contains("country_started_at") {
-            conn.execute(
-                "ALTER TABLE unique_account_collection ADD COLUMN country_started_at INTEGER",
-                [],
-            )?;
-        }
-        let counts = ["day", "week", "month", "half_year", "year"]
-            .iter()
-            .flat_map(|period| ["accounts", "sessions"].map(|kind| format!("{period}_{kind}")))
-            .map(|column| format!("{column} INTEGER NOT NULL CHECK ({column} >= 0)"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let columns = |kinds: &[&str]| {
+            ["day", "week", "month", "half_year", "year"]
+                .iter()
+                .flat_map(|period| kinds.iter().map(move |kind| format!("{period}_{kind}")))
+                .map(|column| format!("{column} INTEGER NOT NULL CHECK ({column} >= 0)"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let counts = columns(&["accounts", "sessions"]);
+        let accounts = columns(&["accounts"]);
         // Totals deduplicate accounts seen from several countries; one row per aggregated day.
         conn.execute_batch(&format!(
-            "UPDATE unique_account_collection
-                SET country_started_at = CAST(strftime('%s', 'now') AS INTEGER)
-                WHERE country_started_at IS NULL;
+            "UPDATE unique_account_collection SET
+                country_started_at = COALESCE(country_started_at, CAST(strftime('%s', 'now') AS INTEGER)),
+                client_kind_started_at =
+                    COALESCE(client_kind_started_at, CAST(strftime('%s', 'now') AS INTEGER));
              CREATE TABLE IF NOT EXISTS account_country_daily_totals (
                 timestamp INTEGER PRIMARY KEY, {counts}
              );
@@ -863,6 +889,12 @@ impl AuthService {
                 country TEXT NOT NULL CHECK (length(country) = 2),
                 {counts},
                 PRIMARY KEY (timestamp, country)
+             ) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS account_kind_daily_samples (
+                timestamp INTEGER NOT NULL,
+                client_kind TEXT NOT NULL CHECK (client_kind IN ('web', 'cli', 'mcp', 'other')),
+                {accounts},
+                PRIMARY KEY (timestamp, client_kind)
              ) WITHOUT ROWID;"
         ))
     }
@@ -878,8 +910,9 @@ impl AuthService {
         let transaction = conn.transaction()?;
         {
             let mut statement = transaction.prepare(
-                "INSERT INTO account_activity_sessions (id, account_name, started_at, last_seen_at, country)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO account_activity_sessions
+                    (id, account_name, started_at, last_seen_at, country, client_kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(id) DO UPDATE SET last_seen_at = MAX(last_seen_at, excluded.last_seen_at)",
             )?;
             for activity in activities {
@@ -888,7 +921,8 @@ impl AuthService {
                     activity.account_name.to_ascii_lowercase(),
                     activity.started_at,
                     activity.last_seen_at,
-                    activity.country
+                    activity.country,
+                    activity.client_kind.metrics_bucket()
                 ])?;
             }
         }
@@ -898,13 +932,7 @@ impl AuthService {
 
     pub fn account_countries(&self, now: i64, days: u32) -> Result<CountryStats, AuthError> {
         let until = kst_day_start(now);
-        let period = match days {
-            1 => "day",
-            7 => "week",
-            30 => "month",
-            180 => "half_year",
-            _ => "year",
-        };
+        let period = window_period(days);
         let mut conn = self.open_connection()?;
         let transaction = conn.transaction()?;
         let collection_started_at = country_collection_started_at(&transaction)?;
@@ -991,7 +1019,7 @@ impl AuthService {
         transaction.execute_batch("DROP TABLE IF EXISTS temp.daily_account_activity")?;
         transaction.execute(
             "CREATE TEMP TABLE daily_account_activity AS
-             SELECT country, account_name, MAX(last_seen_at) AS last_seen_at,
+             SELECT country, client_kind, account_name, MAX(last_seen_at) AS last_seen_at,
                 COUNT(CASE WHEN last_seen_at >= ?1 - 86400 THEN 1 END) AS day_sessions,
                 COUNT(CASE WHEN last_seen_at >= ?1 - 7 * 86400 THEN 1 END) AS week_sessions,
                 COUNT(CASE WHEN last_seen_at >= ?1 - 30 * 86400 THEN 1 END) AS month_sessions,
@@ -999,7 +1027,7 @@ impl AuthService {
                 COUNT(*) AS year_sessions
              FROM account_activity_sessions
              WHERE started_at < ?1 AND last_seen_at >= ?1 - 365 * 86400
-             GROUP BY country, account_name",
+             GROUP BY country, client_kind, account_name",
             [timestamp],
         )?;
         const ACCOUNTS: &str = "COUNT(CASE WHEN last_seen_at >= ?1 - 86400 THEN 1 END),
@@ -1010,13 +1038,18 @@ impl AuthService {
         const SESSIONS: &str = "COALESCE(SUM(day_sessions), 0), COALESCE(SUM(week_sessions), 0),
             COALESCE(SUM(month_sessions), 0), COALESCE(SUM(half_year_sessions), 0),
             COALESCE(SUM(year_sessions), 0)";
-        const COLUMNS: &str = "day_accounts, week_accounts, month_accounts, half_year_accounts,
-            year_accounts, day_sessions, week_sessions, month_sessions, half_year_sessions,
-            year_sessions";
+        const ACCOUNT_COLUMNS: &str =
+            "day_accounts, week_accounts, month_accounts, half_year_accounts, year_accounts";
+        const SESSION_COLUMNS: &str =
+            "day_sessions, week_sessions, month_sessions, half_year_sessions, year_sessions";
+        // Folds one account's rows (several kinds) into one before counting.
+        const PER_ACCOUNT: &str = "MAX(last_seen_at) AS last_seen_at,
+            SUM(day_sessions) AS day_sessions, SUM(week_sessions) AS week_sessions,
+            SUM(month_sessions) AS month_sessions, SUM(half_year_sessions) AS half_year_sessions,
+            SUM(year_sessions) AS year_sessions";
         transaction.execute(
             &format!(
-                "INSERT INTO unique_account_daily_samples
-                    (timestamp, day_accounts, week_accounts, month_accounts, half_year_accounts, year_accounts)
+                "INSERT INTO unique_account_daily_samples (timestamp, {ACCOUNT_COLUMNS})
                  SELECT ?1, {ACCOUNTS} FROM (
                     SELECT MAX(last_seen_at) AS last_seen_at
                     FROM daily_account_activity GROUP BY account_name
@@ -1027,24 +1060,37 @@ impl AuthService {
         if timestamp > country_collection_started_at(&transaction)? {
             transaction.execute(
                 &format!(
-                    "INSERT INTO account_country_daily_samples (timestamp, country, {COLUMNS})
-                     SELECT ?1, country, {ACCOUNTS}, {SESSIONS} FROM daily_account_activity
-                     WHERE country IS NOT NULL GROUP BY country"
+                    "INSERT INTO account_country_daily_samples
+                        (timestamp, country, {ACCOUNT_COLUMNS}, {SESSION_COLUMNS})
+                     SELECT ?1, country, {ACCOUNTS}, {SESSIONS} FROM (
+                        SELECT country, {PER_ACCOUNT} FROM daily_account_activity
+                        WHERE country IS NOT NULL GROUP BY country, account_name
+                     ) GROUP BY country"
                 ),
                 [timestamp],
             )?;
             transaction.execute(
                 &format!(
-                    "INSERT INTO account_country_daily_totals (timestamp, {COLUMNS})
+                    "INSERT INTO account_country_daily_totals
+                        (timestamp, {ACCOUNT_COLUMNS}, {SESSION_COLUMNS})
                      SELECT ?1, {ACCOUNTS}, {SESSIONS} FROM (
-                        SELECT MAX(last_seen_at) AS last_seen_at,
-                            SUM(day_sessions) AS day_sessions, SUM(week_sessions) AS week_sessions,
-                            SUM(month_sessions) AS month_sessions,
-                            SUM(half_year_sessions) AS half_year_sessions,
-                            SUM(year_sessions) AS year_sessions
-                        FROM daily_account_activity
+                        SELECT {PER_ACCOUNT} FROM daily_account_activity
                         WHERE country IS NOT NULL GROUP BY account_name
                      )"
+                ),
+                [timestamp],
+            )?;
+        }
+        if timestamp > client_kind_collection_started_at(&transaction)? {
+            // Accounts are deduplicated per kind, so one account can appear under several kinds.
+            transaction.execute(
+                &format!(
+                    "INSERT INTO account_kind_daily_samples (timestamp, client_kind, {ACCOUNT_COLUMNS})
+                     SELECT ?1, client_kind, {ACCOUNTS} FROM (
+                        SELECT client_kind, MAX(last_seen_at) AS last_seen_at
+                        FROM daily_account_activity
+                        WHERE client_kind IS NOT NULL GROUP BY client_kind, account_name
+                     ) GROUP BY client_kind"
                 ),
                 [timestamp],
             )?;
@@ -1121,24 +1167,44 @@ impl AuthService {
         let mut conn = self.open_connection()?;
         let transaction = conn.transaction()?;
         let collection_started_at = unique_collection_started_at(&transaction)?;
+        let client_kind_started_at = client_kind_collection_started_at(&transaction)?;
         let last_aggregated_at = transaction.query_row(
             "SELECT MAX(timestamp) FROM unique_account_daily_samples WHERE timestamp <= ?1",
             [until],
             |row| row.get(0),
         )?;
-        let mut statement = transaction.prepare(
-            "SELECT timestamp,
-                CASE ?3 WHEN 1 THEN day_accounts WHEN 7 THEN week_accounts
-                    WHEN 30 THEN month_accounts WHEN 180 THEN half_year_accounts
-                    WHEN 365 THEN year_accounts END
-             FROM unique_account_daily_samples
-             WHERE timestamp >= ?1 AND timestamp <= ?2 ORDER BY timestamp",
-        )?;
+        let period = window_period(window_days);
+        let mut kinds = HashMap::<i64, ConcurrentCounts>::new();
+        for row in transaction
+            .prepare(&format!(
+                "SELECT timestamp, client_kind, {period}_accounts FROM account_kind_daily_samples
+                 WHERE timestamp >= ?1 AND timestamp <= ?2"
+            ))?
+            .query_map(params![from, until], |row| {
+                Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))
+            })?
+        {
+            let (timestamp, kind, accounts) = row?;
+            let counts = kinds.entry(timestamp).or_default();
+            match kind.as_str() {
+                "web" => counts.web_accounts = accounts,
+                "cli" => counts.agent_accounts = accounts,
+                "mcp" => counts.mcp_accounts = accounts,
+                _ => counts.other_accounts = accounts,
+            }
+        }
+        let mut statement = transaction.prepare(&format!(
+            "SELECT timestamp, {period}_accounts FROM unique_account_daily_samples
+             WHERE timestamp >= ?1 AND timestamp <= ?2 ORDER BY timestamp"
+        ))?;
         let samples = statement
-            .query_map(params![from, until, window_days], |row| {
+            .query_map(params![from, until], |row| {
+                let timestamp = row.get(0)?;
                 Ok(UniqueSample {
-                    timestamp: row.get(0)?,
+                    timestamp,
                     accounts: row.get(1)?,
+                    client_kinds: (timestamp > client_kind_started_at)
+                        .then(|| kinds.get(&timestamp).copied().unwrap_or_default()),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1148,6 +1214,7 @@ impl AuthService {
             window_seconds: window,
             sample_interval_seconds: DAY_SECONDS,
             collection_started_at,
+            client_kind_started_at,
             last_aggregated_at,
             samples,
         })
@@ -1378,6 +1445,7 @@ mod tests {
     use super::*;
     use crate::auth::tests::create;
     use crate::test_util::temp_auth;
+    use crate::types::ClientKind;
 
     #[test]
     fn land_history_starts_from_existing_plots_and_tracks_hourly_ownership_changes() {
@@ -2285,6 +2353,7 @@ mod tests {
             started_at: start,
             last_seen_at: end,
             country: "KR".into(),
+            client_kind: ClientKind::Web,
         }
     }
 
@@ -2524,6 +2593,66 @@ mod tests {
     }
 
     #[test]
+    fn daily_unique_client_kinds_count_each_account_once_per_kind() {
+        let midnight = kst_day_start(1000 * DAY_SECONDS);
+        let (auth, path) = unique_auth("unique_client_kinds", midnight - 10 * DAY_SECONDS);
+        let session = |id, account, start, kind| AccountActivity {
+            client_kind: kind,
+            ..activity(id, account, start, start + 10)
+        };
+        auth.record_account_activities(&[
+            session("w1", "alice", midnight - 900, ClientKind::Web),
+            session("w2", "alice", midnight - 800, ClientKind::Web),
+            session("m", "alice", midnight - 700, ClientKind::Mcp),
+            session("c", "bob", midnight - 3 * DAY_SECONDS, ClientKind::Cli),
+            session("o", "carol", midnight - 600, ClientKind::Other),
+            session("u", "carol", midnight - 500, ClientKind::Unknown),
+            session("legacy", "dave", midnight - 400, ClientKind::Web),
+        ])
+        .unwrap();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "UPDATE account_activity_sessions SET client_kind = NULL WHERE id = 'legacy'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE unique_account_collection SET client_kind_started_at = ?1",
+            [midnight - DAY_SECONDS],
+        )
+        .unwrap();
+        drop(conn);
+
+        for day in [midnight - DAY_SECONDS, midnight, midnight + DAY_SECONDS] {
+            assert!(auth.aggregate_daily_unique_accounts(day).unwrap());
+        }
+        let kinds = |window| {
+            auth.unique_account_history(midnight + DAY_SECONDS, 7, window)
+                .unwrap()
+                .samples
+                .into_iter()
+                .map(|sample| (sample.accounts, sample.client_kinds))
+                .collect::<Vec<_>>()
+        };
+        let counts = |web_accounts, agent_accounts, mcp_accounts, other_accounts| {
+            Some(ConcurrentCounts {
+                web_accounts,
+                agent_accounts,
+                mcp_accounts,
+                other_accounts,
+            })
+        };
+        assert_eq!(
+            kinds(1),
+            [(0, None), (3, counts(1, 0, 1, 1)), (0, counts(0, 0, 0, 0))]
+        );
+        assert_eq!(
+            kinds(7),
+            [(1, None), (4, counts(1, 1, 1, 1)), (4, counts(1, 1, 1, 1))]
+        );
+    }
+
+    #[test]
     fn daily_unique_counts_deduplicate_each_window_and_include_overlapping_sessions() {
         let end = kst_day_start(1000 * DAY_SECONDS);
         let (auth, _) = unique_auth("unique_daily_windows", end - 400 * DAY_SECONDS);
@@ -2562,7 +2691,8 @@ mod tests {
                 history.samples,
                 vec![UniqueSample {
                     timestamp: end,
-                    accounts
+                    accounts,
+                    client_kinds: None,
                 }]
             );
             assert_eq!(history.last_aggregated_at, Some(end));
@@ -2605,7 +2735,8 @@ mod tests {
             history.samples,
             vec![UniqueSample {
                 timestamp: end,
-                accounts: 1
+                accounts: 1,
+                client_kinds: None,
             }]
         );
     }
@@ -2654,7 +2785,8 @@ mod tests {
                     .last(),
                 Some(&UniqueSample {
                     timestamp,
-                    accounts
+                    accounts,
+                    client_kinds: None,
                 })
             );
         }
@@ -2680,6 +2812,7 @@ mod tests {
                     .map(|offset| UniqueSample {
                         timestamp: first + offset * DAY_SECONDS,
                         accounts: 2,
+                        client_kinds: None,
                     })
                     .collect::<Vec<_>>()
             );
@@ -2722,6 +2855,7 @@ mod tests {
                 .map(|(offset, accounts)| UniqueSample {
                     timestamp: first + offset as i64 * DAY_SECONDS,
                     accounts,
+                    client_kinds: None,
                 })
                 .collect::<Vec<_>>()
         );
@@ -2763,6 +2897,7 @@ mod tests {
             vec![UniqueSample {
                 timestamp: first,
                 accounts: 0,
+                client_kinds: None,
             }]
         );
         auth.open_connection()
@@ -2806,11 +2941,13 @@ mod tests {
             vec![
                 UniqueSample {
                     timestamp: first,
-                    accounts: 0
+                    accounts: 0,
+                    client_kinds: None,
                 },
                 UniqueSample {
                     timestamp: first + 3 * DAY_SECONDS,
-                    accounts: 0
+                    accounts: 0,
+                    client_kinds: None,
                 }
             ]
         );

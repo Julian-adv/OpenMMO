@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accountGoldPeriods, connectionParts, formatAxisTime, formatDateTime, formatGold, goldSegments, goldPeriods, nearestSample, parseGoldHistory, parsePerAccountGoldHistory, parseHistory, parsePriceIndexHistory, parseServerStarts, parseUniqueHistory, periods, uniquePeriods, splitSegments, summarize, deployMarkers } from './metrics'
+import { accountGoldPeriods, clientKindParts, connectionParts, formatAxisTime, formatDateTime, formatGold, goldSegments, goldPeriods, nearestSample, parseGoldHistory, parsePerAccountGoldHistory, parseHistory, parsePriceIndexHistory, parseServerStarts, parseUniqueHistory, periods, uniquePeriods, splitSegments, summarize, deployMarkers } from './metrics'
 
 describe('gold display units', () => {
   it.each([
@@ -240,17 +240,31 @@ describe('daily unique account history', () => {
 
   it.each(uniquePeriods)('accepts cached daily counts for the $label window', ({ hours }) => {
     const data = { from: midnight - hours * 3600, until: midnight, window_seconds: hours * 3600,
-      sample_interval_seconds: day, collection_started_at: 0, last_aggregated_at: midnight,
-      samples: [{ timestamp: midnight - day, accounts: 3 }, { timestamp: midnight, accounts: 4 }] }
+      sample_interval_seconds: day, collection_started_at: 0, client_kind_started_at: midnight, last_aggregated_at: midnight,
+      samples: [{ timestamp: midnight - day, accounts: 3, client_kinds: null }, { timestamp: midnight, accounts: 4, client_kinds: null }] }
     expect(parseUniqueHistory(data, hours)).toEqual(data)
     expect(() => parseUniqueHistory({ ...data, window_seconds: 1 }, hours)).toThrow()
     expect(() => parseUniqueHistory({ ...data, sample_interval_seconds: 60 }, hours)).toThrow()
   })
 
+  it('accepts overlapping client kind counts only after kind collection began', () => {
+    const kinds = { web_accounts: 3, agent_accounts: 1, mcp_accounts: 1, other_accounts: 0 }
+    const data = { from: midnight - 7 * day, until: midnight, window_seconds: day, sample_interval_seconds: day,
+      collection_started_at: 0, client_kind_started_at: midnight - 2 * day, last_aggregated_at: midnight,
+      samples: [{ timestamp: midnight - 2 * day, accounts: 3, client_kinds: null }, { timestamp: midnight, accounts: 4, client_kinds: kinds }] }
+    expect(parseUniqueHistory(data, 168, 24)).toEqual(data)
+    expect(clientKindParts(kinds).map((part) => [part.label, part.accounts])).toEqual([['웹 접속', 3], ['외부 에이전트', 1], ['MCP', 1]])
+    const withSample = (sample: object) => ({ ...data, samples: [data.samples[0], { ...data.samples[1], ...sample }] })
+    for (const invalid of [{ client_kinds: null }, { client_kinds: { ...kinds, mcp_accounts: 5 } }, { client_kinds: { ...kinds, mcp_accounts: undefined } }]) {
+      expect(() => parseUniqueHistory(withSample(invalid), 168, 24)).toThrow()
+    }
+    expect(() => parseUniqueHistory({ ...data, samples: [{ ...data.samples[0], client_kinds: kinds }, data.samples[1]] }, 168, 24)).toThrow()
+  })
+
   it('shows a shorter counting window over a longer range', () => {
     const data = { from: midnight - 30 * day, until: midnight, window_seconds: 7 * day,
-      sample_interval_seconds: day, collection_started_at: 0, last_aggregated_at: midnight,
-      samples: Array.from({ length: 31 }, (_, index) => ({ timestamp: midnight - (30 - index) * day, accounts: index })) }
+      sample_interval_seconds: day, collection_started_at: 0, client_kind_started_at: midnight, last_aggregated_at: midnight,
+      samples: Array.from({ length: 31 }, (_, index) => ({ timestamp: midnight - (30 - index) * day, accounts: index, client_kinds: null })) }
     expect(parseUniqueHistory(data, 720, 168)).toEqual(data)
     expect(() => parseUniqueHistory(data, 720, 24)).toThrow()
     expect(() => parseUniqueHistory(data, 168, 168)).toThrow()
@@ -258,9 +272,9 @@ describe('daily unique account history', () => {
 
   it('keeps pending aggregation distinct from a saved zero count', () => {
     const data = { from: midnight - day, until: midnight, window_seconds: day, sample_interval_seconds: day,
-      collection_started_at: midnight - 3600, last_aggregated_at: null, samples: [] }
+      collection_started_at: midnight - 3600, client_kind_started_at: midnight, last_aggregated_at: null, samples: [] }
     expect(parseUniqueHistory(data, 24)).toEqual(data)
-    const collected = { ...data, last_aggregated_at: midnight, samples: [{ timestamp: midnight, accounts: 0 }] }
+    const collected = { ...data, last_aggregated_at: midnight, samples: [{ timestamp: midnight, accounts: 0, client_kinds: null }] }
     expect(parseUniqueHistory(collected, 24)).toEqual(collected)
     expect(() => parseUniqueHistory({ ...collected, samples: [] }, 24)).toThrow()
     expect(() => parseUniqueHistory({ ...collected, last_aggregated_at: null }, 24)).toThrow()
@@ -268,8 +282,8 @@ describe('daily unique account history', () => {
 
   it('accepts missing days and an old aggregation outside the selected range', () => {
     const data = { from: midnight - 7 * day, until: midnight, window_seconds: 7 * day, sample_interval_seconds: day,
-      collection_started_at: 0, last_aggregated_at: midnight - day,
-      samples: [{ timestamp: midnight - 5 * day, accounts: 2 }, { timestamp: midnight - day, accounts: 4 }] }
+      collection_started_at: 0, client_kind_started_at: midnight, last_aggregated_at: midnight - day,
+      samples: [{ timestamp: midnight - 5 * day, accounts: 2, client_kinds: null }, { timestamp: midnight - day, accounts: 4, client_kinds: null }] }
     expect(parseUniqueHistory(data, 168)).toEqual(data)
     expect(splitSegments(data.samples, day)).toEqual(data.samples.map(sample => [sample]))
     const stale = { ...data, from: midnight - day, window_seconds: day, last_aggregated_at: midnight - 2 * day, samples: [] }
@@ -278,14 +292,14 @@ describe('daily unique account history', () => {
 
   it('rejects non-daily, duplicate, unordered and invalid daily observations', () => {
     const data = { from: midnight - day, until: midnight, window_seconds: day, sample_interval_seconds: day,
-      collection_started_at: 0, last_aggregated_at: midnight,
-      samples: [{ timestamp: midnight - day, accounts: 2 }, { timestamp: midnight, accounts: 3 }] }
+      collection_started_at: 0, client_kind_started_at: midnight, last_aggregated_at: midnight,
+      samples: [{ timestamp: midnight - day, accounts: 2, client_kinds: null }, { timestamp: midnight, accounts: 3, client_kinds: null }] }
     for (const accounts of [-1, 0.5, NaN, Infinity]) {
       expect(() => parseUniqueHistory({ ...data, samples: [data.samples[0], { timestamp: midnight, accounts }] }, 24)).toThrow()
     }
     expect(() => parseUniqueHistory({ ...data, samples: [data.samples[0], ...data.samples] }, 24)).toThrow()
     expect(() => parseUniqueHistory({ ...data, samples: [...data.samples].reverse() }, 24)).toThrow()
-    expect(() => parseUniqueHistory({ ...data, samples: [{ timestamp: midnight - 3600, accounts: 2 }, data.samples[1]] }, 24)).toThrow()
+    expect(() => parseUniqueHistory({ ...data, samples: [{ timestamp: midnight - 3600, accounts: 2, client_kinds: null }, data.samples[1]] }, 24)).toThrow()
     expect(() => parseUniqueHistory({ ...data, last_aggregated_at: midnight + day }, 24)).toThrow()
     expect(() => parseUniqueHistory({ ...data, collection_started_at: midnight }, 24)).toThrow()
     expect(formatAxisTime(midnight, 24, true)).toMatch(/\([월화수목금토일]\)/)

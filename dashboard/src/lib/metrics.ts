@@ -136,9 +136,14 @@ export interface ConcurrentHistory extends ChartHistory<HistorySample> {
   current: Sample
 }
 
-export interface UniqueHistory extends ChartHistory {
+export interface UniqueSample extends AccountSample {
+  client_kinds: ConnectionCounts | null
+}
+
+export interface UniqueHistory extends ChartHistory<UniqueSample> {
   window_seconds: number
   collection_started_at: number
+  client_kind_started_at: number
   last_aggregated_at: number | null
 }
 
@@ -213,13 +218,19 @@ export function connectionParts(sample: Sample) {
   }))
 }
 
+const shownKind = (key: keyof ConnectionCounts, accounts: number) => key !== 'other_accounts' || accounts > 0
+
 export function visibleConnectionParts(sample: Sample) {
-  return connectionParts(sample).filter((part) => part.key !== 'other_accounts' || part.accounts > 0)
+  return connectionParts(sample).filter((part) => shownKind(part.key, part.accounts))
+}
+
+function hasValidKindCounts(counts: ConnectionCounts, integer: boolean) {
+  return connectionKinds.every(({ key }) => Number.isFinite(counts[key]) && counts[key] >= 0 &&
+    (!integer || Number.isSafeInteger(counts[key])))
 }
 
 function hasValidCounts(sample: Sample, integer: boolean) {
-  return connectionKinds.every(({ key }) => Number.isFinite(sample[key]) && sample[key] >= 0 &&
-    (!integer || Number.isSafeInteger(sample[key]))) &&
+  return hasValidKindCounts(sample, integer) &&
     Math.abs(connectionKinds.reduce((total, { key }) => total + sample[key], 0) - sample.accounts) <= Math.max(1, sample.accounts) * 1e-9
 }
 
@@ -265,6 +276,18 @@ export function summarize(samples: HistorySample[]) {
   return { peak: peak.peak_accounts, average: total / sampleCount, peakAt: peak.peak_timestamp, sampleCount }
 }
 
+export function clientKindParts(kinds: ConnectionCounts) {
+  return connectionKinds.filter(({ key }) => shownKind(key, kinds[key]))
+    .map((kind) => ({ ...kind, accounts: kinds[kind.key] }))
+}
+
+function hasValidClientKinds(sample: UniqueSample, kindStartedAt: number) {
+  if (sample.timestamp <= kindStartedAt) return sample.client_kinds === null
+  const kinds = sample.client_kinds
+  return !!kinds && typeof kinds === 'object' && hasValidKindCounts(kinds, true) &&
+    connectionKinds.every(({ key }) => kinds[key] <= sample.accounts)
+}
+
 export function parseUniqueHistory(value: unknown, hours: UniqueHours, windowHours: UniqueHours = hours): UniqueHistory {
   if (!value || typeof value !== 'object') throw new Error('Invalid unique metrics response')
   const data = value as UniqueHistory
@@ -274,10 +297,11 @@ export function parseUniqueHistory(value: unknown, hours: UniqueHours, windowHou
     data.until - data.from !== hours * 3600 || data.window_seconds !== windowHours * 3600 ||
     (data.until + 9 * 3600) % day !== 0 || data.sample_interval_seconds !== day ||
     !Number.isSafeInteger(data.collection_started_at) || data.collection_started_at < 0 ||
+    !Number.isSafeInteger(data.client_kind_started_at) || data.client_kind_started_at < 0 ||
     (last !== null && (!Number.isSafeInteger(last) || last > data.until || last <= data.collection_started_at || (last + 9 * 3600) % day !== 0)) ||
     !Array.isArray(data.samples) || data.samples.length > hours / 24 + 1 ||
     !data.samples.every((sample, index) => sample && Number.isSafeInteger(sample.timestamp) &&
-      Number.isSafeInteger(sample.accounts) && sample.accounts >= 0 &&
+      Number.isSafeInteger(sample.accounts) && sample.accounts >= 0 && hasValidClientKinds(sample, data.client_kind_started_at) &&
       sample.timestamp >= data.from && sample.timestamp > data.collection_started_at && sample.timestamp <= data.until &&
       (sample.timestamp + 9 * 3600) % day === 0 &&
       (index === 0 || sample.timestamp > data.samples[index - 1].timestamp)) ||

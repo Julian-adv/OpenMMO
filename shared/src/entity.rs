@@ -225,6 +225,14 @@ impl ClientKind {
             ClientKind::Other => "other",
         }
     }
+
+    /// Dashboard bucket: `Other` and `Unknown` count together.
+    pub fn metrics_bucket(&self) -> &'static str {
+        match self {
+            ClientKind::Other | ClientKind::Unknown => "other",
+            kind => kind.as_str(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

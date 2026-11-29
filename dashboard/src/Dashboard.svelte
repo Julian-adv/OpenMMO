@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ClientKindCounts from './lib/ClientKindCounts.svelte'
   import ConcurrentChart from './lib/ConcurrentChart.svelte'
   import ConnectionBreakdown from './lib/ConnectionBreakdown.svelte'
   import HistoryChart from './lib/HistoryChart.svelte'
@@ -205,9 +206,13 @@
       <span>마지막 일별 집계 · 직전 {uniqueWindow.label}</span>
       <strong>{count(uniqueLatest?.accounts)}<small>계정</small></strong>
       <p>{unique.history?.last_aggregated_at != null ? `마지막 집계 기준: ${formatDateTime(unique.history.last_aggregated_at)} KST` : '첫 일별 집계를 기다리고 있어요'}</p>
+      {#if uniqueLatest?.client_kinds}<ClientKindCounts kinds={uniqueLatest.client_kinds} />{/if}
     </div>
     {#if unique.history?.last_aggregated_at != null && unique.history.collection_started_at > unique.history.from - unique.history.window_seconds}
       <p class="chart-notice">{formatDateTime(unique.history.collection_started_at)} KST부터 수집한 기록입니다. 일부 시점은 수집 시작 이후의 접속만 포함합니다.</p>
+    {/if}
+    {#if uniqueLatest?.client_kinds}
+      <p class="chart-notice">한 계정이 웹과 MCP처럼 여러 종류로 접속하면 종류마다 한 번씩 셉니다. 그래서 종류별 수의 합은 전체 계정 수보다 클 수 있습니다.</p>
     {/if}
     <div class="chart-meta"><span>유니크 계정 수</span><span>하루 한 번 집계</span></div>
     {#if unique.history && unique.history.samples.length > 0}
@@ -217,6 +222,12 @@
           <span>자정 기준 일별 집계 · 직전 {uniqueWindow.label}</span>
           {#if unique.history && selected.timestamp - unique.history.window_seconds < unique.history.collection_started_at}
             <span>수집 시작 이후의 접속만 포함</span>
+          {/if}
+          {#if selected.client_kinds}
+            <ClientKindCounts kinds={selected.client_kinds} />
+            {#if selected.timestamp - unique.history!.window_seconds < unique.history!.client_kind_started_at}
+              <span>종류별 수는 {formatDateTime(unique.history!.client_kind_started_at)} KST 이후 접속만 포함</span>
+            {/if}
           {/if}
         {/snippet}
       </HistoryChart>

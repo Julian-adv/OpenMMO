@@ -170,15 +170,21 @@ GET /api/metrics/dungeon-population?hours=24
 
 `unique_account_collection`의 최초 수집 시작 시각을 유지합니다. 첫 집계는 수집 시작 이후 처음 맞는 한국 시간 자정에 생성합니다. 이전 동시 접속 합계로 과거 이력을 추정하지 않으며, 선택 기간 전체의 이력이 없으면 화면과 툴팁에서 알립니다. 첫 집계 전에는 대기 상태, 집계된 날짜에 접속이 없으면 `0`, 집계하지 못한 날짜는 빈 구간으로 표시합니다. 기존 접속 이력과 집계 결과는 현재 자동 삭제하지 않습니다.
 
+### 클라이언트 종류별
+
+접속 구간에는 핸드셰이크의 클라이언트 종류를 `web`, `cli`, `mcp`, `other`(`Other`와 `Unknown`을 합침) 중 하나로 함께 저장합니다(`account_activity_sessions.client_kind`, 수집 전 구간은 `NULL`). 같은 자정 집계에서 종류별로 계정을 따로 중복 제거해 `account_kind_daily_samples`에 날짜·종류당 한 행(다섯 기간의 계정 수)으로 저장합니다. `NULL` 구간은 전체 수에만 들어가고 어느 종류에도 들어가지 않습니다. 한 계정이 웹과 MCP로 모두 접속하면 두 종류에 한 번씩 셉니다. 그래서 종류별 합계가 전체 계정 수보다 클 수 있고, 화면은 비율 막대 없이 종류별 숫자만 보여 줍니다.
+
+`unique_account_collection.client_kind_started_at` 이후 처음 맞는 자정부터 종류별 행을 만듭니다. 그보다 앞선 표본의 `client_kinds`는 `null`이고, 수집이 시작된 뒤 집계한 날에 접속이 없으면 모든 종류가 `0`입니다. 선택 기간이 수집 시작보다 앞서면 툴팁에서 알립니다.
+
 ```http
 GET /api/metrics/unique?hours=24
 ```
 
 지원하는 `hours`는 `24 / 168 / 720 / 4320 / 8760`이며 기본값은 `24`입니다. 잘못된 기간은 HTTP 400, DB 조회 실패는 HTTP 503입니다. 성공·DB 오류 응답에는 `Cache-Control: no-store`를 지정합니다.
 
-응답은 `from`, `until`, `window_seconds`, `sample_interval_seconds`, `collection_started_at`, `last_aggregated_at`, `samples`를 포함합니다. `until`은 요청일의 한국 시간 자정이고 `from`은 선택 기간만큼 앞선 자정입니다. `sample_interval_seconds`는 항상 `86400`이며, `last_aggregated_at`은 가장 최근 저장된 집계의 기준 시각입니다. 첫 집계 전에는 `null`입니다.
+응답은 `from`, `until`, `window_seconds`, `sample_interval_seconds`, `collection_started_at`, `client_kind_started_at`, `last_aggregated_at`, `samples`를 포함합니다. `until`은 요청일의 한국 시간 자정이고 `from`은 선택 기간만큼 앞선 자정입니다. `sample_interval_seconds`는 항상 `86400`이며, `last_aggregated_at`은 가장 최근 저장된 집계의 기준 시각입니다. 첫 집계 전에는 `null`입니다.
 
-각 표본은 `{ "timestamp": 1700002800, "accounts": 12 }` 형식이며 계정 식별자는 공개하지 않습니다. 최대 표본 수는 선택 일수 + 1개입니다. 그래프 요청은 저장된 일별 숫자만 읽으며 접속 이력 조회나 중복 제거 계산을 실행하지 않습니다. 대시보드의 1시간 갱신과 새로고침도 일별 집계를 다시 실행하지 않습니다.
+각 표본은 `{ "timestamp": 1700002800, "accounts": 12, "client_kinds": { "web_accounts": 10, "agent_accounts": 2, "mcp_accounts": 1, "other_accounts": 0 } }` 형식이며 계정 식별자는 공개하지 않습니다. 최대 표본 수는 선택 일수 + 1개입니다. 그래프 요청은 저장된 일별 숫자만 읽으며 접속 이력 조회나 중복 제거 계산을 실행하지 않습니다. 대시보드의 1시간 갱신과 새로고침도 일별 집계를 다시 실행하지 않습니다.
 
 ## 국가별 접속 계정
 
@@ -188,7 +194,7 @@ GET /api/metrics/unique?hours=24
 
 WebSocket 연결 시 `resolve_client_ip`로 얻은 주소를 메모리의 IP 대역 표에서 이진 탐색해 ISO 3166-1 두 글자 코드로 바꿉니다. 조회는 연결당 한 번이며 외부 서비스에 IP를 보내지 않습니다. 게임 입장 시 `account_activity_sessions.country`에 코드만 저장하고 IP는 저장하지 않습니다. 사설·루프백 주소, 표에 없는 주소, DB 파일이 없는 경우는 `ZZ`(미분류)로 기록합니다. 수집 이전의 접속 기록은 `country`가 `NULL`이며 집계에서 제외합니다.
 
-`aggregate_daily_unique_accounts`가 접속 이력을 한 번만 읽어 임시 표에 계정·국가별로 모은 뒤, 같은 트랜잭션에서 유니크 계정·국가별·전체 값을 각각 저장합니다. `account_country_daily_samples`는 날짜·국가당 한 행(기간별 계정 수·접속 횟수), `account_country_daily_totals`는 날짜당 한 행으로 국가 간 중복을 제거한 전체 계정 수와 접속 횟수입니다. 전체 행은 접속이 없는 날에도 0으로 저장하므로 마지막 집계 시각의 기준이 됩니다. 집계 범위와 누락 날짜 보충, 재계산하지 않는 규칙은 유니크 계정과 같습니다. `unique_account_collection.country_started_at`의 수집 시작 시각 이전 자정은 국가별 행을 만들지 않으며, 첫 집계는 수집 시작 후 처음 맞는 한국 시간 자정입니다. 선택 기간이 수집 시작보다 앞서면 화면에서 알립니다. 조회는 저장된 행만 읽고 접속 이력을 다시 계산하지 않습니다.
+`aggregate_daily_unique_accounts`가 접속 이력을 한 번만 읽어 임시 표에 계정·국가·클라이언트 종류별로 모은 뒤, 같은 트랜잭션에서 유니크 계정·국가별·전체 값을 각각 저장합니다. `account_country_daily_samples`는 날짜·국가당 한 행(기간별 계정 수·접속 횟수), `account_country_daily_totals`는 날짜당 한 행으로 국가 간 중복을 제거한 전체 계정 수와 접속 횟수입니다. 전체 행은 접속이 없는 날에도 0으로 저장하므로 마지막 집계 시각의 기준이 됩니다. 집계 범위와 누락 날짜 보충, 재계산하지 않는 규칙은 유니크 계정과 같습니다. `unique_account_collection.country_started_at`의 수집 시작 시각 이전 자정은 국가별 행을 만들지 않으며, 첫 집계는 수집 시작 후 처음 맞는 한국 시간 자정입니다. 선택 기간이 수집 시작보다 앞서면 화면에서 알립니다. 조회는 저장된 행만 읽고 접속 이력을 다시 계산하지 않습니다.
 
 IP 대역 표는 [DB-IP](https://db-ip.com) IP to Country Lite(CC BY 4.0, 월 1회 갱신)의 CSV입니다. `tools/fetch-geoip.sh`가 `data/geoip/dbip-country-lite.csv`로 내려받고(같은 달 파일이 있으면 건너뜀) 배포 스크립트가 서버 빌드 전에 실행합니다. 내려받기에 실패해도 배포는 계속하며 기존 파일을 유지합니다. 서버는 `--geoip-db` / `GEOIP_DB` 경로의 파일을 시작 시 한 번 읽고(약 72만 대역, 메모리 약 16 MB) 읽지 못하면 경고를 남기고 모든 접속을 `ZZ`로 기록합니다. 새 파일은 다음 서버 시작에 반영됩니다. 라이선스에 따라 대시보드 표 하단에 출처 링크를 표시합니다.
 

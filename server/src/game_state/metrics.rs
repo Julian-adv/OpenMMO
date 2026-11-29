@@ -278,15 +278,16 @@ impl super::GameState {
         country: &str,
         auth: &AuthService,
     ) {
-        if self
+        let Some(client_kind) = self
             .players
             .read()
             .await
             .get(&player_id)
-            .is_none_or(|player| player.is_official_npc)
-        {
+            .filter(|player| !player.is_official_npc)
+            .map(|player| player.client_kind)
+        else {
             return;
-        }
+        };
         let now = unix_now();
         let activity = self
             .account_activities
@@ -299,6 +300,7 @@ impl super::GameState {
                 started_at: now,
                 last_seen_at: now,
                 country: country.to_owned(),
+                client_kind,
             })
             .clone();
         Self::save_account_activity(activity, auth).await;

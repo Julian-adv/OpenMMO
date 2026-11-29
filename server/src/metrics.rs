@@ -1,5 +1,6 @@
 use crate::auth::{unix_now, AuthService, PRICING_MEASURE_DAYS};
 use crate::game_state::{auth_db, GameState, TargetPath};
+use crate::types::ClientKind;
 use axum::{
     extract::{Query, State},
     http::{header, StatusCode},
@@ -301,6 +302,7 @@ pub struct AccountActivity {
     pub started_at: i64,
     pub last_seen_at: i64,
     pub country: String,
+    pub client_kind: ClientKind,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -326,6 +328,9 @@ pub struct CountryStats {
 pub struct UniqueSample {
     pub timestamp: i64,
     pub accounts: u32,
+    /// Accounts per client kind; they overlap, so they need not sum to `accounts`.
+    /// `None` before client kind collection began.
+    pub client_kinds: Option<ConcurrentCounts>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -335,6 +340,7 @@ pub struct UniqueHistory {
     pub window_seconds: i64,
     pub sample_interval_seconds: i64,
     pub collection_started_at: i64,
+    pub client_kind_started_at: i64,
     pub last_aggregated_at: Option<i64>,
     pub samples: Vec<UniqueSample>,
 }
@@ -2268,6 +2274,7 @@ mod tests {
                 started_at: now - 364 * 86400,
                 last_seen_at: now - 364 * 86400,
                 country: "KR".into(),
+                client_kind: ClientKind::Web,
             },
             AccountActivity {
                 id: "recent".into(),
@@ -2275,6 +2282,7 @@ mod tests {
                 started_at: now - 7200,
                 last_seen_at: now - 7100,
                 country: "KR".into(),
+                client_kind: ClientKind::Web,
             },
             AccountActivity {
                 id: "short".into(),
@@ -2282,6 +2290,7 @@ mod tests {
                 started_at: now - 30,
                 last_seen_at: now - 30,
                 country: "KR".into(),
+                client_kind: ClientKind::Web,
             },
         ])
         .unwrap();
