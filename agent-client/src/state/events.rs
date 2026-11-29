@@ -1785,11 +1785,14 @@ impl SharedState {
             _ => {}
         }
 
+        let live = self.is_live(&msg, urgency);
         if urgency == EventUrgency::Urgent
             || (urgency == EventUrgency::Routine
                 && matches!(msg, ServerMessage::ChatMessage { .. }))
         {
-            self.wake(urgency);
+            self.wake(urgency, live);
+        } else if live {
+            self.live_wake = true;
         }
         self.events.push(msg);
 
@@ -1825,7 +1828,48 @@ impl SharedState {
 
     /// Drain synthetic agent-side events (e.g. player proximity alerts).
     pub fn drain_agent_events(&mut self) -> Vec<String> {
+        self.action_result_waiting = false;
         std::mem::take(&mut self.agent_events)
+    }
+
+    pub fn action_result_pending(&self) -> bool {
+        self.action_result_waiting
+    }
+
+    /// A live exchange: someone talking or trading with us, a hit on us, or
+    /// a fight on a human we can see. Our own results (a catch, a deal
+    /// verdict) are not.
+    fn is_live(&self, msg: &ServerMessage, urgency: EventUrgency) -> bool {
+        if urgency == EventUrgency::Noise {
+            return false;
+        }
+        let self_id = self.self_player_id.as_ref();
+        let human_in_sight = |id: &PlayerId| self.nearby_human_players().any(|(p, _)| p == id);
+        match msg {
+            ServerMessage::ChatMessage { .. }
+            | ServerMessage::WhisperMessage { .. }
+            | ServerMessage::ShoutMessage { .. }
+            | ServerMessage::PartyChatMessage { .. }
+            | ServerMessage::FamilyChatMessage { .. }
+            | ServerMessage::WatchVerdict { .. }
+            | ServerMessage::ShopState { .. }
+            | ServerMessage::TradeNotice { .. }
+            | ServerMessage::FurnitureSelectionNotice { .. }
+            | ServerMessage::MergerRiteCue { .. }
+            | ServerMessage::PartyInviteReceived { .. }
+            | ServerMessage::PartySummonReceived { .. }
+            | ServerMessage::FriendRequestReceived { .. }
+            | ServerMessage::FamilyInviteReceived { .. }
+            | ServerMessage::FamilyMergeProposal { .. } => true,
+            ServerMessage::MonsterAttackedPlayer { player_id, .. } => {
+                self_id == Some(player_id) || human_in_sight(player_id)
+            }
+            ServerMessage::MonsterSkillStruck { victims, .. } => victims
+                .iter()
+                .any(|v| self_id == Some(&v.player_id) || human_in_sight(&v.player_id)),
+            ServerMessage::PlayerAttacked { player_id, .. } => human_in_sight(player_id),
+            _ => false,
+        }
     }
 
     /// Agent events pushed since a mark taken from [`Self::action_progress`].
@@ -1869,16 +1913,18 @@ impl SharedState {
         self.agent_events.push(event);
         if !ambient {
             self.action_events_pushed += 1;
+            self.action_result_waiting = true;
         }
         if wake {
-            self.wake(EventUrgency::Routine);
+            self.wake(EventUrgency::Routine, false);
         }
     }
 
     /// Wake the LLM driver, remembering how urgent the reason was. The driver
     /// takes the urgency at wake-up to pick its rate-limit floor and the
     /// prompt's scheduler priority.
-    pub(super) fn wake(&mut self, urgency: EventUrgency) {
+    pub(super) fn wake(&mut self, urgency: EventUrgency, live: bool) {
+        self.live_wake |= live;
         self.wake_urgency = self.wake_urgency.min(urgency);
         if let Some(priority) = &self.queued_llm_priority {
             priority.promote(urgency.into());
@@ -1889,5 +1935,9 @@ impl SharedState {
     /// Take the urgency accumulated since the last wake-up, resetting it.
     pub fn take_wake_urgency(&mut self) -> EventUrgency {
         std::mem::replace(&mut self.wake_urgency, EventUrgency::Noise)
+    }
+
+    pub fn take_live_wake(&mut self) -> bool {
+        std::mem::take(&mut self.live_wake)
     }
 }

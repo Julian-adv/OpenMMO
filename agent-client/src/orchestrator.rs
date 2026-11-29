@@ -85,6 +85,10 @@ pub struct NpcConfig {
     /// landing). Shorter than `min_interval_secs` so replies feel prompt.
     #[serde(default = "super::default_urgent_min_interval_secs")]
     pub urgent_min_interval_secs: u64,
+    /// Floor between prompts woken only by routine events (arrivals, the
+    /// clock, sightings) outside a live exchange; they batch until then.
+    #[serde(default = "super::default_routine_min_interval_secs")]
+    pub routine_min_interval_secs: u64,
     #[serde(default = "super::default_debounce_secs")]
     pub debounce_secs: u64,
     #[serde(default = "super::default_idle_interval_secs")]
@@ -840,6 +844,7 @@ fn spawn_llm_task(
     let label = npc.label();
     let min_interval = Duration::from_secs(npc.min_interval_secs);
     let urgent_min_interval = Duration::from_secs(npc.urgent_min_interval_secs);
+    let routine_min_interval = Duration::from_secs(npc.routine_min_interval_secs);
     let debounce = Duration::from_secs(npc.debounce_secs);
     let idle_interval = Duration::from_secs(npc.idle_interval_secs);
     let activity_window = Duration::from_secs(npc.activity_window_secs);
@@ -881,6 +886,7 @@ fn spawn_llm_task(
         favor_file: npc.favor_file.clone(),
         min_interval,
         urgent_min_interval,
+        routine_min_interval,
         debounce,
         idle_interval,
         activity_window,

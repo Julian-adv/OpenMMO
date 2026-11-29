@@ -36,7 +36,7 @@ pub struct CodexConfig {
 }
 
 fn default_model() -> String {
-    "gpt-5.6-luna".to_string()
+    "gpt-6-luna".to_string()
 }
 
 fn default_reasoning_effort() -> String {
@@ -44,7 +44,7 @@ fn default_reasoning_effort() -> String {
 }
 
 fn default_fallback_model() -> String {
-    "gpt-6-luna".to_string()
+    "gpt-5.6-luna".to_string()
 }
 
 fn default_fallback_after_secs() -> u64 {
@@ -579,7 +579,11 @@ impl AppServerSession {
         }
         if !matches!(
             method,
-            "turn/started" | "item/completed" | "turn/completed" | "error"
+            "turn/started"
+                | "item/completed"
+                | "turn/completed"
+                | "error"
+                | "thread/tokenUsage/updated"
         ) {
             return;
         }
@@ -606,6 +610,7 @@ impl AppServerSession {
 
         let event = match method {
             "item/completed" => TurnEvent::Item(params),
+            "thread/tokenUsage/updated" => TurnEvent::Usage(params),
             "turn/completed" => TurnEvent::Completed(params),
             "error" => TurnEvent::Error(params),
             _ => return,
@@ -688,9 +693,13 @@ impl AppServerSession {
         }
 
         let mut last_text = String::new();
+        let mut usage = None;
         capture_turn_messages(&turn_result, &mut last_text);
         while let Some(event) = receiver.recv().await {
             match event {
+                TurnEvent::Usage(params) => {
+                    usage = params.pointer("/tokenUsage/last").map(usage_summary)
+                }
                 TurnEvent::Item(params) => {
                     if let Some(item) = params.get("item") {
                         capture_agent_message(item, &mut last_text);
@@ -739,6 +748,9 @@ impl AppServerSession {
                         .and_then(Value::as_str)
                         .map(str::to_string);
                     let kind = error_kind(params.pointer("/turn/error/codexErrorInfo"));
+                    if let Some(usage) = &usage {
+                        info!("[{}] Codex usage model={} {usage}", spec.label, spec.model);
+                    }
                     guard.finish();
                     return completed_turn(status, last_text, error, kind);
                 }
@@ -793,6 +805,7 @@ impl TurnRoute {
 
 enum TurnEvent {
     Item(Value),
+    Usage(Value),
     Error(Value),
     Completed(Value),
     Disconnected(String),
@@ -920,6 +933,17 @@ fn turn_start_params(spec: TurnSpec<'_>, thread_id: &str, prompt: &str) -> Value
         "effort": spec.config.reasoning_effort,
         "approvalPolicy": "never"
     })
+}
+
+fn usage_summary(usage: &Value) -> String {
+    let count = |key: &str| usage.get(key).and_then(Value::as_i64).unwrap_or(0);
+    format!(
+        "input={} cached={} output={} reasoning={}",
+        count("inputTokens"),
+        count("cachedInputTokens"),
+        count("outputTokens"),
+        count("reasoningOutputTokens")
+    )
 }
 
 fn required_string(value: &Value, pointer: &str, method: &str) -> anyhow::Result<String> {
@@ -1111,6 +1135,21 @@ mod tests {
         });
         tokio::spawn(read_stdout(Arc::downgrade(&session), output));
         session
+    }
+
+    #[test]
+    fn usage_summary_reads_the_last_turn_breakdown() {
+        let usage = json!({
+            "inputTokens": 11641,
+            "cachedInputTokens": 5632,
+            "outputTokens": 93,
+            "reasoningOutputTokens": 43,
+            "totalTokens": 11734
+        });
+        assert_eq!(
+            usage_summary(&usage),
+            "input=11641 cached=5632 output=93 reasoning=43"
+        );
     }
 
     fn spec(config: &CodexConfig) -> TurnSpec<'_> {
@@ -1472,8 +1511,8 @@ mod tests {
             .collect()
     }
 
-    const PRIMARY: &str = "gpt-5.6-luna";
-    const FALLBACK: &str = "gpt-6-luna";
+    const PRIMARY: &str = "gpt-6-luna";
+    const FALLBACK: &str = "gpt-5.6-luna";
 
     async fn send(
         session: &Arc<AppServerSession>,

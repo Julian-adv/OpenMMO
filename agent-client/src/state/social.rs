@@ -45,7 +45,7 @@ impl SharedState {
     }
 
     /// Human players in our space, within sight, excluding ourselves.
-    fn nearby_human_players(&self) -> impl Iterator<Item = (&PlayerId, &Player)> {
+    pub(super) fn nearby_human_players(&self) -> impl Iterator<Item = (&PlayerId, &Player)> {
         let self_id = self.self_player_id.as_ref();
         self.players_in_my_space()
             .filter(move |(id, p)| self_id != Some(*id) && !p.is_official_npc)

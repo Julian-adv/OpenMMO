@@ -479,6 +479,8 @@ pub struct SharedState {
     /// difference; ambient pushes (clock ticks, sightings, tips) stay out —
     /// see [`Self::push_ambient_event`].
     action_events_pushed: u64,
+    /// An action's own result is waiting for the next prompt.
+    action_result_waiting: bool,
     /// Terrain height sampler (shared across NPC connections)
     pub height_sampler: Arc<HeightSampler>,
     pub splat_sampler: Arc<crate::splat::SplatSampler>,
@@ -538,6 +540,8 @@ pub struct SharedState {
     pub follow_task: Option<(String, tokio::task::JoinHandle<()>)>,
     /// Most urgent reason the driver has been woken for since it last looked.
     wake_urgency: EventUrgency,
+    /// A live exchange happened since the driver last looked; see `is_live`.
+    live_wake: bool,
 }
 
 impl SharedState {
@@ -671,6 +675,7 @@ impl SharedState {
             self_pose_echoes: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
+            action_result_waiting: false,
             height_sampler,
             splat_sampler,
             world_cache,
@@ -703,6 +708,7 @@ impl SharedState {
             watch,
             follow_task: None,
             wake_urgency: EventUrgency::Noise,
+            live_wake: false,
         }
     }
 }

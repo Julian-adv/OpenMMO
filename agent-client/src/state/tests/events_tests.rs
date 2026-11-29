@@ -286,6 +286,24 @@ fn fishing_ended_buffers_only_own_outcome() {
     assert!(s.events.is_empty(), "spectator ending must not buffer");
     assert_eq!(s.push_event(ended(1)), EventUrgency::Urgent);
     assert_eq!(s.events.len(), 1, "own ending must reach the prompt");
+    assert!(!s.take_live_wake(), "our own catch is not a live exchange");
+}
+
+#[test]
+fn a_monster_hitting_a_nearby_player_is_a_live_wake() {
+    let mut s = chat_state();
+    s.push_event(ServerMessage::MonsterAttackedPlayer {
+        monster_id: "m1".into(),
+        player_id: PlayerId::from(2),
+        hit: true,
+        roll: 15,
+        damage: 3,
+        current_health: 10,
+        ranged: false,
+    });
+    assert!(s.take_live_wake());
+    s.push_ambient_event("[Schedule] The bell rings.".into());
+    assert!(!s.take_live_wake());
 }
 
 #[test]

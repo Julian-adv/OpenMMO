@@ -131,7 +131,7 @@ impl SharedState {
             ));
             if !self.bad_song_title_refused {
                 self.bad_song_title_refused = true;
-                self.wake(EventUrgency::Urgent);
+                self.wake(EventUrgency::Urgent, false);
             }
             return true;
         }

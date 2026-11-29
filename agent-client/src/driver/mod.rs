@@ -232,6 +232,9 @@ pub struct DriverConfig {
     /// Floor between prompts once an urgent event is pending — a player
     /// talking to us shouldn't wait out the routine cadence.
     pub urgent_min_interval: Duration,
+    /// Floor for prompts that only routine events woke, outside a live
+    /// exchange.
+    pub routine_min_interval: Duration,
     pub debounce: Duration,
     pub idle_interval: Duration,
     pub activity_window: Duration,
@@ -598,6 +601,7 @@ pub async fn llm_driver(
         favor_file,
         min_interval,
         urgent_min_interval,
+        routine_min_interval,
         debounce,
         idle_interval,
         activity_window,
@@ -837,7 +841,10 @@ pub async fn llm_driver(
                 // Sets both the rate-limit floor below and the queue priority.
                 let woken_by = LlmPriority::from(state.lock().await.take_wake_urgency());
                 debug!("[{label}] LLM driver: woken by a {woken_by:?} event");
-                last_activity_at = Instant::now();
+                // Player-run agents stay on the short cadence.
+                if always_active {
+                    last_activity_at = Instant::now();
+                }
                 pending_urgency = pending_urgency.min(woken_by);
                 // Start the debounce window now, even mid-call: it then runs
                 // alongside the in-flight prompt instead of only starting once
@@ -1543,14 +1550,25 @@ pub async fn llm_driver(
             continue;
         }
 
+        let action_result_pending = {
+            let mut s = state.lock().await;
+            if s.take_live_wake() {
+                last_activity_at = Instant::now();
+            }
+            s.action_result_pending()
+        };
         // Periodic prompt — use short interval only when recently active (chat/combat)
         let active = attack_target.is_some() || last_activity_at.elapsed() < activity_window;
         // A pending urgent event (a player talking to us, a hit landing) gets
         // a shorter floor, so a reply isn't held back by the routine cadence.
+        // Outside a live exchange, routine wakes batch at the routine floor;
+        // the result of our own action still comes back at the normal one.
         let floor = if pending_urgency == LlmPriority::Urgent {
             urgent_min_interval
-        } else {
+        } else if active || action_result_pending {
             min_interval
+        } else {
+            routine_min_interval
         };
         let effective_interval = if active { floor } else { idle_interval };
         let periodic_due = last_prompt_at.elapsed() >= effective_interval;
@@ -1941,6 +1959,7 @@ mod tests {
             favor_file: None,
             min_interval: Duration::ZERO,
             urgent_min_interval: Duration::ZERO,
+            routine_min_interval: Duration::ZERO,
             debounce: Duration::ZERO,
             idle_interval: Duration::ZERO,
             activity_window: Duration::ZERO,
@@ -2011,7 +2030,7 @@ mod tests {
     impl LlmBackend for Capture {
         async fn send_message(&self, p: &str) -> anyhow::Result<String> {
             self.0.lock().unwrap().push(p.to_string());
-            Ok("{}".to_string())
+            Ok(r#"{"actions":[{"type":"wait"}]}"#.to_string())
         }
     }
 
@@ -2220,6 +2239,7 @@ mod tests {
         let config = DriverConfig {
             min_interval: Duration::from_secs(1),
             urgent_min_interval: Duration::from_secs(1),
+            routine_min_interval: Duration::from_secs(1),
             idle_interval: Duration::from_secs(if send_chat { 3600 } else { 1 }),
             activity_window: Duration::from_secs(if send_chat { 30 } else { 0 }),
             always_active: true,
@@ -2237,12 +2257,9 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 let mut s = state.lock().await;
-                let mut guest = test_player(2.0, 0.0);
-                guest.id = onlinerpg_shared::PlayerId::from(2);
-                guest.name = "Guest".into();
-                s.nearby_players.insert(guest.id, guest);
+                let player_id = guest(&mut s);
                 s.push_event(onlinerpg_shared::ServerMessage::ChatMessage {
-                    player_id: onlinerpg_shared::PlayerId::from(2),
+                    player_id,
                     message: "Can I buy some bread?".into(),
                 });
             }
@@ -2259,6 +2276,70 @@ mod tests {
             assert!(!captured[1].contains("[Urgent] [Chat] Guest:"));
         }
         assert!(state.lock().await.pending_event_urgency().is_none());
+    }
+
+    fn guest(s: &mut SharedState) -> onlinerpg_shared::PlayerId {
+        let mut guest = test_player(2.0, 0.0);
+        guest.id = 2.into();
+        guest.name = "Guest".into();
+        let id = guest.id;
+        s.nearby_players.insert(id, guest);
+        id
+    }
+
+    #[tokio::test]
+    async fn routine_wakes_wait_for_the_routine_floor_but_chat_does_not() {
+        let (mut s, _rx) = test_state();
+        let me = test_player(0.0, 0.0);
+        s.in_game = true;
+        s.self_player_id = Some(me.id);
+        s.self_player = Some(me);
+        let player_id = guest(&mut s);
+        let state = Arc::new(Mutex::new(s));
+        let prompts: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let config = DriverConfig {
+            min_interval: Duration::from_secs(1),
+            urgent_min_interval: Duration::from_secs(1),
+            routine_min_interval: Duration::from_secs(3600),
+            idle_interval: Duration::from_secs(3600),
+            activity_window: Duration::from_secs(30),
+            always_active: false,
+            ..test_driver_config("routine_floor_test")
+        };
+        let driver = tokio::spawn(llm_driver(
+            Arc::clone(&state),
+            Arc::new(Capture(Arc::clone(&prompts))),
+            LlmScheduler::new(1, Duration::from_secs(5)),
+            config,
+        ));
+        let count = || prompts.lock().unwrap().len();
+        let result = tokio::time::timeout(Duration::from_secs(8), async {
+            while count() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            state
+                .lock()
+                .await
+                .push_ambient_event("[Schedule] The bell rings.".into());
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            assert_eq!(count(), 1, "a routine wake must wait for the routine floor");
+            state
+                .lock()
+                .await
+                .push_event(onlinerpg_shared::ServerMessage::ChatMessage {
+                    player_id,
+                    message: "Hello there".into(),
+                });
+            while count() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        driver.abort();
+        result.expect("chat nearby must be answered at the normal floor");
+        let captured = prompts.lock().unwrap();
+        assert!(captured[1].contains("[Schedule] The bell rings."));
+        assert!(captured[1].contains("Hello there"));
     }
 
     fn night_maid() -> (SharedState, tokio::sync::mpsc::Receiver<ClientMessage>) {
@@ -2286,6 +2367,7 @@ mod tests {
         let config = DriverConfig {
             min_interval: never,
             urgent_min_interval: never,
+            routine_min_interval: never,
             debounce: never,
             idle_interval: never,
             activity_window: never,

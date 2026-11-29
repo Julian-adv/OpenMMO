@@ -60,6 +60,10 @@ pub fn default_urgent_min_interval_secs() -> u64 {
     2
 }
 
+pub fn default_routine_min_interval_secs() -> u64 {
+    30
+}
+
 // No debounce by default: the pacing floors already batch a stream of
 // events (and an in-flight call batches whatever lands during it), so a
 // leading debounce only delayed the first response. Set debounce_secs per

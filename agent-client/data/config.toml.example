@@ -38,6 +38,7 @@ llm = "none"
 # LLM timing (seconds)
 min_interval_secs = 5                       # Minimum seconds between prompts (active mode)
 urgent_min_interval_secs = 2                # Same floor while an urgent event waits (player chat, being hit)
+routine_min_interval_secs = 30              # Floor for turns only routine events woke (clock, arrivals, sightings); not for player-run agents
 debounce_secs = 0                           # Extra wait to batch events after trigger (0 = respond at once)
 idle_interval_secs = 3600                   # Interval when no chat/combat activity (idle mode)
 activity_window_secs = 30                   # How long after last activity to stay in active mode
@@ -111,9 +112,10 @@ temperature = 0.7
 # Codex CLI settings (used when llm = "codex")
 # Requires `codex` CLI installed (npm i -g @openai/codex) and OPENAI_API_KEY set.
 [codex]
-model = "gpt-5.6-luna"                                # Any OpenAI model ID
+model = "gpt-6-luna"                                  # Any OpenAI model ID
 system_prompt_file = "data/system_prompt.txt"
-# reasoning_effort = "medium"                        # low ignores conditional rules (torch off by day / indoors); medium follows them
+# reasoning_effort = "medium"                        # gpt-6-luna barely reasons at medium; "high" follows conditional rules better but is slower
+# fallback_model = "gpt-5.6-luna"                    # raced on overload or a slow turn; "" turns it off
 
 # Generic OpenAI-compatible endpoint settings (used when llm = "openai")
 # Any self-hosted or third-party gateway that speaks the OpenAI chat
@@ -174,6 +176,7 @@ llm = "codex"
 # Per-NPC timing overrides (optional, defaults shown above)
 # min_interval_secs = 5
 # urgent_min_interval_secs = 2
+# routine_min_interval_secs = 30
 # debounce_secs = 0
 # idle_interval_secs = 3600
 # activity_window_secs = 30
