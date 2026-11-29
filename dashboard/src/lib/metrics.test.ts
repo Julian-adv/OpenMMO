@@ -115,7 +115,7 @@ describe('hourly gold history', () => {
 })
 
 describe('concurrent account history', () => {
-  const webCount = (accounts: number) => ({ accounts, web_accounts: accounts, agent_accounts: 0, other_accounts: 0 })
+  const webCount = (accounts: number) => ({ accounts, web_accounts: accounts, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0 })
   const samples = [
     { timestamp: 60, accounts: 0 },
     { timestamp: 120, accounts: 4 },
@@ -207,24 +207,24 @@ describe('concurrent account history', () => {
   })
 
   it('shows component shares of the unchanged total, including unclassified history and zero', () => {
-    const sample = { timestamp: 60, accounts: 10, web_accounts: 6, agent_accounts: 3, other_accounts: 1 }
-    expect(connectionParts(sample).map((part) => part.percent)).toEqual([60, 30, 10])
-    expect(connectionParts({ timestamp: 60, ...webCount(0) }).map((part) => part.percent)).toEqual([0, 0, 0])
-    expect(connectionParts({ ...sample, web_accounts: 0, agent_accounts: 0, other_accounts: 10 }).map((part) => part.percent)).toEqual([0, 0, 100])
+    const sample = { timestamp: 60, accounts: 10, web_accounts: 5, agent_accounts: 3, mcp_accounts: 1, other_accounts: 1 }
+    expect(connectionParts(sample).map((part) => part.percent)).toEqual([50, 30, 10, 10])
+    expect(connectionParts({ timestamp: 60, ...webCount(0) }).map((part) => part.percent)).toEqual([0, 0, 0, 0])
+    expect(connectionParts({ ...sample, web_accounts: 0, agent_accounts: 0, mcp_accounts: 0, other_accounts: 10 }).map((part) => part.percent)).toEqual([0, 0, 0, 100])
   })
 
   it('rejects component counts that disagree with the total or have invalid values', () => {
-    const current = { timestamp: 3600, accounts: 3, web_accounts: 1, agent_accounts: 2, other_accounts: 0 }
+    const current = { timestamp: 3600, accounts: 3, web_accounts: 1, agent_accounts: 1, mcp_accounts: 1, other_accounts: 0 }
     const data = { from: 0, until: 3600, sample_interval_seconds: 60, current, samples: samples.slice(0, 2) }
     expect(parseHistory(data, 1)).toEqual(data)
-    for (const invalid of [{ web_accounts: -1 }, { agent_accounts: NaN }, { other_accounts: undefined }, { web_accounts: 2 }, { web_accounts: 0.5, agent_accounts: 2.5 }]) {
+    for (const invalid of [{ web_accounts: -1 }, { agent_accounts: NaN }, { other_accounts: undefined }, { mcp_accounts: undefined }, { mcp_accounts: 2 }, { web_accounts: 2 }, { web_accounts: 0.5, agent_accounts: 1.5 }]) {
       expect(() => parseHistory({ ...data, current: { ...current, ...invalid } }, 1)).toThrow()
     }
     expect(() => parseHistory({ ...data, samples: [{ ...samples[1], agent_accounts: 1 }] }, 1)).toThrow()
   })
 
   it('accepts fractional aggregate components without changing the total or weighting', () => {
-    const sample = { timestamp: 0, accounts: 6, web_accounts: 2 / 3, agent_accounts: 4 / 3, other_accounts: 4,
+    const sample = { timestamp: 0, accounts: 6, web_accounts: 2 / 3, agent_accounts: 1, mcp_accounts: 1 / 3, other_accounts: 4,
       peak_accounts: 8, peak_timestamp: 60, sample_count: 3 }
     const data = { from: 0, until: 168 * 3600, sample_interval_seconds: 3600,
       current: { timestamp: 168 * 3600, ...webCount(0) }, samples: [sample] }

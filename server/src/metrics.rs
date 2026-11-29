@@ -343,12 +343,13 @@ pub struct UniqueHistory {
 pub struct ConcurrentCounts {
     pub web_accounts: u32,
     pub agent_accounts: u32,
+    pub mcp_accounts: u32,
     pub other_accounts: u32,
 }
 
 impl ConcurrentCounts {
     pub fn total(&self) -> u32 {
-        self.web_accounts + self.agent_accounts + self.other_accounts
+        self.web_accounts + self.agent_accounts + self.mcp_accounts + self.other_accounts
     }
 }
 
@@ -366,6 +367,7 @@ pub struct ConcurrentHistorySample {
     pub accounts: f64,
     pub web_accounts: f64,
     pub agent_accounts: f64,
+    pub mcp_accounts: f64,
     pub other_accounts: f64,
     pub peak_accounts: u32,
     pub peak_timestamp: i64,
@@ -2169,7 +2171,8 @@ mod tests {
             unix_now() - 7200,
             ConcurrentCounts {
                 web_accounts: 5,
-                agent_accounts: 4,
+                agent_accounts: 3,
+                mcp_accounts: 1,
                 other_accounts: 0,
             },
         )
@@ -2207,6 +2210,7 @@ mod tests {
             assert!(body.samples.iter().all(|sample| (sample.accounts
                 - sample.web_accounts
                 - sample.agent_accounts
+                - sample.mcp_accounts
                 - sample.other_accounts)
                 .abs()
                 < 1e-9));

@@ -1,6 +1,7 @@
 export const connectionKinds = [
   { key: 'web_accounts', label: '웹 접속', color: '#168878' },
   { key: 'agent_accounts', label: '외부 에이전트', color: '#7870cf' },
+  { key: 'mcp_accounts', label: 'MCP', color: '#bf7b38' },
   { key: 'other_accounts', label: '기타·미분류', color: '#9aa6af' },
 ] as const
 
@@ -219,7 +220,7 @@ export function visibleConnectionParts(sample: Sample) {
 function hasValidCounts(sample: Sample, integer: boolean) {
   return connectionKinds.every(({ key }) => Number.isFinite(sample[key]) && sample[key] >= 0 &&
     (!integer || Number.isSafeInteger(sample[key]))) &&
-    Math.abs(sample.web_accounts + sample.agent_accounts + sample.other_accounts - sample.accounts) <= Math.max(1, sample.accounts) * 1e-9
+    Math.abs(connectionKinds.reduce((total, { key }) => total + sample[key], 0) - sample.accounts) <= Math.max(1, sample.accounts) * 1e-9
 }
 
 function isSample(value: unknown): value is Sample {

@@ -71,7 +71,7 @@ DB에 복제하거나 원장에 쓰지 않는다. 대시보드는 매시간 또�
 - 로그인한 뒤 게임에 입장했고, 현재 세션과 플레이어가 모두 남아 있는 계정을 셉니다. 로그인·캐릭터 선택 화면의 계정은 제외합니다.
 - 계정당 하나인 서버의 현재 세션을 기준으로 하므로 중복 로그인을 두 번 세지 않습니다.
 - `is_official_npc`인 공식 NPC는 제외합니다. 일반 플레이어의 외부 에이전트 접속은 포함하며 사람/봇을 추정해 분류하지 않습니다.
-- 접속 핸드셰이크의 `ClientKind::Web`은 웹 접속(초록), `Cli`는 외부 에이전트(보라), `Other`·`Unknown`은 기타·미분류(회색)로 표시합니다. 클라이언트가 보고한 프로그램 종류 기준이며 실제 조작자가 사람인지 AI인지는 판별하지 않습니다.
+- 접속 핸드셰이크의 `ClientKind::Web`은 웹 접속(초록), `Cli`는 외부 에이전트(보라, agent-client), `Mcp`는 MCP(주황, openmmo-mcp), `Other`·`Unknown`은 기타·미분류(회색)로 표시합니다. 클라이언트가 보고한 프로그램 종류 기준이며 실제 조작자가 사람인지 AI인지는 판별하지 않습니다.
 - 현재 접속 카드와 그래프 툴팁은 합계 및 유형별 계정 수·비율을 표시합니다. 그래프는 유형별 누적 영역과 합계 선으로 표시하며, 기간 최고·평균 카드의 합계 계산은 유지합니다.
 - 접속 종료가 서버에 반영되면 제외합니다. 네트워크 단절을 감지하기 전에는 세션이 잠시 집계에 남을 수 있습니다.
 - `current`는 API 요청 시점의 접속 수입니다. 이 값도 이력에 저장하며, 같은 분의 최고값은 기간 최고 카드용으로 별도 보존합니다. 최근 1일 그래프는 분별 마지막 관측값과 정상 종료의 0명 기록을, 더 긴 기간은 구간 평균을 표시합니다. 긴 기간 그래프에는 최고·최저값이나 최고값 보조선을 표시하지 않습니다.
@@ -86,7 +86,7 @@ DB에 복제하거나 원장에 쓰지 않는다. 대시보드는 매시간 또�
 
 스키마는 `AuthService` 초기화에서 자동 생성·확장되고 기존 계정·캐릭터 데이터를 변경하지 않습니다. 서버 재시작 후에도 기록이 유지됩니다. 새 분별 기록은 하루 최대 1,440행이고 정상 종료 기록만 추가됩니다. 24시간이 지나도 원본을 삭제하거나 시간별 기록으로 대체하지 않으며, 긴 기간을 조회할 때만 집계합니다. 기존 시간·분 단위 이력은 당시 값과 기록 시각을 그대로 사용합니다. 기간 평균은 저장된 분별 마지막 관측값과 종료의 0명 기록을 표본 수로 가중 계산하며, 실제 시간 길이로 가중한 평균은 아닙니다.
 
-`web_accounts`와 `agent_accounts` 열은 자동 추가되며, 이전 합계 기록은 두 열이 `0`인 채 보존됩니다. 기타·미분류는 `accounts - web_accounts - agent_accounts`입니다. 과거 비율을 추정해 채우지 않으며, 새 서버에서 수집하는 기록부터 유형별 구성이 저장됩니다.
+`web_accounts`, `agent_accounts`, `mcp_accounts` 열은 자동 추가되며, 이전 합계 기록은 새 열이 `0`인 채 보존됩니다. 기타·미분류는 `accounts - web_accounts - agent_accounts - mcp_accounts`입니다. `mcp_accounts` 열을 추가하기 전 기록에서는 MCP 접속이 `agent_accounts`에 들어 있습니다. 과거 비율을 추정해 채우지 않으며, 새 서버에서 수집하는 기록부터 유형별 구성이 저장됩니다.
 
 수집을 도입하기 전이나 서버가 꺼져 있었던 구간에는 표본이 없습니다. 수집 실패도 0으로 기록하지 않습니다. 대시보드는 표본이 없는 표시 구간에서 선을 끊습니다. 같은 표시 구간 안의 짧은 수집 중단은 선에 나타나지 않습니다. 정기 수집과 API 관측 사이에만 발생한 접속 증가는 기록되지 않을 수 있으며, 과거에 저장하지 못한 최고값을 역산하거나 채워 넣지 않습니다.
 
@@ -110,7 +110,7 @@ GET /api/metrics/concurrent?hours=24
 
 `peak_accounts`와 `peak_timestamp`는 기간 최고 카드용 최고값과 최초 관측 초입니다. 분별 마지막 관측보다 앞선 같은 분의 시각일 수 있습니다. 기간 평균 카드는 `accounts`를 표본 수로 가중 계산합니다. 연간 분별 기록 최대 525,600행과 종료 기록은 약 365개 일평균 지점으로 반환하며, 원본은 그대로 보관합니다.
 
-`current`와 `samples`는 `web_accounts`, `agent_accounts`, `other_accounts`를 포함하며 세 값의 합은 `accounts`입니다. 최근 1일은 실제 유형별 인원, 긴 기간은 같은 표본 수로 계산한 유형별 평균을 누적 영역과 툴팁에 표시합니다. 접속 합계가 `0`이면 모든 비율을 `0%`로 표시합니다.
+`current`와 `samples`는 `web_accounts`, `agent_accounts`, `mcp_accounts`, `other_accounts`를 포함하며 네 값의 합은 `accounts`입니다. 최근 1일은 실제 유형별 인원, 긴 기간은 같은 표본 수로 계산한 유형별 평균을 누적 영역과 툴팁에 표시합니다. 접속 합계가 `0`이면 모든 비율을 `0%`로 표시합니다.
 
 응답 예시:
 
@@ -119,11 +119,11 @@ GET /api/metrics/concurrent?hours=24
   "from": 1699913600,
   "until": 1700000000,
   "sample_interval_seconds": 60,
-  "current": { "timestamp": 1700000000, "accounts": 12, "web_accounts": 8, "agent_accounts": 4, "other_accounts": 0 },
+  "current": { "timestamp": 1700000000, "accounts": 12, "web_accounts": 8, "agent_accounts": 3, "mcp_accounts": 1, "other_accounts": 0 },
   "samples": [
-    { "timestamp": 1699999865, "accounts": 39, "web_accounts": 36, "agent_accounts": 3, "other_accounts": 0, "peak_accounts": 42, "peak_timestamp": 1699999860, "sample_count": 1 },
-    { "timestamp": 1699999880, "accounts": 0, "web_accounts": 0, "agent_accounts": 0, "other_accounts": 0, "peak_accounts": 0, "peak_timestamp": 1699999880, "sample_count": 1 },
-    { "timestamp": 1700000000, "accounts": 12, "web_accounts": 8, "agent_accounts": 4, "other_accounts": 0, "peak_accounts": 12, "peak_timestamp": 1700000000, "sample_count": 1 }
+    { "timestamp": 1699999865, "accounts": 39, "web_accounts": 36, "agent_accounts": 2, "mcp_accounts": 1, "other_accounts": 0, "peak_accounts": 42, "peak_timestamp": 1699999860, "sample_count": 1 },
+    { "timestamp": 1699999880, "accounts": 0, "web_accounts": 0, "agent_accounts": 0, "mcp_accounts": 0, "other_accounts": 0, "peak_accounts": 0, "peak_timestamp": 1699999880, "sample_count": 1 },
+    { "timestamp": 1700000000, "accounts": 12, "web_accounts": 8, "agent_accounts": 3, "mcp_accounts": 1, "other_accounts": 0, "peak_accounts": 12, "peak_timestamp": 1700000000, "sample_count": 1 }
   ]
 }
 ```

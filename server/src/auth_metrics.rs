@@ -1178,6 +1178,14 @@ impl AuthService {
                 [],
             )?;
         }
+        if !columns.contains("mcp_accounts") {
+            conn.execute(
+                "ALTER TABLE concurrent_account_samples
+                 ADD COLUMN mcp_accounts INTEGER NOT NULL DEFAULT 0 CHECK (mcp_accounts >= 0
+                     AND web_accounts + agent_accounts + mcp_accounts <= accounts)",
+                [],
+            )?;
+        }
         for column in ["observed_at", "peak_accounts", "peak_timestamp"] {
             if !columns.contains(column) {
                 conn.execute(
@@ -1202,8 +1210,9 @@ impl AuthService {
         let timestamp = now - now.rem_euclid(CONCURRENT_SAMPLE_INTERVAL_SECONDS);
         self.open_connection()?.execute(
             "INSERT INTO concurrent_account_samples
-                (timestamp, accounts, web_accounts, agent_accounts, observed_at, peak_accounts, peak_timestamp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?2, ?5)
+                (timestamp, accounts, web_accounts, agent_accounts, mcp_accounts,
+                 observed_at, peak_accounts, peak_timestamp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?6)
              ON CONFLICT(timestamp) DO UPDATE SET
                 accounts = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
                     THEN excluded.accounts ELSE accounts END,
@@ -1211,6 +1220,8 @@ impl AuthService {
                     THEN excluded.web_accounts ELSE web_accounts END,
                 agent_accounts = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
                     THEN excluded.agent_accounts ELSE agent_accounts END,
+                mcp_accounts = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
+                    THEN excluded.mcp_accounts ELSE mcp_accounts END,
                 observed_at = MAX(COALESCE(observed_at, timestamp), excluded.observed_at),
                 peak_timestamp = CASE
                     WHEN excluded.accounts > COALESCE(peak_accounts, accounts)
@@ -1219,7 +1230,14 @@ impl AuthService {
                         THEN MIN(COALESCE(peak_timestamp, timestamp), excluded.observed_at)
                     ELSE COALESCE(peak_timestamp, timestamp) END,
                 peak_accounts = MAX(COALESCE(peak_accounts, accounts), excluded.accounts)",
-            params![timestamp, counts.total(), counts.web_accounts, counts.agent_accounts, now],
+            params![
+                timestamp,
+                counts.total(),
+                counts.web_accounts,
+                counts.agent_accounts,
+                counts.mcp_accounts,
+                now
+            ],
         )?;
         Ok(())
     }
@@ -1242,7 +1260,7 @@ impl AuthService {
         let mut statement = conn.prepare(
             "WITH observations AS (
                 SELECT COALESCE(observed_at, timestamp) AS timestamp,
-                       accounts, web_accounts, agent_accounts,
+                       accounts, web_accounts, agent_accounts, mcp_accounts,
                        CASE WHEN COALESCE(peak_timestamp, timestamp) >= ?1
                            THEN COALESCE(peak_accounts, accounts) ELSE accounts END AS peak_accounts,
                        CASE WHEN COALESCE(peak_timestamp, timestamp) >= ?1
@@ -1252,11 +1270,12 @@ impl AuthService {
                 WHERE timestamp >= ?1 - ?1 % 60 AND timestamp <= ?2
                   AND COALESCE(observed_at, timestamp) BETWEEN ?1 AND ?2
                 UNION ALL
-                SELECT timestamp, 0, 0, 0, 0, timestamp FROM concurrent_account_shutdowns
+                SELECT timestamp, 0, 0, 0, 0, 0, timestamp FROM concurrent_account_shutdowns
                 WHERE timestamp BETWEEN ?1 AND ?2
              ), points AS (
                 SELECT timestamp, MIN(accounts) AS accounts, MIN(web_accounts) AS web_accounts,
-                       MIN(agent_accounts) AS agent_accounts, MAX(peak_accounts) AS peak_accounts,
+                       MIN(agent_accounts) AS agent_accounts, MIN(mcp_accounts) AS mcp_accounts,
+                       MAX(peak_accounts) AS peak_accounts,
                        MIN(peak_timestamp) AS peak_timestamp,
                        CASE WHEN ?3 = 60 THEN timestamp ELSE timestamp / ?3 END AS bucket
                 FROM observations GROUP BY timestamp
@@ -1264,14 +1283,15 @@ impl AuthService {
                 SELECT bucket, AVG(accounts) AS accounts,
                        MAX(peak_accounts) AS peak_accounts, COUNT(*) AS sample_count,
                        AVG(web_accounts) AS web_accounts, AVG(agent_accounts) AS agent_accounts,
-                       AVG(accounts - web_accounts - agent_accounts) AS other_accounts
+                       AVG(mcp_accounts) AS mcp_accounts,
+                       AVG(accounts - web_accounts - agent_accounts - mcp_accounts) AS other_accounts
                 FROM points GROUP BY bucket
              )
              SELECT CASE WHEN ?3 = 60 THEN bucket ELSE MAX(bucket * ?3, ?1) END,
                     accounts, peak_accounts,
                     (SELECT MIN(peak_timestamp) FROM points
                      WHERE points.bucket = buckets.bucket AND points.peak_accounts = buckets.peak_accounts),
-                    sample_count, web_accounts, agent_accounts, other_accounts
+                    sample_count, web_accounts, agent_accounts, mcp_accounts, other_accounts
              FROM buckets
              ORDER BY bucket",
         )?;
@@ -1284,7 +1304,8 @@ impl AuthService {
                 sample_count: row.get(4)?,
                 web_accounts: row.get(5)?,
                 agent_accounts: row.get(6)?,
-                other_accounts: row.get(7)?,
+                mcp_accounts: row.get(7)?,
+                other_accounts: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -2834,17 +2855,18 @@ mod tests {
     fn concurrent_samples_survive_restart_and_preserve_missing_hours() {
         let path = crate::test_util::unique_temp_dir("concurrent_samples").join("game.db");
         let auth = AuthService::new(path.clone()).unwrap();
-        for (now, web_accounts, agent_accounts, other_accounts) in [
-            (3900, 1, 2, 0),
-            (7140, 2, 1, 1),
-            (7260, 0, 0, 0),
-            (18300, 3, 4, 0),
+        for (now, web_accounts, agent_accounts, mcp_accounts, other_accounts) in [
+            (3900, 1, 2, 0, 0),
+            (7140, 2, 1, 0, 1),
+            (7260, 0, 0, 0, 0),
+            (18300, 3, 3, 1, 0),
         ] {
             auth.record_concurrent_accounts(
                 now,
                 ConcurrentCounts {
                     web_accounts,
                     agent_accounts,
+                    mcp_accounts,
                     other_accounts,
                 },
             )
@@ -2862,6 +2884,7 @@ mod tests {
                     accounts: 3.5,
                     web_accounts: 1.5,
                     agent_accounts: 1.5,
+                    mcp_accounts: 0.0,
                     other_accounts: 0.5,
                     peak_accounts: 4,
                     peak_timestamp: 7140,
@@ -2872,6 +2895,7 @@ mod tests {
                     accounts: 0.0,
                     web_accounts: 0.0,
                     agent_accounts: 0.0,
+                    mcp_accounts: 0.0,
                     other_accounts: 0.0,
                     peak_accounts: 0,
                     peak_timestamp: 7260,
@@ -2881,7 +2905,8 @@ mod tests {
                     timestamp: 18000,
                     accounts: 7.0,
                     web_accounts: 3.0,
-                    agent_accounts: 4.0,
+                    agent_accounts: 3.0,
+                    mcp_accounts: 1.0,
                     other_accounts: 0.0,
                     peak_accounts: 7,
                     peak_timestamp: 18300,
@@ -2913,6 +2938,7 @@ mod tests {
                 ConcurrentCounts {
                     web_accounts,
                     agent_accounts,
+                    mcp_accounts: 0,
                     other_accounts: 0,
                 },
             )
@@ -2982,7 +3008,10 @@ mod tests {
         assert_eq!(minutes[1].peak_accounts, 42);
         assert_eq!(minutes[1].peak_timestamp, 3605);
         assert_eq!(
-            minutes[0].web_accounts + minutes[0].agent_accounts + minutes[0].other_accounts,
+            minutes[0].web_accounts
+                + minutes[0].agent_accounts
+                + minutes[0].mcp_accounts
+                + minutes[0].other_accounts,
             0.0
         );
         for interval in [3600, 21600, 86400] {
@@ -3078,6 +3107,7 @@ mod tests {
                     accounts: 4.0,
                     web_accounts: 2.0,
                     agent_accounts: 2.0,
+                    mcp_accounts: 0.0,
                     other_accounts: 0.0,
                     peak_accounts: 6,
                     peak_timestamp: 180,
@@ -3088,6 +3118,7 @@ mod tests {
                     accounts: 3.0,
                     web_accounts: 1.0,
                     agent_accounts: 1.0,
+                    mcp_accounts: 0.0,
                     other_accounts: 1.0,
                     peak_accounts: 3,
                     peak_timestamp: 1200,
@@ -3113,12 +3144,14 @@ mod tests {
         let old = auth.concurrent_account_samples(60, 120, 60).unwrap();
         assert!(old.iter().all(|sample| sample.web_accounts == 0.0
             && sample.agent_accounts == 0.0
+            && sample.mcp_accounts == 0.0
             && sample.other_accounts == sample.accounts));
         auth.record_concurrent_accounts(
             180,
             ConcurrentCounts {
                 web_accounts: 2,
-                agent_accounts: 4,
+                agent_accounts: 3,
+                mcp_accounts: 1,
                 other_accounts: 0,
             },
         )
@@ -3128,7 +3161,8 @@ mod tests {
         let sample = &samples[0];
         assert_eq!(sample.accounts, 6.0);
         assert_eq!(sample.web_accounts, 2.0 / 3.0);
-        assert_eq!(sample.agent_accounts, 4.0 / 3.0);
+        assert_eq!(sample.agent_accounts, 1.0);
+        assert_eq!(sample.mcp_accounts, 1.0 / 3.0);
         assert_eq!(sample.other_accounts, 4.0);
         assert_eq!(sample.peak_accounts, 8);
         assert_eq!(sample.sample_count, 3);

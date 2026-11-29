@@ -48,6 +48,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
     for (account, enter, npc, kind) in [
         ("browser", true, false, ClientKind::Web),
         ("external_agent", true, false, ClientKind::Cli),
+        ("mcp", true, false, ClientKind::Mcp),
         ("character_select", false, false, ClientKind::Web),
         ("official_npc", true, true, ClientKind::Cli),
         ("custom_client", true, false, ClientKind::Other),
@@ -71,10 +72,11 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
         ConcurrentCounts {
             web_accounts: 1,
             agent_accounts: 1,
+            mcp_accounts: 1,
             other_accounts: 2
         }
     );
-    assert_eq!(counts.total(), 4);
+    assert_eq!(counts.total(), 5);
 
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let session = game.register_account_session("browser", tx, &auth).await;
@@ -83,6 +85,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
         ConcurrentCounts {
             web_accounts: 0,
             agent_accounts: 1,
+            mcp_accounts: 1,
             other_accounts: 2
         }
     );
@@ -96,6 +99,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
         ConcurrentCounts {
             web_accounts: 0,
             agent_accounts: 2,
+            mcp_accounts: 1,
             other_accounts: 2
         }
     );
@@ -105,6 +109,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
         ConcurrentCounts {
             web_accounts: 0,
             agent_accounts: 1,
+            mcp_accounts: 1,
             other_accounts: 2
         }
     );

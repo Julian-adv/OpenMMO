@@ -3,9 +3,9 @@ import { render } from 'svelte/server'
 import ConcurrentChart from './ConcurrentChart.svelte'
 
 describe('concurrent chart presentation', () => {
-  const sample = { timestamp: 125, accounts: 0, web_accounts: 0, agent_accounts: 0, other_accounts: 0,
+  const sample = { timestamp: 125, accounts: 0, web_accounts: 0, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0,
     peak_accounts: 42, peak_timestamp: 120, sample_count: 1 }
-  const current = { timestamp: 86400, accounts: 0, web_accounts: 0, agent_accounts: 0, other_accounts: 0 }
+  const current = { timestamp: 86400, accounts: 0, web_accounts: 0, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0 }
 
   it('shows minute observations and the period peak for the recent day', () => {
     const history = { from: 0, until: 86400, sample_interval_seconds: 60, current, samples: [sample] }
