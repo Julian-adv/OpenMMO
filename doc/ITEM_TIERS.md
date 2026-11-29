@@ -190,7 +190,15 @@ amulet_of_life_saving·ring_of_regeneration은 성능이 강력해 확정 파밍
 | 4 | cutthroat_dirk | 1d6 | 11,000 | Thieves' Den 상자 확정, 티어 5 상자 이월 10% | 있음 |
 | 5 | shadowfang | 1d8 | 20,000 | Shadow Guild 상자 전용 롤 20% | 있음 |
 
-- basePrice는 평균 피해당 가격이 티어마다 오르도록 책정했다. iron_sword 2,200, steel_longsword 2,900, great_sword 3,100, rune_blade 4,500, foreman_pickaxe 4,400c/pt. 단검도 같은 티어의 값을 따른다(cutthroat_dirk 3,100, shadowfang 4,400c/pt). 대검 가격에 맞추면 두 티어 4 던전을 매일 도는 캐릭터의 상자 수입이 크게 늘어서다.
+활(`weaponType=bow`, DEX 판정, 양손, 사거리 10, 화살 소모)도 별도 사다리다(피해 계산: COMBAT.md "탄약").
+
+| 티어 | 활 | dice | basePrice | 획득처 | 상태 |
+|------|----|------|-----------|--------|------|
+| 1 | bow | 1d1 | 4,000 | 상점 | 있음 |
+| 4 | crypt_warbow | 1d6 | 11,000 | Skeleton Crypt 상자 전용 롤 20%, 티어 5 상자 이월 10% | 있음 |
+| 5 | shadow_bow | 1d8 | 20,000 | Shadow Guild 상자 전용 롤 20% | 있음 |
+
+- basePrice는 평균 피해당 가격이 티어마다 오르도록 책정했다. iron_sword 2,200, steel_longsword 2,900, great_sword 3,100, rune_blade 4,500, foreman_pickaxe 4,400c/pt. 단검과 활도 같은 티어의 값을 따른다(cutthroat_dirk·crypt_warbow 3,100, shadowfang·shadow_bow 4,400c/pt, 활은 활 주사위만 센다). 대검 가격에 맞추면 두 티어 4 던전을 매일 도는 캐릭터의 상자 수입이 크게 늘어서다.
 - 몬스터가 드랍하는 환금 무기는 **무게당 가격을 동일하게** (티어 1은 1,000c/kg: small_sword 1,500/w1.5, goblin_sword 2,000/w2) — 인벤토리가 무게로 차므로 무게당 가격이 다르면 그 무기를 주는 몬스터만 파밍하게 된다. 단검은 예외다. dagger(2,500/w1)는 상점에서만 팔고, 상위 단검은 상자에서만 나온다.
 - 이름은 전부 가칭. 몬스터 애니메이션이 Sword 계열뿐이라 날붙이 형태로 제한.
 

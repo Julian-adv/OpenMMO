@@ -12,7 +12,7 @@
 - 6–10층: 기존 Skeleton만 배치한다(기본 레벨 16·방어 20·명중 보너스 +20·피해 6d8, 깊이 보정 적용). 11–15층: Skeleton과 Skeleton Warrior(가중치 3:2). 16–20층: Skeleton Warrior. 기사는 20층에 한 마리만 배치한다. 모두 선공형이다.
 - `dungeons.csv`의 `spawnGroup=skeleton`과 `dungeon_spawns.csv`의 `group`으로 전용 몬스터 풀을 연결한다. 빈 그룹은 기존 던전의 공용 풀이다.
 - 5·10·15·20층 문에 각각 `skeleton_key_5/10/15/20`을 사용한다. 각 문 바로 앞 네 층에서 기존 확률(몬스터 5%, 잡동사니 1%)로 열쇠를 얻는다.
-- 최종 상자: `breastplate`·`great_sword` 확정, `plate_helmet`·`plate_gauntlets` 각 30%, 하위 티어 장비 각 10%, 10,000–30,000c. 20층 열쇠를 포함해 소지한 해당 던전 열쇠를 소모한다. 캐릭터별 게임 하룻밤 1회이며 보스 생사는 무관하다.
+- 최종 상자: `breastplate`·`great_sword` 확정, 전용 롤 `crypt_warbow` 20%, `plate_helmet`·`plate_gauntlets` 각 30%, 하위 티어 장비 각 10%, 10,000–30,000c. 20층 열쇠를 포함해 소지한 해당 던전 열쇠를 소모한다. 캐릭터별 게임 하룻밤 1회이며 보스 생사는 무관하다.
 - 기사 처치 칭호: `skeleton_slayer`, 단독 처치 `skeleton_slayer_solo`.
 - 입구 주변 60m 미만은 Reserved, 150m 이내는 Crown 기본 규칙을 따른다. 편집된 토지 등급 파일은 기본값을 덮으므로 `tools/reserve-dungeon-land.mjs`로 해당 구획만 갱신한다. 소유지와 150m 범위가 겹치면 중단하며 기존 Reserved와 범위 밖 편집은 유지한다.
 
@@ -58,7 +58,7 @@ node tools/reserve-dungeon-land.mjs --dungeon skeleton_crypt --ownership /tmp/ow
   - Cyclop 자리: Ogre Smuggler(레벨 15·guard 20·3d8).
   - Skeleton 자리: Thug·Stalker. Skeleton Warrior 자리: Enforcer.
 - 5·10·15·20·25층 문에 `guild_key_5…25`.
-- 최종 상자: 확정 보상 없음, 전용 롤 `shadowfang` 20%, 티어 5 확률 보상(`ring_of_protection` 20%), 하위 티어 장비 각 10%(`cutthroat_dirk`·`great_sword` 포함), 12,500–37,500c. `rune_blade`와 `earth_amulet`은 Sundered Bastion 전용 롤이라 나오지 않는다([DUNGEON_REWARD.md](DUNGEON_REWARD.md)).
+- 최종 상자: 확정 보상 없음, 전용 롤 `shadowfang`·`shadow_bow` 각 20%, 티어 5 확률 보상(`ring_of_protection` 20%), 하위 티어 장비 각 10%(`cutthroat_dirk`·`great_sword`·`crypt_warbow` 포함), 12,500–37,500c. `rune_blade`와 `earth_amulet`은 Sundered Bastion 전용 롤이라 나오지 않는다([DUNGEON_REWARD.md](DUNGEON_REWARD.md)).
 - 처치 칭호: `shadow_master_slayer`, 단독 처치 `shadow_master_slayer_solo`.
 
 두 입구 모두 80×80m 범위 전체가 입구 높이 − 1m 이상이다(Thieves' Den 0.3–1.75m, Shadow Guild 0.7–1.5m). 2026-11-01 운영 `land_plots` 기준으로 150m 안에 소유지가 없었고, 운영에는 두 지역(`r-01_+03`, `r-03_+05`)의 토지 등급 파일이 없어 등록하면 기본 링이 적용된다. 배포 때 최신 추출로 `--dungeon thieves_den`과 `--dungeon shadow_guild`를 다시 돌린다.

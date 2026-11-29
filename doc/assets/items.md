@@ -432,7 +432,7 @@
 
 ## 티어 활 두 종 — 지하묘지 전투활·그림자 길드 활 (2026-11-29, 이름 임시)
 
-- 아직 items.csv 미연결 **[미사용]**. 제안: `crypt_warbow`는 해골 지하묘지(T4) 상자, `shadow_bow`는 그림자 길드(T5) 상자로 Shadowfang과 짝.
+- `crypt_warbow`·`shadow_bow`: 활 1d6/1d8, 티어 4/5 던전 상자([아이템 티어](../ITEM_TIERS.md)).
 - 원화 `assets/items/crypt_warbow/concept_v1/concept.png`(`doc/images/items/crypt_warbow.png`),
   `assets/items/shadow_bow/concept_v1/concept.png`(`doc/images/items/shadow_bow.png`), 각 1536×1024:
   OpenAI Codex built-in ImageGen(`codex exec`, codex-cli 0.170.0), **ChatGPT Pro 20x**, 2026-11-29. OpenAI 생성 출력물 이용 조건 적용.

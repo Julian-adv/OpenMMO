@@ -434,6 +434,8 @@ slash4(1.3초)도 마찬가지다.
 | iron_arrow | 1d6 | 4.5 | iron_sword 1d8 | 3 |
 | steel_arrow | 1d8 | 5.5 | steel_longsword 1d10 | 10 |
 
+상위 활(`crypt_warbow` 1d6, `shadow_bow` 1d8)은 자기 주사위를 화살에 더한다. 사다리는 [ITEM_TIERS.md](ITEM_TIERS.md).
+
 피해는 **활 주사위 + 화살 주사위**다(`roll_attack_with_accuracy`의 `extra_damage_roll`,
 몬스터가 자기 주사위에 무기 주사위를 더하는 것과 같은 경로). 활의 1d1은 일부러
 토큰이다 — 아프게 하는 것은 화살이고, 활은 사거리와 능력치를 정한다. 능력치

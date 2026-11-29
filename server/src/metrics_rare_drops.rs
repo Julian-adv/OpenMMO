@@ -3,13 +3,15 @@ use axum::{extract::State, response::Response};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-const TRACKED_ITEMS: [&str; 9] = [
+const TRACKED_ITEMS: &[&str] = &[
     "scroll_of_enchant_weapon",
     "scroll_of_enchant_armor",
     "stethoscope",
     "rune_blade",
     "earth_amulet",
     "shadowfang",
+    "crypt_warbow",
+    "shadow_bow",
     "foreman_pickaxe",
     "miner_harness",
     "helm_of_brilliance",
@@ -96,11 +98,11 @@ struct RareDrops {
 
 pub(super) async fn rare_drops(State(state): State<MetricsState>) -> Response {
     state.game.flush_loot_tally(&state.auth).await;
-    let ground = state.game.ground_item_quantities(&TRACKED_ITEMS).await;
+    let ground = state.game.ground_item_quantities(TRACKED_ITEMS).await;
     let until = unix_now();
     metrics_response(
         auth_db(move || {
-            let stored = state.auth.loot_tally(&TRACKED_ITEMS)?;
+            let stored = state.auth.loot_tally(TRACKED_ITEMS)?;
             let (world, monsters, dungeons) = state.game.loot_defs();
             let item_defs = crate::item_defs::item_defs();
             let mut monster_drops_by_item: HashMap<&str, Vec<MonsterDropChance>> = HashMap::new();

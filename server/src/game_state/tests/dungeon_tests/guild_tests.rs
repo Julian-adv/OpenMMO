@@ -47,7 +47,7 @@ async fn shadow_guild_floors_spawn_their_own_pool() {
 }
 
 #[tokio::test]
-async fn shadow_guild_spawns_the_shadow_master_and_rolls_its_own_dagger() {
+async fn shadow_guild_spawns_the_shadow_master_and_rolls_its_own_dagger_and_bow() {
     let (boss, items, gold) = open_final_chest("shadow_guild_rewards", "shadow_guild").await;
     assert_eq!(boss.monster_type, "shadow_master");
     assert_eq!(boss.level_override, Some(30));
@@ -61,6 +61,8 @@ async fn shadow_guild_spawns_the_shadow_master_and_rolls_its_own_dagger() {
     let game_state = make_test_game_state("shadow_guild_table");
     let guild = chest_chances(&game_state, "shadow_guild");
     assert_eq!(guild["shadowfang"], 0.2);
+    assert_eq!(guild["shadow_bow"], 0.2);
+    assert_eq!(guild["crypt_warbow"], 0.1);
     assert_eq!(guild["ring_of_protection"], 0.2);
     assert_eq!(guild["cutthroat_dirk"], 0.1);
     assert_eq!(guild["great_sword"], 0.1);
