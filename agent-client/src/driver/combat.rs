@@ -164,6 +164,17 @@ pub(super) enum ChaseResult {
     Error,
 }
 
+impl ChaseResult {
+    /// Why the walk fell short, as a clause for the failure event; `None` on arrival.
+    pub(super) fn shortfall(&self) -> Option<String> {
+        match self {
+            Self::InRange => None,
+            Self::Lost(loss) => Some(format!(" — {}", loss.clause())),
+            Self::Error => Some(String::new()),
+        }
+    }
+}
+
 impl From<Walked> for ChaseResult {
     fn from(w: Walked) -> Self {
         match w {

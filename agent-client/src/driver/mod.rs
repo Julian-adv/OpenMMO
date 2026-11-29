@@ -63,8 +63,8 @@ use backoff::PromptBackoff;
 use combat::{defend_self, load_attack_cooldown};
 use execute::{append_memory, handle_response};
 use movement::{
-    check_schedule_transition, coverage_positions, fetch_furniture_around, keep_post_facing,
-    maintain_scheduled_fishing, resolve_due_schedule,
+    check_schedule_transition, coverage_positions, keep_post_facing, maintain_scheduled_fishing,
+    resolve_due_schedule,
 };
 use prompt::build_prompt;
 
@@ -721,26 +721,12 @@ pub async fn llm_driver(
     let mut my_guests: std::collections::HashSet<onlinerpg_shared::PlayerId> =
         std::collections::HashSet::new();
 
-    // Fetch housing + furniture data so pathfinding avoids buildings and solid
-    // props the same way the browser client does. An agent without a schedule
-    // (a plain player agent) has no route to prefetch along, so cover where it
-    // stands — otherwise its A* knows of no buildings at all and it walks
-    // straight through the town it spawned in.
-    let mut world_data_at: Option<(f32, f32)> = {
-        let (world_cache, around) = {
-            let s = state.lock().await;
-            (
-                Arc::clone(&s.world_cache),
-                s.self_player.as_ref().map(|p| p.position),
-            )
-        };
-        let area = coverage_positions(&schedule, around);
-        // Different endpoints, disjoint data — no reason to wait for one before
-        // asking for the other.
-        fetch_furniture_around(&world_cache, &area, &api_base_url, &label).await;
-        around.map(|p| (p.x, p.z))
-    };
-    let mut furniture_generation = 0;
+    // The session keeps furniture around us fetched; a schedule's route reaches further.
+    if !schedule.is_empty() {
+        let world_cache = Arc::clone(&state.lock().await.world_cache);
+        let route = coverage_positions(&schedule);
+        crate::session::fetch_furniture_around(&world_cache, &route, &api_base_url, &label).await;
+    }
 
     // Execute initial schedule move (go to correct position for current time)
     if !schedule.is_empty() {
@@ -838,35 +824,6 @@ pub async fn llm_driver(
         decline_lapsed_trade(&state, &label).await;
         if shelters_from_rain {
             crate::weather::refresh_sectors(&state, &api_base_url, &label).await;
-        }
-
-        // Housing data was fetched around the start position; the initial
-        // prefetch covers ±96m (the chunk and its neighbors). An exploring
-        // agent walks out of that in minutes, after which buildings vanish
-        // from pathfinding, the terrain map and the watch page — so refetch
-        // around the new position whenever we've moved a chunk away. Moving is
-        // only the trigger; the world cache decides what is actually asked for.
-        {
-            let (world_cache, pos) = {
-                let s = state.lock().await;
-                (
-                    Arc::clone(&s.world_cache),
-                    s.self_player.as_ref().map(|p| p.position),
-                )
-            };
-            if let Some(p) = pos {
-                let moved_a_chunk = world_data_at.is_none_or(|(x, z)| {
-                    let (dx, dz) = (p.x - x, p.z - z);
-                    dx * dx + dz * dz > 64.0 * 64.0
-                });
-                let generation = world_cache.read().unwrap().furniture_generation();
-                if moved_a_chunk || generation != furniture_generation {
-                    let area = [(p.x, p.z)];
-                    fetch_furniture_around(&world_cache, &area, &api_base_url, &label).await;
-                    world_data_at = Some((p.x, p.z));
-                    furniture_generation = generation;
-                }
-            }
         }
 
         let tick_duration = if attack_target.is_some() {

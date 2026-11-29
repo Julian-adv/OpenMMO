@@ -177,9 +177,10 @@ pub struct Game {
 impl Game {
     pub fn new(server: String, terrain: &str) -> Self {
         let cache = cache_dir().join("height");
+        let api_base_url = agent_client::ws::api_base_url(&server);
         Self {
             server,
-            world: World::open(terrain, &cache.to_string_lossy()),
+            world: World::open(terrain, &cache.to_string_lossy(), api_base_url),
             sign_in: Mutex::new(SignIn::Out),
             session: Mutex::new(None),
             shown: Mutex::new(HashSet::new()),

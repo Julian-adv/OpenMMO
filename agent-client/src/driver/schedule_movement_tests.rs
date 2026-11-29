@@ -1,10 +1,12 @@
 use super::*;
 use crate::state::tests::{house, p, room, test_player, test_state};
 use onlinerpg_shared::door::DoorId;
+use onlinerpg_shared::furniture::FurniturePlacement;
 use onlinerpg_shared::housing::{WallConfig, WallDirection, WallVariant};
 use onlinerpg_shared::interest::{InterestChange, WorldEvent};
 use onlinerpg_shared::messages::MoveStatus;
 use onlinerpg_shared::ServerMessage;
+use std::collections::HashSet;
 use tokio::sync::mpsc;
 use tokio::time::{timeout, Duration};
 

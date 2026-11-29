@@ -33,8 +33,6 @@ pub struct WorldCache {
     dungeon_revisions: HashMap<String, u64>,
     dungeon_cached: HashSet<String>,
     fetched_furniture_regions: HashSet<(i32, i32)>,
-    /// Bumped when the server says a fetched region changed.
-    furniture_generation: u64,
     /// Static placements used to resolve furniture interactions.
     furniture_placements: HashMap<(i32, i32), Vec<FurniturePlacement>>,
     /// Open `swingDoor` objects by (region x, region z, placement id).
@@ -265,7 +263,6 @@ impl WorldCache {
             dungeon_revisions: HashMap::new(),
             dungeon_cached: HashSet::new(),
             fetched_furniture_regions: HashSet::new(),
-            furniture_generation: 0,
             furniture_placements: HashMap::new(),
             object_doors: HashSet::new(),
             fence_views: HashMap::new(),
@@ -686,11 +683,6 @@ impl WorldCache {
         for region in regions {
             self.fetched_furniture_regions.remove(region);
         }
-        self.furniture_generation += 1;
-    }
-
-    pub fn furniture_generation(&self) -> u64 {
-        self.furniture_generation
     }
 
     /// Register (or replace) a region's solid furniture in the passability cache
@@ -805,6 +797,26 @@ impl WorldCache {
             .min_by(|a, b| d2(a).total_cmp(&d2(b)))
     }
 
+    /// Chairs within `radius` of `(x, z)` on `floor`, in the same building (or outdoors with it).
+    pub fn chairs_near(
+        &self,
+        x: f32,
+        z: f32,
+        floor: u8,
+        radius: f32,
+    ) -> impl Iterator<Item = &FurniturePlacement> {
+        let building = self.house_at(x, z, floor as i8);
+        self.furniture_placements
+            .values()
+            .flatten()
+            .filter(move |c| {
+                c.floor_level == floor
+                    && c.type_id == super::SIT_OBJECT_TYPE
+                    && (c.x - x).powi(2) + (c.z - z).powi(2) <= radius * radius
+            })
+            .filter(move |c| self.house_at(c.x, c.z, floor as i8) == building)
+    }
+
     /// Chairs at a table within `radius` of `(x, z)`, in the same building.
     pub fn dining_chairs_near(
         &self,
@@ -814,20 +826,13 @@ impl WorldCache {
         radius: f32,
     ) -> Vec<FurniturePlacement> {
         use onlinerpg_shared::meal::{CHAIR_TABLE_RADIUS_M, TABLE};
-        let d2 = |p: &FurniturePlacement, x: f32, z: f32| (p.x - x).powi(2) + (p.z - z).powi(2);
-        let building = self.house_at(x, z, floor as i8);
-        let on_floor = || {
-            self.furniture_placements
-                .values()
-                .flatten()
-                .filter(move |p| p.floor_level == floor)
-        };
-        on_floor()
-            .filter(|c| c.type_id == super::SIT_OBJECT_TYPE && d2(c, x, z) <= radius * radius)
-            .filter(|c| self.house_at(c.x, c.z, floor as i8) == building)
+        self.chairs_near(x, z, floor, radius)
             .filter(|c| {
-                on_floor()
-                    .any(|t| t.type_id == TABLE && d2(t, c.x, c.z) <= CHAIR_TABLE_RADIUS_M.powi(2))
+                self.furniture_placements.values().flatten().any(|t| {
+                    t.floor_level == floor
+                        && t.type_id == TABLE
+                        && (t.x - c.x).powi(2) + (t.z - c.z).powi(2) <= CHAIR_TABLE_RADIUS_M.powi(2)
+                })
             })
             .cloned()
             .collect()
@@ -1250,5 +1255,17 @@ mod interest_tests {
         assert!(cache.ensure_world_epoch("second"));
         cache.sync_furniture(0, 0, vec![hall]);
         assert_eq!(cache.closed_object_doors(0).len(), 2);
+    }
+
+    #[test]
+    fn a_new_world_epoch_asks_for_furniture_again() {
+        let mut cache = WorldCache::new();
+        cache.mark_furniture_fetched((0, 0));
+
+        assert!(cache.ensure_world_epoch("first"));
+
+        let mut wanted = HashSet::from([(0, 0)]);
+        cache.unfetched_furniture_regions(&mut wanted);
+        assert_eq!(wanted, HashSet::from([(0, 0)]));
     }
 }

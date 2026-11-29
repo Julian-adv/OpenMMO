@@ -4,22 +4,18 @@
 #[path = "schedule_movement_tests.rs"]
 mod schedule_tests;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
-use onlinerpg_shared::furniture::FurniturePlacement;
 use onlinerpg_shared::messages::{
     MoveStatus, PatrolMuster, WATCH_CALL_BACK_WAIT_SECS, WATCH_ROLL_CALL_M,
 };
 use onlinerpg_shared::ClientMessage;
-use onlinerpg_terrain::coords::{tile_to_region, world_to_tile};
 use rand::Rng;
 use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
 use super::walk;
 use crate::state::{SharedState, WatchCall};
-use crate::terrain_http::http_client;
 use onlinerpg_shared::schedule::{ScheduleCondition, ScheduleEntry};
 
 use onlinerpg_shared::schedule::resolve_active_schedule;
@@ -857,26 +853,7 @@ async fn execute_walk(
     }
 }
 
-#[derive(serde::Deserialize)]
-struct RegionObjects {
-    #[serde(default)]
-    placements: Vec<FurniturePlacement>,
-}
-
-fn insert_region(regions: &mut HashSet<(i32, i32)>, x: f32, z: f32) {
-    regions.insert((
-        tile_to_region(world_to_tile(x)),
-        tile_to_region(world_to_tile(z)),
-    ));
-}
-
-pub(super) fn coverage_positions(
-    schedule: &[ScheduleEntry],
-    position: Option<onlinerpg_shared::Position>,
-) -> Vec<(f32, f32)> {
-    if schedule.is_empty() {
-        return position.map(|p| (p.x, p.z)).into_iter().collect();
-    }
+pub(super) fn coverage_positions(schedule: &[ScheduleEntry]) -> Vec<(f32, f32)> {
     schedule
         .iter()
         .flat_map(|e| {
@@ -885,58 +862,23 @@ pub(super) fn coverage_positions(
         .collect()
 }
 
-pub(super) async fn fetch_furniture_around(
-    world_cache: &Arc<std::sync::RwLock<crate::state::WorldCache>>,
-    positions: &[(f32, f32)],
-    api_base_url: &str,
-    label: &str,
-) {
-    let mut regions = HashSet::new();
-    for (x, z) in positions {
-        insert_region(&mut regions, *x, *z);
-    }
-    let epoch = {
-        let world = world_cache.read().unwrap();
-        world.unfetched_furniture_regions(&mut regions);
-        world.world_epoch().to_owned()
-    };
-    if regions.is_empty() {
-        return;
-    }
-
-    let client = http_client();
-    let fetches = regions.iter().map(|&(rx, rz)| {
-        let client = &client;
-        let url = format!("{api_base_url}/api/terrain/objects/{rx}/{rz}");
-        async move {
-            let resp = match client.get(&url).send().await {
-                Ok(resp) if resp.status().is_success() => resp.json::<RegionObjects>().await.ok(),
-                _ => None,
-            };
-            (rx, rz, resp)
-        }
-    });
-    let results = futures_util::future::join_all(fetches).await;
-
-    let mut world = world_cache.write().unwrap();
-    if !world.is_current_epoch(&epoch) {
-        return;
-    }
-    let mut synced_regions = 0usize;
-    for (rx, rz, resp) in results {
-        let Some(resp) = resp else { continue };
-        world.sync_furniture(rx, rz, resp.placements);
-        world.mark_furniture_fetched((rx, rz));
-        synced_regions += 1;
-    }
-    if synced_regions > 0 {
-        debug!("[{label}] Synced furniture for {synced_regions} region(s)");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use onlinerpg_shared::furniture::FurniturePlacement;
+
+    fn piece(id: u32, type_id: &str, x: f32, floor_level: u8) -> FurniturePlacement {
+        FurniturePlacement {
+            id,
+            type_id: type_id.into(),
+            x,
+            y: 0.0,
+            z: 0.0,
+            rotation_deg: 0.0,
+            floor_level,
+            open_doors: 0,
+        }
+    }
 
     #[test]
     fn lap_runs_out_back_and_home() {
@@ -1445,24 +1387,14 @@ mod tests {
     fn free_seats_skip_occupied_chairs_and_chairs_without_a_table() {
         let (mut s, _rx) = test_state();
         s.self_player = Some(test_player(0.0, 0.0));
-        let piece = |id, type_id: &str, x: f32| FurniturePlacement {
-            id,
-            type_id: type_id.into(),
-            x,
-            y: 0.0,
-            z: 0.0,
-            rotation_deg: 0.0,
-            floor_level: 0,
-            open_doors: 0,
-        };
         s.world_cache.write().unwrap().sync_furniture(
             0,
             0,
             vec![
-                piece(1, "chair", 1.0),
-                piece(2, "chair", 3.0),
-                piece(3, "table", 2.0),
-                piece(4, "chair", 8.0),
+                piece(1, "chair", 1.0, 0),
+                piece(2, "chair", 3.0, 0),
+                piece(3, "table", 2.0, 0),
+                piece(4, "chair", 8.0, 0),
             ],
         );
         let mut sitter = test_player(1.5, 0.0);
@@ -1471,6 +1403,44 @@ mod tests {
         s.nearby_players.insert(sitter.id, sitter);
         let free: Vec<u32> = s.free_seats(0.0, 0.0, 0).iter().map(|c| c.id).collect();
         assert_eq!(free, [2]);
+    }
+
+    #[test]
+    fn the_world_state_lists_free_chairs_and_our_own_seat() {
+        let (mut s, _rx) = test_state();
+        let mut me = test_player(0.0, 0.0);
+        me.object_type = Some(crate::state::SIT_OBJECT_TYPE.into());
+        me.object_id = Some(5);
+        s.self_player = Some(me);
+        let chair = |id, x, floor_level| piece(id, "chair", x, floor_level);
+        s.world_cache.write().unwrap().sync_furniture(
+            0,
+            0,
+            vec![
+                chair(5, 0.0, 0),
+                chair(1, 1.0, 0),
+                chair(2, 3.0, 0),
+                chair(3, 2.0, 1),
+                chair(4, 30.0, 0),
+            ],
+        );
+        let mut sitter = test_player(1.0, 0.0);
+        sitter.object_type = Some(crate::state::SIT_OBJECT_TYPE.into());
+        sitter.object_id = Some(1);
+        s.nearby_players.insert(sitter.id, sitter);
+
+        let free: Vec<u32> = s.free_chairs_in_sight().iter().map(|c| c.id).collect();
+        assert_eq!(free, [2]);
+        let view = s.format_world_state();
+        assert!(view.contains("You are seated on chair 5; stand to get up"));
+        assert!(view.contains("Free chairs (sit with chair_id): 2 at (3.0, 0.0)"));
+
+        let me = s.self_player.as_mut().unwrap();
+        me.object_type = Some("furniture_aid_cot".into());
+        me.object_id = Some(9);
+        let view = s.format_world_state();
+        assert!(view.contains("You are resting on the aid cot; stand to get up"));
+        assert!(view.contains("Free chairs (sit with chair_id): 5 at (0.0, 0.0), 2 at"));
     }
 
     #[tokio::test]
