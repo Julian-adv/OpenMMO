@@ -8,7 +8,7 @@ use onlinerpg_shared::monster_body::BodyFootprint;
 use onlinerpg_shared::occupancy::BODY_RADIUS_M;
 
 fn default_weapon_drop_chance() -> f32 {
-    1.0
+    0.1
 }
 
 /// Parse a `drops` column ("id:chance|id:chance"); a malformed entry fails
