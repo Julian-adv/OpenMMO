@@ -27,6 +27,25 @@ fn the_nights_variant_is_a_function_of_the_epoch() {
     assert_eq!(seen.len(), 40);
 }
 
+/// Puts a player on floor 1 of the nightly dungeon; returns the entrance.
+async fn stage_delver(game: &GameState, name: &str) -> (Position, PlayerId) {
+    game.ensure_dungeon_runtime(NIGHTLY).await;
+    let entrance = game.dungeon_defs.get(NIGHTLY).unwrap().position();
+    let arrival = cell_center(
+        &entrance,
+        1,
+        generate_dungeon_for(NIGHTLY)[0].up_shaft.exit_cell(),
+    );
+    let mut player = make_player(name, arrival.x, arrival.z);
+    player.position = arrival;
+    player.floor_level = -1;
+    let id = player.id;
+    game.add_player(player).await;
+    game.handle_player_floor_change(&id, 0, -1, &arrival, &arrival)
+        .await;
+    (entrance, id)
+}
+
 #[tokio::test]
 async fn sunset_redraws_a_nightly_dungeon() {
     let game = make_test_game_state("nightly_layout_redraw");
@@ -51,20 +70,7 @@ async fn sunset_redraws_a_nightly_dungeon() {
     assert!(old_doors
         .iter()
         .all(|key| game.interest_lock().has_subject(key)));
-    game.ensure_dungeon_runtime(NIGHTLY).await;
-    let entrance = game.dungeon_defs.get(NIGHTLY).unwrap().position();
-    let arrival = cell_center(
-        &entrance,
-        1,
-        generate_dungeon_for(NIGHTLY)[0].up_shaft.exit_cell(),
-    );
-    let mut player = make_player("Delver", arrival.x, arrival.z);
-    player.position = arrival;
-    player.floor_level = -1;
-    let id = player.id;
-    game.add_player(player).await;
-    game.handle_player_floor_change(&id, 0, -1, &arrival, &arrival)
-        .await;
+    let (entrance, id) = stage_delver(&game, "Delver").await;
     {
         let mut dungeons = game.dungeons.write().await;
         let rt = dungeons.get_mut(NIGHTLY).unwrap();
@@ -175,4 +181,28 @@ async fn a_visit_saved_in_tonights_rock_returns_to_the_entrance() {
         let expected = if stays { saved } else { entrance };
         assert!(player.position.dist_xz_sq(&expected) < 0.01);
     }
+}
+
+#[tokio::test]
+async fn the_swap_waits_for_a_delver_who_walked_back_in() {
+    let game = make_test_game_state("nightly_layout_reentry");
+    game.debug_set_time(12, 0);
+    game.tick_dungeon_reset().await;
+    let (entrance, id) = stage_delver(&game, "Returner").await;
+
+    let epoch = 1 + GameState::night_epoch(game.current_total_game_seconds());
+    let mut mazes = game.prepare_night_mazes(epoch).await;
+    let count = mazes.len();
+    assert!(count > 0);
+    assert!(!game.swap_night_mazes(epoch, &mut mazes, false).await);
+    assert_eq!(mazes.len(), count);
+    assert!(game.swap_night_mazes(epoch, &mut mazes, true).await);
+    assert!(mazes.is_empty());
+    assert_eq!(game.dungeon_variant(NIGHTLY), 0);
+
+    game.teleport_player(&id, entrance, 0.0, 0).await;
+    let mut mazes = game.prepare_night_mazes(epoch).await;
+    assert_eq!(mazes.len(), 1);
+    assert!(game.swap_night_mazes(epoch, &mut mazes, false).await);
+    assert_ne!(game.dungeon_variant(NIGHTLY), 0);
 }

@@ -47,6 +47,7 @@ const SPAWN_RETRY_MS: u64 = 10 * 1000;
 const CHEST_LOOT_SCATTER_MIN: f32 = 0.8;
 const CHEST_LOOT_SCATTER_MAX: f32 = 3.0;
 pub(super) const DUNGEON_RESET_WARNING_DURATION: Duration = Duration::from_millis(4_640);
+const DUNGEON_RESET_EVICTION_PASSES: usize = 3;
 
 #[derive(Default)]
 pub(super) struct DungeonResetState {
@@ -1554,16 +1555,20 @@ impl GameState {
                 .into_iter()
                 .collect()
         };
-        if !warned.is_empty() {
-            self.send_direct_message_to_players(&warned, ServerMessage::DungeonReset)
-                .await;
-            tokio::time::sleep(DUNGEON_RESET_WARNING_DURATION).await;
-        }
+        let warning = async {
+            if !warned.is_empty() {
+                self.send_direct_message_to_players(&warned, ServerMessage::DungeonReset)
+                    .await;
+                tokio::time::sleep(DUNGEON_RESET_WARNING_DURATION).await;
+            }
+        };
+        // Build tonight's mazes during the warning so the swap is instant.
+        let (_, mut mazes) = tokio::join!(warning, self.prepare_night_mazes(epoch));
 
         // Finish in-flight logins before collecting occupants.
         let _sessions = self.lock_character_sessions().await;
         let mut evicted = Vec::new();
-        for _ in 0..2 {
+        for attempt in 0..DUNGEON_RESET_EVICTION_PASSES {
             let occupants: Vec<(PlayerId, Position)> = {
                 let dungeons = self.dungeons.read().await;
                 dungeons
@@ -1578,9 +1583,6 @@ impl GameState {
                     })
                     .collect()
             };
-            if occupants.is_empty() {
-                break;
-            }
             for (player_id, at) in occupants {
                 // The normal exit path: hands off the floor's monsters, and a
                 // corpse revives at the entrance rather than where it fell.
@@ -1588,6 +1590,12 @@ impl GameState {
                 evicted.push(player_id);
                 // Sunset can empty every dungeon at once; don't hold the tick.
                 tokio::task::yield_now().await;
+            }
+            // Evictees stand at the entrance and can walk straight back in;
+            // evict again until the swap finds every maze empty.
+            let last = attempt + 1 == DUNGEON_RESET_EVICTION_PASSES;
+            if self.swap_night_mazes(epoch, &mut mazes, last).await {
+                break;
             }
         }
         self.send_direct_message_to_players(
@@ -1613,7 +1621,6 @@ impl GameState {
         }
         drop(dungeons);
         self.restore_mine_props().await;
-        self.redraw_nightly_dungeons(epoch).await;
         self.dungeon_reset.write().await.completed_epoch = Some(epoch);
         info!(
             "Dungeons reset for the new night; {} occupant(s) returned to the surface",

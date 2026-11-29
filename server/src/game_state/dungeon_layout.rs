@@ -5,6 +5,7 @@ use onlinerpg_shared::dungeon::{
     FloorLayout,
 };
 use onlinerpg_shared::fnv::{fnv1a64, FNV_OFFSET};
+use onlinerpg_shared::pathfinding::{dungeon_passability_with_doorways, RuntimePassability};
 use onlinerpg_shared::ServerMessage;
 use tracing::{info, warn};
 
@@ -12,6 +13,13 @@ use super::GameState;
 use crate::dungeon_defs::DungeonEntranceDef;
 
 const VARIANT_ATTEMPTS: u8 = 16;
+
+pub(super) struct NightMaze {
+    def: &'static DungeonEntranceDef,
+    variant: u32,
+    layouts: Vec<FloorLayout>,
+    passability: RuntimePassability,
+}
 
 /// First variant of the night whose maze keeps the dungeon's floor count and
 /// is walkable to the chest. A function of the epoch, so a restart mid-night
@@ -86,24 +94,62 @@ impl GameState {
         }
     }
 
-    /// Sunset, after the occupants are out: swap in the night's maze along
-    /// with everything derived from the old one.
-    pub(super) async fn redraw_nightly_dungeons(&self, epoch: i64) {
-        let mut redrawn = false;
+    /// During the sunset warning: build the night's mazes and their
+    /// passability so the swap after the eviction takes no time.
+    pub(super) async fn prepare_night_mazes(&self, epoch: i64) -> Vec<NightMaze> {
+        let mut mazes = Vec::new();
         for def in self.dungeon_defs.all().filter(|def| def.nightly_layout) {
-            let Ok((variant, layouts)) =
-                tokio::task::spawn_blocking(move || night_variant(def, epoch)).await
+            let current = self.dungeon_variant(&def.id);
+            let Ok(built) = tokio::task::spawn_blocking(move || {
+                let (variant, layouts) = night_variant(def, epoch);
+                (variant != current).then(|| {
+                    let passability = dungeon_passability_with_doorways(&def.position(), &layouts);
+                    NightMaze {
+                        def,
+                        variant,
+                        layouts,
+                        passability,
+                    }
+                })
+            })
+            .await
             else {
                 warn!("Dungeon '{}' maze generation panicked", def.id);
                 continue;
             };
-            let old_variant = self.dungeon_variant(&def.id);
-            if variant == old_variant {
-                continue;
+            mazes.extend(built);
+        }
+        mazes
+    }
+
+    /// Swap every prepared maze under one runtime lock, so nobody can step
+    /// into an old maze between the eviction and the swap. Returns false and
+    /// keeps the mazes while one of their dungeons is occupied; on the `last`
+    /// pass an occupied dungeon keeps its old maze tonight.
+    pub(super) async fn swap_night_mazes(
+        &self,
+        epoch: i64,
+        mazes: &mut Vec<NightMaze>,
+        last: bool,
+    ) -> bool {
+        let mut unseeded = Vec::new();
+        let mut swapped = Vec::new();
+        {
+            let mut dungeons = self.dungeons.write().await;
+            let occupied =
+                |maze: &NightMaze| dungeons.get(&maze.def.id).is_some_and(|rt| rt.occupied());
+            if !last && mazes.iter().any(occupied) {
+                return false;
             }
-            let old_layouts = {
-                let mut dungeons = self.dungeons.write().await;
-                let old = match dungeons.get_mut(&def.id) {
+            for maze in mazes.drain(..) {
+                let NightMaze {
+                    def,
+                    variant,
+                    layouts,
+                    passability,
+                } = maze;
+                let old_variant = self.dungeon_variant(&def.id);
+                match dungeons.get_mut(&def.id) {
                     Some(rt) if rt.occupied() => {
                         warn!(
                             "Dungeon '{}' still occupied after the reset; keeping variant {old_variant}",
@@ -111,25 +157,28 @@ impl GameState {
                         );
                         continue;
                     }
-                    Some(rt) => Some(rt.redraw(layouts.clone())),
-                    None => None,
-                };
+                    Some(rt) => {
+                        let old_layouts = rt.redraw(layouts);
+                        let mut interest = self.interest_lock();
+                        interest.remove_dungeon_floors(&def.id, &old_layouts);
+                        interest.seed_dungeon(&def.id, &def.position(), &rt.layouts);
+                    }
+                    None => unseeded.push((def, old_variant, layouts)),
+                }
                 // Under the runtime lock so `ensure_dungeon_runtime` cannot
                 // install the old maze after the swap.
                 self.set_dungeon_variant(&def.id, variant);
-                old
-            };
-            let old_layouts =
-                old_layouts.unwrap_or_else(|| generate_dungeon_variant(&def.id, old_variant));
-            let passability = onlinerpg_shared::pathfinding::dungeon_passability_with_doorways(
-                &def.position(),
-                &layouts,
-            );
-            {
-                let mut interest = self.interest_lock();
-                interest.remove_dungeon_floors(&def.id, &old_layouts);
-                interest.seed_dungeon(&def.id, &def.position(), &layouts);
+                swapped.push((def, old_variant, variant, passability));
             }
+        }
+        for (def, old_variant, layouts) in unseeded {
+            let old_layouts = generate_dungeon_variant(&def.id, old_variant);
+            let mut interest = self.interest_lock();
+            interest.remove_dungeon_floors(&def.id, &old_layouts);
+            interest.seed_dungeon(&def.id, &def.position(), &layouts);
+        }
+        let redrawn = !swapped.is_empty();
+        for (def, old_variant, variant, passability) in swapped {
             self.passability_write()
                 .insert(dungeon_cache_key(&def.id), passability);
             let cleared = self.clear_dungeon_ground_items(def).await;
@@ -137,11 +186,11 @@ impl GameState {
                 "Dungeon '{}' redrawn for night {epoch}: variant {old_variant} -> {variant}, {cleared} ground item(s) cleared",
                 def.id
             );
-            redrawn = true;
         }
         if redrawn {
             self.broadcast(self.dungeon_layout_variants_message());
         }
+        true
     }
 
     /// Loot left underground would sit inside the new maze's rock.
