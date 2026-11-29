@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>새 활 미리보기</title>
+    <style>
+      :root {
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+        color: #e7e6df;
+        background: #0e1214;
+        --accent: #dfc99a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 1500px;
+        margin: auto;
+        padding: 24px 28px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 26px;
+        font-weight: 550;
+      }
+      header p {
+        margin: 4px 0 18px;
+        color: #91a0a5;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 280px;
+        border: 1px solid #333d40;
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      #view {
+        position: relative;
+        height: clamp(460px, 72vh, 820px);
+        background: #172024;
+        touch-action: none;
+      }
+      #view canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #hint {
+        position: absolute;
+        top: 14px;
+        left: 16px;
+        font-size: 11px;
+        color: #7e929b;
+        pointer-events: none;
+      }
+      aside {
+        border-left: 1px solid #333d40;
+        background: #141b1e;
+        padding: 20px;
+      }
+      fieldset {
+        border: 0;
+        padding: 0;
+        margin: 0 0 20px;
+      }
+      legend {
+        font-size: 10px;
+        letter-spacing: 0.15em;
+        color: #819298;
+        margin-bottom: 8px;
+      }
+      label.row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      label.row:hover {
+        background: #1d272a;
+      }
+      label.row img {
+        width: 44px;
+        height: 44px;
+        background: #20292c;
+        border-radius: 6px;
+      }
+      label.row small {
+        display: block;
+        color: #7c929d;
+        font-size: 11px;
+      }
+      input {
+        accent-color: var(--accent);
+      }
+      button {
+        font: inherit;
+        border: 1px solid #3c4547;
+        background: #20282b;
+        color: #e7e6df;
+        border-radius: 6px;
+        padding: 6px 12px;
+        cursor: pointer;
+      }
+      #scrub {
+        width: 100%;
+      }
+      #status {
+        overflow-wrap: anywhere;
+        font-size: 12px;
+        color: #8ea0a6;
+        margin-top: 12px;
+      }
+      #status[data-error] {
+        color: #ffa994;
+      }
+      fieldset:disabled {
+        opacity: 0.4;
+      }
+      @media (max-width: 800px) {
+        main {
+          padding: 16px;
+        }
+        .layout {
+          grid-template-columns: 1fr;
+        }
+        aside {
+          border-left: 0;
+          border-top: 1px solid #333d40;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>새 활 미리보기</h1>
+        <p>
+          지하묘지 전투활(4티어)과 그림자 길드 활(5티어), 이름은 임시. 게임
+          모델·게임 파지 코드·bow_shoot 동작을 그대로 씁니다.
+        </p>
+      </header>
+      <div class="layout">
+        <div id="view">
+          <div id="hint">드래그로 회전 · 휠로 확대 · 오른쪽 드래그로 이동</div>
+        </div>
+        <aside>
+          <fieldset id="bows">
+            <legend>활</legend>
+            <label class="row"
+              ><input type="radio" name="bow" value="bow" /><img
+                src="/items/weapons/bow.png"
+                alt=""
+              /><span>기본 활<small>기존 bow.glb · 1.4 m</small></span></label
+            >
+            <label class="row"
+              ><input
+                type="radio"
+                name="bow"
+                value="crypt_warbow"
+                checked
+              /><img src="/items/weapons/crypt_warbow.png" alt="" /><span
+                >지하묘지 전투활<small>9,254 삼각형 · 1.5 m</small></span
+              ></label
+            >
+            <label class="row"
+              ><input type="radio" name="bow" value="shadow_bow" /><img
+                src="/items/weapons/shadow_bow.png"
+                alt=""
+              /><span
+                >그림자 길드 활<small
+                  >9,112 삼각형 · 1.5 m · 룬 발광</small
+                ></span
+              ></label
+            >
+          </fieldset>
+
+          <fieldset>
+            <legend>보기</legend>
+            <label class="row"
+              ><input type="radio" name="mode" value="held" checked /><span
+                >캐릭터가 들기</span
+              ></label
+            >
+            <label class="row"
+              ><input type="radio" name="mode" value="single" /><span
+                >활만</span
+              ></label
+            >
+            <label class="row"
+              ><input type="radio" name="mode" value="lineup" /><span
+                >세 활 나란히</span
+              ></label
+            >
+          </fieldset>
+          <fieldset id="body">
+            <legend>캐릭터</legend>
+            <label class="row"
+              ><input type="radio" name="body" value="male" checked /><span
+                >남성</span
+              ></label
+            >
+            <label class="row"
+              ><input type="radio" name="body" value="female" /><span
+                >여성</span
+              ></label
+            >
+          </fieldset>
+          <fieldset id="anim">
+            <legend>bow_shoot 동작</legend>
+            <button id="play">일시정지</button>
+            <input
+              id="scrub"
+              type="range"
+              min="0"
+              max="1"
+              step="0.001"
+              value="0"
+              aria-label="동작 시간"
+            />
+          </fieldset>
+          <div id="status" role="status">불러오는 중…</div>
+        </aside>
+      </div>
+    </main>
+    <script type="module" src="/src/previews/bows.ts"></script>
+  </body>
+</html>

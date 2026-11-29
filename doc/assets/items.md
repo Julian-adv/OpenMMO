@@ -430,6 +430,30 @@
   [제작 기록](shadowfang-model.json). 재현: `blender -b -t 6 --python-exit-code 1 --python tools/blender-scripts/build_shadowfang.py`.
 - 손 장착: 칼잡이의 단검과 같다.
 
+## 티어 활 두 종 — 지하묘지 전투활·그림자 길드 활 (2026-11-29, 이름 임시)
+
+- 아직 items.csv 미연결 **[미사용]**. 제안: `crypt_warbow`는 해골 지하묘지(T4) 상자, `shadow_bow`는 그림자 길드(T5) 상자로 Shadowfang과 짝.
+- 원화 `assets/items/crypt_warbow/concept_v1/concept.png`(`doc/images/items/crypt_warbow.png`),
+  `assets/items/shadow_bow/concept_v1/concept.png`(`doc/images/items/shadow_bow.png`), 각 1536×1024:
+  OpenAI Codex built-in ImageGen(`codex exec`, codex-cli 0.170.0), **ChatGPT Pro 20x**, 2026-11-29. OpenAI 생성 출력물 이용 조건 적용.
+  기본 활 `bow.glb`의 측면 렌더를 참조로 넣었고, 그림자 길드 활은 Shadowfang도 함께 넣었다.
+  ![지하묘지 전투활 원화](../images/items/crypt_warbow.png) ![그림자 길드 활 원화](../images/items/shadow_bow.png)
+- 3D 모델: 측면 원화 한 장으로 **Tripo Studio MCP**(개인 Studio 계정, **Max** 등급)에서 생성, 2026-11-29. Tripo 서비스 이용 조건 적용.
+  `image_to_model` HD v3.1, PBR, texture standard(2K), face_limit 10,000. 결과 9,254 / 9,112 triangles를 유지했다.
+  Studio의 GLB는 meshopt 압축이라 @gltf-transform으로 풀어 `tripo_v1/source.glb`로 두었다. 요청·작업 ID·해시는 각 `tripo_v1/generation.json`.
+- `bow.glb`의 손 좌표계에 맞췄다: 활대가 X축, 시위가 -Z, 손잡이 등 쪽 끝이 z 0.116m. 그래서 기존 활과 같은 파지를 쓴다. 같은 날 모듈형 남녀의 활 파지를 손목 쪽으로 옮겼다(`handFits.json`의 `type:bow`, 남 y 0.01·여 0.005m), `bow_shoot`의 왼손 새끼손가락이 약지를 따라 굽게 했다(여성은 30% 덜).
+  손잡이 중심이 아니라 등 쪽 끝을 맞춘 것은 그림자 길드 활의 보석이 손잡이와 시위 사이에 있어서다.
+  전장 1.5m(기본 활 1.4m보다 조금 길게, 원화 프롬프트대로).
+- 측면 한 장이라 Tripo가 두께를 짐작해 활대 폭이 약 8.6cm로 나왔다(기본 활 약 4.5cm). 사용자 결정(2026-11-29)으로 Y축만 줄여 활대 폭 5cm로 했다.
+  최종 치수 1.500×0.073×0.279m(지하묘지), 1.500×0.109×0.301m(그림자 길드, 손잡이 양옆 마름모 장식이 가장 넓다).
+- 그림자 길드 활 룬 발광: Shadowfang과 같은 방식으로 base color의 밝은 보라 텍셀에서 발광 맵을 만들었다. 손잡이(|x| ≤ 0.15m) 밖 활대 UV로 한정해 보석은 빛나지 않는다. 색 (0.55, 0.3, 1.0), 강도 1.5.
+- PBR 텍스처 3장(그림자 길드 활은 발광 맵까지 4장) 512² WebP.
+- 게임 모델 `client/public/models/weapons/crypt_warbow.glb`(397,420 bytes), `shadow_bow.glb`(390,608 bytes),
+  투명 128² 아이콘 `client/public/items/weapons/crypt_warbow.png`, `shadow_bow.png`,
+  패킹한 Blender 편집본 `assets/items/<name>/<name>.blend`.
+  [지하묘지 제작 기록](crypt_warbow-model.json), [그림자 길드 제작 기록](shadow_bow-model.json).
+  재현: `blender -b -t 6 --python-exit-code 1 --python tools/blender-scripts/build_tier_bows.py -- <name>`.
+
 ## 로그 기본 장비 — 2026-10-02
 
 새 로그 캐릭터는 `worn_rogue_top`, `worn_rogue_pants`, `worn_rogue_gloves`,

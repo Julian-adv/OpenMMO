@@ -46,6 +46,8 @@ def parse_args():
     parser.add_argument("--keep-emission", action="store_true")
     parser.add_argument("--grip-fraction", type=float,
                         help="grip origin along +X from the pommel, as a fraction of length")
+    parser.add_argument("--keep-origin", action="store_true",
+                        help="keep the source origin instead of re-centring")
     parser.add_argument("--output-root", type=Path, default=REPO, help="output checkout or staging directory")
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     args = parser.parse_args(argv)
@@ -121,7 +123,8 @@ if args.grip_fraction is not None:
         (min(v.y for v in corners) + max(v.y for v in corners)) / 2,
         (min(v.z for v in corners) + max(v.z for v in corners)) / 2,
     )
-bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+if not args.keep_origin:
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
 item.location = (0, 0, 0)
 scene.cursor.location = (0, 0, 0)
 

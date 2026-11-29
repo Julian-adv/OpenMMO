@@ -2,7 +2,7 @@
   "date": "2026-11-03",
   "inputs": {
     "tools/prepare-female-knight.mjs": "3bb4a7555fb72ca373ef7db6c050b2db46312ff79f44adb2bee50c6ff24d1a05",
-    "client/src/lib/utils/female-clip-bake.ts": "69c1bd64acd7096cea4ff9c043366846c181b0b3eab39b330bfc4296e675d093",
+    "client/src/lib/utils/female-clip-bake.ts": "00df7475c6433db61a83af9740c5b14f38f322adb36a5c45c1c8f580b0392021",
     "client/src/lib/utils/female-boot-ground.ts": "0cd0b888f399c689ce821ec416660ca2805b12fa3f4c8d780cdc4ad28b61dc80",
     "assets/modular_human_female_01/rig_v1/female-base.glb": "3eb7c0a5f3c6b30aec0fbae0b70c8fd925e4cb91772647420007eee795a1e0a5",
     "assets/modular_human_female_01/hair/tripo_knight_bob_v1/fitted_v1/hair_female_knight_bob.glb": "3b2e466b0d7123cf91248c9508cc5adf6c8525850b69def1747b7849178d6373",
@@ -250,7 +250,7 @@
     "client/public/models/characters/modular_female/animations/combat_melee.glb": "48820660652db9364057ddcd7b2c7c4e02f152f53c301a7925639ab7c60778a3",
     "client/public/models/characters/modular_female/animations/social.glb": "cb547c2781a0514fe6d440fb94292717ee5e8e2893bbf91a6c778a2dddc24ed7",
     "client/public/models/characters/modular_female/animations/fishing.glb": "14ac0653951750a7ce9de6e42387f814e49e26531580e7c46649e45c31e08821",
-    "client/public/models/characters/modular_female/animations/combat_ranged.glb": "43b7652000e1e2bac5eb61084ef2c5ecd586bb097b83ad41ebe0ce1b5d813efb",
+    "client/public/models/characters/modular_female/animations/combat_ranged.glb": "1f73055d0351dc69e3f78ff5095a3ae339d5655d00adf50363d2a22e215227a3",
     "client/public/models/characters/modular_female/animations/offhand.glb": "aeb45b706cc54a66564d66bf617a89f640e15428549abb13e5e28a860ee71616",
     "client/public/models/characters/modular_female/animations/enchant_armor.glb": "fe52f06d138d2405bfcb3c372751bc5d5cdc97356e1f4be2d4df778451bd3b8e",
     "client/public/models/characters/modular_female/animations/great_sword.glb": "fc83424fafc7466e518246cbba611425a0bc595cb8874ef5af5735da7c64db75",

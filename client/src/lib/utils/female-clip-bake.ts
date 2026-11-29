@@ -17,13 +17,21 @@ const gripMotions = [
   'spear_walk',
   'spear_run',
 ]
+// bow_shoot has no left pinky keys, so it stays straight; follow the ring finger,
+// eased 30% back toward rest so it does not sink into the grip.
+const fingerSources: Record<string, Record<string, string>> = {
+  bow_shoot: Object.fromEntries(
+    [1, 2, 3].map((n) => [`LeftHandPinky${n}`, `LeftHandRing${n}`])
+  ),
+}
+const FINGER_RELAXATION = 0.3
 const LIFT_SAMPLES_PER_SECOND = 10
 const LIFT_SAMPLES_PER_CLIP = 40
 const LIFT_VERTEX_STRIDE = 8
 
 export interface FemaleClipBake {
   name: string
-  /** Pinned sword-grip finger tracks that replace the clip's own. */
+  /** Pinned sword-grip and bow-hand finger tracks that replace the clip's own. */
   grip: THREE.KeyframeTrack[]
   /** Per boots part, its variants of foot rotations and Hips position, keyed like the bare tracks. */
   boots: Record<string, THREE.KeyframeTrack[]>
@@ -53,7 +61,23 @@ export function bakeFemaleClips(
   )
   const profile = {
     rig_id: scene.userData.rig_id,
-    finger_pose_sources: {},
+    finger_pose_sources: fingerSources,
+    finger_relaxation: Object.fromEntries(
+      Object.entries(fingerSources).map(([clip, bones]) => [
+        clip,
+        Object.fromEntries(
+          Object.keys(bones).map((bone) => [
+            bone,
+            {
+              rest_quaternion: rig
+                .getObjectByName(bone)!
+                .quaternion.toArray() as [number, number, number, number],
+              amount: FINGER_RELAXATION,
+            },
+          ])
+        ),
+      ])
+    ),
     finger_poses: {
       sword_grip: {
         clips: gripMotions,
@@ -61,7 +85,12 @@ export function bakeFemaleClips(
       },
     },
   }
-  const pinned = new Set(Object.keys(grip).map((bone) => `${bone}.quaternion`))
+  const pinned = new Set(
+    [
+      ...Object.keys(grip),
+      ...Object.values(fingerSources).flatMap((bones) => Object.keys(bones)),
+    ].map((bone) => `${bone}.quaternion`)
+  )
   const mixer = new THREE.AnimationMixer(rig)
   const quaternion = new THREE.Quaternion()
   return clips.map((raw) => {

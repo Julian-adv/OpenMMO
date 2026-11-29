@@ -17,7 +17,7 @@
     "assets/modular_human_male_01/fitted/boots_barbarian.glb": "32d4a9f8e469c671be01dfdefb9bd84bb5b731ea308b66ade878ba505ac945a9",
     "assets/modular_human_male_01/fitted/helmet_barbarian.glb": "a01e6155007cda2447c87926fabf5ccc8187782d8005f861c4f98debebd8eee1",
     "assets/modular_human_male_01/animations/animations.glb": "fc47d9613bd1fbc9f0d61ce0cc95a5c540d16ab8430bcf34ee7ddcd9cd958ac3",
-    "assets/modular_human_male_01/animations/hand-grips.json": "c34d315d2794038dc44ee68ef4c4bc9b36133fb2d1895727dfddec5b2ad1ca89",
+    "assets/modular_human_male_01/animations/hand-grips.json": "be4e6773bae452e13ee32c2aadb9e61f964d1d35a24fc5c7b7a0cc7613f5829d",
     "client/public/models/animations/locomotion.glb": "cfa79f5b5f82f3b26d0d0bc86e4293a919fbc28829a2c6192f19a4a488271da8",
     "client/public/models/animations/combat_melee.glb": "b29f34de8cf7523d176a634ceac7ab4791084994493adbfac5f59dda686a057b",
     "client/public/models/animations/social.glb": "2142b5b3bb0449847e3f2067c2cd42d223b7ad8da2b582f21ad3f7e6b746c0f3",
@@ -146,7 +146,7 @@
       "clips": ["fishing_cast", "fishing_idle"]
     },
     "animations/combat_ranged.glb": {
-      "sha256": "8fba4e49a4d7645a08e89ef48fb026dd16d4e826bdb20cccc2a7e7badcd3d91b",
+      "sha256": "58232ed4018bfe6ac7d96bba64c7b2dbd4a8f4237228a21a9dd880af51aa5045",
       "clips": ["bow_shoot"]
     },
     "animations/offhand.glb": {

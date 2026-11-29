@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-29",
+  "source": "assets/items/crypt_warbow/tripo_v1/source.glb",
+  "source_sha256": "15a093ba264445e90c98b46b2bbccc40ce316431551498bd917dc804cee71cee",
+  "generation_record": "assets/items/crypt_warbow/tripo_v1/generation.json",
+  "concept_record": "assets/items/crypt_warbow/concept_v1/generation.json",
+  "tool": "Tripo Studio MCP (image_to_model), personal Studio account",
+  "license": "Tripo terms of service; source image provenance retained separately",
+  "method": "Preserve generated topology and UVs; bake 1.5 m length into the mesh; match bow.glb: limbs along X, string on -Z, back of the grip at (0, 0, 0.116) m so the existing bow hand fit applies; scale depth (Y) so the limbs are 5 cm wide, since a single side view left Tripo to guess it; resize all maps to 512px WebP.",
+  "limb_width_m": 0.05,
+  "length_m": 1.5,
+  "grip_back_m": [
+    0.0,
+    0.0,
+    0.11599999666213989
+  ],
+  "triangles": 9254,
+  "dimensions_blender_xyz_m": [
+    1.5,
+    0.0725218653678894,
+    0.279052734375
+  ],
+  "scale": [
+    1.0,
+    1.0,
+    1.0
+  ],
+  "model": "client/public/models/weapons/crypt_warbow.glb",
+  "icon": "client/public/items/weapons/crypt_warbow.png",
+  "blender": "assets/items/crypt_warbow/crypt_warbow.blend"
+}
