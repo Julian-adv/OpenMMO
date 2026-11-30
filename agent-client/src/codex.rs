@@ -136,12 +136,39 @@ struct TurnSpec<'a> {
     model: &'a str,
     cwd: &'a std::path::Path,
     label: &'a str,
+    instructions: &'a str,
 }
 
 impl<'a> TurnSpec<'a> {
     fn on(self, model: &'a str) -> Self {
         Self { model, ..self }
     }
+
+    /// Matches what thread/start captured: the invoker's run dir stands for
+    /// its instructions.
+    fn thread_key(&self) -> ThreadKey {
+        (self.cwd.to_path_buf(), self.model.to_string())
+    }
+}
+
+type ThreadKey = (std::path::PathBuf, String);
+
+const CLIENT_NAME: &str = "openmmo-agent-client";
+
+/// Prompt caching follows the thread, so each NPC keeps one thread per model
+/// and reverts every turn. Each revert leaves a history file until the delete.
+const THREAD_REUSE_TURNS: u32 = 20;
+
+struct IdleThread {
+    id: String,
+    turns: u32,
+}
+
+/// What the guard does with its thread once the turn is over.
+enum Release {
+    Interrupt,
+    Delete,
+    Park(ThreadKey, u32),
 }
 
 /// A turn that finished unsuccessfully, with the app-server's error class.
@@ -349,6 +376,7 @@ impl CodexAppServer {
         config: &CodexConfig,
         cwd: &std::path::Path,
         label: &str,
+        instructions: &str,
         prompt: &str,
     ) -> anyhow::Result<String> {
         let session = self.session().await?;
@@ -357,6 +385,7 @@ impl CodexAppServer {
             model: &config.model,
             cwd,
             label,
+            instructions,
         };
         send_with_fallback(&session, &self.fallback, spec, prompt).await
     }
@@ -369,6 +398,7 @@ struct AppServerSession {
     input: AsyncMutex<AppServerInput>,
     pending: Mutex<HashMap<u64, oneshot::Sender<RpcReply>>>,
     turns: Mutex<HashMap<String, Arc<TurnRoute>>>,
+    idle: Mutex<HashMap<ThreadKey, IdleThread>>,
     /// Last logged usage per limit id, so only changes are logged.
     rate_limits: Mutex<HashMap<String, String>>,
     next_id: AtomicU64,
@@ -407,6 +437,7 @@ impl AppServerSession {
             input: AsyncMutex::new(Box::new(input)),
             pending: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashMap::new()),
+            idle: Mutex::new(HashMap::new()),
             rate_limits: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             dead: AtomicBool::new(false),
@@ -427,7 +458,7 @@ impl AppServerSession {
                 "initialize",
                 json!({
                     "clientInfo": {
-                        "name": "openmmo-agent-client",
+                        "name": CLIENT_NAME,
                         "title": "OpenMMO Agent Client",
                         "version": env!("CARGO_PKG_VERSION")
                     }
@@ -437,6 +468,7 @@ impl AppServerSession {
             .map_err(|error| anyhow::anyhow!("Failed to initialize codex app-server: {error}"))?;
         session.notify("initialized").await?;
         info!("Shared Codex app-server ready");
+        tokio::spawn(Arc::clone(&session).delete_stale_threads());
         Ok(session)
     }
 
@@ -523,6 +555,77 @@ impl AppServerSession {
         {
             warn!("Codex app-server kept thread {thread_id}: {error}");
         }
+    }
+
+    /// Threads an earlier run of this client left behind: pooled threads when it
+    /// stopped, or a turn cut off mid-flight.
+    async fn delete_stale_threads(self: Arc<Self>) {
+        let mut stale = Vec::new();
+        let mut cursor = Value::Null;
+        loop {
+            let params = json!({
+                "sourceKinds": ["vscode", "appServer"],
+                "limit": 100,
+                "cursor": cursor,
+                "useStateDbOnly": true
+            });
+            let page = match self.request("thread/list", params).await {
+                Ok(page) => page,
+                Err(error) => {
+                    debug!("Codex thread/list failed: {error}");
+                    return;
+                }
+            };
+            stale.extend(
+                page["data"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|thread| {
+                        thread["originator"] == CLIENT_NAME
+                            && thread["cwd"]
+                                .as_str()
+                                .is_some_and(|cwd| RunDir::abandoned(std::path::Path::new(cwd)))
+                    })
+                    .filter_map(|thread| thread["id"].as_str().map(str::to_string)),
+            );
+            cursor = page["nextCursor"].clone();
+            if cursor.is_null() {
+                break;
+            }
+        }
+        futures_util::future::join_all(stale.iter().map(|id| self.delete_thread(id))).await;
+        if !stale.is_empty() {
+            info!("Deleted {} Codex threads left by earlier runs", stale.len());
+        }
+    }
+
+    /// Revert the finished turn and park the thread for the NPC's next turn,
+    /// unless another thread already waits there.
+    async fn park(
+        self: &Arc<Self>,
+        key: ThreadKey,
+        thread_id: &str,
+        turn_id: &str,
+        turns: u32,
+    ) -> bool {
+        let params = json!({ "threadId": thread_id, "beforeTurnId": turn_id });
+        if let Err(error) = self.request("thread/revert", params).await {
+            warn!("Codex app-server could not revert thread {thread_id}: {error}");
+            return false;
+        }
+        let mut idle = lock(&self.idle);
+        if idle.contains_key(&key) {
+            return false;
+        }
+        idle.insert(
+            key,
+            IdleThread {
+                id: thread_id.to_string(),
+                turns,
+            },
+        );
+        true
     }
 
     fn remove_route(&self, thread_id: &str) {
@@ -658,10 +761,18 @@ impl AppServerSession {
         prompt: &str,
         overloads: Option<mpsc::UnboundedSender<String>>,
     ) -> anyhow::Result<String> {
-        let thread_result = self
-            .request("thread/start", thread_start_params(spec))
-            .await?;
-        let thread_id = required_string(&thread_result, "/thread/id", "thread/start")?;
+        let key = spec.thread_key();
+        let parked = lock(&self.idle).remove(&key);
+        let (thread_id, turns) = match parked {
+            Some(thread) => (thread.id, thread.turns),
+            None => {
+                let thread_result = self
+                    .request("thread/start", thread_start_params(spec))
+                    .await?;
+                let id = required_string(&thread_result, "/thread/id", "thread/start")?;
+                (id, 0)
+            }
+        };
 
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let route = Arc::new(TurnRoute {
@@ -674,7 +785,7 @@ impl AppServerSession {
             session: Arc::clone(self),
             thread_id: thread_id.clone(),
             route,
-            completed: false,
+            release: Release::Interrupt,
         };
 
         let started = Instant::now();
@@ -684,7 +795,7 @@ impl AppServerSession {
         {
             Ok(result) => result,
             Err(error) => {
-                guard.finish();
+                guard.release = Release::Delete;
                 return Err(error);
             }
         };
@@ -751,7 +862,11 @@ impl AppServerSession {
                     if let Some(usage) = &usage {
                         info!("[{}] Codex usage model={} {usage}", spec.label, spec.model);
                     }
-                    guard.finish();
+                    guard.release = if status == "completed" && turns + 1 < THREAD_REUSE_TURNS {
+                        Release::Park(key, turns + 1)
+                    } else {
+                        Release::Delete
+                    };
                     return completed_turn(status, last_text, error, kind);
                 }
                 TurnEvent::Disconnected(reason) => return Err(anyhow::anyhow!(reason)),
@@ -815,13 +930,7 @@ struct TurnGuard {
     session: Arc<AppServerSession>,
     thread_id: String,
     route: Arc<TurnRoute>,
-    completed: bool,
-}
-
-impl TurnGuard {
-    fn finish(&mut self) {
-        self.completed = true;
-    }
+    release: Release,
 }
 
 impl Drop for TurnGuard {
@@ -833,9 +942,9 @@ impl Drop for TurnGuard {
             return;
         };
         let session = Arc::downgrade(&self.session);
-        let completed = self.completed;
+        let release = std::mem::replace(&mut self.release, Release::Delete);
         runtime.spawn(async move {
-            let turn_id = if completed {
+            let turn_id = if !matches!(release, Release::Interrupt) {
                 None
             } else {
                 match route.turn_id() {
@@ -858,7 +967,15 @@ impl Drop for TurnGuard {
                         .await;
                 }
                 session.remove_route(&thread_id);
-                session.delete_thread(&thread_id).await;
+                let parked = match (release, route.turn_id()) {
+                    (Release::Park(key, turns), Some(turn_id)) => {
+                        session.park(key, &thread_id, &turn_id, turns).await
+                    }
+                    _ => false,
+                };
+                if !parked {
+                    session.delete_thread(&thread_id).await;
+                }
             }
         });
     }
@@ -907,7 +1024,9 @@ fn thread_start_params(spec: TurnSpec<'_>) -> Value {
         // Ephemeral threads can't be deleted and the app-server keeps ~12 MB each
         // (OOM every 4h); persisted ones are deleted after the turn instead.
         "ephemeral": false,
-        "serviceName": "openmmo-agent-client",
+        "serviceName": CLIENT_NAME,
+        // Replaces Codex's coding-agent instructions; the NPC never codes.
+        "baseInstructions": spec.instructions,
         // The prompt carries everything an NPC needs; the read-only sandbox still
         // reads the whole disk, so take away the tools that read files or the web.
         "config": {
@@ -1106,10 +1225,15 @@ fn codex_command() -> Command {
 impl LlmBackend for CodexInvoker {
     async fn send_message(&self, content: &str) -> anyhow::Result<String> {
         debug!(">>> TO CODEX ({} bytes):\n{}", content.len(), content);
-        let prompt = format!("{}\n\n{}", self.system_prompt, content);
         let response = self
             .app_server
-            .send_turn(&self.config, self.run_dir.path(), &self.label, &prompt)
+            .send_turn(
+                &self.config,
+                self.run_dir.path(),
+                &self.label,
+                &self.system_prompt,
+                content,
+            )
             .await?;
         debug!("<<< FROM CODEX ({} bytes):\n{}", response.len(), response);
         Ok(response)
@@ -1127,6 +1251,7 @@ mod tests {
             input: AsyncMutex::new(Box::new(input)),
             pending: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashMap::new()),
+            idle: Mutex::new(HashMap::new()),
             rate_limits: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             dead: AtomicBool::new(false),
@@ -1158,6 +1283,7 @@ mod tests {
             model: &config.model,
             cwd: std::path::Path::new("/tmp"),
             label: "npc_test",
+            instructions: "system",
         }
     }
 
@@ -1202,7 +1328,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runs_each_turn_in_a_fresh_thread_then_deletes_it() {
+    async fn reverts_each_turn_and_reuses_the_thread_for_the_next() {
         let (client, server) = duplex(64 * 1024);
         let session = test_session(client);
         let (server_input, mut server_output) = split(server);
@@ -1216,6 +1342,7 @@ mod tests {
             assert_eq!(thread["params"]["approvalPolicy"], "never");
             assert_eq!(thread["params"]["config"]["features"]["shell_tool"], false);
             assert_eq!(thread["params"]["config"]["web_search"], "disabled");
+            assert_eq!(thread["params"]["baseInstructions"], "system");
             write_message(
                 &mut server_output,
                 json!({
@@ -1229,7 +1356,7 @@ mod tests {
             assert_eq!(turn["method"], "turn/start");
             assert_eq!(turn["params"]["threadId"], "thread-1");
             assert_eq!(turn["params"]["effort"], "medium");
-            assert_eq!(turn["params"]["input"][0]["text"], "system\n\nevent");
+            assert_eq!(turn["params"]["input"][0]["text"], "event");
             write_message(
                 &mut server_output,
                 json!({
@@ -1264,16 +1391,88 @@ mod tests {
             )
             .await;
 
-            expect_delete(&mut requests, &mut server_output, "thread-1").await;
+            let revert = read_request(&mut requests).await;
+            assert_eq!(revert["method"], "thread/revert");
+            assert_eq!(revert["params"]["threadId"], "thread-1");
+            assert_eq!(revert["params"]["beforeTurnId"], "turn-1");
+            write_message(
+                &mut server_output,
+                json!({ "id": revert["id"].clone(), "result": {} }),
+            )
+            .await;
+            requests
         });
 
         let config = CodexConfig::default();
         let response = session
-            .run_turn(spec(&config), "system\n\nevent", None)
+            .run_turn(spec(&config), "event", None)
             .await
             .unwrap();
         assert_eq!(response, "answer");
+        let _requests = fake_server.await.unwrap();
+        for _ in 0..100 {
+            if !lock(&session.idle).is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let idle = lock(&session.idle);
+        let parked = &idle[&spec(&config).thread_key()];
+        assert_eq!((parked.id.as_str(), parked.turns), ("thread-1", 1));
+    }
+
+    #[tokio::test]
+    async fn a_worn_thread_is_deleted_instead_of_reverted() {
+        let (client, server) = duplex(16 * 1024);
+        let session = test_session(client);
+        let (server_input, mut server_output) = split(server);
+        let mut requests = BufReader::new(server_input).lines();
+        let config = CodexConfig::default();
+        lock(&session.idle).insert(
+            spec(&config).thread_key(),
+            IdleThread {
+                id: "thread-old".to_string(),
+                turns: THREAD_REUSE_TURNS - 1,
+            },
+        );
+
+        let fake_server = tokio::spawn(async move {
+            let turn = read_request(&mut requests).await;
+            assert_eq!(turn["method"], "turn/start");
+            assert_eq!(turn["params"]["threadId"], "thread-old");
+            write_message(
+                &mut server_output,
+                json!({ "id": turn["id"].clone(), "result": { "turn": { "id": "turn-7" } } }),
+            )
+            .await;
+            answer(&mut server_output, "thread-old", "turn-7", "last").await;
+            expect_delete(&mut requests, &mut server_output, "thread-old").await;
+        });
+
+        let response = session.run_turn(spec(&config), "event", None).await;
+        assert_eq!(response.unwrap(), "last");
         fake_server.await.unwrap();
+        assert!(lock(&session.idle).is_empty());
+    }
+
+    #[test]
+    fn a_thread_is_stale_once_its_run_dir_has_no_owner() {
+        let live = RunDir::create().unwrap();
+        assert!(!RunDir::abandoned(live.path()));
+        assert!(!RunDir::abandoned(&std::env::temp_dir()));
+        let gone = live.path().to_path_buf();
+        drop(live);
+        assert!(RunDir::abandoned(&gone));
+        if cfg!(unix) {
+            let dir = |pid: u32| std::env::temp_dir().join(format!("agent-client-{pid}-0"));
+            let (init, dead) = (dir(1), dir(2_000_000_000));
+            std::fs::create_dir_all(&init).unwrap();
+            std::fs::create_dir_all(&dead).unwrap();
+            assert!(!RunDir::abandoned(&init));
+            assert!(RunDir::abandoned(&dead));
+            std::fs::remove_dir(init).unwrap();
+            std::fs::remove_dir(dead).unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1339,7 +1538,7 @@ mod tests {
             session: Arc::clone(&session),
             thread_id: "thread-9".to_string(),
             route,
-            completed: false,
+            release: Release::Interrupt,
         });
 
         let interrupt = read_request(&mut requests).await;
@@ -1503,10 +1702,10 @@ mod tests {
         (test_session(client), seen)
     }
 
-    /// Models of every thread started so far, in order.
+    /// Models of every turn started so far, in order.
     fn started_models(seen: &mut mpsc::UnboundedReceiver<Value>) -> Vec<String> {
         std::iter::from_fn(|| seen.try_recv().ok())
-            .filter(|request| request["method"] == "thread/start")
+            .filter(|request| request["method"] == "turn/start")
             .map(|request| request["params"]["model"].as_str().unwrap().to_string())
             .collect()
     }
@@ -1598,10 +1797,9 @@ mod tests {
 
         assert_eq!(probe.unwrap(), "primary again");
         assert_eq!(held.unwrap(), "held");
-        assert_eq!(
-            started_models(&mut seen),
-            [PRIMARY, FALLBACK, FALLBACK, PRIMARY, FALLBACK]
-        );
+        let mut started = started_models(&mut seen);
+        started[3..].sort();
+        assert_eq!(started, [PRIMARY, FALLBACK, FALLBACK, FALLBACK, PRIMARY]);
         assert_eq!(window.state(), Window::Closed);
     }
 

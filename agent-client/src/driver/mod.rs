@@ -133,10 +133,12 @@ async fn rendered_terrain_summary(state: &Arc<Mutex<SharedState>>) -> Option<Str
 /// spawned CLI must not see the shared temp dir or the repo. Removed on drop.
 pub struct RunDir(std::path::PathBuf);
 
+const RUN_DIR_PREFIX: &str = "agent-client-";
+
 impl RunDir {
     pub fn create() -> anyhow::Result<Self> {
         let dir = std::env::temp_dir().join(format!(
-            "agent-client-{}-{}",
+            "{RUN_DIR_PREFIX}{}-{}",
             std::process::id(),
             rand::random::<u32>()
         ));
@@ -148,6 +150,34 @@ impl RunDir {
     pub fn path(&self) -> &std::path::Path {
         &self.0
     }
+
+    /// No live owner: the dir is gone, or the process that made it is.
+    pub fn abandoned(path: &std::path::Path) -> bool {
+        if !path.exists() {
+            return true;
+        }
+        path.file_name()
+            .and_then(|name| {
+                name.to_str()?
+                    .strip_prefix(RUN_DIR_PREFIX)?
+                    .split('-')
+                    .next()
+            })
+            .and_then(|pid| pid.parse::<u32>().ok())
+            .is_some_and(|pid| pid != std::process::id() && !process_alive(pid))
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // Signal 0 only checks; EPERM still means the process exists.
+    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+    alive || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    true
 }
 
 impl Drop for RunDir {
