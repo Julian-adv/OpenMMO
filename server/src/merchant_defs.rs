@@ -154,7 +154,7 @@ mod tests {
             .by_npc_name
             .get("Wick")
             .expect("the night merchant is missing from merchants.csv");
-        for essential in ["torch", "healing_potion", "bread"] {
+        for essential in ["torch", "iron_arrow", "healing_potion", "bread"] {
             assert!(
                 night.sells(essential),
                 "the night merchant does not stock {essential}"
