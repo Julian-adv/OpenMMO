@@ -231,6 +231,48 @@ OUTFITS = {
                                      sha256='927728d2283b2a1b3a83e615a2934b908debee12bac5661817cb69cbd8e378cc', scale=1)),
             'helmet': dict(nodes=['helmet'], version='fitted_v1'),
         }),
+    # Red velvet Santa dress, generated on the blue mannequin wearing the bob from front, left and back views and
+    # aligned by tools/split-female-santa-outfit.py. Bodice and skirt came as one shell, cut at the waist.
+    'santa': dict(
+        source='tripo_multiview_v2/segmented.glb',
+        sha256='10c758197567774b3dcf6c03d91590c1235e7935359c3442f272e1fb6d9c66ce',
+        scale=1, on_heels=True, snug_cover=True,
+        parts={
+            # Strapless corset with a fur neckline and off-shoulder sleeve bands: shoulders and arms stay bare. The fur
+            # stands off the back, so skin inside its rim shows from above: the rim cut runs the whole width.
+            # Generated alone on a bust by tools/split-female-maid-top.py with a slimmer, lower fur band than the
+            # whole outfit's (user request 2026-12-01). No hem plane: the lower edge comes to a point, and a plane
+            # through it bared a band of belly skin with the skirt off.
+            'top': dict(nodes=['top'], version='fitted_v1', hide_underwear=(1.15, 1.7), restore_visible=True,
+                        clip_edge=dict(above=1.3, within=.3, notches=True),
+                        model=dict(source='tripo_top_v1/segmented.glb',
+                                   sha256='6e43ce713a2c6c3f9aafad0272dfe575313bf60dba94375a2a9b1fbedcdd55cb', scale=1)),
+            # Tiered ruffle mini skirt over tulle, hung from the hips as a bell like the maid's.
+            # Generated alone by tools/split-female-guard-skirt.py on the mannequin wearing this bodice in mannequin
+            # blue (user idea 2026-12-01), so its waistband tucks under the bodice's pointed edge, then trimmed along
+            # that edge by tools/clip-female-santa-skirt.py; the skirt cut from
+            # the whole outfit kept a ragged top. No hem plane: the top edge dips to a point in front and a plane
+            # through it bared the belly. The skin is cut along the curved top edge instead.
+            'bottom': dict(nodes=['skirt'], version='fitted_v1', hide_underwear=(.8, 1.25),
+                           clip_edge=dict(above=1.0, within=.3, notches=True),
+                           # The waistband's inner wall came through the hips above the band in dark shards; the tulle near the thighs
+                           # lies as close inside the ruffles and stays.
+                           drop_lining=dict(near=.03, above=1.06, below=1.25, layer=500, scraps=1.25, scrap_faces=20),
+                           model=dict(source='tripo_skirt_v1/trimmed.glb', sha256='7314c53387b5d036eb0c87a08e6bbfa4c2090ec4257a9aa8ffdeae9abd7cbe2e', scale=1, offset_z=.012),
+                           robe=dict(waist_height_m=1.13, hem_height_m=.82, center_z_m=-.02, waist_radii_m=[.14, .11],
+                                     driven_below_m=1.1, blend_m=.08, lift=1, max_angle=1.2,
+                                     colliders=[dict(bone=side + bone, center=[sign * x, y, z], radii=radii)
+                                                for side, sign in (('Left', 1), ('Right', -1))
+                                                for bone, (x, y, z), radii in (
+                                                    ('UpLeg', (.137, .785, -.04), [.095, .225, .105]),
+                                                    ('Leg', (.2, .34, -.045), [.075, .265, .085]))])),
+            # Lace-up stiletto boots to below the knee, red soles. Only the feet are hidden by bone: the shin bone's
+            # skin reaches above the rim and left holes at the knee.
+            'boots': dict(nodes=['left_boots', 'right_boots'], version='fitted_v1', hide_bones=FEET, rigid_post=.075,
+                          clip_hem=dict(keep='above', within=.4)),
+            # Headband with bunny ears and holly, generated resting on the bob.
+            'helmet': dict(nodes=['helmet'], version='fitted_v1'),
+        }),
 }
 # Cocoly's pink maid outfit wears the maid's gloves and stockings in white.
 MAID = OUTFITS['maid']
@@ -476,7 +518,7 @@ def drop_skin():
 def drop_lining(spec):
     """Delete the shell generated inside a skirt and the scraps it leaves.
 
-    Its faces lie within `near` of the body below `below` with a skirt layer of `layer` faces or more outside
+    Its faces lie within `near` of the body below `below` (and above `above`, if given) with a skirt layer of `layer` faces or more outside
     them; the skirt's own faces over the buttocks lie as near with nothing outside. A bow tail is no layer.
     """
     edit = bmesh.new()
@@ -490,7 +532,7 @@ def drop_lining(spec):
     drop = []
     for face in edit.faces:
         centre = face.calc_center_median()
-        if centre.z > spec['below'] or body.find_nearest(centre)[3] > spec['near']:
+        if centre.z > spec['below'] or centre.z < spec.get('above', -1) or body.find_nearest(centre)[3] > spec['near']:
             continue
         out = Vector((centre.x, centre.y + .01, 0)).normalized()
         rays = [Matrix.Rotation(np.radians(turn), 3, 'Z') @ out + Vector((0, 0, lift))
@@ -582,6 +624,14 @@ def skin_weights(points):
         ring = weights[neck & (np.abs(points[:, 2] - base) < COLLAR_RING)].mean(0)
         blend = smoothstep((points[:, 2] - base) / COLLAR_RING) * neck
         weights = weights * (1 - blend[:, None]) + ring * blend[:, None]
+    if 'hips_band' in SPEC:
+        # A waistband moves with the hips alone: its thigh weights folded its sides up into flaps as the legs turned.
+        band = SPEC['hips_band']
+        share = smoothstep((points[:, 2] - band['above']) / band['fade'])
+        thighs = [j for j, n in enumerate(names) if n.endswith('UpLeg')]
+        moved = weights[:, thighs].sum(1) * share
+        weights[:, thighs] *= (1 - share)[:, None]
+        weights[:, names.index('Hips')] += moved
     for side, sign in (('Left', -1), ('Right', 1)):
         opposite = [j for j, n in enumerate(names) if n.startswith(side)]
         weights[np.ix_(points[:, 0] * sign > .02, opposite)] = 0
@@ -1700,6 +1750,16 @@ if 'clip_edge' in SPEC:
             continue
         cuff_clips.append({'point': ((middles[edge] - outward[edge] * EDGE_OVERLAP) @ TO_GLTF.T).round(5).tolist(),
                            'normal': (outward[edge] @ TO_GLTF.T).round(5).tolist(), 'triangle_indices': triangles})
+    # `notches`: a hidden triangle among bare skin that no cloth covers along its normal shows as a hole where a
+    # ragged rim lies snug on the skin, so it joins the bare skin even against the cloth.
+    if spec.get('notches'):
+        for _ in range(3):
+            for f in near[hidden[near]]:
+                normal = rest_normals[bf[f]].mean(0)
+                normal /= np.linalg.norm(normal)
+                if sum(not hidden[other] for other in beside[f]) >= 2 and \
+                        garment.ray_cast(Vector(centres[f] + normal * .001), Vector(normal), COVER_RAY)[0] is None:
+                    hidden[f] = False
 brush = json.loads(PREVIEW_FIT.read_text())['parts'].get(PART, {}).get('brush', {}) if PREVIEW_FIT.exists() else {}
 hidden[brush.get('hide', [])] = True
 hidden[brush.get('show', [])] = False

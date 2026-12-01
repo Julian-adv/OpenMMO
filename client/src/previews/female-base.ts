@@ -132,6 +132,7 @@ export async function showFemaleBase(
         <option value="ceremony">예복 베일 (피팅 검수 중)</option>
         <option value="guard">경비대 철모·사슬 두건</option>
         <option value="maid">메이드 머리띠 (피팅 검수 중)</option>
+        <option value="santa">산타 토끼 귀 머리띠 (피팅 검수 중)</option>
       </select>
       <p class="details">긴 헤어와 포니테일은 모든 투구 아래 그대로 보입니다. 단발은 뿔 투구에서 투구용 단발로, 기사·광휘 투구에서는 숨깁니다.</p>
       <div id="helmet-hair-brush" hidden>
@@ -164,6 +165,7 @@ export async function showFemaleBase(
         <option value="maid">메이드 상의 (피팅 검수 중)</option>
         <option value="pink_maid">분홍 메이드 상의 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 블라우스와 코르셋 (피팅 검수 중)</option>
+        <option value="santa">산타 벨벳 코르셋 (피팅 검수 중)</option>
         <option value="rogue">로그 가죽 코르셋</option>
       </select>
       <label for="female-bottom">하의</label>
@@ -181,6 +183,7 @@ export async function showFemaleBase(
         <option value="maid">메이드 앞치마 치마 (피팅 검수 중)</option>
         <option value="pink_maid">분홍 메이드 앞치마 치마 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앞치마 치마 (피팅 검수 중)</option>
+        <option value="santa">산타 프릴 미니스커트 (피팅 검수 중)</option>
         <option value="rogue">로그 벨트 미니스커트</option>
       </select>
       <label for="female-boots">신발</label>
@@ -196,6 +199,7 @@ export async function showFemaleBase(
         <option value="maid">메이드 스타킹과 구두 (피팅 검수 중)</option>
         <option value="pink_maid">메이드 흰 스타킹과 구두 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앵클부츠 (피팅 검수 중)</option>
+        <option value="santa">산타 레이스업 부츠 (피팅 검수 중)</option>
         <option value="rogue">로그 빨간 밑창 가죽 부츠</option>
         <option value="barbarian">야만전사 가죽 하이힐 샌들</option>
         <option value="valkyrie">발키리 부츠 (초기 피팅 검수 중)</option>

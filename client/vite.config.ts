@@ -238,6 +238,7 @@ function modularCharacterPreview(): Plugin {
           ['guard', ['top', 'bottom', 'gloves', 'boots', 'helmet']],
           ['maid', ['top', 'bottom', 'gloves', 'boots', 'helmet']],
           ['pink_maid', ['top', 'bottom', 'gloves', 'boots']],
+          ['santa', ['top', 'bottom', 'boots', 'helmet']],
         ] as const
       ).flatMap(([outfit, slots]) =>
         slots.flatMap((slot) => [
