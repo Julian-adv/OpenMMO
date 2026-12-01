@@ -154,18 +154,6 @@ pub(super) enum AgentAction {
         #[serde(alias = "target", alias = "player_name", alias = "target_player")]
         player: String,
     },
-    /// Offer a nearby regular our spare outfit for sale (outfit NPCs only).
-    #[serde(rename = "offer_outfit")]
-    OfferOutfit {
-        #[serde(alias = "player", alias = "player_name", alias = "target_player")]
-        target: String,
-    },
-    /// Give a dear regular our spare outfit (outfit NPCs only).
-    #[serde(rename = "gift_outfit")]
-    GiftOutfit {
-        #[serde(alias = "player", alias = "player_name", alias = "target_player")]
-        target: String,
-    },
     /// Open the reclaim window for a nearby player (the guard captain only).
     #[serde(rename = "open_impound")]
     OpenImpound {
@@ -685,8 +673,6 @@ pub(crate) struct Roles {
     pub(crate) bard: bool,
     /// Holds impounded goods for buy-back.
     pub(crate) guard_captain: bool,
-    /// Keeps a spare outfit for regulars.
-    pub(crate) outfitter: bool,
     /// An adventurer, who may take day work.
     pub(crate) adventurer: bool,
 }
@@ -703,7 +689,6 @@ impl Roles {
             | "bookmark" | "delete_bookmark" | "bless_scrolls" | "sit" | "stand" => {
                 Some(self.adventurer)
             }
-            "offer_outfit" | "gift_outfit" => Some(self.outfitter),
             "serve" => Some(self.inn_staff),
             "recite" => Some(self.bard),
             _ => None,
@@ -1024,14 +1009,6 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         doc: r#"- Open the scroll blessing window on a nearby player's
   screen when they ask in words to have teleport scrolls blessed:
   {"type": "offer_blessing", "target": "darkcocoa"}"#,
-    },
-    ActionSpec {
-        names: &["offer_outfit", "gift_outfit"],
-        aliases: &[],
-        doc: r#"- Offer the spare set of your clothes for sale, or give it
-  as a gift, to a player named under Your Outfit:
-  {"type": "offer_outfit", "target": "darkcocoa"}
-  {"type": "gift_outfit", "target": "darkcocoa"}"#,
     },
     ActionSpec {
         names: &["open_impound"],
@@ -1459,8 +1436,6 @@ impl AgentAction {
             | Self::OpenTrade { .. }
             | Self::OfferPledge { .. }
             | Self::OfferBlessing { .. }
-            | Self::OfferOutfit { .. }
-            | Self::GiftOutfit { .. }
             | Self::OpenImpound { .. }
             | Self::WatchShift { .. }
             | Self::WatchWork
@@ -1650,8 +1625,6 @@ impl AgentAction {
             | Self::OpenTrade { .. }
             | Self::OfferPledge { .. }
             | Self::OfferBlessing { .. }
-            | Self::OfferOutfit { .. }
-            | Self::GiftOutfit { .. }
             | Self::OpenImpound { .. }
             | Self::WatchShift { .. }
             | Self::WatchWork
@@ -1721,8 +1694,6 @@ impl AgentAction {
             Self::WatchRack => "watch_rack",
             Self::ClearRoad => "clear_road",
             Self::ShovelSnow => "shovel_snow",
-            Self::OfferOutfit { .. } => "offer_outfit",
-            Self::GiftOutfit { .. } => "gift_outfit",
             Self::OpenStall { .. } => "open_stall",
             Self::CloseStall => "close_stall",
             Self::BuyFromStall { .. } => "buy_from_stall",
@@ -2383,7 +2354,6 @@ pub(super) fn action_to_command(
         AgentAction::ShovelSnow => Some(onlinerpg_shared::ClientMessage::WatchToolUse {
             tool: onlinerpg_shared::messages::WatchTool::Shovel,
         }),
-        AgentAction::OfferOutfit { .. } | AgentAction::GiftOutfit { .. } => None,
         // Needs the bag and worn gear from SharedState; likewise handled there.
         AgentAction::Use { .. } => None,
         AgentAction::Bookmark { name } => {
@@ -3581,7 +3551,6 @@ mod tests {
                         inn_staff: true,
                         bard: true,
                         guard_captain: true,
-                        outfitter: true,
                         adventurer: true,
                     }),
                 );
@@ -3674,12 +3643,6 @@ mod tests {
         assert!(shown(inn_staff, "serve") && !shown(player, "serve"));
         assert!(!shown(inn_staff, "open_trade"));
         assert!(shown(bard, "recite") && !shown(player, "recite"));
-        let outfitter = Roles {
-            outfitter: true,
-            ..player
-        };
-        assert!(shown(outfitter, "offer_outfit") && shown(outfitter, "gift_outfit"));
-        assert!(!shown(trader, "offer_outfit"));
 
         let added = role_action_reference(&officiant);
         assert!(added.contains("offer_pledge") && !added.contains(r#""type": "move""#));

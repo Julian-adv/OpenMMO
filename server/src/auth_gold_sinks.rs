@@ -103,6 +103,12 @@ impl AuthService {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let mut entries = Vec::with_capacity(rows.len());
+        let mut other = GoldSinkEntry {
+            sink: GoldSink::Other,
+            name: "기타".into(),
+            quantity: 0,
+            gold: 0,
+        };
         for (kind, item_def_id, quantity, gold) in rows {
             let sink = match kind.as_str() {
                 "item_purchase" => GoldSink::ItemPurchase { item_def_id },
@@ -113,11 +119,9 @@ impl AuthService {
                 "land_recovery" => GoldSink::LandRecovery,
                 "salon" => GoldSink::Salon,
                 "blessing" => GoldSink::Blessing,
-                "npc_outfit" => GoldSink::NpcOutfit {
-                    npc_id: item_def_id,
-                },
                 _ => {
-                    tracing::warn!(sink = %kind, "skipping gold sink samples of an unknown kind");
+                    other.quantity += quantity;
+                    other.gold += gold;
                     continue;
                 }
             };
@@ -127,7 +131,7 @@ impl AuthService {
                 GoldSink::LandRecovery => "토지 체납 복구 비용".into(),
                 GoldSink::Salon => "미장원 외형 변경".into(),
                 GoldSink::Blessing => "순간이동 주문서 축복".into(),
-                GoldSink::NpcOutfit { npc_id } => format!("{npc_id}의 옷 한 벌"),
+                GoldSink::Other => unreachable!("folded above"),
                 GoldSink::ItemPurchase { item_def_id }
                 | GoldSink::ItemBuyback { item_def_id }
                 | GoldSink::ImpoundFee { item_def_id } => defs
@@ -140,6 +144,10 @@ impl AuthService {
                 quantity,
                 gold,
             });
+        }
+        if other.quantity > 0 {
+            let at = entries.partition_point(|entry| entry.gold >= other.gold);
+            entries.insert(at, other);
         }
         let total_gold = entries
             .iter()
@@ -160,7 +168,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_table_listing_its_sinks_is_rebuilt_and_unknown_kinds_are_kept_but_not_reported() {
+    fn a_table_listing_its_sinks_is_rebuilt_and_unknown_kinds_are_kept_and_reported_as_other() {
         let path = crate::test_util::unique_temp_dir("gold_sink_migration").join("game.db");
         let auth = AuthService::new(path.clone()).unwrap();
         let conn = auth.open_connection().unwrap();
@@ -185,8 +193,9 @@ mod tests {
         }])
         .unwrap();
         let sinks = auth.gold_sinks(7200, 1).unwrap();
-        assert_eq!(sinks.total_gold, 2150);
-        assert_eq!(sinks.entries.len(), 2);
+        assert_eq!(sinks.total_gold, 12150);
+        assert_eq!(sinks.entries.len(), 3);
+        assert_eq!(sinks.entries[0].sink, GoldSink::Other);
         let kept: i64 = auth
             .open_connection()
             .unwrap()
@@ -195,6 +204,27 @@ mod tests {
             })
             .unwrap();
         assert_eq!(kept, 3);
+    }
+
+    #[test]
+    fn past_npc_outfit_sales_show_as_one_other_row() {
+        let path = crate::test_util::unique_temp_dir("gold_sink_other").join("game.db");
+        let auth = AuthService::new(path).unwrap();
+        auth.open_connection()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO gold_sink_samples VALUES (3600, 'npc_outfit', 'rica', 1, 30000);
+                 INSERT INTO gold_sink_samples VALUES (3600, 'npc_outfit', 'karl', 1, 25000);",
+            )
+            .unwrap();
+        let sinks = auth.gold_sinks(7200, 1).unwrap();
+        assert_eq!(sinks.entries.len(), 1);
+        assert_eq!(sinks.entries[0].sink, GoldSink::Other);
+        assert_eq!(sinks.entries[0].name, "기타");
+        assert_eq!(
+            (sinks.entries[0].quantity, sinks.entries[0].gold),
+            (2, 55000)
+        );
     }
 
     #[test]

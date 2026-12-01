@@ -78,7 +78,7 @@ cd tools
 
 ## 게임 연결
 
-- 아이템 `pink_maid_top`, `pink_maid_pants`, `pink_maid_gloves`, `pink_maid_boots`: 가격·판매처 없음. 아이콘과 바닥 모델은 `export_outfit_items.py --outfit pink_maid --texture-size 512`.
+- 아이템 `pink_maid_top`, `pink_maid_pants`, `pink_maid_gloves`, `pink_maid_boots`: 2026-12-01부터 리네아 옷가게에서 판다(1골드 50실버, 1골드 50실버, 50실버, 1골드; 머리띠는 `maid_helmet`). 아이콘과 바닥 모델은 `export_outfit_items.py --outfit pink_maid --texture-size 512`.
 - 남성 몸체에는 여성 전용 옷으로 처리돼 기본 옷이 보인다(`FEMALE_ONLY_MODEL`).
 - `data-src/npcs.csv`의 Cocoly: `maid_helmet`과 위 네 아이템 착용, 헤어 `ponytail`, 헤어색 `#e3c27a`, 여성. `modelPaths.ts`의 Cocoly 모델 지정을 지웠다.
 

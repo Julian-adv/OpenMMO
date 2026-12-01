@@ -30,7 +30,6 @@
   import EstateTrophyWindow from './EstateTrophyWindow.svelte'
   import DanceJoinPrompt from './DanceJoinPrompt.svelte'
   import TradeOfferToast from './TradeOfferToast.svelte'
-  import OutfitOfferToast from './OutfitOfferToast.svelte'
   import PartyInviteToast from './PartyInviteToast.svelte'
   import PlayerTradeWindow from './PlayerTradeWindow.svelte'
   import StallWindow from './StallWindow.svelte'
@@ -310,7 +309,6 @@
       <PlayerTradeWindow />
       <StallWindow />
       <TradeOfferToast />
-      <OutfitOfferToast />
       <PartyInviteToast />
       <PlayerTradeRequestToast />
       <PartySummonToast />

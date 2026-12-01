@@ -65,7 +65,7 @@ Tripo API, 유료 API 크레딧. [Tripo 이용 조건](https://developers.tripo3
 
 - `femaleCharacter.ts`: `guard` 스타일(다섯 부위 지연 로드), 두건 투구는 모든 헤어를 숨김(`HOODED_HELMETS`). 타바드는 `femaleTabardMeshes`로 불러와 남성과 같은 재질 코드(`tabard.ts`)를 쓴다.
 - `prepare-female-knight.mjs --part guard_<slot>|guard_tabard`. 미리보기 `/modular-character-preview.html?character=female&top=guard&bottom=guard&boots=guard&gloves=guard&helmet=guard`.
-- `data-src/npcs.csv`의 Brenna, Halda: 낡은 발키리 갑옷과 양모 망토 대신 룬 검과 이 여섯 아이템 착용(사용자 결정 2026-11-18), 성별 female, 한 벌 25,000에 판매·선물. 문장은 그대로 `aldermark`. 개발 서버에서 Halda가 녹색 타바드와 허벅지 장화 차림으로 숙소 침대에 누워 있는 것을 봤고 Brenna는 보지 못했다.
+- `data-src/npcs.csv`의 Brenna, Halda: 낡은 발키리 갑옷과 양모 망토 대신 룬 검과 이 여섯 아이템 착용(사용자 결정 2026-11-18), 성별 female. 문장은 그대로 `aldermark`. 개발 서버에서 Halda가 녹색 타바드와 허벅지 장화 차림으로 숙소 침대에 누워 있는 것을 봤고 Brenna는 보지 못했다.
 - 개발 서버에서 여성 캐릭터가 여섯 부위를 입은 모습, 타바드 염색, 치마만 입은 모습을 확인했다(2026-11-18).
 
 ## 남은 일
@@ -73,6 +73,5 @@ Tripo API, 유료 API 크레딧. [Tripo 이용 조건](https://developers.tripo3
 - 타바드 가슴의 문장 그림은 팔과 지팡이에 가려 또렷이 보지 못했다.
 - 굽 끝·앞코를 판금 부츠 기준에 맞추는 검사(`compare-female-boot-lift.mjs`)와 미리보기 손 피팅을 하지 않았다.
 - 타바드는 사슬 갑옷 위에서만 확인했다. 다른 여성 상의 위, 수면·앉기 동작, 캐릭터 선택 화면은 확인하지 않았다.
-- Brenna와 Halda의 옷 판매·선물은 시험하지 않았다. prod에서는 agent-client 배포가 따라야 한다.
 - 개발 서버의 jake5에게 여섯 아이템을 지급해 시험했다. 투구·장갑·치마·장화는 입은 채이고 상의와 타바드는 벗겨 두었다.
 - `assets.lock`과 HF는 갱신하지 않았다.

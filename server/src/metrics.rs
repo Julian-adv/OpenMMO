@@ -117,15 +117,22 @@ pub struct ItemGoldSources {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "sink", rename_all = "snake_case")]
 pub enum GoldSink {
-    ItemPurchase { item_def_id: String },
-    ItemBuyback { item_def_id: String },
-    ImpoundFee { item_def_id: String },
+    ItemPurchase {
+        item_def_id: String,
+    },
+    ItemBuyback {
+        item_def_id: String,
+    },
+    ImpoundFee {
+        item_def_id: String,
+    },
     StallTax,
     LandTax,
     LandRecovery,
-    NpcOutfit { npc_id: String },
     Salon,
     Blessing,
+    /// Report only: stored kinds no longer recorded, such as NPC outfit sales, summed into one row.
+    Other,
 }
 
 impl GoldSink {
@@ -137,9 +144,9 @@ impl GoldSink {
             Self::StallTax => ("stall_tax", ""),
             Self::LandTax => ("land_tax", ""),
             Self::LandRecovery => ("land_recovery", ""),
-            Self::NpcOutfit { npc_id } => ("npc_outfit", npc_id),
             Self::Salon => ("salon", ""),
             Self::Blessing => ("blessing", ""),
+            Self::Other => ("other", ""),
         }
     }
 }

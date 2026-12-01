@@ -8,7 +8,7 @@
 - 투구(철모와 목 밑까지 오는 사슬 두건), 상의(사슬 어깨 덮개·긴소매 사슬 갑옷·허리띠), 바지(모직 바지·무릎 보호대), 장갑, 장화(리넨 감개 포함), 타바드를 따로 만든다.
 - 투구와 타바드는 몸과 따로 그려 따로 생성한다. 한 장에 그리면 떼어 내기 어렵다.
 - 타바드는 망토 칸(back) 아이템이다. 망토처럼 염색과 문장 그림을 받는다. 원화의 화살 문장은 그리지 않는다.
-- 판매가와 상의 방어는 Chain Mail에 맞춘다(한 벌 25,000, 상의 guard 5). 얼굴은 기본 얼굴.
+- 상의 방어는 Chain Mail에 맞춘다(guard 5). 2026-12-01부터 조각 가격도 같은 성능의 기존 장비에 맞춰 리네아 옷가게에서 판다. 얼굴은 기본 얼굴.
 
 ## 원화 — 2026-11-18
 
@@ -68,9 +68,9 @@ Tripo API, 유료 API 크레딧. [Tripo 이용 조건](https://developers.tripo3
 
 ## 게임 연결
 
-- 아이템 `guard_helmet`(guard 2), `guard_top`(5), `guard_pants`(1), `guard_gloves`(1), `guard_boots`(1), `guard_tabard`(망토 칸, `capeColor #c7a682`): 가격·판매처 없음, 거래 가능(사용자 결정). 아이콘과 바닥 모델은 `export_outfit_items.py --outfit guard --texture-size 512`.
+- 아이템 `guard_helmet`(guard 2), `guard_top`(5), `guard_pants`(1), `guard_gloves`(1), `guard_boots`(1), `guard_tabard`(망토 칸, `capeColor #c7a682`): 2026-12-01부터 리네아 옷가게에서 판다(60실버, 2골드 50실버, 25실버, 20실버, 25실버, 망토 40실버). 거래 가능(사용자 결정). 아이콘과 바닥 모델은 `export_outfit_items.py --outfit guard --texture-size 512`.
 - 타바드는 `capeColor`가 있어 서버에서는 망토다. 염색약, 그림 전사, 가문 문장, NPC 문장이 그대로 적용된다. 클라이언트는 바닥 모델 이름으로 타바드를 알아보고(`utils/tabard.ts`) 망토 천 대신 피팅된 부위를 보인다.
-- `data-src/npcs.csv`의 Karl: 창과 위 여섯 아이템 착용, 문장 `aldermark`, 성별 male, 한 벌 25,000에 판매·선물.
+- `data-src/npcs.csv`의 Karl: 창과 위 여섯 아이템 착용, 문장 `aldermark`, 성별 male. NPC 옷 판매·선물은 2026-12-01 폐지했다.
 - `modelPaths.ts`에서 Karl의 `guard.glb` 지정을 지웠다. `guard.glb`는 **[미사용]**이다.
 - 개발 서버에서 Karl이 이 복장으로 초소 앞에 서서 대답하는 것, 플레이어가 사슬 갑옷과 타바드를 입은 모습을 확인했다(2026-11-18). Karl의 타바드는 올더마크 색으로 물들어 보였다. 플레이어 타바드에 같은 색과 문장 그림을 미리보기 값으로 넣어 가슴에 문장이 바로 서서 나오는 것도 확인했다.
 
@@ -80,6 +80,6 @@ Tripo API, 유료 API 크레딧. [Tripo 이용 조건](https://developers.tripo3
 - 여성판은 [여성 경비대 복장](modular-female-guard-tripo.md)에 있다. 다른 상의 위의 모습은 미리보기의 대기·달리기 자세로만 확인했다.
 - 바지는 무릎 밑에서 끝나 다른 신발과 신으면 종아리가 드러난다. 장화와 다른 바지, 투구와 다른 얼굴의 조합은 확인하지 않았다.
 - 녹색으로 물든 Karl의 타바드 등판에 옅은 얼룩이 보였다. 원인은 확인하지 않았다.
-- 수면·앉기 동작, 옷 판매·선물, 캐릭터 선택 화면은 확인하지 않았다. 판매·선물은 prod의 agent-client 설정과 배포가 따라야 한다.
+- 수면·앉기 동작, 캐릭터 선택 화면은 확인하지 않았다.
 - 개발 서버의 jake1에게 `guard_top`, `guard_tabard`를 지급해 시험했다. 타바드는 입은 채이고 상의는 시험 전과 다른 것을 입고 있다.
 - `assets.lock`과 HF는 갱신하지 않았다.
