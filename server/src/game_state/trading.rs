@@ -542,31 +542,78 @@ impl super::GameState {
         let Some(def) = npc_defs().get_by_npc_name(npc_name) else {
             return;
         };
-        self.seed_npc_items(npc_player_id, &def.loadout).await;
+        self.seed_npc_items(npc_player_id, &def.issued()).await;
         self.dress_npc(npc_player_id, def).await;
     }
 
-    /// Wear every loadout piece, moving whatever held its slot to the bag,
-    /// and print the NPC's crest on its cape.
-    async fn dress_npc(&self, npc_player_id: &PlayerId, def: &crate::npc_defs::NpcDefinition) {
+    /// Put every online registry NPC in the loadout of the season, as an
+    /// event starts or ends.
+    pub(super) async fn redress_seasonal_npcs(&self) {
+        let npcs: Vec<(PlayerId, String)> = {
+            let players = self.players.read().await;
+            players
+                .values()
+                .filter(|p| p.is_official_npc)
+                .map(|p| (p.id, p.name.clone()))
+                .collect()
+        };
+        for (id, name) in npcs {
+            let Some(def) = npc_defs().get_by_npc_name(&name) else {
+                continue;
+            };
+            if def.seasonal_event.is_none() || !self.dress_npc(&id, def).await {
+                continue;
+            }
+            let snapshot = self.inventories.read().await.get(&id).cloned();
+            if let Some(snapshot) = snapshot {
+                self.send_inventory_snapshot(&id, snapshot).await;
+            }
+        }
+    }
+
+    /// Wear the loadout of the season, moving whatever held a slot to the
+    /// bag and taking off issued pieces of the other season, and print the
+    /// NPC's crest on its cape. Whether anything changed.
+    async fn dress_npc(
+        &self,
+        npc_player_id: &PlayerId,
+        def: &crate::npc_defs::NpcDefinition,
+    ) -> bool {
         let crest = def
             .cape_crest
             .as_deref()
             .and_then(|name| self.cape_textures.crest(name));
+        let worn = def.worn_loadout(|event| self.seasonal_event_runs(event));
         let mut changed = false;
         {
             let mut inventories = self.inventories.write().await;
             let Some(inv) = inventories.get_mut(npc_player_id) else {
-                return;
+                return false;
             };
-            for item_def_id in &def.loadout {
+            let slots: Vec<_> = worn
+                .iter()
+                .filter_map(|id| self.item_defs.get(id).and_then(|d| d.equip_slot))
+                .collect();
+            let off: Vec<_> = inv
+                .equipped
+                .iter()
+                .filter(|(slot, item)| !slots.contains(slot) && def.in_loadout(&item.item_def_id))
+                .map(|(slot, _)| *slot)
+                .collect();
+            for slot in off {
+                if let Some(item) = inv.equipped.remove(&slot) {
+                    inv.bag.push(item);
+                    changed = true;
+                }
+            }
+            for item_def_id in worn {
                 let Some(slot) = self.item_defs.get(item_def_id).and_then(|d| d.equip_slot) else {
                     continue;
                 };
                 if inv
                     .equipped
                     .get(&slot)
-                    .is_some_and(|worn| def.in_loadout(&worn.item_def_id))
+                    .is_some_and(|worn| &worn.item_def_id == item_def_id)
                 {
                     continue;
                 }
@@ -604,6 +651,7 @@ impl super::GameState {
         if changed {
             self.mark_inventory_dirty(npc_player_id).await;
         }
+        changed
     }
 
     /// Put whichever of `wanted` the NPC no longer carries into its bag.

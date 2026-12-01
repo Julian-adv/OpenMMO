@@ -1,5 +1,5 @@
-//! Seasonal props of the events running today, in Korean days
-//! (doc/SEASONAL_PROPS.md).
+//! Seasonal props and NPC outfits of the events running today, in Korean
+//! days (doc/SEASONAL_PROPS.md).
 
 use std::collections::HashMap;
 
@@ -117,6 +117,11 @@ impl GameState {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether `event` runs today.
+    pub(super) fn seasonal_event_runs(&self, event: &str) -> bool {
+        self.seasonal_props_read().runs(event)
+    }
+
     /// The seasonal props standing today in this region.
     pub(super) fn seasonal_placements_in(&self, rx: i32, rz: i32) -> Vec<FurniturePlacement> {
         self.seasonal_props_read()
@@ -206,6 +211,7 @@ impl GameState {
     pub async fn refresh_seasonal_props(&self) {
         let regions = self.set_seasonal_date(today_kst());
         self.resync_seasonal_regions(regions).await;
+        self.redress_seasonal_npcs().await;
     }
 
     /// Run `event` on `schedule` from now on. Stored first, so a schedule
@@ -243,6 +249,7 @@ impl GameState {
         let regions = self.apply_seasonal_schedule(&def.id, schedule);
         info!(admin = ?admin_id, event = %def.id, ?schedule, "seasonal schedule set");
         self.resync_seasonal_regions(regions).await;
+        self.redress_seasonal_npcs().await;
         Ok(())
     }
 

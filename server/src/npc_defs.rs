@@ -52,6 +52,16 @@ pub struct NpcDefinition {
     /// into free slots. Never sellable, unlike keepsakes.
     #[serde(default, deserialize_with = "crate::semicolon_list::deserialize")]
     pub loadout: Vec<String>,
+    /// While this seasonal event runs, `seasonal_loadout` is worn instead of
+    /// `loadout`.
+    #[serde(rename = "seasonalEvent", default)]
+    pub seasonal_event: Option<String>,
+    #[serde(
+        rename = "seasonalLoadout",
+        default,
+        deserialize_with = "crate::semicolon_list::deserialize"
+    )]
+    pub seasonal_loadout: Vec<String>,
     /// Built-in crest printed on the cape in the loadout.
     #[serde(rename = "capeCrest", default)]
     pub cape_crest: Option<String>,
@@ -97,7 +107,27 @@ impl NpcDefinition {
     }
 
     pub fn in_loadout(&self, item_def_id: &str) -> bool {
-        self.loadout.iter().any(|id| id == item_def_id)
+        self.loadout
+            .iter()
+            .chain(&self.seasonal_loadout)
+            .any(|id| id == item_def_id)
+    }
+
+    /// Every piece issued to this NPC, worn or kept for its season.
+    pub fn issued(&self) -> Vec<String> {
+        self.loadout
+            .iter()
+            .chain(&self.seasonal_loadout)
+            .cloned()
+            .collect()
+    }
+
+    /// The pieces worn while `runs` says whether an event is on.
+    pub fn worn_loadout(&self, runs: impl Fn(&str) -> bool) -> &[String] {
+        match &self.seasonal_event {
+            Some(event) if runs(event) => &self.seasonal_loadout,
+            _ => &self.loadout,
+        }
     }
 
     /// Items this resident never sells: wishlist purchases are kept, and
@@ -151,13 +181,21 @@ impl NpcDefs {
                 "NPC {} lists an item as both loadout and keepsake",
                 def.npc_name
             );
-            for id in &def.loadout {
+            for id in def.loadout.iter().chain(&def.seasonal_loadout) {
                 assert!(
                     item_defs().get(id).is_some(),
                     "NPC {} loadout item {id} is not in items.csv",
                     def.npc_name
                 );
             }
+            assert!(
+                def.seasonal_event.as_deref().is_none_or(|event| {
+                    onlinerpg_shared::seasonal::seasonal_event_def(event).is_some()
+                        && !def.seasonal_loadout.is_empty()
+                }),
+                "NPC {} has an unknown seasonal event or no seasonal loadout",
+                def.npc_name
+            );
         }
 
         info!("Loaded {} NPC definition(s)", by_id.len());
@@ -215,5 +253,16 @@ mod tests {
     #[test]
     fn the_live_registry_loads_and_validates() {
         npc_defs();
+    }
+
+    #[test]
+    fn the_inn_maids_wear_santa_clothes_in_the_winter_season() {
+        let miriel = npc_defs().get_by_npc_name("Miriel").expect("Miriel");
+        assert_eq!(
+            miriel.worn_loadout(|event| event == "winter")[1],
+            "santa_top"
+        );
+        assert_eq!(miriel.worn_loadout(|_| false)[1], "maid_top");
+        assert!(miriel.in_loadout("santa_top") && miriel.in_loadout("maid_top"));
     }
 }

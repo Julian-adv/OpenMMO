@@ -11,6 +11,7 @@ const outfits = {
   guard: ['top', 'bottom', 'gloves', 'boots', 'helmet'],
   maid: ['top', 'bottom', 'gloves', 'boots', 'helmet'],
   pink_maid: ['top', 'bottom', 'gloves', 'boots'],
+  santa: ['top', 'bottom', 'boots', 'helmet'],
 }
 const route = /^\/__female-preview\/([a-z_]+)-fit\.json$/
 // Paired parts save { left, right }; left is the character's left (+x).

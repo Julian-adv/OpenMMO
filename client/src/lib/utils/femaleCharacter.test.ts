@@ -505,33 +505,36 @@ describe('female modular starter outfits', () => {
           item.worldModel?.startsWith('armor/rogue_') ||
           ['leather_armor', 'leather_gloves', 'leather_boots'].includes(id)
         const pinkMaid = item.worldModel?.startsWith('armor/pink_maid_')
-        const [shown, hidden] = pinkMaid
-          ? [`pink_maid_${part}`, part]
-          : maid
-            ? [`maid_${part}`, part]
-            : guard
-              ? [`guard_${part}`, part]
-              : shopkeeper
-                ? [`shopkeeper_${part}`, part]
-                : ceremony
-                  ? [`ceremony_${part}`, part]
-                  : bard
-                    ? [`bard_${part}`, part]
-                    : priest
-                      ? [`priest_${part}`, part]
-                      : ranger
-                        ? [`ranger_${part}`, `barbarian_${part}`]
-                        : caveman
-                          ? [`caveman_${part}`, part]
-                          : valkyrie
-                            ? [`valkyrie_${part}`, part]
-                            : rogueStyle
-                              ? [`rogue_${part}`, part]
-                              : itemHelmet
-                                ? [itemHelmet, part]
-                                : barbarianStyle
-                                  ? [`barbarian_${part}`, part]
-                                  : [part, `barbarian_${part}`]
+        const santa = item.worldModel?.startsWith('armor/santa_')
+        const [shown, hidden] = santa
+          ? [`santa_${part}`, part]
+          : pinkMaid
+            ? [`pink_maid_${part}`, part]
+            : maid
+              ? [`maid_${part}`, part]
+              : guard
+                ? [`guard_${part}`, part]
+                : shopkeeper
+                  ? [`shopkeeper_${part}`, part]
+                  : ceremony
+                    ? [`ceremony_${part}`, part]
+                    : bard
+                      ? [`bard_${part}`, part]
+                      : priest
+                        ? [`priest_${part}`, part]
+                        : ranger
+                          ? [`ranger_${part}`, `barbarian_${part}`]
+                          : caveman
+                            ? [`caveman_${part}`, part]
+                            : valkyrie
+                              ? [`valkyrie_${part}`, part]
+                              : rogueStyle
+                                ? [`rogue_${part}`, part]
+                                : itemHelmet
+                                  ? [itemHelmet, part]
+                                  : barbarianStyle
+                                    ? [`barbarian_${part}`, part]
+                                    : [part, `barbarian_${part}`]
         await applyCharacterArmor(modelRoot, { [slot]: id } as ArmorEquipment)
         expect(count(modelRoot, shown), id).toBeGreaterThan(0)
         expect(count(modelRoot, hidden), id).toBe(0)
@@ -541,7 +544,13 @@ describe('female modular starter outfits', () => {
             barbarianStyle && !bard
           )
           expect(count(modelRoot, 'hair') > 0, id).toBe(
-            valkyrie || priest || !!bard || !!ceremony || !!maid || blindfold
+            valkyrie ||
+              priest ||
+              !!bard ||
+              !!ceremony ||
+              !!maid ||
+              !!santa ||
+              blindfold
           )
         }
       }

@@ -1,6 +1,6 @@
 # 계절 장식
 
-현실 달력의 특정 기간에만 월드에 서는 장식. 장식은 이벤트에 묶이고, 이벤트의 기간이 장식을 세우고 내린다.
+현실 달력의 특정 기간에만 월드에 서는 장식과 NPC 옷. 둘 다 이벤트에 묶이고, 이벤트의 기간이 장식을 세우고 내리며 옷을 갈아입힌다.
 첫 이벤트는 `winter`, 첫 장식은 앨더마크 광장의 겨울 나무다.
 
 ## 표
@@ -56,6 +56,16 @@
 - 기간 안의 장식은 필드 보스 제단과 같은 고정 배치로 들어간다. 리전 오브젝트 파일에 저장하지 않고,
   `GET /api/terrain/objects`가 `fixed: true`로 덧붙여 내려보내며, 에디터 저장(`PUT`)은 이를 걸러낸다.
 - 배치 id는 `FIXED_PLACEMENT_ID_BASE`(20억) + 1억부터다. 필드 보스 id와 겹치지 않는다.
+
+## NPC 계절 옷
+
+`data-src/npcs.csv`의 `seasonalEvent`, `seasonalLoadout` 열: 그 이벤트가 열린 동안 NPC는 `loadout` 대신 `seasonalLoadout`을 입는다.
+두 목록 모두 지급품이라 팔지 않는다. 접속 때 둘 다 가방에 채우고 그날의 옷을 입는다. 매시 날짜 확인과 운영자 설정 변경 때
+접속 중인 NPC를 다시 입히고, 바뀐 장비는 `PlayerGearChanged`로 주변에 알린다 (`redress_seasonal_npcs`).
+계절 목록에 없는 슬롯의 지급품은 벗는다(산타 옷에는 장갑이 없어 메이드 장갑을 벗는다).
+
+현재: 미리엘과 코콜리가 `winter` 동안 산타 복장(`santa_helmet`, `santa_top`, `santa_pants`, `santa_boots`)을 입는다
+(사용자 요청 2026-12-02, 트리가 내려가는 1월 5일까지).
 
 ## 겨울 나무 (`winter_tree`)
 

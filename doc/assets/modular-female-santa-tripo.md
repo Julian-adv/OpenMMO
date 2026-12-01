@@ -1,6 +1,6 @@
 # 산타 복장 (여성)
 
-사용자가 준 무대 의상 사진(얼굴은 흐리게 가림, `concepts/reference.png`)에서 복장만 가져온 여성 의상이다. 2026-12-01. 절차는 [메이드복](modular-female-maid-tripo.md)을 따른다. 파일은 `assets/items/female_santa_outfit/`, 미리보기는 `preview.png`.
+사용자가 준 무대 의상 사진(얼굴은 흐리게 가림. 실제 인물 사진이라 공개 HF에 올리지 않고 `~/assets_original/female_santa_outfit/reference.png`에만 둔다)에서 복장만 가져온 여성 의상이다. 2026-12-01. 절차는 [메이드복](modular-female-maid-tripo.md)을 따른다. 파일은 `assets/items/female_santa_outfit/`, 미리보기는 `preview.png`.
 
 ## 구성 (사용자 승인 2026-12-01)
 
@@ -58,7 +58,14 @@ GLB는 EXT_meshopt_compression이라 gltf-transform의 `dequantize()`로 풀어 
 
 미리보기 `/modular-character-preview.html?character=female&top=santa&bottom=santa&boots=santa&helmet=santa`. 대기·뒤·옆·걷기·달리기, 상의만·치마만, 단발·긴 앞머리·트윈테일·긴 웨이브 위 머리띠를 확인했다.
 
+## 게임 연결 — 2026-12-02
+
+- 아이템 `santa_helmet`, `santa_top`, `santa_pants`, `santa_boots`: 리네아 옷가게에서 판다. 값은 메이드복과 같게 50실버, 1골드 50실버, 1골드 50실버, 1골드(사용자 요청). 장갑은 없다.
+- 게임용 부위는 `prepare-female-knight.mjs --part santa_top`(…`_bottom`, `_boots`, `_helmet`), 아이콘과 바닥 모델은 `export_outfit_items.py --outfit santa --texture-size 512`.
+- 여성 전용 옷이라 남성 몸체에는 기본 옷이 보인다(`FEMALE_ONLY_MODEL`). 머리띠는 헤어를 가리지 않는다.
+- 미리엘과 코콜리가 겨울 행사 동안 입는다([계절 장식](../SEASONAL_PROPS.md#npc-계절-옷)). dev 게임에서 두 사람이 산타 복장을 입고, `/season winter off`에 메이드복으로, `default`에 다시 산타 복장으로 갈아입는 것을 봤다.
+
 ## 남은 일
 
 - 앉기·수면 자세는 보지 않았다.
-- 게임 연결(아이템, `prepare-female-knight.mjs`, 아이콘, 번역, 판매처)과 HF 업로드는 하지 않았다.
+- HF 업로드와 `assets.lock` 갱신은 하지 않았다.

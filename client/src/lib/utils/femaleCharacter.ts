@@ -43,6 +43,7 @@ type Style =
   | 'guard'
   | 'maid'
   | 'pink_maid'
+  | 'santa'
 const prefixes: Record<Style, string> = {
   plate: '',
   barbarian: 'barbarian_',
@@ -57,6 +58,7 @@ const prefixes: Record<Style, string> = {
   guard: 'guard_',
   maid: 'maid_',
   pink_maid: 'pink_maid_',
+  santa: 'santa_',
 }
 const styles = Object.keys(prefixes) as Style[]
 type Helmet =
@@ -116,6 +118,7 @@ const LAZY_STYLES: Partial<Record<Style, readonly Slot[]>> = {
   guard: slots,
   maid: slots,
   pink_maid: slots.filter((slot) => slot !== 'helmet'),
+  santa: slots.filter((slot) => slot !== 'gloves'),
 }
 const partName = (style: Style, slot: Slot | 'hair') =>
   `${prefixes[style]}${slot}`
@@ -434,6 +437,7 @@ const HELMET_HAIR: Record<Helmet, string | null> = {
   ceremony: 'hair',
   guard: null,
   maid: 'hair',
+  santa: 'hair',
 }
 // Helmets with a hood round the whole head: no hair shows under them, whatever its style.
 const HOODED_HELMETS = new Set<Helmet>(['guard'])
@@ -509,6 +513,7 @@ const femaleStyle = (itemId: string | null | undefined): Style | null => {
     return 'guard'
   if (model.startsWith('armor/maid_')) return 'maid'
   if (model.startsWith('armor/pink_maid_')) return 'pink_maid'
+  if (model.startsWith('armor/santa_')) return 'santa'
   if (model.startsWith('armor/rogue_') || ROGUE_LEATHER_MODELS.has(model))
     return 'rogue'
   return item?.material === 'leather' || model.startsWith('armor/barbarian_')

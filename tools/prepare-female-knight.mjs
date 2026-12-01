@@ -14,7 +14,7 @@ import { loadHelmetHairBrush } from './lib/helmet-hair-brush.mjs'
 
 const output = 'client/public/models/characters/modular_female'
 // Parts the client loads on first equip: packed separately with 1024 px colour textures.
-const separatePart = name => /^(caveman|priest|ranger|bard|ceremony|shopkeeper|guard|maid|pink_maid)_/.test(name)
+const separatePart = name => /^(caveman|priest|ranger|bard|ceremony|shopkeeper|guard|maid|pink_maid|santa)_/.test(name)
 // Fur panels share the waist rig and colliders.
 function bakeSkirtRobe(doc) {
   const panels = doc.getRoot().listNodes().filter(node => node.getExtras().pelt_physics)
@@ -82,6 +82,8 @@ const sources = {
   pink_maid_garters: 'assets/items/female_pink_maid_outfit/garters/fitted_v1/garters_female_pink_maid.glb',
   ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves'].map(slot =>
     [`pink_maid_${slot}`, `assets/items/female_pink_maid_outfit/${slot}/fitted_v1/${slot}_female_pink_maid.glb`])),
+  ...Object.fromEntries(['top', 'bottom', 'boots', 'helmet'].map(slot =>
+    [`santa_${slot}`, `assets/items/female_santa_outfit/${slot}/fitted_v1/${slot}_female_santa.glb`])),
   guard_tabard: 'assets/items/female_guard_outfit/tabard/fitted_v1/tabard_female_guard.glb',
   ...Object.fromEntries(['top', 'bottom', 'boots'].map(slot =>
     [`shopkeeper_${slot}`, `assets/items/female_shopkeeper_outfit/${slot}/fitted_v1/${slot}_female_shopkeeper.glb`])),
