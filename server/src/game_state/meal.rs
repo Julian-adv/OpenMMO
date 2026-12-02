@@ -58,6 +58,30 @@ fn on_seat(kind: Option<&str>, id: Option<u32>, floor: i8, seat: u32, seat_floor
         && floor == seat_floor
 }
 
+/// The world point at `(lx, lz)` in a placement's local frame.
+fn local_to_world(p: &FurniturePlacement, lx: f32, lz: f32) -> Position {
+    let (s, c) = p.rotation_deg.to_radians().sin_cos();
+    Position {
+        x: p.x + lx * c + lz * s,
+        y: p.y,
+        z: p.z - lx * s + lz * c,
+    }
+}
+
+/// Centre of a placement's footprint; its origin can sit at one end (beds).
+fn footprint_centre(p: &FurniturePlacement) -> Position {
+    solid_occupancy(&p.type_id).map_or_else(
+        || placement_position(p),
+        |occ| {
+            local_to_world(
+                p,
+                (occ.min_x + occ.max_x) / 2.0,
+                (occ.min_z + occ.max_z) / 2.0,
+            )
+        },
+    )
+}
+
 /// The nearest placement within `radius` of `near`.
 fn nearest_within<'a>(
     placements: impl Iterator<Item = &'a FurniturePlacement>,
@@ -91,16 +115,9 @@ pub(crate) fn bedside_spot(
     }
     // Bed origins sit at the foot (local z = 0), the headboard toward -z
     // (doc/assets/props.md); the plate goes beside the hip, clear of the body.
-    let (s, c) = bed.rotation_deg.to_radians().sin_cos();
-    let (lx, lz) = (0.32, -1.1);
-    (
-        Position {
-            x: bed.x + lx * c + lz * s,
-            y: bed.y + BED_SERVE_Y,
-            z: bed.z - lx * s + lz * c,
-        },
-        bed.rotation_deg.to_radians(),
-    )
+    let mut hip = local_to_world(bed, 0.32, -1.1);
+    hip.y += BED_SERVE_Y;
+    (hip, bed.rotation_deg.to_radians())
 }
 
 /// Table-top point in front of `chair` on `table` for `slot`, and the yaw
@@ -127,17 +144,11 @@ pub(crate) fn plate_spot(
     let dz = chair.z - fx * lateral - table.z;
     let lx = (dx * c - dz * s).clamp(occ.min_x + MEAL_EDGE_INSET_M, occ.max_x - MEAL_EDGE_INSET_M);
     let lz = (dx * s + dz * c).clamp(occ.min_z + MEAL_EDGE_INSET_M, occ.max_z - MEAL_EDGE_INSET_M);
-    let x = table.x + (lx * c + lz * s);
-    let z = table.z + (-lx * s + lz * c);
-    let rotation = onlinerpg_shared::world::bearing_xz(chair.x - x, chair.z - z).unwrap_or(0.0);
-    (
-        Position {
-            x,
-            y: table.y + TABLE_SURFACE_Y,
-            z,
-        },
-        rotation,
-    )
+    let mut spot = local_to_world(table, lx, lz);
+    spot.y += TABLE_SURFACE_Y;
+    let rotation =
+        onlinerpg_shared::world::bearing_xz(chair.x - spot.x, chair.z - spot.z).unwrap_or(0.0);
+    (spot, rotation)
 }
 
 impl GameState {
@@ -214,7 +225,7 @@ impl GameState {
                 .filter_map(|key| index.get(&key))
                 .flatten()
                 .filter(|p| p.floor_level == floor && p.type_id == NIGHTSTAND),
-            &placement_position(&bed),
+            &footprint_centre(&bed),
             BED_TABLE_RADIUS_M,
         )
         .cloned();

@@ -1,6 +1,7 @@
 // ---- Inn recovery: lost XP won back with soup and rest (doc/INN_RECOVERY.md)
 
 use super::*;
+use crate::game_state::meal::bedside_spot;
 use crate::game_state::passability::region_of;
 use onlinerpg_shared::furniture::FurniturePlacement;
 use onlinerpg_shared::xp::{self, INN_SOUP, SOUP_RECOVERY_MINUTES};
@@ -8,10 +9,10 @@ use std::time::Duration;
 
 const BED: u32 = 53;
 
-/// One sick-room bed at the respawn point.
-fn sick_room(game_state: &GameState) -> Position {
+/// The sick-room bed at the respawn point.
+fn sick_bed() -> FurniturePlacement {
     let r = &crate::world_config::world_config().respawn;
-    let bed = FurniturePlacement {
+    FurniturePlacement {
         id: BED,
         type_id: "rustic_bed".to_string(),
         x: r.x,
@@ -20,14 +21,25 @@ fn sick_room(game_state: &GameState) -> Position {
         rotation_deg: 180.0,
         floor_level: 1,
         open_doors: 0,
-    };
-    let (rx, rz) = region_of(r.x, r.z);
-    game_state.sync_region_furniture(rx, rz, &[bed]);
-    Position {
-        x: r.x,
-        y: r.y,
-        z: r.z,
     }
+}
+
+/// One sick-room bed at the respawn point, plus `beside` in its region.
+fn sick_room_with(game_state: &GameState, beside: &[FurniturePlacement]) -> Position {
+    let bed = sick_bed();
+    let at = Position {
+        x: bed.x,
+        y: bed.y,
+        z: bed.z,
+    };
+    let (rx, rz) = region_of(at.x, at.z);
+    let placements: Vec<_> = std::iter::once(bed).chain(beside.iter().cloned()).collect();
+    game_state.sync_region_furniture(rx, rz, &placements);
+    at
+}
+
+fn sick_room(game_state: &GameState) -> Position {
+    sick_room_with(game_state, &[])
 }
 
 async fn add_at(game_state: &GameState, name: &str, at: Position, npc: bool) -> PlayerId {
@@ -231,4 +243,27 @@ async fn maids_are_called_again_until_the_owed_soup_is_at_the_bed() {
     game_state.eat_meal(&guest, meal_id).await;
     game_state.tick_sickbed_calls().await;
     assert_eq!(calls(&mut maid_rx), 0, "nothing owed");
+}
+
+/// A nightstand at the head of the bed, as placed in the inn, takes the bowl.
+#[tokio::test]
+async fn the_soup_goes_on_the_nightstand_at_the_head_of_the_bed() {
+    let game_state = make_test_game_state("inn_recovery_nightstand");
+    let bed = sick_bed();
+    let stand = FurniturePlacement {
+        id: 166,
+        type_id: onlinerpg_shared::meal::NIGHTSTAND.to_string(),
+        x: bed.x + 0.71,
+        z: bed.z + 1.84,
+        ..bed.clone()
+    };
+    let at = sick_room_with(&game_state, std::slice::from_ref(&stand));
+    let (guest, _, _) = fallen_guest(&game_state, at).await;
+    let maid = add_at(&game_state, "miriel", at, true).await;
+    game_state.serve_meal(&maid, BED, INN_SOUP).await;
+
+    let meals = game_state.meals.read().await;
+    let bowl = &meals.values().next().unwrap().meal;
+    assert_eq!(bowl.for_player, guest);
+    assert_eq!(bowl.position, bedside_spot(&bed, Some(&stand)).0);
 }

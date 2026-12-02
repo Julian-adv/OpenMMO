@@ -35,8 +35,9 @@ pub const NIGHTSTAND: &str = "nightstand";
 
 /// Nightstand top above its placement origin (nightstand.glb).
 pub const NIGHTSTAND_SURFACE_Y: f32 = 0.6;
-/// A nightstand serves the nearest bed within this range (centre to centre).
-pub const BED_TABLE_RADIUS_M: f32 = 1.8;
+/// A nightstand serves the nearest bed within this range of the bed's
+/// footprint centre — a bed origin sits at its foot, two metres from the head.
+pub const BED_TABLE_RADIUS_M: f32 = 1.5;
 /// Blanket top above a bed's origin, for a bed with no nightstand
 /// (rustic_bed lies at 0.56).
 pub const BED_SERVE_Y: f32 = 0.58;
