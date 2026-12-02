@@ -1,7 +1,7 @@
 {
   "date": "2026-11-03",
   "inputs": {
-    "tools/prepare-female-knight.mjs": "0646a063f0959ddec5e614849a356f7f554f1f3b3da4bbd9bc6d2fbb3e273cba",
+    "tools/prepare-female-knight.mjs": "d5aa152cc5782182048c1861031cc93897404bf7bb79f9c5682628c221aace58",
     "client/src/lib/utils/female-clip-bake.ts": "00df7475c6433db61a83af9740c5b14f38f322adb36a5c45c1c8f580b0392021",
     "client/src/lib/utils/female-boot-ground.ts": "0cd0b888f399c689ce821ec416660ca2805b12fa3f4c8d780cdc4ad28b61dc80",
     "assets/modular_human_female_01/rig_v1/female-base.glb": "3eb7c0a5f3c6b30aec0fbae0b70c8fd925e4cb91772647420007eee795a1e0a5",

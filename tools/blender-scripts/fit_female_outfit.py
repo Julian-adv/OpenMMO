@@ -282,6 +282,10 @@ OUTFITS['pink_maid'] = dict(MAID, source='../female_maid_outfit/' + MAID['source
                    model=dict(source='tripo_skirt_v1/segmented.glb',
                               sha256='bfc2f9e585606d62ccdd9d46372ad76b41be9d199d029f00a7fbcc1c7d123f38', scale=1)),
 })
+# The preview, the runtime pack and the item export list the outfits' parts from this file.
+assert {outfit: sorted(config['parts']) for outfit, config in OUTFITS.items()} == {
+    outfit: sorted(parts) for outfit, parts in json.loads((ROOT / 'tools/lib/female-outfits.json').read_text()).items()
+}, 'tools/lib/female-outfits.json differs from OUTFITS'
 COVER_RAY = .06
 # Sleeve alignment fades in over this distance from the shoulder joint, leaving the shoulder pads in place.
 SLEEVE_BLEND = (.03, .09)

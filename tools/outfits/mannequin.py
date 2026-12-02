@@ -70,6 +70,22 @@ class Source:
                             (np.r_[welded[:, 0], welded[:, 1]], np.r_[welded[:, 1], welded[:, 2]])), shape=(count, count))
         return connected_components(graph, directed=False)[1][welded[:, 0]]
 
+    def mannequin_faces(self, below=-15, min_piece=0, cloth_stays=False):
+        """Faces painted in the mannequin's blue: red minus blue under `below` on most of their texels.
+
+        Three passes even out the cut: a face with cloth on fewer than two sides is mannequin, any other is cloth;
+        with `cloth_stays` cloth never turns mannequin. Mannequin pieces under `min_piece` faces are cloth (shading).
+        """
+        blue = self.face_share(self.warmth < below, self.faces) > .5
+        around = self.neighbours()
+        for _ in range(3):
+            enclosed = np.array([sum(not blue[other] for other in near) for near in around]) < 2
+            blue = blue & enclosed if cloth_stays else enclosed
+        if min_piece:
+            labels = self.components(self.faces[blue])
+            blue[np.flatnonzero(blue)[np.bincount(labels)[labels] < min_piece]] = False
+        return blue
+
     def neighbours(self):
         sides = {}
         for index, triangle in enumerate(self.weld()[self.faces]):

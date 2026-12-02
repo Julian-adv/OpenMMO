@@ -1,4 +1,5 @@
 import argparse
+import json
 import math
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from icon_render import add_light, export_glb, render_icon
 
 ROOT = Path(__file__).resolve().parents[2]
+FEMALE_OUTFITS = json.loads((ROOT / "tools/lib/female-outfits.json").read_text())
 OUTFITS = {
     "valkyrie": {
         "helmet": "valkyrie_helmet/fitted_v2/helmet_female_valkyrie.glb",
@@ -33,25 +35,13 @@ OUTFITS = {
     },
     # Only the gloves are new; the other bard items keep their male models.
     "bard": {"gloves": "female_bard_outfit/gloves/fitted_v1/gloves_female_bard.glb"},
-    "ceremony": {
-        item: f"female_ceremony_outfit/{part}/fitted_v1/{part}_female_ceremony.glb"
-        for item, part in (("helmet", "helmet"), ("top", "top"), ("pants", "bottom"), ("gloves", "gloves"), ("boots", "boots"))
-    },
-    "shopkeeper": {
-        item: f"female_shopkeeper_outfit/{part}/fitted_v1/{part}_female_shopkeeper.glb"
-        for item, part in (("top", "top"), ("pants", "bottom"), ("boots", "boots"))
-    },
-    "maid": {
-        item: f"female_maid_outfit/{part}/fitted_v1/{part}_female_maid.glb"
-        for item, part in (("helmet", "helmet"), ("top", "top"), ("pants", "bottom"), ("gloves", "gloves"), ("boots", "boots"))
-    },
-    "pink_maid": {
-        item: f"female_pink_maid_outfit/{part}/fitted_v1/{part}_female_pink_maid.glb"
-        for item, part in (("top", "top"), ("pants", "bottom"), ("gloves", "gloves"), ("boots", "boots"))
-    },
-    "santa": {
-        item: f"female_santa_outfit/{part}/fitted_v1/{part}_female_santa.glb"
-        for item, part in (("helmet", "helmet"), ("top", "top"), ("pants", "bottom"), ("boots", "boots"))
+    # Female fits whose items all use them; the skirt is the pants item.
+    **{
+        outfit: {
+            "pants" if part == "bottom" else part: f"female_{outfit}_outfit/{part}/fitted_v1/{part}_female_{outfit}.glb"
+            for part in FEMALE_OUTFITS[outfit]
+        }
+        for outfit in ("ceremony", "shopkeeper", "maid", "pink_maid", "santa")
     },
     "tuxedo": {
         part: f"../modular_human_male_01/tuxedo/tripo_v1/{part}_tuxedo.glb" for part in ("top", "pants", "gloves", "boots")

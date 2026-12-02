@@ -9,6 +9,11 @@ import wasm from 'vite-plugin-wasm'
 import { monsterCsvPlugin } from '../tools/vitePlugin.mjs'
 // @ts-expect-error no type declarations for .mjs
 import { femalePreviewPlugin } from '../tools/femalePreviewPlugin.mjs'
+import {
+  femaleOutfits,
+  fittedDirectory,
+  fittedPart,
+} from '../tools/lib/female-outfits.mjs'
 // @ts-expect-error no type declarations for .mjs
 import { handFitPlugin } from '../tools/lib/hand-fit.mjs'
 
@@ -228,31 +233,16 @@ function modularCharacterPreview(): Plugin {
       import.meta.url
     ),
     ...Object.fromEntries(
-      (
-        [
-          ['priest', ['top', 'bottom', 'gloves', 'boots', 'helmet']],
-          ['ranger', ['top', 'bottom', 'gloves', 'boots', 'hair']],
-          ['bard', ['top', 'bottom', 'gloves', 'boots', 'helmet']],
-          ['ceremony', ['top', 'bottom', 'gloves', 'boots', 'helmet']],
-          ['shopkeeper', ['top', 'bottom', 'boots']],
-          ['guard', ['top', 'bottom', 'gloves', 'boots', 'helmet']],
-          ['maid', ['top', 'bottom', 'gloves', 'boots', 'helmet']],
-          ['pink_maid', ['top', 'bottom', 'gloves', 'boots']],
-          ['santa', ['top', 'bottom', 'boots', 'helmet']],
-        ] as const
-      ).flatMap(([outfit, slots]) =>
-        slots.flatMap((slot) => [
+      Object.entries(femaleOutfits).flatMap(([outfit, parts]) =>
+        parts.flatMap((part) => [
           [
-            `female_${outfit}_${slot}`,
-            new URL(
-              `../assets/items/female_${outfit}_outfit/${slot}/fitted_v1/${slot}_female_${outfit}.glb`,
-              import.meta.url
-            ),
+            `female_${outfit}_${part}`,
+            new URL(`../${fittedPart(outfit, part)}`, import.meta.url),
           ],
           [
-            `female-${outfit}-${slot}-occlusion.json`,
+            `female-${outfit}-${part}-occlusion.json`,
             new URL(
-              `../assets/items/female_${outfit}_outfit/${slot}/fitted_v1/body-occlusion.json`,
+              `../${fittedDirectory(outfit, part)}/body-occlusion.json`,
               import.meta.url
             ),
           ],

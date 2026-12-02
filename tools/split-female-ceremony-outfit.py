@@ -16,8 +16,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from lib.glb import read_glb
-from lib.glb_accessors import accessor
-from outfits.female_boot_pose import heel_pose
+from outfits.female_boot_pose import heel_posed_skin
 from outfits.mannequin import Source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,16 +60,7 @@ for _ in range(3):
     blue = np.array([sum(not blue[other] for other in near) for near in around]) < 2
 
 # Align the mannequin to the body standing on heels with its soles on the floor. The source faces +X and the body +Z.
-body_doc, body_binary = read_glb(BODY)
-skin = body_doc['meshes'][0]['primitives'][0]['attributes']
-rest = accessor(body_doc, body_binary, skin['POSITION']).astype(float)
-joints = accessor(body_doc, body_binary, skin['JOINTS_0']).astype(int)
-weights = accessor(body_doc, body_binary, skin['WEIGHTS_0']).astype(float)
-deformation = heel_pose(body_doc, body_binary, degrees=30)[0]
-homogeneous = np.c_[rest, np.ones(len(rest))]
-target = np.einsum('vj,vjab,vb->va', weights, deformation[joints], homogeneous)[:, :3]
-lift = -target[:, 1].min()
-target[:, 1] += lift
+target, lift = heel_posed_skin(*read_glb(BODY))
 tree = cKDTree(target)
 labels = source.components(faces[blue])
 mannequin = np.unique(faces[blue][labels == np.bincount(labels).argmax()])

@@ -50,3 +50,16 @@ def heel_pose(base, binary, degrees=30):
     return deformation, {'pitch_degrees': degrees, 'local_quaternion_offsets': offsets,
                          'rest_foot_positions': {name: rest[i, :3, 3].tolist() for name, i in indices.items() if name in offsets},
                          'posed_foot_positions_before_root_lift': {name: worlds[i, :3, 3].tolist() for name, i in indices.items() if name in offsets}}
+
+
+def heel_posed_skin(doc, binary, degrees=30):
+    """The body's skin points in the heel pose, lifted so the soles stand on the floor, and that lift (m)."""
+    skin = doc['meshes'][0]['primitives'][0]['attributes']
+    rest = accessor(doc, binary, skin['POSITION']).astype(float)
+    joints = accessor(doc, binary, skin['JOINTS_0']).astype(int)
+    weights = accessor(doc, binary, skin['WEIGHTS_0']).astype(float)
+    deformation = heel_pose(doc, binary, degrees=degrees)[0]
+    posed = np.einsum('vj,vjab,vb->va', weights, deformation[joints], np.c_[rest, np.ones(len(rest))])[:, :3]
+    lift = -posed[:, 1].min()
+    posed[:, 1] += lift
+    return posed, lift

@@ -11,10 +11,11 @@ import { headlessThree, hash } from './lib/headless-three.mjs'
 import { dependencies, output as previewOutput } from './lib/female-preview.mjs'
 import { ensureFemalePreview } from './lib/ensure-female-preview.mjs'
 import { loadHelmetHairBrush } from './lib/helmet-hair-brush.mjs'
+import { femaleOutfits, fittedPart } from './lib/female-outfits.mjs'
 
 const output = 'client/public/models/characters/modular_female'
 // Parts the client loads on first equip: packed separately with 1024 px colour textures.
-const separatePart = name => /^(caveman|priest|ranger|bard|ceremony|shopkeeper|guard|maid|pink_maid|santa)_/.test(name)
+const separatePart = name => new RegExp(`^(caveman|${Object.keys(femaleOutfits).join('|')})_`).test(name)
 // Fur panels share the waist rig and colliders.
 function bakeSkirtRobe(doc) {
   const panels = doc.getRoot().listNodes().filter(node => node.getExtras().pelt_physics)
@@ -66,27 +67,11 @@ const sources = {
   caveman_bottom: 'assets/items/female_caveman_bottom/tripo_v1/fitted_v9/bottom_female_caveman.glb',
   caveman_boots: 'assets/items/female_caveman_boots/tripo_v1/fitted_v4/boots_female_caveman.glb',
   caveman_gloves: 'assets/items/female_caveman_bracers/tripo_v1/fitted_v1/gloves_female_caveman.glb',
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves', 'helmet'].map(slot =>
-    [`priest_${slot}`, `assets/items/female_priest_outfit/${slot}/fitted_v1/${slot}_female_priest.glb`])),
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves', 'hair'].map(slot =>
-    [`ranger_${slot}`, `assets/items/female_ranger_outfit/${slot}/fitted_v1/${slot}_female_ranger.glb`])),
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves', 'helmet'].map(slot =>
-    [`bard_${slot}`, `assets/items/female_bard_outfit/${slot}/fitted_v1/${slot}_female_bard.glb`])),
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves', 'helmet'].map(slot =>
-    [`ceremony_${slot}`, `assets/items/female_ceremony_outfit/${slot}/fitted_v1/${slot}_female_ceremony.glb`])),
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves', 'helmet'].map(slot =>
-    [`guard_${slot}`, `assets/items/female_guard_outfit/${slot}/fitted_v1/${slot}_female_guard.glb`])),
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves', 'helmet'].map(slot =>
-    [`maid_${slot}`, `assets/items/female_maid_outfit/${slot}/fitted_v1/${slot}_female_maid.glb`])),
+  ...Object.fromEntries(Object.entries(femaleOutfits).flatMap(([outfit, parts]) =>
+    parts.map(part => [`${outfit}_${part}`, fittedPart(outfit, part)]))),
   maid_garters: 'assets/items/female_maid_outfit/garters/fitted_v1/garters_female_maid.glb',
   pink_maid_garters: 'assets/items/female_pink_maid_outfit/garters/fitted_v1/garters_female_pink_maid.glb',
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'gloves'].map(slot =>
-    [`pink_maid_${slot}`, `assets/items/female_pink_maid_outfit/${slot}/fitted_v1/${slot}_female_pink_maid.glb`])),
-  ...Object.fromEntries(['top', 'bottom', 'boots', 'helmet'].map(slot =>
-    [`santa_${slot}`, `assets/items/female_santa_outfit/${slot}/fitted_v1/${slot}_female_santa.glb`])),
   guard_tabard: 'assets/items/female_guard_outfit/tabard/fitted_v1/tabard_female_guard.glb',
-  ...Object.fromEntries(['top', 'bottom', 'boots'].map(slot =>
-    [`shopkeeper_${slot}`, `assets/items/female_shopkeeper_outfit/${slot}/fitted_v1/${slot}_female_shopkeeper.glb`])),
   valkyrie_hair: 'assets/modular_human_female_01/hair/tripo_long_side_v3/fitted_v1/hair_female_long_side.glb',
   long_bangs_hair: 'assets/modular_human_female_01/hair/tripo_long_bangs_v2/fitted_v1/hair_female_long_bangs.glb',
   long_wavy_hair: 'assets/modular_human_female_01/hair/tripo_rica_wavy_v1/fitted_v1/hair_female_long_wavy.glb',

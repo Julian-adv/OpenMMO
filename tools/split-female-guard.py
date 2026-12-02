@@ -9,8 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from lib.glb import read_glb
-from lib.glb_accessors import accessor
-from outfits.female_boot_pose import heel_pose
+from outfits.female_boot_pose import heel_posed_skin
 from outfits.mannequin import Source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,22 +32,9 @@ HEAD = 1.6
 
 source = Source(SOURCE)
 faces = source.faces
-blue = source.face_share(source.warmth < MANNEQUIN_BLUE, faces) > .5
-around = source.neighbours()
-for _ in range(3):
-    blue = np.array([sum(not blue[other] for other in near) for near in around]) < 2
-labels = source.components(faces[blue])
-blue[np.flatnonzero(blue)[np.bincount(labels)[labels] < MANNEQUIN_PIECE]] = False
+blue = source.mannequin_faces(MANNEQUIN_BLUE, MANNEQUIN_PIECE)
 
-body_doc, body_binary = read_glb(BODY)
-skin = body_doc['meshes'][0]['primitives'][0]['attributes']
-rest = accessor(body_doc, body_binary, skin['POSITION']).astype(float)
-joints = accessor(body_doc, body_binary, skin['JOINTS_0']).astype(int)
-weights = accessor(body_doc, body_binary, skin['WEIGHTS_0']).astype(float)
-deformation = heel_pose(body_doc, body_binary, degrees=30)[0]
-target = np.einsum('vj,vjab,vb->va', weights, deformation[joints], np.c_[rest, np.ones(len(rest))])[:, :3]
-lift = -target[:, 1].min()
-target[:, 1] += lift
+target, lift = heel_posed_skin(*read_glb(BODY))
 # The head, the neck and a band of each thigh show.
 mannequin = np.unique(faces[blue])
 scale = target[:, 1].max() / np.ptp(source.points[:, 1])

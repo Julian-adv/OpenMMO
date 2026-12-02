@@ -13,7 +13,7 @@ from scipy.spatial import cKDTree
 
 from lib.glb import read_glb
 from lib.glb_accessors import accessor
-from outfits.mannequin import FACING, Source
+from outfits.mannequin import Source
 
 ROOT = Path(__file__).resolve().parents[1]
 BODY = ROOT / 'assets/modular_human_male_01/fitted/base.glb'
@@ -23,10 +23,7 @@ SOURCE = DIRECTORY / 'model_url.glb'
 WRAP_TOP = .505
 
 source = Source(SOURCE)
-blue = source.face_share(source.warmth < -15, source.faces) > .5
-around = source.neighbours()
-for _ in range(3):
-    blue = np.array([sum(not blue[other] for other in near) for near in around]) < 2
+blue = source.mannequin_faces()
 
 body, body_binary = read_glb(BODY)
 target = np.vstack([accessor(body, body_binary, primitive['attributes']['POSITION'])

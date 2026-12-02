@@ -23,10 +23,7 @@ SOURCE = DIRECTORY / 'model_url.glb'
 HEAD = 1.66
 
 source = Source(SOURCE)
-blue = source.face_share(source.warmth < -15, source.faces) > .5
-around = source.neighbours()
-for _ in range(3):
-    blue = np.array([sum(not blue[other] for other in near) for near in around]) < 2
+blue = source.mannequin_faces()
 
 body, body_binary = read_glb(BODY)
 target = np.vstack([accessor(body, body_binary, primitive['attributes']['POSITION'])

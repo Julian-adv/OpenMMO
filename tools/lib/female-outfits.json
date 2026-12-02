@@ -1,0 +1,11 @@
+{
+  "priest": ["top", "bottom", "gloves", "boots", "helmet"],
+  "ranger": ["top", "bottom", "gloves", "boots", "hair"],
+  "bard": ["top", "bottom", "gloves", "boots", "helmet"],
+  "ceremony": ["top", "bottom", "gloves", "boots", "helmet"],
+  "shopkeeper": ["top", "bottom", "boots"],
+  "guard": ["top", "bottom", "gloves", "boots", "helmet"],
+  "maid": ["top", "bottom", "gloves", "boots", "helmet"],
+  "pink_maid": ["top", "bottom", "gloves", "boots"],
+  "santa": ["top", "bottom", "boots", "helmet"]
+}

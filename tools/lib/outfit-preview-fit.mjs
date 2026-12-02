@@ -1,18 +1,10 @@
 import { readFile, writeFile, rename } from 'node:fs/promises'
+import { femaleOutfits } from './female-outfits.mjs'
 
 const root = new URL('../../', import.meta.url)
-// Parts each hand-fitted outfit has; keep in sync with OUTFITS in tools/blender-scripts/fit_female_outfit.py.
-const outfits = {
-  priest: ['top', 'bottom', 'gloves', 'boots', 'helmet'],
-  ranger: ['top', 'bottom', 'gloves', 'boots'],
-  bard: ['top', 'bottom', 'gloves', 'boots', 'helmet'],
-  ceremony: ['top', 'bottom', 'gloves', 'boots', 'helmet'],
-  shopkeeper: ['top', 'bottom', 'boots'],
-  guard: ['top', 'bottom', 'gloves', 'boots', 'helmet'],
-  maid: ['top', 'bottom', 'gloves', 'boots', 'helmet'],
-  pink_maid: ['top', 'bottom', 'gloves', 'boots'],
-  santa: ['top', 'bottom', 'boots', 'helmet'],
-}
+// Hair is fitted on the face, not here.
+const outfits = Object.fromEntries(Object.entries(femaleOutfits).map(([outfit, parts]) =>
+  [outfit, parts.filter(part => part !== 'hair')]))
 const route = /^\/__female-preview\/([a-z_]+)-fit\.json$/
 // Paired parts save { left, right }; left is the character's left (+x).
 const paired = ['gloves', 'boots']
