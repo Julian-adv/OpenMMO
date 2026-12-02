@@ -728,6 +728,8 @@ export type MoveGoal = {
   request_id: number
   x: number
   z: number
+  /** Clicked height, naming the goal's storey; null keeps the mover's floor. */
+  y: number | null
   sprinting: boolean
   stop_at_entrance?: boolean
 }

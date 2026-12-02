@@ -68,7 +68,13 @@ export class ServerMovement {
     return requestId === this.requestId
   }
 
-  request(x: number, z: number, sprinting: boolean, stopAtEntrance = false) {
+  request(
+    x: number,
+    z: number,
+    sprinting: boolean,
+    stopAtEntrance = false,
+    y: number | null = null
+  ) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return
     if (this.directionInput || this.stopping || !this.active) this.clear(false)
     this.requestId = this.nextId()
@@ -76,6 +82,7 @@ export class ServerMovement {
       request_id: this.requestId,
       x: wrapWorldX(x),
       z,
+      y,
       sprinting,
       stop_at_entrance: stopAtEntrance,
     }

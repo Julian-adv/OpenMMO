@@ -159,6 +159,7 @@ impl SharedState {
             ClientMessage::PlayerMoveGoal {
                 x,
                 z,
+                y,
                 sprinting,
                 stop_at_entrance,
                 ..
@@ -169,6 +170,7 @@ impl SharedState {
                     request_id: self.move_request_id,
                     x,
                     z,
+                    y,
                     sprinting,
                     stop_at_entrance,
                     client_position: self

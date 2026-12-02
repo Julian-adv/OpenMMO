@@ -146,7 +146,6 @@
   } from '../stores/objectDoorStore'
   import { dungeonDoorId, houseDoorId } from '../network/doorId'
   import {
-    shouldIgnoreImplicitHouseFloorChange,
     wallApproachPositions,
     type ClosedHouseDoor,
   } from '../managers/housing-queries'
@@ -172,7 +171,7 @@
   import {
     fishing_is_stern_cast,
     max_cast_distance_m,
-    passability_get_floor_at,
+    passability_goal_floor_at,
   } from '../wasm/onlinerpg_shared'
   import { derived, get } from 'svelte/store'
   import {
@@ -1222,7 +1221,13 @@
     clickSprinting = sprinting
     playerControlMachine.transition({ name: 'moving', approach })
     settlingCartPush = null
-    serverMovement.request(target.x, target.z, sprinting, stopAtEntrance)
+    serverMovement.request(
+      target.x,
+      target.z,
+      sprinting,
+      stopAtEntrance,
+      target.y
+    )
     updatePlayerState()
   }
 
@@ -1606,8 +1611,14 @@
       target.x,
       target.z,
       0.05,
-      currentPassabilityFloor(),
-      currentPlayer?.position.y ?? target.y
+      passability_goal_floor_at(
+        target.x,
+        target.z,
+        target.y,
+        target.y,
+        currentPassabilityFloor()
+      ),
+      target.y
     )
       ? 'none'
       : 'found'
@@ -2438,29 +2449,13 @@
       mineProp,
       pushCart,
       openProp,
-      moveToGround: (position, sprinting, viaHousingStair) => {
+      moveToGround: (position, sprinting) => {
         const snapped = dungeonManager.snapDescentWallClick(
           position.x,
           position.z,
           position.y
         )
         const target = snapped ?? position
-        const currentFloor = currentPassabilityFloor()
-        const targetFloor = passability_get_floor_at(
-          target.x,
-          target.z,
-          target.y
-        )
-        if (
-          shouldIgnoreImplicitHouseFloorChange(
-            get(playerInsideHouseId),
-            currentFloor,
-            targetFloor,
-            viaHousingStair
-          )
-        ) {
-          return
-        }
         handleClickToMove(target, {
           sprinting,
           stopAtHouseEntrance: true,

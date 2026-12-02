@@ -262,6 +262,7 @@ impl SharedState {
                 request_id: 0,
                 x,
                 z,
+                y: None,
                 sprinting: self.sprint_allowed(sprint),
                 stop_at_entrance: false,
                 client_position: None,

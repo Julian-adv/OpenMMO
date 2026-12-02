@@ -719,6 +719,10 @@ pub enum ClientMessage {
         request_id: u32,
         x: f32,
         z: f32,
+        /// Height of the clicked point, naming the storey the goal is on;
+        /// `None` keeps the mover's own floor.
+        #[serde(default)]
+        y: Option<f32>,
         sprinting: bool,
         #[serde(default)]
         stop_at_entrance: bool,

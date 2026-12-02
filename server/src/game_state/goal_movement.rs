@@ -19,6 +19,7 @@ struct Goal {
     request_id: u32,
     x: f32,
     z: f32,
+    y: Option<f32>,
     sprinting: bool,
     stop_at_entrance: bool,
 }
@@ -152,7 +153,7 @@ impl GameState {
         z: f32,
         sprinting: bool,
     ) {
-        self.request_move_goal_with_entrance(id, request_id, [x, z], sprinting, false, None)
+        self.request_move_goal_with_entrance(id, request_id, [x, z], None, sprinting, false, None)
             .await;
     }
 
@@ -161,6 +162,7 @@ impl GameState {
         id: PlayerId,
         request_id: u32,
         [x, z]: [f32; 2],
+        y: Option<f32>,
         sprinting: bool,
         stop_at_entrance: bool,
         client_position: Option<[f32; 2]>,
@@ -225,6 +227,7 @@ impl GameState {
             request_id,
             x,
             z,
+            y: y.filter(|y| y.is_finite()),
             sprinting,
             stop_at_entrance,
         });
@@ -497,12 +500,8 @@ impl GameState {
             player.position.z,
             player.position.y,
         );
-        let goal_floor = if pathfinding::in_stairwell_span(&snapshot, target.x, target.z, target.y)
-        {
-            pathfinding::start_floor_at(&snapshot, target.x, target.z, target.y)
-        } else {
-            floor
-        };
+        let goal_floor =
+            pathfinding::goal_floor_at(&snapshot, target.x, target.z, target.y, goal.y, floor);
         let goal_x = player.position.x + shortest_world_delta_x(player.position.x, target.x);
         let snapshot = if (goal_x - target.x).abs() > 1.0 {
             let mut shifted = (*snapshot).clone();

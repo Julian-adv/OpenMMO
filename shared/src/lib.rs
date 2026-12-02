@@ -341,7 +341,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v190: NPC outfit offers removed (`OfferOutfit`, `QueryOutfit`,
 /// `RespondOutfitOffer`, `OutfitOffered`, `OutfitStatus`).
 /// v191: inn recovery — `XpGained.source` replaces `monster_id`, `xp_amount`
-/// is u64, `XpRecoveryUpdate`, and meals serve beds (`seat_object_id`).
+/// is u64, `XpRecoveryUpdate`, and meals serve beds (`seat_object_id`);
+/// `PlayerMoveGoal.y`, the clicked storey.
 pub const PROTOCOL_VERSION: u32 = 191;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
@@ -435,6 +436,7 @@ mod tests {
             request_id: 7,
             x: 1.0,
             z: 3.0,
+            y: Some(4.0),
             sprinting: true,
             stop_at_entrance: true,
             client_position: Some([0.5, 2.5]),
@@ -447,6 +449,7 @@ mod tests {
                 request_id: 7,
                 x: 1.0,
                 z: 3.0,
+                y: Some(4.0),
                 sprinting: true,
                 stop_at_entrance: true,
                 client_position: Some([0.5, 2.5]),

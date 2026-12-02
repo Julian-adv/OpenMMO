@@ -568,6 +568,18 @@ pub fn passability_start_floor_at(x: f32, z: f32, y: f32) -> u8 {
     with_cache(|c| pathfinding::start_floor_at(c, x, z, y))
 }
 
+/// Floor a move to (x, z) aims for. See `pathfinding::goal_floor_at`.
+#[wasm_bindgen]
+pub fn passability_goal_floor_at(
+    x: f32,
+    z: f32,
+    ground_y: f32,
+    click_y: Option<f32>,
+    mover_floor: u8,
+) -> u8 {
+    with_cache(|c| pathfinding::goal_floor_at(c, x, z, ground_y, click_y, mover_floor))
+}
+
 #[wasm_bindgen]
 pub fn passability_get_floor_y_base(x: f32, z: f32, floor_level: u8) -> f32 {
     with_cache(|c| pathfinding::get_floor_y_base(c, x, z, floor_level).unwrap_or(f32::NAN))

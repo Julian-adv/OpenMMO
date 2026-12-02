@@ -211,7 +211,6 @@ export type ClickIntent =
       type: 'move_to_ground'
       position: Position
       sprinting: boolean
-      viaHousingStair?: boolean
     }
   | {
       /** Rod equipped + clicked point is underwater terrain: cast, don't walk. */
@@ -791,7 +790,6 @@ class InputHandler {
         type: 'move_to_ground',
         sprinting: sprintRequested(event.shiftKey),
         position: stairTarget,
-        viaHousingStair: true,
       }
     }
 

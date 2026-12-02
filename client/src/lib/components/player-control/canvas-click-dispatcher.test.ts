@@ -111,7 +111,7 @@ describe('dispatchCanvasClickIntent walk-up interactions', () => {
 })
 
 describe('dispatchCanvasClickIntent ground movement', () => {
-  it('marks ordinary ground movement as an implicit floor route', () => {
+  it('passes the clicked point on, whatever floor it is on', () => {
     const actions = makeCanvasClickActions()
     const position = { x: 1, y: 0, z: 2 }
 
@@ -122,26 +122,7 @@ describe('dispatchCanvasClickIntent ground movement', () => {
       PLAYER_ATTACK_RANGE_METERS
     )
 
-    expect(actions.moveToGround).toHaveBeenCalledWith(position, false, false)
-  })
-
-  it('preserves an explicit housing stair route', () => {
-    const actions = makeCanvasClickActions()
-    const position = { x: 1, y: 3, z: 2 }
-
-    dispatchCanvasClickIntent(
-      {
-        type: 'move_to_ground',
-        position,
-        sprinting: false,
-        viaHousingStair: true,
-      },
-      false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
-    )
-
-    expect(actions.moveToGround).toHaveBeenCalledWith(position, false, true)
+    expect(actions.moveToGround).toHaveBeenCalledWith(position, false)
   })
 })
 

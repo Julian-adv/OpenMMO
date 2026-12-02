@@ -2269,6 +2269,7 @@ pub(super) fn action_to_command(
                 request_id: 0,
                 x: gx,
                 z: gz,
+                y: None,
                 sprinting: false,
                 stop_at_entrance: false,
                 client_position: None,

@@ -44,11 +44,7 @@ export interface CanvasClickActions {
   mineProp(intent: MinePropIntent): void
   /** Walk to the nearer end of a rail cart, pushing it on arrival. */
   pushCart(intent: PushCartIntent): void
-  moveToGround(
-    position: Position,
-    sprinting: boolean,
-    viaHousingStair: boolean
-  ): void
+  moveToGround(position: Position, sprinting: boolean): void
   /** Stop, face the water, and cast the equipped rod (server validates). */
   castFishing(intent: CastFishingIntent): void
   /** Walk up to a clicked tip hat, opening its tip dialog on arrival. */
@@ -111,11 +107,7 @@ export function dispatchCanvasClickIntent(
       actions.pushCart(intent)
       return
     case 'move_to_ground':
-      actions.moveToGround(
-        intent.position,
-        intent.sprinting,
-        intent.viaHousingStair ?? false
-      )
+      actions.moveToGround(intent.position, intent.sprinting)
       return
     case 'cast_fishing':
       actions.castFishing(intent)

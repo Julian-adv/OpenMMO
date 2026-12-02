@@ -8,7 +8,6 @@ import {
   isHouseWallBlockingSegment,
   resolveHouseInterior,
   resolveStairFloor,
-  shouldIgnoreImplicitHouseFloorChange,
   stairLandingTargetAt,
   stopPathAtHouseEntrance,
   wallApproachPositions,
@@ -289,17 +288,6 @@ describe('housing stair assistance', () => {
       y: 0.05,
       z: 0.25,
     })
-  })
-})
-
-describe('implicit housing floor changes', () => {
-  it('rejects ordinary clicks on another floor while inside a house', () => {
-    expect(shouldIgnoreImplicitHouseFloorChange('h', 1, 0, false)).toBe(true)
-  })
-
-  it('allows stair clicks and outdoor house entry', () => {
-    expect(shouldIgnoreImplicitHouseFloorChange('h', 1, 0, true)).toBe(false)
-    expect(shouldIgnoreImplicitHouseFloorChange(null, 0, 1, false)).toBe(false)
   })
 })
 

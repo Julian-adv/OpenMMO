@@ -1471,6 +1471,69 @@ async fn house_stairs_change_floor_only_as_the_approved_route_advances() {
     assert_eq!(game.players.read().await[&id].floor_level, 0);
 }
 
+/// [`two_storey_house`] walled in, the upper storey shut and the ground floor
+/// open only through an east door at local (2, 1).
+fn walled_two_storey_house() -> RuntimePassability {
+    let mut house = two_storey_house();
+    for floor in &mut house.floors {
+        for z in 0..4 {
+            for x in 0..3 {
+                let cell = &mut floor.cells[x + z * 3];
+                *cell |= u8::from(z == 0)
+                    | u8::from(x == 2) << 1
+                    | u8::from(z == 3) << 2
+                    | u8::from(x == 0) << 3;
+            }
+        }
+    }
+    house.floors[0].cells[2 + 3] &= !2;
+    house
+}
+
+/// Clicks `[x, y, z]` from the upper storey of [`walled_two_storey_house`]
+/// and lets the walk finish.
+async fn click_from_upstairs(name: &str, [x, y, z]: [f32; 3]) -> (Player, PathTermination) {
+    let game = make_test_game_state(name);
+    game.passability_write()
+        .insert("house".into(), walled_two_storey_house());
+    let mut player = make_player(name, 12.5, 12.5);
+    player.position.y = 3.1;
+    player.floor_level = 1;
+    let id = player.id;
+    game.add_player(player).await;
+    let mut rx = game.register_connection_channel(&id).await;
+    game.request_move_goal_with_entrance(id, 1, [x, z], Some(y), false, false, None)
+        .await;
+    let ServerMessage::PlayerMovePath { termination, .. } = next_path(&mut rx).await else {
+        unreachable!()
+    };
+    advance(&game, id, 10.0).await;
+    let player = game.players.read().await[&id].clone();
+    let p = player.position;
+    assert!((p.x - x).abs() < 0.01 && (p.z - z).abs() < 0.01, "{p:?}");
+    (player, termination)
+}
+
+#[tokio::test]
+async fn an_upstairs_click_outside_walks_down_the_stairs_and_out_the_door() {
+    let (out, termination) = click_from_upstairs("goal_upstairs_out", [16.5, 0.0, 11.5]).await;
+    assert_eq!(termination, PathTermination::Reached);
+    assert_eq!(out.floor_level, 0);
+}
+
+#[tokio::test]
+async fn an_upstairs_click_on_the_room_below_takes_the_stairs() {
+    let (below, _) = click_from_upstairs("goal_upstairs_below", [12.5, 0.0, 12.5]).await;
+    assert_eq!(below.floor_level, 0);
+    assert!(below.position.y.abs() < 0.01, "{:?}", below.position);
+}
+
+#[tokio::test]
+async fn an_upstairs_click_on_the_same_storey_stays_up() {
+    let (up, _) = click_from_upstairs("goal_upstairs_same", [11.5, 3.1, 11.5]).await;
+    assert_eq!(up.floor_level, 1);
+}
+
 #[tokio::test]
 async fn terrain_edits_reheight_the_current_pose_and_remaining_route() {
     let game = make_test_game_state("goal_terrain_edit");
@@ -1653,7 +1716,7 @@ async fn a_house_click_can_stop_inside_the_entrance_without_truncating_interacti
     let id = player.id;
     game.add_player(player).await;
     let mut rx = game.register_connection_channel(&id).await;
-    game.request_move_goal_with_entrance(id, 1, [16.5, 12.5], false, true, None)
+    game.request_move_goal_with_entrance(id, 1, [16.5, 12.5], None, false, true, None)
         .await;
     next_path(&mut rx).await;
     advance(&game, id, 5.0).await;

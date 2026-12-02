@@ -31,7 +31,7 @@ pub(crate) use query::ramp_fraction;
 pub use query::segment_touches_box;
 pub use query::{
     attack_line_blocked, attack_line_blocked_in, blocking_entry_for_mover, get_floor_at_position,
-    get_floor_y_base, in_stairwell_span, is_cardinal_move_blocked, is_cell_sealed,
+    get_floor_y_base, goal_floor_at, in_stairwell_span, is_cardinal_move_blocked, is_cell_sealed,
     is_cell_under_furniture, is_circle_blocked_by_passability, is_circle_blocked_on_floor,
     is_doorway, is_movement_blocked, is_movement_blocked_for_mover, is_on_building_floor,
     leg_touches_stairwell, ranged_attack_line_blocked, snap_goal_into_floor, start_floor_at,
@@ -798,6 +798,35 @@ mod tests {
             is_ground: true,
         };
         ("two_floor".to_string(), rp)
+    }
+
+    /// A click's height picks a building storey, never a dungeon depth under
+    /// the terrain.
+    #[test]
+    fn storey_goal_floor_ignores_dungeons_under_the_surface() {
+        let (id, house) = make_two_floor_stairwell();
+        let mut dungeon = house.clone();
+        dungeon.is_ground = false;
+        dungeon.house_origin_x = 20.0;
+        dungeon.min_x = 20.0;
+        dungeon.max_x = 23.0;
+        dungeon.floors[0].y_base = 0.0;
+        dungeon.floors[1].floor_level = crate::dungeon::passability_floor_for_level(-1);
+        dungeon.floors[1].origin_z = 0;
+        dungeon.floors[1].y_base = -4.0;
+        dungeon.stairwells.clear();
+        let cache = PassabilityCache::from([(id, house), ("dungeon".to_string(), dungeon)]);
+        assert_eq!(query::storey_goal_floor_at(&cache, 1.5, 3.5, 3.1), 1);
+        assert_eq!(query::storey_goal_floor_at(&cache, 1.5, 0.5, 0.0), 0);
+        assert_eq!(query::storey_goal_floor_at(&cache, 8.5, 0.5, 0.0), 0);
+        assert_eq!(query::storey_goal_floor_at(&cache, 21.5, 0.5, -2.5), 0);
+        assert_ne!(query::start_floor_at(&cache, 21.5, 0.5, -2.5), 0);
+        let depth1 = crate::dungeon::passability_floor_for_level(-1);
+        assert_eq!(
+            goal_floor_at(&cache, 21.5, 0.5, -4.0, Some(0.0), depth1),
+            depth1
+        );
+        assert_eq!(goal_floor_at(&cache, 1.5, 0.5, 3.1, Some(0.0), 1), 0);
     }
 
     /// Pins the span a climber may report a height within.

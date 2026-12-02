@@ -806,6 +806,14 @@ describe('server approved movement', () => {
     expect(movement.acceptPath(path(1))).toBe(false)
   })
 
+  it('sends the clicked height so the server can aim at another storey', () => {
+    const { movement, goal } = setup()
+    movement.request(1, 2, false, false, 3.1)
+    movement.request(4, 5, false)
+    vi.advanceTimersByTime(200)
+    expect(goal.mock.calls.map(([g]) => g.y)).toEqual([3.1, null])
+  })
+
   it('stop bypasses throttling, removes the trailing send and ignores late approval', () => {
     const { movement, goal, stop } = setup()
     movement.request(1, 0, false)

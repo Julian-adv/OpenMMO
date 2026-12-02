@@ -131,7 +131,7 @@ describe('movement during teleport', () => {
   })
 
   it('drops goals and keyboard movement while allowing stop and fresh movement after arrival', () => {
-    const goal = { request_id: 1, x: 10, z: 20, sprinting: false }
+    const goal = { request_id: 1, x: 10, z: 20, y: 3.1, sprinting: false }
     const direction = {
       request_id: 2,
       rotation: 0,

@@ -722,9 +722,18 @@ fn edge_blocks_axis(
 /// grid contains the cell — handles mid-stairwell clicks and overlapping
 /// floor ranges at stairwell landings.
 pub fn get_floor_at_position(cache: &PassabilityCache, x: f32, z: f32, y: f32) -> u8 {
+    nearest_floor_among(cache.values(), x, z, y)
+}
+
+fn nearest_floor_among<'a>(
+    entries: impl Iterator<Item = &'a RuntimePassability>,
+    x: f32,
+    z: f32,
+    y: f32,
+) -> u8 {
     let mut exact: Option<(f32, u8)> = None;
     let mut near: Option<(f32, u8)> = None;
-    for rp in cache.values() {
+    for rp in entries {
         if !within(x, rp.min_x, rp.max_x, GRID_EDGE_MARGIN)
             || !within(z, rp.min_z, rp.max_z, GRID_EDGE_MARGIN)
         {
@@ -1129,11 +1138,50 @@ pub fn leg_touches_stairwell(
 /// of metres above the shaft) would be keyed into the shaft and collide
 /// against the wrong depth's grid.
 pub fn start_floor_at(cache: &PassabilityCache, x: f32, z: f32, y: f32) -> u8 {
+    start_floor_among(cache, x, z, y, |_| true)
+}
+
+/// Floor a move to (x, z) aims for: the stairwell step at `ground_y` (the
+/// ground under the goal on the mover's floor), else above ground the storey
+/// nearest the clicked height, else the mover's own floor.
+pub fn goal_floor_at(
+    cache: &PassabilityCache,
+    x: f32,
+    z: f32,
+    ground_y: f32,
+    click_y: Option<f32>,
+    mover_floor: u8,
+) -> u8 {
+    if in_stairwell_span(cache, x, z, ground_y) {
+        return start_floor_at(cache, x, z, ground_y);
+    }
+    match click_y {
+        Some(y) if crate::dungeon::floor_level_for_passability(mover_floor) >= 0 => {
+            storey_goal_floor_at(cache, x, z, y)
+        }
+        _ => mover_floor,
+    }
+}
+
+/// [`start_floor_at`] over building storeys alone, the surface where none
+/// covers the point. Dungeons are left out, as terrain over one can sit
+/// nearer a depth's height than its surface shell's.
+pub(super) fn storey_goal_floor_at(cache: &PassabilityCache, x: f32, z: f32, y: f32) -> u8 {
+    start_floor_among(cache, x, z, y, |rp| rp.is_ground)
+}
+
+fn start_floor_among(
+    cache: &PassabilityCache,
+    x: f32,
+    z: f32,
+    y: f32,
+    keep: impl Fn(&RuntimePassability) -> bool,
+) -> u8 {
     let cx = x.floor() as i32;
     let cz = z.floor() as i32;
     let mut best: Option<(f32, u8)> = None;
 
-    for rp in cache.values() {
+    for rp in cache.values().filter(|rp| keep(rp)) {
         if x < rp.min_x || x > rp.max_x || z < rp.min_z || z > rp.max_z {
             continue;
         }
@@ -1159,6 +1207,6 @@ pub fn start_floor_at(cache: &PassabilityCache, x: f32, z: f32, y: f32) -> u8 {
 
     match best {
         Some((_, floor)) => floor,
-        None => get_floor_at_position(cache, x, z, y),
+        None => nearest_floor_among(cache.values().filter(|rp| keep(rp)), x, z, y),
     }
 }

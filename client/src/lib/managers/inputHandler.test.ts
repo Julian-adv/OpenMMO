@@ -665,7 +665,6 @@ describe('processCanvasClick cast-vs-walk', () => {
         type: 'move_to_ground',
         sprinting: false,
         position: target,
-        viaHousingStair: true,
       })
     }
   )

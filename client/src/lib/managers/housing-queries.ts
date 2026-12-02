@@ -254,15 +254,6 @@ export function resolveHouseInterior(
   return null
 }
 
-export function shouldIgnoreImplicitHouseFloorChange(
-  insideHouseId: string | null,
-  currentFloor: number,
-  targetFloor: number,
-  viaStair: boolean
-): boolean {
-  return insideHouseId !== null && !viaStair && currentFloor !== targetFloor
-}
-
 function nearestStairAt(
   housesById: ReadonlyMap<string, HouseData>,
   floorLevel: number,
