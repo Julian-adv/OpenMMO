@@ -868,8 +868,8 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         } if *soup_xp > 0 || *buff_secs_left > 0 => Some(if *buff_secs_left > 0 {
             format!(
                 "[InnRecovery] The inn soup is working: {buff_xp_left} more XP of your death \
-                 loss comes back over {} min, 1% a minute, as long as you stay out of \
-                 combat. Any fight ends it.",
+                 loss comes back over {} min, 1% a minute (20% faster lying in a bed), as \
+                 long as you stay out of combat. Any fight ends it.",
                 buff_secs_left.div_ceil(60)
             )
         } else {
@@ -877,7 +877,7 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                 "[InnRecovery] Up to {soup_xp} XP of your last death's loss can come back. \
                  Eat the hearty soup an inn maid brings to a sick-room bed or an inn table, \
                  then stay out of combat: each minute returns 1% of the loss, for up to an \
-                 hour."
+                 hour (50 minutes lying in a bed)."
             )
         }),
         ServerMessage::CharacterError { message } => Some(format!("[CharacterError] {message}")),

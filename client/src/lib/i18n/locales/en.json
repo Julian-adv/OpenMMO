@@ -971,8 +971,8 @@
   "combat.xpGained": "You gained {{amount}} XP.",
   "combat.xpLost": "Death penalty: You lost {{amount}} XP.",
   "combat.xpRecovered": "You won back {{amount}} XP at the inn.",
-  "xpRecovery.buffDescription": "Each minute out of combat wins back 1% of your death loss: {{amount}} XP more over {{time}}. Any combat ends it.",
-  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "xpRecovery.buffDescription": "Each minute out of combat wins back 1% of the XP your last death took: {{amount}} more over {{time}}. Any combat ends it. Lying in a bed makes it 20% faster.",
+  "xpRecovery.buffTitle": "Recovery",
   "combat.soupBuffBroken": "Combat broke the soup's warmth. You keep what came back so far.",
   "combat.deathPenalty": "Death penalty applied.",
   "combat.levelUp": "Level up! You are now level {{level}}.",
@@ -1302,7 +1302,6 @@
   "estateTrophy.defended": "Held the banner on {{date}}",
   "estateTrophy.summoner": "War horn: {{name}}",
   "estateTrophy.defenders": "Defended by {{names}}",
-  "xpRecovery.soup": "Soup · up to {{amount}}",
-  "xpRecovery.soupDescription": "Have an inn maid bring you soup, in a sick-room bed or at a table. After eating it, each minute out of combat wins back 1% of your death loss, up to {{amount}} XP in an hour.",
-  "xpRecovery.title": "Soup of the inn"
+  "xpRecovery.soupDescription": "Have an inn maid bring you soup, in a sick-room bed or at a table. After eating it, each minute out of combat wins back 1% of your death loss, up to {{amount}} XP in an hour. Lying in a bed, it all comes back in 50 minutes.",
+  "xpRecovery.title": "Inn soup"
 }

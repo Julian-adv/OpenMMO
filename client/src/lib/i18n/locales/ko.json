@@ -971,8 +971,8 @@
   "combat.xpGained": "경험치 {{amount}}$을 얻었습니다.",
   "combat.xpLost": "사망 불이익: 경험치 {{amount}}$을 잃었습니다.",
   "combat.xpRecovered": "여관에서 경험치 {{amount}}$을 되찾았습니다.",
-  "xpRecovery.buffDescription": "전투 없이 보내는 1분마다 잃은 경험치의 1%를 되찾습니다. {{time}} 동안 {{amount}} 더. 전투가 시작되면 끝납니다.",
-  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "xpRecovery.buffDescription": "전투 없이 보내는 1분마다 지난 죽음으로 잃은 경험치의 1%를 되찾습니다. 남은 {{time}} 동안 {{amount}} 더 되찾을 수 있습니다. 전투가 시작되면 끝납니다. 침대에 누워 있으면 20% 빨라집니다.",
+  "xpRecovery.buffTitle": "회복 기간",
   "combat.soupBuffBroken": "전투가 시작되어 수프의 기운이 사라졌습니다. 지금까지 되찾은 경험치는 남습니다.",
   "combat.deathPenalty": "사망 불이익가 적용되었습니다.",
   "combat.levelUp": "레벨 상승! {{level}}레벨이 되었습니다.",
@@ -1302,7 +1302,6 @@
   "estateTrophy.defended": "{{date}}, 깃발을 지켜냄",
   "estateTrophy.summoner": "뿔나팔: {{name}}",
   "estateTrophy.defenders": "함께 지킨 이: {{names}}",
-  "xpRecovery.soup": "수프 · 최대 {{amount}}",
-  "xpRecovery.soupDescription": "병실 침대나 여관 식탁에서 메이드가 가져다준 수프를 먹으면, 그 뒤 전투 없이 보내는 1분마다 잃은 경험치의 1%를 되찾습니다. 한 시간이면 최대 {{amount}}입니다.",
-  "xpRecovery.title": "여관의 수프"
+  "xpRecovery.soupDescription": "병실 침대나 여관 식탁에서 메이드가 가져다준 수프를 먹으면, 그 뒤 전투 없이 보내는 1분마다 잃은 경험치의 1%를 되찾습니다. 한 시간이면 최대 {{amount}}입니다. 침대에 누워 있으면 50분 만에 다 돌아옵니다.",
+  "xpRecovery.title": "여관 수프"
 }

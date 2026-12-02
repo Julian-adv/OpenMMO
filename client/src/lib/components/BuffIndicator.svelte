@@ -31,8 +31,8 @@
 {/each}
 
 {#if $xpRecovery}
-  {@const name = $t('xpRecovery.title')}
   {@const active = $xpRecovery.buffSecsLeft > 0}
+  {@const name = $t(active ? 'xpRecovery.buffTitle' : 'xpRecovery.title')}
   {@const time = formatRemaining($xpRecovery.buffSecsLeft * 1000, $locale)}
   {@const amount = (
     active ? $xpRecovery.buffXpLeft : $xpRecovery.soupXp
@@ -48,11 +48,7 @@
     onclick={openStatus}
   >
     <span class="soup" aria-hidden="true">🍲</span>
-    <span
-      >{active
-        ? $t('xpRecovery.buff', { time, amount })
-        : $t('xpRecovery.soup', { amount })}</span
-    >
+    <span>{active ? `${name} ${time}` : name}</span>
   </button>
 {/if}
 

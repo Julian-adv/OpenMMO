@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use onlinerpg_shared::messages::XpSource;
-use onlinerpg_shared::xp::{soup_recovered_by, SOUP_RECOVERY_MINUTES};
+use onlinerpg_shared::xp::{soup_recovered_by, SOUP_BED_RATE_PERCENT, SOUP_RECOVERY_MINUTES};
 use onlinerpg_shared::{PlayerId, ServerMessage};
 use tracing::info;
 
@@ -17,13 +17,17 @@ use super::GameState;
 use crate::auth::XpRecoverySave;
 use crate::types::{CharacterClass, Player};
 
-/// A running soup buff. `minutes` are paid out; `secs` and `since_ms` live
-/// in memory only, so a relog restarts the current minute.
+/// Buff progress is kept in tenths of a second so the faster bed rate adds up.
+const TENTHS_PER_MINUTE: u32 = 600;
+
+/// A running soup buff. `minutes` are paid out; `tenths` (toward the next
+/// minute) and `since_ms` live in memory only, so a relog restarts the
+/// current minute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SoupBuff {
     pub base_xp: u64,
     pub minutes: u32,
-    pub secs: u32,
+    pub tenths: u32,
     /// Combat after this ends the buff.
     pub since_ms: u64,
 }
@@ -34,16 +38,23 @@ impl SoupBuff {
             - soup_recovered_by(self.base_xp, self.minutes)
     }
 
+    /// Time left at the normal (out of bed) rate.
     fn secs_left(&self) -> u32 {
-        (SOUP_RECOVERY_MINUTES - self.minutes) * 60 - self.secs.min(59)
+        ((SOUP_RECOVERY_MINUTES - self.minutes) * TENTHS_PER_MINUTE - self.tenths).div_ceil(10)
     }
 
-    /// Add buff time; returns the XP of every minute completed.
-    fn run_for(&mut self, secs: u32) -> u64 {
+    /// Buff tenths for `secs` of real time, faster in bed.
+    fn tenths_for(secs: u32, in_bed: bool) -> u32 {
+        let rate = if in_bed { SOUP_BED_RATE_PERCENT } else { 100 };
+        secs * rate / 10
+    }
+
+    /// Add `secs` of real time; returns the XP of every minute completed.
+    fn run_for(&mut self, secs: u32, in_bed: bool) -> u64 {
         let before = self.minutes;
-        self.secs += secs;
-        self.minutes = (self.minutes + self.secs / 60).min(SOUP_RECOVERY_MINUTES);
-        self.secs %= 60;
+        self.tenths += Self::tenths_for(secs, in_bed);
+        self.minutes = (self.minutes + self.tenths / TENTHS_PER_MINUTE).min(SOUP_RECOVERY_MINUTES);
+        self.tenths %= TENTHS_PER_MINUTE;
         soup_recovered_by(self.base_xp, self.minutes) - soup_recovered_by(self.base_xp, before)
     }
 
@@ -75,7 +86,7 @@ impl XpRecovery {
         self.buff = Some(SoupBuff {
             base_xp: std::mem::take(&mut self.banked_xp),
             minutes: 0,
-            secs: 0,
+            tenths: 0,
             since_ms: now_ms,
         });
         true
@@ -171,7 +182,7 @@ impl GameState {
             buff: resumes.then(|| SoupBuff {
                 base_xp: saved.buff_base_xp,
                 minutes: saved.buff_minutes,
-                secs: 0,
+                tenths: 0,
                 since_ms: Self::now_ms(),
             }),
         };
@@ -278,17 +289,23 @@ impl GameState {
     }
 
     /// Runs every soup buff: each minute out of combat returns 1% of its
-    /// base. Combat since the buff began ends it; paid XP stays.
+    /// base, and minutes pass faster in a bed. Combat since the buff
+    /// began ends it; paid XP stays.
     /// `player_characters` is taken only on a tick where a minute completes.
     pub async fn tick_xp_recovery(&self, elapsed: Duration) {
         let secs = elapsed.as_secs().clamp(1, 60) as u32;
         let players = self.players.read().await;
-        let payout_due = self
-            .xp_recovery
-            .read()
-            .await
-            .values()
-            .any(|pending| pending.buff.is_some_and(|buff| buff.secs + secs >= 60));
+        let in_bed = |id: &PlayerId| {
+            players
+                .get(id)
+                .and_then(|p| p.object_type.as_deref())
+                .is_some_and(is_bed)
+        };
+        let payout_due = self.xp_recovery.read().await.iter().any(|(id, pending)| {
+            pending.buff.is_some_and(|buff| {
+                buff.tenths + SoupBuff::tenths_for(secs, in_bed(id)) >= TENTHS_PER_MINUTE
+            })
+        });
         let mut characters = if payout_due {
             Some(self.player_characters.write().await)
         } else {
@@ -314,7 +331,7 @@ impl GameState {
                     updates.push((*id, *pending, true));
                     continue;
                 }
-                let paid = buff.run_for(secs);
+                let paid = buff.run_for(secs, in_bed(id));
                 if paid == 0 {
                     continue;
                 }
@@ -357,15 +374,29 @@ mod tests {
         assert!(pending.start_buff(5));
         assert_eq!(pending.banked_xp, 0);
         let buff = pending.buff.as_mut().unwrap();
-        assert_eq!(buff.run_for(59), 0);
-        assert_eq!(buff.run_for(1), 10_000);
+        assert_eq!(buff.run_for(59, false), 0);
+        assert_eq!(buff.run_for(1, false), 10_000);
         let mut paid = 10_000;
         for _ in 0..(SOUP_RECOVERY_MINUTES * 60) {
-            paid += buff.run_for(1);
+            paid += buff.run_for(1, false);
         }
         assert_eq!(paid, 600_000);
         assert!(buff.done());
         assert_eq!(buff.xp_left(), 0);
+    }
+
+    #[test]
+    fn a_bed_brings_the_sixty_percent_in_fifty_minutes() {
+        let mut pending = XpRecovery::default();
+        pending.bank_loss(1_000_000);
+        pending.start_buff(0);
+        let buff = pending.buff.as_mut().unwrap();
+        let mut paid = 0;
+        for _ in 0..(50 * 60) {
+            paid += buff.run_for(1, true);
+        }
+        assert_eq!(paid, 600_000);
+        assert!(buff.done());
     }
 
     #[test]

@@ -258,7 +258,7 @@
     shelterAccessKey,
   } from '../stores/respawnStore'
   import { estateChests } from '../stores/estateFurnitureStore'
-  import { estateChestArrival, objectManager } from '../managers/objectManager'
+  import { objectManager } from '../managers/objectManager'
   import { SitAnimationName } from '../types/animations'
 
   interface Props {
@@ -1414,7 +1414,6 @@
     cancelAutoTravel()
     if (!currentPlayer) return
     const { x, z } = currentPlayer.position
-    if (objectId !== null) await estateChestArrival(objectId)
     const { anim, interactOffset, placement, rotation } =
       await objectManager.resolvePose(objectType, x, z, objectId)
     if (!placement || rotation === undefined || !currentPlayer) return

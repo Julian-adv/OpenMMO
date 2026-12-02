@@ -971,8 +971,8 @@
   "combat.xpGained": "你獲得了{{amount}}點經驗。",
   "combat.xpLost": "死亡懲罰：你失去了{{amount}}點經驗。",
   "combat.xpRecovered": "你在旅館找回了{{amount}}點經驗。",
-  "xpRecovery.buffDescription": "每一分鐘不戰鬥即可找回失去經驗的1%：{{time}}內還有{{amount}}點。一旦戰鬥即結束。",
-  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "xpRecovery.buffDescription": "每一分鐘不戰鬥，可找回上次死亡失去經驗的1%：剩餘{{time}}內還有{{amount}}點。一旦戰鬥即結束。躺在床上會快20%。",
+  "xpRecovery.buffTitle": "恢復期",
   "combat.soupBuffBroken": "戰鬥開始，湯的暖意消失了。已經找回的經驗會保留。",
   "combat.deathPenalty": "已施加死亡懲罰。",
   "combat.levelUp": "升級了！你現在是{{level}}級。",
@@ -1302,7 +1302,6 @@
   "estateTrophy.defended": "{{date}}，守住了旗幟",
   "estateTrophy.summoner": "號角：{{name}}",
   "estateTrophy.defenders": "共同守衛：{{names}}",
-  "xpRecovery.soup": "湯 · 最多{{amount}}",
-  "xpRecovery.soupDescription": "在病房的床上或旅館餐桌旁喝下女僕端來的湯後，每一分鐘不戰鬥即可找回失去經驗的1%，一小時最多{{amount}}點。",
+  "xpRecovery.soupDescription": "在病房的床上或旅館餐桌旁喝下女僕端來的湯後，每一分鐘不戰鬥即可找回失去經驗的1%，一小時最多{{amount}}點。躺在床上的話，50分鐘即可全部找回。",
   "xpRecovery.title": "旅館的湯"
 }

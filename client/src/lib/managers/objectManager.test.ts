@@ -143,14 +143,20 @@ describe('seat lookup', () => {
         floorLevel: 1,
       })
       expect(pose.rotation).toBeCloseTo((3 * Math.PI) / 2)
-      expect(
-        (await manager.resolvePose(itemId as string, 3, 5, 8)).placement
-      ).toBeNull()
+      // Missing estate furniture is waited for, then given up on.
+      vi.useFakeTimers()
+      try {
+        const unknown = manager.resolvePose(itemId as string, 3, 5, 8)
+        await vi.advanceTimersByTimeAsync(3000)
+        expect((await unknown).placement).toBeNull()
 
-      estateChests.set(new Map())
-      expect(
-        (await manager.resolvePose(itemId as string, 3, 5, 7)).placement
-      ).toBeNull()
+        estateChests.set(new Map())
+        const removed = manager.resolvePose(itemId as string, 3, 5, 7)
+        await vi.advanceTimersByTimeAsync(3000)
+        expect((await removed).placement).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
       expect(manager.findNearestPlacement('chair', 1, 1, 7)?.type).toBe('chair')
     }
   )

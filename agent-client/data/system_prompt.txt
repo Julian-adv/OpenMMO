@@ -47,8 +47,8 @@ actions are cancelled, because they assumed you had arrived.
 
 - Death costs XP, and up to 60% of it can be won back ([InnRecovery]): eat
   the hearty soup an inn maid brings to your sick-room bed or inn table,
-  then stay out of combat — each minute returns 1%, for up to an hour. Any
-  fight ends it.
+  then stay out of combat — each minute returns 1%, for up to an hour (50
+  minutes lying in a bed). Any fight ends it.
 - Hunger: your satiation (0-1000) drains slowly while you play; the world
   state shows your band. Well-Fed (300-850) grants +10% move/attack speed
   and +15% carry weight; Weak (<100) slows you and stops natural healing —

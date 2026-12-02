@@ -971,8 +971,8 @@
   "combat.xpGained": "你获得了{{amount}}点经验。",
   "combat.xpLost": "死亡惩罚：你失去了{{amount}}点经验。",
   "combat.xpRecovered": "你在旅馆找回了{{amount}}点经验。",
-  "xpRecovery.buffDescription": "每一分钟不战斗即可找回失去经验的1%：{{time}}内还有{{amount}}点。一旦战斗即结束。",
-  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "xpRecovery.buffDescription": "每一分钟不战斗，可找回上次死亡失去经验的1%：剩余{{time}}内还有{{amount}}点。一旦战斗即结束。躺在床上会快20%。",
+  "xpRecovery.buffTitle": "恢复期",
   "combat.soupBuffBroken": "战斗开始，汤的暖意消失了。已经找回的经验会保留。",
   "combat.deathPenalty": "已施加死亡惩罚。",
   "combat.levelUp": "升级了！你现在是{{level}}级。",
@@ -1302,7 +1302,6 @@
   "estateTrophy.defended": "{{date}}，守住了旗帜",
   "estateTrophy.summoner": "号角：{{name}}",
   "estateTrophy.defenders": "共同守卫：{{names}}",
-  "xpRecovery.soup": "汤 · 最多{{amount}}",
-  "xpRecovery.soupDescription": "在病房的床上或旅馆餐桌旁喝下女仆端来的汤后，每一分钟不战斗即可找回失去经验的1%，一小时最多{{amount}}点。",
+  "xpRecovery.soupDescription": "在病房的床上或旅馆餐桌旁喝下女仆端来的汤后，每一分钟不战斗即可找回失去经验的1%，一小时最多{{amount}}点。躺在床上的话，50分钟即可全部找回。",
   "xpRecovery.title": "旅馆的汤"
 }

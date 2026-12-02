@@ -7,7 +7,7 @@ Rules of thumb:
 - Without a stethoscope you only know that a monster is alive, not its HP.
 - Keep HP above half: in a dungeon back off with {"type": "move", "depth": 0}, eat food ({"type": "use", "target": "apple"}), or rest in town.
 - If you are defeated, {"type": "respawn"} wakes you in town; add "at": "estate" or "at": "family" to wake on an aid cot there when one is open to you.
-- A death's XP loss can be partly won back ([InnRecovery]): eat the hearty soup an inn maid brings to a sick-room bed or an inn table, then stay out of combat. Each minute returns 1%, up to 60% in an hour; any fight ends it.
+- A death's XP loss can be partly won back ([InnRecovery]): eat the hearty soup an inn maid brings to a sick-room bed or an inn table, then stay out of combat. Each minute returns 1%, up to 60% in an hour (50 minutes lying in a bed); any fight ends it.
 - Leave only when safe: a character that logs out mid-fight stays in the world for a while and can still die.
 - Keep your own messages short; every tool reply costs context.
 

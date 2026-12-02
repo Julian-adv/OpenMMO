@@ -10,10 +10,7 @@ import type { Position } from '../network/networkTypes'
 import { createEvent } from '../network/networkEvents'
 
 /** Estate furniture at a far respawn arrives just after the respawn. */
-export function estateChestArrival(
-  id: number,
-  timeoutMs = 3000
-): Promise<void> {
+function estateChestArrival(id: number, timeoutMs = 3000): Promise<void> {
   if (get(estateChests).has(id)) return Promise.resolve()
   return new Promise((resolve) => {
     const timer = setTimeout(done, timeoutMs)
@@ -365,8 +362,11 @@ export class ObjectManager {
     wz: number,
     objectId?: number | null
   ): Promise<ObjectPlacement | null> {
-    if (getEstateStorageDef(objectType))
+    if (getEstateStorageDef(objectType)) {
+      // Estate furniture arrives in its own message, possibly just after.
+      if (objectId != null) await estateChestArrival(objectId)
       return this.findNearestPlacement(objectType, wx, wz, objectId)
+    }
     // Ensure the region containing this position is loaded
     const tileX = Math.floor(wx / TERRAIN_TILE_SIZE)
     const tileZ = Math.floor(wz / TERRAIN_TILE_SIZE)

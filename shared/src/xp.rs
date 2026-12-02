@@ -175,6 +175,9 @@ pub fn apply_death_penalty(old_xp: u64) -> DeathPenaltyResult {
 /// Soup recovery (doc/INN_RECOVERY.md): the maid's soup starts a buff that
 /// returns 1% of the banked death loss each minute out of combat, up to 60%.
 pub const SOUP_RECOVERY_MINUTES: u32 = 60;
+/// Buff time runs this much faster (percent) while lying in a bed: the 60%
+/// comes back in 50 minutes instead of an hour.
+pub const SOUP_BED_RATE_PERCENT: u32 = 120;
 /// The soup that starts the buff when a maid serves it in the inn.
 pub const INN_SOUP: &str = "inn_soup";
 

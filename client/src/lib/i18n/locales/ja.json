@@ -971,8 +971,8 @@
   "combat.xpGained": "経験値を{{amount}}獲得しました。",
   "combat.xpLost": "死亡ペナルティ：経験値を{{amount}}失いました。",
   "combat.xpRecovered": "宿で経験値を{{amount}}取り戻しました。",
-  "xpRecovery.buffDescription": "戦闘のない1分ごとに失った経験値の1%を取り戻します。{{time}}でさらに{{amount}}。戦闘が始まると終わります。",
-  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "xpRecovery.buffDescription": "戦闘のない1分ごとに、前回の死で失った経験値の1%を取り戻します。残り{{time}}でさらに{{amount}}。戦闘が始まると終わります。ベッドで横になると20%速くなります。",
+  "xpRecovery.buffTitle": "回復期間",
   "combat.soupBuffBroken": "戦闘が始まり、スープの温もりが消えました。ここまで取り戻した経験値は残ります。",
   "combat.deathPenalty": "死亡ペナルティが適用されました。",
   "combat.levelUp": "レベルアップ！レベル{{level}}になりました。",
@@ -1302,7 +1302,6 @@
   "estateTrophy.defended": "{{date}}、旗を守り抜いた",
   "estateTrophy.summoner": "角笛: {{name}}",
   "estateTrophy.defenders": "共に守った者: {{names}}",
-  "xpRecovery.soup": "スープ · 最大{{amount}}",
-  "xpRecovery.soupDescription": "病室のベッドか宿の食卓でメイドが運んだスープを飲むと、その後戦闘のない1分ごとに失った経験値の1%を取り戻します。1時間で最大{{amount}}です。",
+  "xpRecovery.soupDescription": "病室のベッドか宿の食卓でメイドが運んだスープを飲むと、その後戦闘のない1分ごとに失った経験値の1%を取り戻します。1時間で最大{{amount}}です。ベッドで横になれば50分ですべて戻ります。",
   "xpRecovery.title": "宿のスープ"
 }
