@@ -278,6 +278,10 @@ impl AuthService {
             // Ammunition the next shot draws from, NULL to take the strongest
             // of the kind (doc/COMBAT.md 원거리 전투).
             ("active_ammo", "TEXT".into()),
+            // Lost XP banked for the inn (doc/INN_RECOVERY.md).
+            ("recover_banked_xp", "INTEGER NOT NULL DEFAULT 0".into()),
+            ("recover_buff_base_xp", "INTEGER NOT NULL DEFAULT 0".into()),
+            ("recover_buff_minutes", "INTEGER NOT NULL DEFAULT 0".into()),
             (
                 "satiation",
                 format!(

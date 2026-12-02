@@ -850,6 +850,7 @@ fn satiation_survives_a_save_and_reload() {
         gold: 0,
         satiation: 123,
         active_ammo: None,
+        xp_recovery: Default::default(),
     };
     auth.save_batch(&[save], &[], &[], &[], None).unwrap();
 

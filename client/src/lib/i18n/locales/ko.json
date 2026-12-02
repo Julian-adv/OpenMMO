@@ -760,6 +760,7 @@
   "server.partyLootPriority": "파티: 루팅 우선권 — 피해를 가장 많이 준 사람이 30초 동안 먼저 주울 수 있습니다.",
   "respawn.title": "사망했습니다",
   "respawn.prompt": "부활하시겠습니까?",
+  "respawn.innRecovery": "여관 메이드가 가져다주는 수프를 먹고 한 시간 동안 싸우지 않으면 경험치를 최대 {{amount}}까지 되찾을 수 있습니다.",
   "respawn.useItem": "{{item}} 사용 (체력 {{health}}%, ×{{count}})",
   "respawn.town": "마을에서 부활",
   "shelter.menuTitle": "이 침상에서 깨어날 수 있는 사람",
@@ -969,6 +970,10 @@
   "command.adminOnly": "{{name}}: 관리자 전용",
   "combat.xpGained": "경험치 {{amount}}$을 얻었습니다.",
   "combat.xpLost": "사망 불이익: 경험치 {{amount}}$을 잃었습니다.",
+  "combat.xpRecovered": "여관에서 경험치 {{amount}}$을 되찾았습니다.",
+  "xpRecovery.buffDescription": "전투 없이 보내는 1분마다 잃은 경험치의 1%를 되찾습니다. {{time}} 동안 {{amount}} 더. 전투가 시작되면 끝납니다.",
+  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "combat.soupBuffBroken": "전투가 시작되어 수프의 기운이 사라졌습니다. 지금까지 되찾은 경험치는 남습니다.",
   "combat.deathPenalty": "사망 불이익가 적용되었습니다.",
   "combat.levelUp": "레벨 상승! {{level}}레벨이 되었습니다.",
   "combat.levelDown": "레벨이 내려갔습니다. 현재 {{level}}레벨입니다.",
@@ -1296,5 +1301,8 @@
   "estateDefense.banner": "깃발",
   "estateTrophy.defended": "{{date}}, 깃발을 지켜냄",
   "estateTrophy.summoner": "뿔나팔: {{name}}",
-  "estateTrophy.defenders": "함께 지킨 이: {{names}}"
+  "estateTrophy.defenders": "함께 지킨 이: {{names}}",
+  "xpRecovery.soup": "수프 · 최대 {{amount}}",
+  "xpRecovery.soupDescription": "병실 침대나 여관 식탁에서 메이드가 가져다준 수프를 먹으면, 그 뒤 전투 없이 보내는 1분마다 잃은 경험치의 1%를 되찾습니다. 한 시간이면 최대 {{amount}}입니다.",
+  "xpRecovery.title": "여관의 수프"
 }

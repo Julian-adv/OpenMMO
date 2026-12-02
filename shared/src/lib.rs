@@ -340,7 +340,9 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v186: `WarHornBlown` plays the summoner's horn for nearby players.
 /// v190: NPC outfit offers removed (`OfferOutfit`, `QueryOutfit`,
 /// `RespondOutfitOffer`, `OutfitOffered`, `OutfitStatus`).
-pub const PROTOCOL_VERSION: u32 = 190;
+/// v191: inn recovery — `XpGained.source` replaces `monster_id`, `xp_amount`
+/// is u64, `XpRecoveryUpdate`, and meals serve beds (`seat_object_id`).
+pub const PROTOCOL_VERSION: u32 = 191;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

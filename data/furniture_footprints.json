@@ -67,6 +67,12 @@
     "minZ": -0.487,
     "maxZ": 0.487
   },
+  "nightstand": {
+    "minX": -0.231,
+    "maxX": 0.231,
+    "minZ": -0.25,
+    "maxZ": 0.25
+  },
   "wooden_fence": {
     "minX": -0.5,
     "maxX": 0.5,

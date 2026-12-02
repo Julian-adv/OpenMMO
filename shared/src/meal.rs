@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 pub struct Meal {
     pub id: u64,
     pub item_def_id: String,
-    /// Placement id of the chair it was served to; eating requires sitting
-    /// on exactly this chair.
-    pub chair_object_id: u32,
+    /// Placement id of the chair or bed it was served to; eating requires
+    /// using exactly this seat.
+    pub seat_object_id: u32,
     pub for_player: crate::entity::PlayerId,
-    /// Table-top point in front of the chair.
+    /// Table top in front of the chair, or the bedside.
     pub position: crate::world::Position,
     /// Yaw facing the guest, in radians.
     pub rotation: f32,
@@ -31,6 +31,15 @@ pub const MEAL_EDGE_INSET_M: f32 = 0.23;
 
 pub const CHAIR: &str = "chair";
 pub const TABLE: &str = "table";
+pub const NIGHTSTAND: &str = "nightstand";
+
+/// Nightstand top above its placement origin (nightstand.glb).
+pub const NIGHTSTAND_SURFACE_Y: f32 = 0.6;
+/// A nightstand serves the nearest bed within this range (centre to centre).
+pub const BED_TABLE_RADIUS_M: f32 = 1.8;
+/// Blanket top above a bed's origin, for a bed with no nightstand
+/// (rustic_bed lies at 0.56).
+pub const BED_SERVE_Y: f32 = 0.58;
 
 /// A chair belongs to the nearest table within this range (centre to centre).
 pub const CHAIR_TABLE_RADIUS_M: f32 = 2.0;

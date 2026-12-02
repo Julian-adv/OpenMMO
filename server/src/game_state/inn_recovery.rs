@@ -1,0 +1,394 @@
+//! Death loss won back with the inn maid's soup (doc/INN_RECOVERY.md): the
+//! last death banks its actual loss; eating the soup starts a buff that returns
+//! 1% of the bank each minute out of combat, at most 60%. Combat ends it and
+//! the rest is gone.
+
+use std::time::Duration;
+
+use onlinerpg_shared::messages::XpSource;
+use onlinerpg_shared::xp::{soup_recovered_by, SOUP_RECOVERY_MINUTES};
+use onlinerpg_shared::{PlayerId, ServerMessage};
+use tracing::info;
+
+use super::bed_rest::is_bed;
+use super::combat::XpGrant;
+use super::meal::BED_NEAR_GUEST_M;
+use super::GameState;
+use crate::auth::XpRecoverySave;
+use crate::types::{CharacterClass, Player};
+
+/// A running soup buff. `minutes` are paid out; `secs` and `since_ms` live
+/// in memory only, so a relog restarts the current minute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SoupBuff {
+    pub base_xp: u64,
+    pub minutes: u32,
+    pub secs: u32,
+    /// Combat after this ends the buff.
+    pub since_ms: u64,
+}
+
+impl SoupBuff {
+    fn xp_left(&self) -> u64 {
+        soup_recovered_by(self.base_xp, SOUP_RECOVERY_MINUTES)
+            - soup_recovered_by(self.base_xp, self.minutes)
+    }
+
+    fn secs_left(&self) -> u32 {
+        (SOUP_RECOVERY_MINUTES - self.minutes) * 60 - self.secs.min(59)
+    }
+
+    /// Add buff time; returns the XP of every minute completed.
+    fn run_for(&mut self, secs: u32) -> u64 {
+        let before = self.minutes;
+        self.secs += secs;
+        self.minutes = (self.minutes + self.secs / 60).min(SOUP_RECOVERY_MINUTES);
+        self.secs %= 60;
+        soup_recovered_by(self.base_xp, self.minutes) - soup_recovered_by(self.base_xp, before)
+    }
+
+    fn done(&self) -> bool {
+        self.minutes >= SOUP_RECOVERY_MINUTES
+    }
+}
+
+/// One character's last death loss waiting for soup, and the running buff.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct XpRecovery {
+    pub banked_xp: u64,
+    pub buff: Option<SoupBuff>,
+}
+
+impl XpRecovery {
+    /// One death, one buff: a death replaces any unclaimed loss and ends a
+    /// running buff (dying is combat).
+    pub fn bank_loss(&mut self, lost: u64) {
+        self.banked_xp = lost;
+        self.buff = None;
+    }
+
+    /// The soup turns the bank into a fresh buff.
+    fn start_buff(&mut self, now_ms: u64) -> bool {
+        if self.banked_xp == 0 {
+            return false;
+        }
+        self.buff = Some(SoupBuff {
+            base_xp: std::mem::take(&mut self.banked_xp),
+            minutes: 0,
+            secs: 0,
+            since_ms: now_ms,
+        });
+        true
+    }
+
+    fn save(&self) -> XpRecoverySave {
+        let (buff_base_xp, buff_minutes) = self
+            .buff
+            .map_or((0, 0), |buff| (buff.base_xp, buff.minutes));
+        XpRecoverySave {
+            banked_xp: self.banked_xp,
+            buff_base_xp,
+            buff_minutes,
+        }
+    }
+}
+
+impl GameState {
+    /// Whether `player` lies in a sick-room bed (`world.json` respawn beds).
+    pub(super) fn in_sickbed(&self, player: &Player) -> bool {
+        let (Some(kind), Some(id), Ok(floor)) = (
+            player.object_type.as_deref(),
+            player.object_id,
+            u8::try_from(player.floor_level),
+        ) else {
+            return false;
+        };
+        is_bed(kind)
+            && self
+                .respawn_beds
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|bed| {
+                    bed.id == id
+                        && bed.type_id == kind
+                        && bed.floor_level == floor
+                        && super::player_interaction::placement_position(bed)
+                            .dist_xz_sq(&player.position)
+                            <= BED_NEAR_GUEST_M.powi(2)
+                })
+    }
+
+    /// Inn maids within earshot, on any floor, hear of a guest in a
+    /// sick-room bed who is owed soup.
+    pub(super) async fn call_sickbed_maids(&self, guest: &Player) {
+        let (Some(bed_id), true) = (guest.object_id, self.in_sickbed(guest)) else {
+            return;
+        };
+        let owed = self
+            .xp_recovery
+            .read()
+            .await
+            .get(&guest.id)
+            .is_some_and(|pending| pending.banked_xp > 0);
+        if !owed {
+            return;
+        }
+        let radius = super::EVENT_DELIVERY_RADIUS;
+        let maids: Vec<PlayerId> = {
+            let players = self.players.read().await;
+            let cells = self.player_spatial_cells.read().await;
+            cells
+                .keys_near(&guest.position, radius)
+                .filter_map(|id| players.get(id))
+                .filter(|maid| {
+                    maid.is_official_npc
+                        && maid.class == CharacterClass::Maid
+                        && maid.health > 0
+                        && maid.floor_level >= 0
+                        && maid.position.dist_xz_sq(&guest.position) <= radius * radius
+                })
+                .map(|maid| maid.id)
+                .collect()
+        };
+        self.send_direct_message_to_players(
+            &maids,
+            ServerMessage::SickBedGuest {
+                player_id: guest.id,
+                name: guest.name.clone(),
+                bed_id,
+            },
+        )
+        .await;
+    }
+
+    /// Players only; official NPCs are never registered and bank nothing.
+    /// A saved buff resumes; combat before this login does not count.
+    pub async fn register_xp_recovery(&self, player_id: &PlayerId, saved: XpRecoverySave) {
+        let resumes = saved.buff_base_xp > 0 && saved.buff_minutes < SOUP_RECOVERY_MINUTES;
+        let pending = XpRecovery {
+            banked_xp: saved.banked_xp,
+            buff: resumes.then(|| SoupBuff {
+                base_xp: saved.buff_base_xp,
+                minutes: saved.buff_minutes,
+                secs: 0,
+                since_ms: Self::now_ms(),
+            }),
+        };
+        self.xp_recovery.write().await.insert(*player_id, pending);
+        self.send_xp_recovery(player_id, pending, false).await;
+    }
+
+    pub(super) async fn forget_xp_recovery(&self, player_id: &PlayerId) {
+        self.xp_recovery.write().await.remove(player_id);
+    }
+
+    pub(crate) fn xp_recovery_for_save(
+        recovery: &std::collections::HashMap<PlayerId, XpRecovery>,
+        player_id: &PlayerId,
+    ) -> XpRecoverySave {
+        recovery
+            .get(player_id)
+            .map(XpRecovery::save)
+            .unwrap_or_default()
+    }
+
+    pub(super) async fn send_xp_recovery(
+        &self,
+        player_id: &PlayerId,
+        pending: XpRecovery,
+        broken_by_combat: bool,
+    ) {
+        self.send_direct_message(
+            player_id,
+            ServerMessage::XpRecoveryUpdate {
+                soup_xp: soup_recovered_by(pending.banked_xp, SOUP_RECOVERY_MINUTES),
+                buff_xp_left: pending.buff.map_or(0, |buff| buff.xp_left()),
+                buff_secs_left: pending.buff.map_or(0, |buff| buff.secs_left()),
+                broken_by_combat,
+            },
+        )
+        .await;
+    }
+
+    /// The inn soup was eaten: the bank becomes a soup buff.
+    pub(super) async fn start_soup_buff(&self, player_id: &PlayerId) {
+        let started = {
+            let mut recovery = self.xp_recovery.write().await;
+            recovery
+                .get_mut(player_id)
+                .and_then(|pending| pending.start_buff(Self::now_ms()).then_some(*pending))
+        };
+        let Some(pending) = started else {
+            return;
+        };
+        self.send_xp_recovery(player_id, pending, false).await;
+        info!(
+            "Player {} inn recovery: soup buff on {} lost XP",
+            self.player_name_of(player_id).await,
+            pending.buff.map_or(0, |buff| buff.base_xp)
+        );
+    }
+
+    pub(super) fn starts_soup_buff(&self, item_def_id: &str) -> bool {
+        self.item_defs
+            .get(item_def_id)
+            .is_some_and(|def| def.starts_soup_buff())
+    }
+
+    /// Calls the maids again for guests in a sick-room bed who are still owed
+    /// soup and have no bowl at the bed: a notice can be lost to a busy or
+    /// sleeping maid, or to an agent-client restart.
+    pub async fn tick_sickbed_calls(&self) {
+        let owed: Vec<PlayerId> = {
+            let recovery = self.xp_recovery.read().await;
+            recovery
+                .iter()
+                .filter(|(_, pending)| pending.banked_xp > 0)
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        if owed.is_empty() {
+            return;
+        }
+        let in_bed: Vec<Player> = {
+            let players = self.players.read().await;
+            owed.iter()
+                .filter_map(|id| players.get(id))
+                .filter(|p| p.health > 0 && self.in_sickbed(p))
+                .cloned()
+                .collect()
+        };
+        if in_bed.is_empty() {
+            return;
+        }
+        let bowls: Vec<(PlayerId, u32)> = self
+            .meals
+            .read()
+            .await
+            .values()
+            .filter(|entry| !entry.meal.eaten && self.starts_soup_buff(&entry.meal.item_def_id))
+            .map(|entry| (entry.meal.for_player, entry.meal.seat_object_id))
+            .collect();
+        for guest in in_bed {
+            if !bowls.contains(&(guest.id, guest.object_id.unwrap_or_default())) {
+                self.call_sickbed_maids(&guest).await;
+            }
+        }
+    }
+
+    /// Runs every soup buff: each minute out of combat returns 1% of its
+    /// base. Combat since the buff began ends it; paid XP stays.
+    /// `player_characters` is taken only on a tick where a minute completes.
+    pub async fn tick_xp_recovery(&self, elapsed: Duration) {
+        let secs = elapsed.as_secs().clamp(1, 60) as u32;
+        let players = self.players.read().await;
+        let payout_due = self
+            .xp_recovery
+            .read()
+            .await
+            .values()
+            .any(|pending| pending.buff.is_some_and(|buff| buff.secs + secs >= 60));
+        let mut characters = if payout_due {
+            Some(self.player_characters.write().await)
+        } else {
+            None
+        };
+        let mut grants = Vec::new();
+        let mut updates = Vec::new();
+        {
+            let mut recovery = self.xp_recovery.write().await;
+            for (id, pending) in recovery.iter_mut() {
+                let (Some(buff), Some(player)) = (pending.buff.as_mut(), players.get(id)) else {
+                    continue;
+                };
+                if player.last_combat_at > buff.since_ms {
+                    info!(
+                        "Player {} inn recovery: combat ended the soup buff at minute {} of {}, {} XP not returned",
+                        player.name,
+                        buff.minutes,
+                        SOUP_RECOVERY_MINUTES,
+                        buff.xp_left()
+                    );
+                    pending.buff = None;
+                    updates.push((*id, *pending, true));
+                    continue;
+                }
+                let paid = buff.run_for(secs);
+                if paid == 0 {
+                    continue;
+                }
+                if buff.done() {
+                    pending.buff = None;
+                    info!("Player {} inn recovery: soup buff complete", player.name);
+                }
+                updates.push((*id, *pending, false));
+                let Some(entry) = characters.as_mut().and_then(|map| map.get_mut(id)) else {
+                    continue;
+                };
+                let old_xp = entry.0;
+                entry.0 = entry.0.saturating_add(paid);
+                grants.push(XpGrant {
+                    player_id: *id,
+                    amount: paid,
+                    old_xp,
+                    new_xp: entry.0,
+                    attributes: entry.1.clone(),
+                });
+            }
+        }
+        drop(characters);
+        drop(players);
+        for (id, pending, broken) in updates {
+            self.send_xp_recovery(&id, pending, broken).await;
+        }
+        self.settle_xp_grants(&grants, XpSource::InnRecovery).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_buff_pays_a_percent_a_minute_and_stops_at_sixty() {
+        let mut pending = XpRecovery::default();
+        pending.bank_loss(1_000_000);
+        assert!(pending.start_buff(5));
+        assert_eq!(pending.banked_xp, 0);
+        let buff = pending.buff.as_mut().unwrap();
+        assert_eq!(buff.run_for(59), 0);
+        assert_eq!(buff.run_for(1), 10_000);
+        let mut paid = 10_000;
+        for _ in 0..(SOUP_RECOVERY_MINUTES * 60) {
+            paid += buff.run_for(1);
+        }
+        assert_eq!(paid, 600_000);
+        assert!(buff.done());
+        assert_eq!(buff.xp_left(), 0);
+    }
+
+    #[test]
+    fn each_death_replaces_the_last_one_and_ends_the_buff() {
+        let mut pending = XpRecovery::default();
+        pending.bank_loss(1000);
+        pending.bank_loss(300);
+        assert_eq!(pending.banked_xp, 300);
+        pending.start_buff(0);
+        pending.bank_loss(400);
+        assert_eq!(
+            pending,
+            XpRecovery {
+                banked_xp: 400,
+                buff: None
+            }
+        );
+        assert_eq!(
+            pending.save(),
+            XpRecoverySave {
+                banked_xp: 400,
+                ..Default::default()
+            }
+        );
+    }
+}

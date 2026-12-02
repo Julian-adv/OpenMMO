@@ -760,6 +760,7 @@
   "server.partyLootPriority": "Party: loot priority is on — the top damage dealer gets 30 seconds first.",
   "respawn.title": "You Died",
   "respawn.prompt": "Would you like to revive?",
+  "respawn.innRecovery": "Eat the soup an inn maid brings and stay out of combat for an hour to win back up to {{amount}} XP.",
   "respawn.useItem": "Use {{item}} ({{health}}% HP, ×{{count}})",
   "respawn.town": "Revive in Town",
   "shelter.menuTitle": "Who may wake here",
@@ -969,6 +970,10 @@
   "command.adminOnly": "{{name}}: admin only",
   "combat.xpGained": "You gained {{amount}} XP.",
   "combat.xpLost": "Death penalty: You lost {{amount}} XP.",
+  "combat.xpRecovered": "You won back {{amount}} XP at the inn.",
+  "xpRecovery.buffDescription": "Each minute out of combat wins back 1% of your death loss: {{amount}} XP more over {{time}}. Any combat ends it.",
+  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "combat.soupBuffBroken": "Combat broke the soup's warmth. You keep what came back so far.",
   "combat.deathPenalty": "Death penalty applied.",
   "combat.levelUp": "Level up! You are now level {{level}}.",
   "combat.levelDown": "Level down. You are now level {{level}}.",
@@ -1296,5 +1301,8 @@
   "estateDefense.banner": "Banner",
   "estateTrophy.defended": "Held the banner on {{date}}",
   "estateTrophy.summoner": "War horn: {{name}}",
-  "estateTrophy.defenders": "Defended by {{names}}"
+  "estateTrophy.defenders": "Defended by {{names}}",
+  "xpRecovery.soup": "Soup · up to {{amount}}",
+  "xpRecovery.soupDescription": "Have an inn maid bring you soup, in a sick-room bed or at a table. After eating it, each minute out of combat wins back 1% of your death loss, up to {{amount}} XP in an hour.",
+  "xpRecovery.title": "Soup of the inn"
 }

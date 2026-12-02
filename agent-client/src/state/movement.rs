@@ -376,6 +376,13 @@ impl SharedState {
             .map(|(_, id)| id)
     }
 
+    /// The chair or bed we are using, where a served plate can reach us.
+    pub fn own_seat(&self) -> Option<u32> {
+        self.own_furniture()
+            .filter(|(kind, _)| super::is_seat_type(kind))
+            .map(|(_, id)| id)
+    }
+
     /// Our own pose mirror. `send_command` writes it optimistically on
     /// InteractObject/StopInteraction; the server echo and rejection
     /// converge it.

@@ -41,6 +41,9 @@ pub enum ItemEffect {
     Hit(i32),
     /// Food that teaches telepathy to whoever eats it.
     Telepathy,
+    /// Served by an inn maid, starts the soup buff that wins back death loss
+    /// (doc/INN_RECOVERY.md).
+    SoupRecovery,
 }
 
 impl ItemEffect {
@@ -81,6 +84,7 @@ impl ItemEffect {
             "gazereflect" => Some(ItemEffect::GazeReflect),
             "blindfold" => Some(ItemEffect::CoversEyes),
             "telepathy" => Some(ItemEffect::Telepathy),
+            "souprecovery" => Some(ItemEffect::SoupRecovery),
             _ => None,
         }
     }
@@ -334,6 +338,10 @@ pub enum UseEffect {
 impl ItemDefinition {
     pub fn effects(&self) -> &[ItemEffect] {
         &self.effects
+    }
+
+    pub fn starts_soup_buff(&self) -> bool {
+        self.effects.contains(&ItemEffect::SoupRecovery)
     }
 
     pub fn has_sustenance(&self) -> bool {

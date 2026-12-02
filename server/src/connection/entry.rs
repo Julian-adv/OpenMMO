@@ -358,6 +358,11 @@ pub(super) async fn enter_game(
             (!state.is_official_npc).then_some(selected_character.satiation),
         )
         .await;
+    if !state.is_official_npc {
+        game_state
+            .register_xp_recovery(&id, selected_character.xp_recovery)
+            .await;
+    }
     if !game_state
         .attach_player_to_account_session(&authed_account_name, account_session_id, id)
         .await

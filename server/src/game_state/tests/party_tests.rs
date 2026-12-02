@@ -1931,7 +1931,7 @@ async fn vitals_tick_pushes_only_dirty_parties() {
 // ---- Party XP sharing ----
 
 /// scp939 (level 3, guard 10) is worth monster_xp(3, 10) = 10 XP.
-const SHARED_KILL_XP: u32 = 10;
+const SHARED_KILL_XP: u64 = 10;
 
 fn make_xp_monster(id: &str, position: Position) -> crate::types::Monster {
     crate::types::Monster {
@@ -1972,7 +1972,7 @@ async fn kill_monster(game_state: &GameState, killer: &str, monster_id: &str) {
     panic!("monster {monster_id} survived 200 swings");
 }
 
-fn xp_gains(rx: &mut DirectRx) -> Vec<u32> {
+fn xp_gains(rx: &mut DirectRx) -> Vec<u64> {
     let mut gains = Vec::new();
     while let Ok(msg) = rx.try_recv() {
         if let ServerMessage::XpGained { xp_amount, .. } = msg {

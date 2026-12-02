@@ -1,9 +1,7 @@
 use super::localization::PlayerMessage;
 use super::KickNotice;
 use crate::auth::{AuthError, AuthService, CharacterSaveData, ItemRow};
-use crate::types::{
-    CharacterAttributes, CharacterClass, Player, PlayerId, Position, ServerMessage,
-};
+use crate::types::{CharacterAttributes, Player, PlayerId, Position, ServerMessage};
 use crate::world_config::world_config;
 use bytes::Bytes;
 use onlinerpg_shared::estate_storage::is_estate_storage_item;
@@ -66,6 +64,7 @@ pub(super) fn build_save_data(
     active_ammo: Option<String>,
     mana: Option<u32>,
     dungeon_epoch: i64,
+    xp_recovery: crate::auth::XpRecoverySave,
 ) -> CharacterSaveData {
     CharacterSaveData {
         character_id,
@@ -83,6 +82,7 @@ pub(super) fn build_save_data(
         gold,
         satiation,
         active_ammo,
+        xp_recovery,
     }
 }
 
@@ -234,6 +234,7 @@ impl super::GameState {
         self.forget_player_skills(player_id).await;
         self.remove_dungeon_discoveries(player_id).await;
         self.forget_hunger(player_id).await;
+        self.forget_xp_recovery(player_id).await;
         self.mana.write().await.remove(player_id);
         self.bed_rest_started.write().await.remove(player_id);
     }
@@ -746,6 +747,7 @@ impl super::GameState {
         let _persistence = self.persistence_lock.lock().await;
         let players = self.players.read().await;
         let player_characters = self.player_characters.read().await;
+        let xp_recovery = self.xp_recovery.read().await;
         let player_gold = self.player_gold.read().await;
         let hunger = self.hunger.read().await;
         let inventories = self.inventories.read().await;
@@ -768,6 +770,7 @@ impl super::GameState {
                         .and_then(|inv| inv.active_ammo.clone()),
                     mana.get(player_id).map(|data| data.mana),
                     dungeon_epoch,
+                    Self::xp_recovery_for_save(&xp_recovery, player_id),
                 ));
             }
             if let Some(inventory) = inventories.get(player_id) {
@@ -1348,29 +1351,7 @@ impl super::GameState {
             update_msg,
         )
         .await;
-        // Maids outside the movement audience still need a bedside notice.
-        if !player.is_official_npc && player.object_id.is_some() {
-            let radius_sq = super::EVENT_DELIVERY_RADIUS.powi(2);
-            let maids: Vec<_> = self
-                .players
-                .read()
-                .await
-                .values()
-                .filter(|maid| {
-                    maid.is_official_npc
-                        && maid.class == CharacterClass::Maid
-                        && maid.health > 0
-                        && maid.floor_level >= 0
-                        && maid.floor_level != player.floor_level
-                        && maid.position.dist_xz_sq(&player.position) <= radius_sq
-                        && (maid.floor_level != old_floor
-                            || maid.position.dist_xz_sq(&old_position) > radius_sq)
-                })
-                .map(|maid| maid.id)
-                .collect();
-            self.send_direct_message_to_players(&maids, ServerMessage::PlayerRespawned { player })
-                .await;
-        }
+        self.call_sickbed_maids(&player).await;
         self.reset_hunger_on_respawn(player_id).await;
         self.mark_party_vitals_dirty(player_id).await;
     }
@@ -1588,6 +1569,7 @@ impl super::GameState {
 
         let players = self.players.read().await;
         let player_chars = self.player_characters.read().await;
+        let xp_recovery = self.xp_recovery.read().await;
         let gold_map = self.player_gold.read().await;
         let hunger = self.hunger.read().await;
 
@@ -1609,6 +1591,7 @@ impl super::GameState {
                     ammo,
                     mana.get(pid).map(|data| data.mana),
                     dungeon_epoch,
+                    Self::xp_recovery_for_save(&xp_recovery, pid),
                 ));
             }
         }
@@ -1619,6 +1602,7 @@ impl super::GameState {
     pub async fn get_player_save_data(&self, player_id: &PlayerId) -> Option<CharacterSaveData> {
         let players = self.players.read().await;
         let player_chars = self.player_characters.read().await;
+        let xp_recovery = Self::xp_recovery_for_save(&*self.xp_recovery.read().await, player_id);
         let gold_map = self.player_gold.read().await;
         let hunger = self.hunger.read().await;
 
@@ -1644,6 +1628,7 @@ impl super::GameState {
             ammo,
             mana,
             dungeon_epoch,
+            xp_recovery,
         ))
     }
 

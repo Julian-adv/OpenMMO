@@ -510,8 +510,10 @@ fn abandoned_plates(s: &SharedState) -> Vec<&onlinerpg_shared::meal::Meal> {
         })
         .filter(|m| {
             s.nearby_players.get(&m.for_player).is_none_or(|p| {
-                p.object_type.as_deref() != Some(crate::state::SIT_OBJECT_TYPE)
-                    || p.object_id != Some(m.chair_object_id)
+                !p.object_type
+                    .as_deref()
+                    .is_some_and(crate::state::is_seat_type)
+                    || p.object_id != Some(m.seat_object_id)
             })
         })
         .collect()
@@ -524,7 +526,7 @@ fn clear_entry(s: &SharedState, meal: &onlinerpg_shared::meal::Meal) -> Option<S
     let (sx, sz) = s
         .furniture_position(
             crate::state::SIT_OBJECT_TYPE,
-            meal.chair_object_id,
+            meal.seat_object_id,
             meal.position.x,
             meal.position.z,
         )
@@ -953,35 +955,38 @@ pub async fn llm_driver(
         // walk, the walk runs in the background, and the prompt is forced
         // out at once — the LLM round trip overlaps the walk, so the
         // greeting lands around arrival instead of a full round trip after.
-        let mut visit: Option<(String, ScheduleEntry)> = None;
+        let mut visit: Option<Visit> = None;
         if !sickroom.is_empty() && attack_target.is_none() {
-            // Drain even while asleep so stale respawns don't pile up.
-            let respawns = { state.lock().await.drain_recent_respawns() };
-            // Claiming while asleep would leave the bed unanswered.
-            let woken = if sleeping_now {
+            // Drain even while asleep or busy so stale notices don't pile
+            // up; the server repeats the call while the soup is still owed.
+            let guests = { state.lock().await.drain_sickbed_guests() };
+            // Claiming while asleep would leave the bed unanswered, and a new
+            // run must not cut short the one already under way.
+            let woken = if sleeping_now || visit_until.is_some() {
                 None
             } else {
-                respawns.into_iter().rev().find_map(|(name, bed_id)| {
+                guests.into_iter().rev().find_map(|(name, bed_id)| {
                     sickroom
                         .iter()
                         .find(|s| s.object_id == bed_id)
-                        .filter(|_| claims.try_claim(ClaimKey::Bed(bed_id), &label, VISIT_DWELL))
+                        .filter(|_| claims.try_claim(ClaimKey::Bed(bed_id), &label, SOUP_DWELL))
                         .map(|s| (name, s.clone()))
                 })
             };
             if let Some((name, spot)) = woken {
-                info!("[{label}] {name} woke in the sick room — going to the bedside");
-                visit = Some((
-                    format!(
-                        "[SickRoom] {name} just came back to their senses in the \
-                         sick room — they fell out there and were carried up. You \
-                         are on your way to their bedside; no move action needed. \
-                         Welcome them back with warm relief in your own words and \
-                         offer something hot to eat. If they have already left \
-                         the room, let them go — don't shout after them."
+                info!("[{label}] {name} is in a sick-room bed — bringing soup");
+                visit = Some(Visit {
+                    event: format!(
+                        "[SickRoom] {name} is lying in a sick-room bed — most likely \
+                         they fell out there and were carried up. You are fetching \
+                         a bowl of hearty soup from the kitchen and bringing it to \
+                         their bedside; no move action needed. Tell them in your own \
+                         words that something hot is on its way. If they have \
+                         already left the room, let them go — don't shout after them."
                     ),
-                    visit_entry(&spot, "the sick-room bedside"),
-                ));
+                    entry: visit_entry(&spot, "the sick-room bedside"),
+                    soup: Some((spot.object_id, name)),
+                });
             }
         }
         if (serve_tables || salon) && attack_target.is_none() {
@@ -1048,13 +1053,17 @@ pub async fn llm_driver(
                          already left the seat, let it go."
                     )
                 };
-                visit = Some((event, entry));
+                visit = Some(Visit {
+                    event,
+                    entry,
+                    soup: None,
+                });
             }
         }
         if salon {
             salon_farewells(&mut *state.lock().await);
         }
-        if let Some((event, entry)) = visit {
+        if let Some(Visit { event, entry, soup }) = visit {
             // Any routine walk still in flight would fight this one for the body.
             drop(visit_walk.take());
             unload_trip = None;
@@ -1068,11 +1077,42 @@ pub async fn llm_driver(
             pending_urgency = LlmPriority::Urgent;
             force_prompt = true;
             last_activity_at = Instant::now();
+            // Soup comes from the kitchen, the regular post, unless a
+            // sit or sleep entry is due.
+            let (kitchen, dwell) = if soup.is_some() {
+                let due = movement::resolve_due_schedule(&state, &schedule).await;
+                let kitchen = due
+                    .0
+                    .map(|i| &schedule[i])
+                    .filter(|e| e.action.is_none())
+                    .cloned();
+                (kitchen, SOUP_DWELL)
+            } else {
+                (None, VISIT_DWELL)
+            };
             let walk_state = Arc::clone(&state);
             visit_walk = Some(Spawned::spawn(async move {
+                if let Some(kitchen) = kitchen {
+                    movement::execute_schedule_move(&walk_state, &kitchen).await;
+                }
                 movement::execute_schedule_move(&walk_state, &entry).await;
+                let Some((bed_id, guest)) = soup else {
+                    return;
+                };
+                let mut s = walk_state.lock().await;
+                let cmd = onlinerpg_shared::ClientMessage::ServeMeal {
+                    seat_object_id: bed_id,
+                    item_def_id: onlinerpg_shared::xp::INN_SOUP.to_string(),
+                };
+                if let Err(e) = s.send_command(cmd).await {
+                    error!("Failed to send bedside soup: {e}");
+                }
+                s.push_ambient_event(format!(
+                    "[Served] You set a bowl of hearty soup down by {guest}'s bed. A \
+                     warm word to them in your own voice, then let them eat and rest."
+                ));
             }));
-            visit_until = Some(Instant::now() + VISIT_DWELL);
+            visit_until = Some(Instant::now() + dwell);
         }
 
         // === Serving: taken orders, walked as one kitchen round trip ===
@@ -1134,10 +1174,10 @@ pub async fn llm_driver(
             };
             if !own_plates.is_empty() {
                 let mut s = state.lock().await;
-                for (chair_object_id, dishes) in own_plates {
+                for (seat_object_id, dishes) in own_plates {
                     for dish in dishes {
                         let cmd = onlinerpg_shared::ClientMessage::ServeMeal {
-                            chair_object_id,
+                            seat_object_id,
                             item_def_id: dish,
                         };
                         if let Err(e) = s.send_command(cmd).await {
@@ -1171,7 +1211,7 @@ pub async fn llm_driver(
                         let mut s = walk_state.lock().await;
                         for dish in &req.dishes {
                             let cmd = onlinerpg_shared::ClientMessage::ServeMeal {
-                                chair_object_id: req.chair_object_id,
+                                seat_object_id: req.chair_object_id,
                                 item_def_id: dish.clone(),
                             };
                             if let Err(e) = s.send_command(cmd).await {
@@ -1239,15 +1279,15 @@ pub async fn llm_driver(
             }
         }
 
-        // === A plate served to us: eat it once settled in the chair ===
+        // === A plate served to us: eat it once settled in the chair or bed ===
         {
             let mut s = state.lock().await;
-            let mine = s.own_chair().and_then(|chair| {
+            let mine = s.own_seat().and_then(|seat| {
                 s.meals
                     .values()
                     .find(|m| {
                         Some(m.for_player) == s.self_player_id
-                            && m.chair_object_id == chair
+                            && m.seat_object_id == seat
                             && !m.eaten
                     })
                     .map(|m| (m.id, m.item_def_id.clone()))
@@ -1814,6 +1854,16 @@ const GUEST_CLAIM_TTL: Duration = Duration::from_secs(5 * 60);
 /// How long a serving keeps the maid at the table after the round trip
 /// before the schedule pulls her back to her post.
 const SERVE_DWELL: Duration = Duration::from_secs(60);
+
+/// A bedside or table visit; a sick-room visit also brings soup to
+/// `(bed id, guest name)`.
+struct Visit {
+    event: String,
+    entry: ScheduleEntry,
+    soup: Option<(u32, String)>,
+}
+/// Kitchen, stairs and bedside: a soup run takes longer than a table.
+const SOUP_DWELL: Duration = Duration::from_secs(120);
 /// The moment a guest gets after standing before their plate is cleared.
 const CLEAR_DELAY: Duration = Duration::from_secs(8);
 /// How long clearing holds the maid off her post (also the claim's TTL).
@@ -2410,17 +2460,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sickroom_respawn_sends_the_npc_to_the_bedside() {
+    async fn a_sickbed_guest_sends_the_npc_to_the_bedside() {
         let (mut s, rx) = night_maid();
 
         // A downstairs maid receives the notice before the driver starts.
-        let mut woken = test_player(-1451.5, 4754.05);
-        woken.id = onlinerpg_shared::PlayerId::from(7);
-        woken.position.y = 4.4;
-        woken.floor_level = 1;
-        woken.object_type = Some("rustic_bed".to_string());
-        woken.object_id = Some(52);
-        s.push_event(onlinerpg_shared::ServerMessage::PlayerRespawned { player: woken });
+        s.push_event(onlinerpg_shared::ServerMessage::SickBedGuest {
+            player_id: onlinerpg_shared::PlayerId::from(7),
+            name: "Hero".to_string(),
+            bed_id: 52,
+        });
 
         // The visit interrupts the maid's serving schedule.
         let mut entry = ScheduleEntry {

@@ -80,11 +80,16 @@ const MAX_CHAT_HISTORY: usize = 30;
 /// How many of our own recent song titles the world state lists, so a bard
 /// can favor tunes it has not played lately.
 const MAX_RECENT_SONGS: usize = 8;
-const MAX_RECENT_RESPAWNS: usize = 8;
+const MAX_SICKBED_GUESTS: usize = 8;
 const MAX_RECENT_SEATINGS: usize = 8;
 /// The one furniture type the object catalog marks `interaction: "sit"`.
 /// Emotes ride the same interaction field, hence the exact match.
 pub(crate) const SIT_OBJECT_TYPE: &str = onlinerpg_shared::meal::CHAIR;
+
+/// A chair or bed: where a served plate can reach its guest.
+pub(crate) fn is_seat_type(object_type: &str) -> bool {
+    object_type == SIT_OBJECT_TYPE || onlinerpg_shared::schedule::is_bed_type(object_type)
+}
 /// Accumulated favor a player can hold with this NPC, in either direction.
 const FAVOR_MIN: i32 = -5;
 const FAVOR_MAX: i32 = 5;
@@ -410,9 +415,10 @@ pub struct SharedState {
     latest_monster_moves: HashMap<String, ServerMessage>,
     /// Latest position per player -- deduplicates high-frequency PlayerMoved events
     latest_player_moves: HashMap<PlayerId, ServerMessage>,
-    /// Players seen respawning nearby: (name, bed object id). Drained by the
-    /// driver's sick-room visits; capped so NPCs without one never grow it.
-    recent_respawns: VecDeque<(String, u32)>,
+    /// Guests in a sick-room bed (`SickBedGuest`): (name, bed object id).
+    /// Drained by the driver's soup runs; capped so NPCs without a sick room
+    /// never grow it.
+    sickbed_guests: VecDeque<(String, u32)>,
     /// Players seen sitting down on a chair nearby. Drained by the driver's
     /// table-service visits; capped like respawns. Ids only — unlike a
     /// respawn, a seating only matters while the player is still nearby,
@@ -633,7 +639,7 @@ impl SharedState {
             favor: BTreeMap::new(),
             latest_monster_moves: HashMap::new(),
             latest_player_moves: HashMap::new(),
-            recent_respawns: VecDeque::new(),
+            sickbed_guests: VecDeque::new(),
             recent_seatings: VecDeque::new(),
             restyled: HashSet::new(),
             recent_risings: VecDeque::new(),

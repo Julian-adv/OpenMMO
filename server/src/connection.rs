@@ -1658,12 +1658,12 @@ async fn handle_client_message(
         }
 
         ClientMessage::ServeMeal {
-            chair_object_id,
+            seat_object_id,
             item_def_id,
         } => {
             if let Some(id) = &state.player_id {
                 game_state
-                    .serve_meal(id, chair_object_id, &item_def_id)
+                    .serve_meal(id, seat_object_id, &item_def_id)
                     .await;
             }
         }

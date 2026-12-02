@@ -55,6 +55,18 @@ pub struct MoveWaypoint {
     pub travel_seconds: Option<f32>,
 }
 
+/// Where an `XpGained` change came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum XpSource {
+    /// The client holds a kill's gain until that monster starts dying.
+    Kill {
+        monster_id: String,
+    },
+    DeathPenalty,
+    /// Lost XP won back at the inn (doc/INN_RECOVERY.md).
+    InnRecovery,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MoveStatus {
@@ -1131,13 +1143,13 @@ pub enum ClientMessage {
         instance_id: u64,
         quantity: u32,
     },
-    /// Official NPC only: set `item_def_id` on the table in front of the
-    /// occupied chair `chair_object_id`. The server resolves the table top.
+    /// Official NPC only: set `item_def_id` in front of the guest on the
+    /// occupied chair or bed `seat_object_id`. The server resolves the spot.
     ServeMeal {
-        chair_object_id: u32,
+        seat_object_id: u32,
         item_def_id: String,
     },
-    /// Eat the plate served to the chair the sender is sitting on.
+    /// Eat the plate served to the chair or bed the sender is using.
     EatMeal {
         meal_id: u64,
     },
@@ -2156,6 +2168,13 @@ pub enum ServerMessage {
     PlayerRespawned {
         player: Player,
     },
+    /// Inn staff only: a guest woke in, or lay down in, a sick-room bed, on
+    /// any floor. The maid brings soup (doc/INN_RECOVERY.md).
+    SickBedGuest {
+        player_id: PlayerId,
+        name: String,
+        bed_id: u32,
+    },
     ManaUpdate {
         mana: u32,
         max_mana: u32,
@@ -2173,16 +2192,23 @@ pub enum ServerMessage {
     },
     XpGained {
         player_id: PlayerId,
-        xp_amount: u32,
+        xp_amount: u64,
         xp_lost: u64,
         total_xp: u64,
         new_level: u32,
         leveled_up: bool,
         max_hp: u32,
         current_hp: u32,
-        /// The kill this XP came from, so a client can hold the gain until that
-        /// monster starts its death animation. `None` for the death penalty.
-        monster_id: Option<String>,
+        source: XpSource,
+    },
+    /// Private: what the maid's soup would return for the last death, and
+    /// the running soup buff — XP still to come and its time left. Combat
+    /// ending a buff early says so (doc/INN_RECOVERY.md).
+    XpRecoveryUpdate {
+        soup_xp: u64,
+        buff_xp_left: u64,
+        buff_secs_left: u32,
+        broken_by_combat: bool,
     },
     /// Private learned skills, sent on login and acquisition.
     SkillsUpdate {
@@ -3326,6 +3352,8 @@ impl ServerMessage {
             | Self::ManaUpdate { .. }
             | Self::TempHealthUpdate { .. }
             | Self::XpGained { .. }
+            | Self::XpRecoveryUpdate { .. }
+            | Self::SickBedGuest { .. }
             | Self::SkillsUpdate { .. }
             | Self::FishingError { .. }
             | Self::Kicked { .. }

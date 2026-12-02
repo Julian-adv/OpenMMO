@@ -172,6 +172,17 @@ pub fn apply_death_penalty(old_xp: u64) -> DeathPenaltyResult {
     }
 }
 
+/// Soup recovery (doc/INN_RECOVERY.md): the maid's soup starts a buff that
+/// returns 1% of the banked death loss each minute out of combat, up to 60%.
+pub const SOUP_RECOVERY_MINUTES: u32 = 60;
+/// The soup that starts the buff when a maid serves it in the inn.
+pub const INN_SOUP: &str = "inn_soup";
+
+/// XP returned once `minutes` buff minutes have passed on a `lost` bank.
+pub fn soup_recovered_by(lost: u64, minutes: u32) -> u64 {
+    (u128::from(lost) * u128::from(minutes.min(SOUP_RECOVERY_MINUTES)) / 100) as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +423,13 @@ mod tests {
         assert_eq!(result.new_level, 1);
         assert_eq!(result.new_xp, 0);
         assert!(!result.leveled_down);
+    }
+
+    #[test]
+    fn the_soup_buff_returns_one_percent_a_minute_up_to_sixty() {
+        assert_eq!(soup_recovered_by(4_045_673, 1), 40_456);
+        assert_eq!(soup_recovered_by(4_045_673, 60), 2_427_403);
+        assert_eq!(soup_recovered_by(4_045_673, 90), 2_427_403);
+        assert_eq!(soup_recovered_by(99, 1), 0);
     }
 }

@@ -10,7 +10,7 @@
 
 - 사망 시점에 경험치 페널티가 붙는다(`combat.rs` `on_player_died`). 부활은 그 뒤 일이라 어디서 깨어나든 페널티는 같다.
 - 부활 대화상자(`RespawnDialog.svelte`)에는 `마을에서 부활`, `나중에`, 부활 부적이 있으면 부적 사용 버튼이 있다.
-- `RequestRespawn`(인자 없음)을 받으면 서버가 여관 병실의 빈 침대(`world.json`의 `respawn.bedIds`)에 눕힌다. 빈 침대가 없으면 병실 지정 위치에 세운다. 코콜리·미리엘 같은 메이드에게 알림이 간다.
+- `RequestRespawn`(인자 없음)을 받으면 서버가 여관 병실의 빈 침대(`world.json`의 `respawn.bedIds`)에 눕힌다. 빈 침대가 없으면 병실 지정 위치에 세운다. 코콜리·미리엘 같은 메이드에게 알림이 가고, 메이드는 든든한 수프를 침대로 가져온다([INN_RECOVERY.md](INN_RECOVERY.md)).
 - 영지 귀환 주문서(800c)는 즉시 이동이고 던전·전투 중에도 쓸 수 있다. 귀향의 깔개가 있으면 그 위로 간다(`estate_return.rs`).
 - 영지에 놓은 Bed·Rustic Bed(ORKEA, 각 4,000c)에는 이미 누울 수 있고, 16초 쉬면 HP·MP 회복이 2배다(`bed_rest.rs`).
 - 던전 안 좌표는 입구 근처 x·z를 쓴다(`dungeon_defs::dungeon_at`). 던전에서 죽어도 사망 지점과 구호소의 거리를 같은 방식으로 잴 수 있다.

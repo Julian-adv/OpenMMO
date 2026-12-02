@@ -273,6 +273,7 @@ mod teleport_departure;
 mod teleport_scroll;
 pub(crate) use skills::skills_from_rows;
 mod cart;
+mod inn_recovery;
 mod meal;
 mod mining;
 mod stall;
@@ -365,7 +366,7 @@ impl ServerGroundItem {
 
 /// Lock order for guards held together, outermost first:
 /// `character_session_lock` → `persistence_lock` → `lingering_bodies` → `players` →
-/// `player_characters` → `stalls`/`fences` → `player_gold` → `hunger` →
+/// `player_characters` → `xp_recovery` → `stalls`/`fences` → `player_gold` → `hunger` →
 /// `field_raid` → `inventories` → `mana`. `families` is a leaf: nothing else
 /// is taken while it is held. tokio's fair `RwLock` turns one inversion into
 /// a server-wide stall.
@@ -436,6 +437,8 @@ pub struct GameState {
     player_watches: Arc<std::sync::Mutex<HashMap<PlayerId, Arc<watch::AccountWatch>>>>,
     // player_id → (current_xp, attributes)
     player_characters: Arc<RwLock<HashMap<PlayerId, (u64, CharacterAttributes)>>>,
+    /// Death loss and soup buffs (doc/INN_RECOVERY.md); players only.
+    xp_recovery: Arc<RwLock<HashMap<PlayerId, inn_recovery::XpRecovery>>>,
     /// player_id → current gold (smallest currency unit). Kept out of the
     /// broadcast `Player` struct: gold is private to its owner.
     player_gold: Arc<RwLock<HashMap<PlayerId, i64>>>,
@@ -855,6 +858,7 @@ impl GameState {
             account_watches: Arc::default(),
             player_watches: Arc::default(),
             player_characters: Arc::new(RwLock::new(HashMap::new())),
+            xp_recovery: Arc::new(RwLock::new(HashMap::new())),
             player_gold: Arc::new(RwLock::new(HashMap::new())),
             player_skills: Arc::new(RwLock::new(HashMap::new())),
             dirty_skills: Arc::new(RwLock::new(HashSet::new())),

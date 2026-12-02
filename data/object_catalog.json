@@ -289,6 +289,12 @@
     "solid": true
   },
   {
+    "id": "nightstand",
+    "name": "Nightstand",
+    "model": "objects/nightstand.glb",
+    "solid": true
+  },
+  {
     "id": "wooden_fence",
     "name": "Wooden Fence",
     "model": "objects/wooden_fence.glb",

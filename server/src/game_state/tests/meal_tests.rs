@@ -181,7 +181,7 @@ async fn only_official_npcs_serve_and_only_to_a_seated_guest_in_reach() {
     let served = meals(&game_state).await;
     assert_eq!(served.len(), 1);
     assert_eq!(served[0].for_player, guest);
-    assert_eq!(served[0].chair_object_id, 43);
+    assert_eq!(served[0].seat_object_id, 43);
     assert!((served[0].position.x - 100.257).abs() < 0.01);
     assert!(drain(&mut maid_rx)
         .iter()
@@ -205,7 +205,7 @@ async fn a_seated_maid_serves_her_own_chair() {
     let served = meals(&game_state).await;
     assert_eq!(served.len(), 1);
     assert_eq!(served[0].for_player, maid);
-    assert_eq!(served[0].chair_object_id, 43);
+    assert_eq!(served[0].seat_object_id, 43);
 }
 
 #[tokio::test]

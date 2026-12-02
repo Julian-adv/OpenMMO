@@ -1084,6 +1084,7 @@ impl super::GameState {
         let save_data = {
             let players = self.players.read().await;
             let dungeon_epoch = self.dungeon_save_epoch().await;
+            let xp_recovery = self.xp_recovery.read().await;
             let hunger = self.hunger.read().await;
             let inventories = self.inventories.read().await;
             let mana = self.mana.read().await;
@@ -1103,6 +1104,7 @@ impl super::GameState {
                         ammo_of(&a_id),
                         mana.get(&a_id).map(|data| data.mana),
                         dungeon_epoch,
+                        Self::xp_recovery_for_save(&xp_recovery, &a_id),
                     ),
                     build_save_data(
                         b,
@@ -1113,6 +1115,7 @@ impl super::GameState {
                         ammo_of(&b_id),
                         mana.get(&b_id).map(|data| data.mana),
                         dungeon_epoch,
+                        Self::xp_recovery_for_save(&xp_recovery, &b_id),
                     ),
                 ]),
                 _ => None,

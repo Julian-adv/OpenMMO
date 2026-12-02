@@ -91,6 +91,15 @@ pub struct SkillRow {
     pub skill_id: String,
 }
 
+/// Death loss waiting for the inn soup, and the soup buff's paid minutes
+/// (doc/INN_RECOVERY.md). What survives a logout.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct XpRecoverySave {
+    pub banked_xp: u64,
+    pub buff_base_xp: u64,
+    pub buff_minutes: u32,
+}
+
 #[derive(Clone)]
 pub struct CharacterSaveData {
     pub character_id: i64,
@@ -110,6 +119,7 @@ pub struct CharacterSaveData {
     /// The archer's chosen pile; rides the periodic save so a relog resumes
     /// the same arrows (doc/COMBAT.md 원거리 전투).
     pub active_ammo: Option<String>,
+    pub xp_recovery: XpRecoverySave,
 }
 
 /// One row of the player-trade ledger. `*_items` are JSON arrays of
@@ -135,7 +145,8 @@ impl AuthService {
             "UPDATE characters SET last_x = ?1, last_y = ?2, last_z = ?3, last_rotation = ?4, \
              xp = ?5, level = ?6, max_hp = ?7, health = ?8, floor_level = ?9, gold = ?10, \
              satiation = ?11, last_seen_at = ?12, active_ammo = ?14, mana = ?15, \
-             dungeon_epoch = ?16 WHERE id = ?13",
+             dungeon_epoch = ?16, recover_banked_xp = ?17, recover_buff_base_xp = ?18, \
+             recover_buff_minutes = ?19 WHERE id = ?13",
         )?;
         let now = unix_now();
         for d in data {
@@ -156,6 +167,9 @@ impl AuthService {
                 d.active_ammo.as_deref(),
                 d.mana.map(i64::from),
                 d.dungeon_epoch,
+                d.xp_recovery.banked_xp as i64,
+                d.xp_recovery.buff_base_xp as i64,
+                i64::from(d.xp_recovery.buff_minutes),
             ])?;
         }
         Ok(())

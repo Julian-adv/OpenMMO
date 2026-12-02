@@ -1,0 +1,234 @@
+// ---- Inn recovery: lost XP won back with soup and rest (doc/INN_RECOVERY.md)
+
+use super::*;
+use crate::game_state::passability::region_of;
+use onlinerpg_shared::furniture::FurniturePlacement;
+use onlinerpg_shared::xp::{self, INN_SOUP, SOUP_RECOVERY_MINUTES};
+use std::time::Duration;
+
+const BED: u32 = 53;
+
+/// One sick-room bed at the respawn point.
+fn sick_room(game_state: &GameState) -> Position {
+    let r = &crate::world_config::world_config().respawn;
+    let bed = FurniturePlacement {
+        id: BED,
+        type_id: "rustic_bed".to_string(),
+        x: r.x,
+        y: r.y,
+        z: r.z,
+        rotation_deg: 180.0,
+        floor_level: 1,
+        open_doors: 0,
+    };
+    let (rx, rz) = region_of(r.x, r.z);
+    game_state.sync_region_furniture(rx, rz, &[bed]);
+    Position {
+        x: r.x,
+        y: r.y,
+        z: r.z,
+    }
+}
+
+async fn add_at(game_state: &GameState, name: &str, at: Position, npc: bool) -> PlayerId {
+    let mut p = make_player(name, at.x, at.z);
+    p.position.y = at.y;
+    p.floor_level = 1;
+    p.is_official_npc = npc;
+    let id = p.id;
+    game_state.add_player(p).await;
+    id
+}
+
+async fn xp_of(game_state: &GameState, id: &PlayerId) -> u64 {
+    game_state.player_characters.read().await[id].0
+}
+
+/// `(banked, buff running)`.
+async fn pending(game_state: &GameState, id: &PlayerId) -> (u64, bool) {
+    let recovery = game_state.xp_recovery.read().await;
+    (recovery[id].banked_xp, recovery[id].buff.is_some())
+}
+
+/// A guest who just died, back on their feet in the sick-room bed.
+async fn fallen_guest(game_state: &GameState, at: Position) -> (PlayerId, u64, u64) {
+    let guest = add_at(game_state, "guest", at, false).await;
+    game_state
+        .inventories
+        .write()
+        .await
+        .insert(guest, PlayerInventory::default());
+    let start = xp::xp_for_level(20) + 100_000;
+    game_state
+        .register_player_character(&guest, start, attrs_with_cha(10), 0, Some(300))
+        .await;
+    game_state
+        .register_xp_recovery(&guest, Default::default())
+        .await;
+    game_state.on_player_died(&guest, "a test").await;
+    let after = xp_of(game_state, &guest).await;
+    {
+        let mut players = game_state.players.write().await;
+        let p = players.get_mut(&guest).unwrap();
+        p.health = p.max_health.max(1);
+        p.last_combat_at = 0;
+    }
+    game_state
+        .set_player_interaction(&guest, Some("rustic_bed".to_string()), Some(BED))
+        .await;
+    (guest, start, after)
+}
+
+async fn served_meal(game_state: &GameState) -> u64 {
+    *game_state.meals.read().await.keys().next().unwrap()
+}
+
+/// The maid's soup, then an hour anywhere out of combat: 60% of the loss.
+#[tokio::test]
+async fn the_soup_buff_returns_sixty_percent_over_an_hour() {
+    let game_state = make_test_game_state("inn_recovery_hour");
+    let at = sick_room(&game_state);
+    let (guest, start, after) = fallen_guest(&game_state, at).await;
+    let lost = start - after;
+    assert!(lost > 0);
+    assert_eq!(pending(&game_state, &guest).await, (lost, false));
+
+    // Nothing comes back before the soup.
+    game_state.tick_xp_recovery(Duration::from_secs(60)).await;
+    assert_eq!(xp_of(&game_state, &guest).await, after);
+
+    let maid = add_at(&game_state, "miriel", at, true).await;
+    game_state.serve_meal(&maid, BED, INN_SOUP).await;
+    let meal_id = served_meal(&game_state).await;
+    game_state.eat_meal(&guest, meal_id).await;
+    assert_eq!(xp_of(&game_state, &guest).await, after);
+    assert_eq!(pending(&game_state, &guest).await, (0, true));
+
+    // The buff goes with the guest: away from the inn it still pays.
+    game_state.set_player_interaction(&guest, None, None).await;
+    game_state
+        .players
+        .write()
+        .await
+        .get_mut(&guest)
+        .unwrap()
+        .position
+        .x += 200.0;
+    for _ in 0..(SOUP_RECOVERY_MINUTES * 60 + 120) {
+        game_state.tick_xp_recovery(Duration::from_secs(1)).await;
+    }
+    assert_eq!(
+        xp_of(&game_state, &guest).await,
+        after + xp::soup_recovered_by(lost, SOUP_RECOVERY_MINUTES)
+    );
+    assert_eq!(pending(&game_state, &guest).await, (0, false));
+}
+
+#[tokio::test]
+async fn combat_ends_the_buff_and_keeps_what_was_paid() {
+    let game_state = make_test_game_state("inn_recovery_combat");
+    let at = sick_room(&game_state);
+    let (guest, start, after) = fallen_guest(&game_state, at).await;
+    let lost = start - after;
+    let maid = add_at(&game_state, "miriel", at, true).await;
+    game_state.serve_meal(&maid, BED, INN_SOUP).await;
+    let meal_id = served_meal(&game_state).await;
+    game_state.eat_meal(&guest, meal_id).await;
+
+    game_state.tick_xp_recovery(Duration::from_secs(60)).await;
+    game_state.tick_xp_recovery(Duration::from_secs(60)).await;
+    let paid = xp::soup_recovered_by(lost, 2);
+    assert_eq!(xp_of(&game_state, &guest).await, after + paid);
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    game_state.mark_in_combat(&guest).await;
+    game_state.tick_xp_recovery(Duration::from_secs(60)).await;
+    assert_eq!(pending(&game_state, &guest).await, (0, false));
+    game_state.tick_xp_recovery(Duration::from_secs(60)).await;
+    assert_eq!(xp_of(&game_state, &guest).await, after + paid);
+}
+
+#[tokio::test]
+async fn other_dishes_and_npcs_restore_nothing() {
+    let game_state = make_test_game_state("inn_recovery_dish");
+    let at = sick_room(&game_state);
+    let (guest, _, after) = fallen_guest(&game_state, at).await;
+    let maid = add_at(&game_state, "miriel", at, true).await;
+    game_state.serve_meal(&maid, BED, "chicken_rice").await;
+    let meal_id = served_meal(&game_state).await;
+    game_state.eat_meal(&guest, meal_id).await;
+    assert_eq!(xp_of(&game_state, &guest).await, after);
+    assert!(pending(&game_state, &guest).await.0 > 0);
+
+    // Official NPCs are never registered, so a death banks nothing.
+    assert!(!game_state.xp_recovery.read().await.contains_key(&maid));
+}
+
+#[tokio::test]
+async fn lying_down_in_a_sick_room_bed_calls_the_maid_downstairs() {
+    let game_state = make_test_game_state("inn_recovery_call");
+    let at = sick_room(&game_state);
+    let mut maid = make_player("cocoly", at.x, at.z);
+    maid.is_official_npc = true;
+    maid.class = CharacterClass::Maid;
+    let maid_id = maid.id;
+    game_state.add_player(maid).await;
+    let mut maid_rx = game_state.register_direct_channel(&maid_id).await;
+
+    let guest = add_at(&game_state, "guest", at, false).await;
+    game_state
+        .register_xp_recovery(
+            &guest,
+            crate::auth::XpRecoverySave {
+                banked_xp: 100,
+                ..Default::default()
+            },
+        )
+        .await;
+    game_state
+        .set_player_interaction(&guest, Some("rustic_bed".to_string()), Some(BED))
+        .await;
+
+    let calls = drain(&mut maid_rx)
+        .into_iter()
+        .filter(|message| {
+            matches!(message, ServerMessage::SickBedGuest { player_id, bed_id, .. }
+                if *player_id == guest && *bed_id == BED)
+        })
+        .count();
+    assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn maids_are_called_again_until_the_owed_soup_is_at_the_bed() {
+    let game_state = make_test_game_state("inn_recovery_recall");
+    let at = sick_room(&game_state);
+    let (guest, _, _) = fallen_guest(&game_state, at).await;
+    let maid_id = add_at(&game_state, "cocoly", at, true).await;
+    game_state
+        .players
+        .write()
+        .await
+        .get_mut(&maid_id)
+        .unwrap()
+        .class = CharacterClass::Maid;
+    let mut maid_rx = game_state.register_direct_channel(&maid_id).await;
+    let calls = |rx: &mut DirectRx| {
+        drain(rx)
+            .into_iter()
+            .filter(|m| matches!(m, ServerMessage::SickBedGuest { player_id, .. } if *player_id == guest))
+            .count()
+    };
+
+    game_state.tick_sickbed_calls().await;
+    assert_eq!(calls(&mut maid_rx), 1);
+
+    game_state.serve_meal(&maid_id, BED, INN_SOUP).await;
+    game_state.tick_sickbed_calls().await;
+    assert_eq!(calls(&mut maid_rx), 0, "a bowl is waiting");
+
+    let meal_id = served_meal(&game_state).await;
+    game_state.eat_meal(&guest, meal_id).await;
+    game_state.tick_sickbed_calls().await;
+    assert_eq!(calls(&mut maid_rx), 0, "nothing owed");
+}

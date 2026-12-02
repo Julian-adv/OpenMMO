@@ -815,7 +815,17 @@ async fn earth_amulet_adds_max_hp_per_level_without_healing() {
     assert_eq!(vitals(&game_state, &id).await, (100, 113));
     let save = {
         let players = game_state.players.read().await;
-        crate::game_state::player::build_save_data(&players[&id], 1, 0, 0, 0, None, None, 0)
+        crate::game_state::player::build_save_data(
+            &players[&id],
+            1,
+            0,
+            0,
+            0,
+            None,
+            None,
+            0,
+            Default::default(),
+        )
     };
     assert_eq!(save.max_hp, 100, "saves keep the rolled base");
 

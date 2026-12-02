@@ -31,6 +31,7 @@ import { clearArrows } from './arrowStore'
 import { resetFishingStore } from './fishingStore'
 import { resetDiscoveredDungeons } from './dungeonStore'
 import { resetHungerStore } from './hungerStore'
+import { resetXpRecoveryStore } from './xpRecoveryStore'
 import { resetDebuffStore } from './debuffStore'
 import { resetAbilities } from './abilityStore'
 import { resetInspection } from './inspectionStore'
@@ -252,6 +253,7 @@ export const resetGameStore = () => {
   resetFamilyStores()
   resetDiscoveredDungeons()
   resetHungerStore()
+  resetXpRecoveryStore()
   resetDebuffStore()
   resetAbilities()
   resetInspection()

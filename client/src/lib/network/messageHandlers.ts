@@ -180,6 +180,7 @@ import {
 import { capeTextureDialog } from '../stores/capeTextureStore'
 import { setCapeUploadToken } from '../utils/networkUtils'
 import { hungerState, grilling, type HungerBand } from '../stores/hungerStore'
+import { setXpRecovery } from '../stores/xpRecoveryStore'
 import { activeDebuffs, type ActiveDebuff } from '../stores/debuffStore'
 import { debuffPresentation } from '../data/debuffPresentation'
 import { campfireManager } from '../managers/campfireManager'
@@ -764,7 +765,7 @@ import {
   startEstateFurniturePlacement,
   applyEstateFurnitureEditResult,
 } from '../stores/estateFurniturePlacementStore'
-import type { EstateChest, EstateTrophyRecord } from './networkTypes'
+import type { EstateChest, EstateTrophyRecord, XpSource } from './networkTypes'
 import { receiveTrophyRecord } from '../stores/estateTrophyStore'
 import { TerrainSnapshots, type TerrainSnapshot } from './terrainSnapshots'
 import {
@@ -2956,7 +2957,9 @@ export function handleServerMessage(
 
       // A kill's XP lands on the badge as that monster starts going down, so
       // the gauge spark rides the death animation instead of the packet.
-      const killedId: string | null = data.monster_id ?? null
+      const source = data.source as XpSource
+      const killedId: string | null =
+        typeof source === 'object' ? source.Kill.monster_id : null
       const heldForKill =
         isCurrentPlayer &&
         !isStaleGain &&
@@ -2979,7 +2982,11 @@ export function handleServerMessage(
       // Held XP takes its combat-log lines with it, so the badge, the
       // character panel and the chat all turn over on the same beat.
       const lines: string[] = []
-      if (data.xp_amount > 0) {
+      if (source === 'InnRecovery') {
+        lines.push(
+          translate('combat.xpRecovered', { amount: Number(data.xp_amount) })
+        )
+      } else if (data.xp_amount > 0) {
         lines.push(translate('combat.xpGained', { amount: data.xp_amount }))
       } else if (previousLevel !== null) {
         lines.push(
@@ -3156,6 +3163,20 @@ export function handleServerMessage(
     case 'TempHealthUpdate':
       tempHealth.set(data.amount)
       break
+    case 'XpRecoveryUpdate': {
+      setXpRecovery(
+        Number(data.soup_xp),
+        Number(data.buff_xp_left),
+        data.buff_secs_left
+      )
+      if (data.broken_by_combat) {
+        addCombatMessage({
+          text: translate('combat.soupBuffBroken'),
+          sender: 'local',
+        })
+      }
+      break
+    }
     case 'HungerUpdate': {
       const prev = get(hungerState)
       const band = data.state as HungerBand

@@ -151,6 +151,8 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::PlayerRespawned { .. } => "PlayerRespawned",
         ServerMessage::PlayerHealthUpdate { .. } => "PlayerHealthUpdate",
         ServerMessage::XpGained { .. } => "XpGained",
+        ServerMessage::XpRecoveryUpdate { .. } => "XpRecoveryUpdate",
+        ServerMessage::SickBedGuest { .. } => "SickBedGuest",
         ServerMessage::SkillsUpdate { .. } => "SkillsUpdate",
         ServerMessage::FishingCasted { .. } => "FishingCasted",
         ServerMessage::FishingBite { .. } => "FishingBite",

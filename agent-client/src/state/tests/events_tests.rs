@@ -464,9 +464,9 @@ fn monster_damage_and_death_update_local_health() {
     assert_eq!(s.nearby_players[&PlayerId::from(2)].health, 0);
 }
 
-/// A cross-floor respawn queues a visit without changing visible players.
+/// The server's sick-bed notice queues a visit; a respawn alone does not.
 #[test]
-fn a_respawn_records_the_bed_for_the_sickroom_visit() {
+fn a_sickbed_notice_records_the_bed_for_the_sickroom_visit() {
     let (mut s, _rx) = test_state();
     let me = test_player(-1450.0, 4753.0);
     s.self_player_id = Some(me.id);
@@ -480,17 +480,16 @@ fn a_respawn_records_the_bed_for_the_sickroom_visit() {
     s.push_event(ServerMessage::PlayerRespawned {
         player: woken.clone(),
     });
-
-    assert_eq!(s.drain_recent_respawns(), vec![("Hero".to_string(), 53)]);
-    assert!(s.drain_recent_respawns().is_empty(), "drain must consume");
+    assert!(s.drain_sickbed_guests().is_empty());
     assert!(!s.nearby_players.contains_key(&woken.id));
 
-    // An official NPC respawning queues no visit.
-    let mut npc = woken;
-    npc.id = PlayerId::from(8);
-    npc.is_official_npc = true;
-    s.push_event(ServerMessage::PlayerRespawned { player: npc });
-    assert!(s.drain_recent_respawns().is_empty());
+    s.push_event(ServerMessage::SickBedGuest {
+        player_id: woken.id,
+        name: "Hero".to_string(),
+        bed_id: 53,
+    });
+    assert_eq!(s.drain_sickbed_guests(), vec![("Hero".to_string(), 53)]);
+    assert!(s.drain_sickbed_guests().is_empty(), "drain must consume");
 }
 
 #[test]

@@ -461,6 +461,7 @@ async fn sickroom_respawn_notifies_nearby_maids_across_floors_once() {
     dead.health = 0;
     let dead_id = dead.id;
     game.add_player(dead).await;
+    owe_soup(&game, &dead_id).await;
 
     let mut observers = Vec::new();
     for (name, floor, offset, official, class, expected) in [
@@ -490,13 +491,15 @@ async fn sickroom_respawn_notifies_nearby_maids_across_floors_once() {
         let notices: Vec<_> = messages
             .iter()
             .filter_map(|message| match message {
-                ServerMessage::PlayerRespawned { player } if player.id == dead_id => Some(player),
+                ServerMessage::SickBedGuest {
+                    player_id, bed_id, ..
+                } if *player_id == dead_id => Some(*bed_id),
                 _ => None,
             })
             .collect();
         assert_eq!(notices.len(), expected, "{name}");
-        for player in notices {
-            assert_eq!(player.object_id, Some(bed_id));
+        for notice in notices {
+            assert_eq!(notice, bed_id);
         }
         if name == "downstairs_maid" {
             assert!(!messages.iter().any(|message| matches!(message,
@@ -507,7 +510,7 @@ async fn sickroom_respawn_notifies_nearby_maids_across_floors_once() {
 }
 
 #[tokio::test]
-async fn sickroom_respawn_does_not_repeat_a_maid_notice_from_the_death_floor() {
+async fn sickroom_respawn_sends_a_maid_on_the_death_floor_one_notice() {
     let game = make_test_game_state("sickroom_maid_same_origin");
     let respawn = &world_config().respawn;
     let (rx, rz) = respawn.region();
@@ -516,6 +519,7 @@ async fn sickroom_respawn_does_not_repeat_a_maid_notice_from_the_death_floor() {
     dead.health = 0;
     let dead_id = dead.id;
     game.add_player(dead).await;
+    owe_soup(&game, &dead_id).await;
     let mut maid = make_player("nearby_maid", respawn.x, respawn.z);
     maid.class = CharacterClass::Maid;
     maid.is_official_npc = true;
@@ -529,7 +533,7 @@ async fn sickroom_respawn_does_not_repeat_a_maid_notice_from_the_death_floor() {
         drain(&mut channel)
             .iter()
             .filter(|message| matches!(message,
-                ServerMessage::PlayerRespawned { player } if player.id == dead_id
+                ServerMessage::SickBedGuest { player_id, .. } if *player_id == dead_id
             ))
             .count(),
         1
@@ -766,4 +770,16 @@ async fn a_turn_in_place_is_what_a_later_arrival_sees() {
     assert!(snapshot.iter().any(|message| matches!(message,
         ServerMessage::PlayerAppeared { player } if player.id == turner && player.rotation == 1.25
     )));
+}
+
+/// A guest whose last death is still owed the inn soup.
+async fn owe_soup(game: &GameState, id: &PlayerId) {
+    game.register_xp_recovery(
+        id,
+        crate::auth::XpRecoverySave {
+            banked_xp: 100,
+            ..Default::default()
+        },
+    )
+    .await;
 }

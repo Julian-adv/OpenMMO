@@ -3,6 +3,7 @@
   import { skillTooltip } from '../actions/skillTooltip'
   import { formatRemaining } from '../data/debuffPresentation'
   import { visibleAbilityBuffs } from '../stores/abilityStore'
+  import { xpRecovery } from '../stores/xpRecoveryStore'
   import {
     characterPanelTab,
     characterPanelVisible,
@@ -28,6 +29,32 @@
     <span>{time}</span>
   </button>
 {/each}
+
+{#if $xpRecovery}
+  {@const name = $t('xpRecovery.title')}
+  {@const active = $xpRecovery.buffSecsLeft > 0}
+  {@const time = formatRemaining($xpRecovery.buffSecsLeft * 1000, $locale)}
+  {@const amount = (
+    active ? $xpRecovery.buffXpLeft : $xpRecovery.soupXp
+  ).toLocaleString($locale)}
+  {@const description = active
+    ? $t('xpRecovery.buffDescription', { time, amount })
+    : $t('xpRecovery.soupDescription', { amount })}
+  <button
+    class="buff-badge recovery"
+    class:active
+    aria-label={`${name}: ${description}`}
+    use:skillTooltip={{ name, description }}
+    onclick={openStatus}
+  >
+    <span class="soup" aria-hidden="true">🍲</span>
+    <span
+      >{active
+        ? $t('xpRecovery.buff', { time, amount })
+        : $t('xpRecovery.soup', { amount })}</span
+    >
+  </button>
+{/if}
 
 <style>
   .buff-badge {
@@ -61,6 +88,15 @@
   .buff-badge:hover {
     border-color: rgba(242, 223, 169, 0.7);
     background: rgba(38, 30, 16, 0.9);
+  }
+
+  .buff-badge.recovery.active {
+    border-color: rgba(140, 214, 140, 0.5);
+    color: #c9f0c0;
+  }
+
+  .buff-badge .soup {
+    min-width: 20px;
   }
 
   .buff-badge:focus-visible {

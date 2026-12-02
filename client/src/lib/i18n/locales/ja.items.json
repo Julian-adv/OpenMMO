@@ -37,6 +37,8 @@
   "chicken_curry.name": "チキンカレー",
   "chicken_rice.description": "ニンジンとブロッコリーを添えたチキンライス。宿の食卓で提供されます。",
   "chicken_rice.name": "チキンライス",
+  "inn_soup.description": "倒れた者に宿のメイドが運んでくる熱いスープ。宿で飲むと失ったものの一部を取り戻せる。",
+  "inn_soup.name": "滋養スープ",
   "clump_of_kelp.description": "底から引き上げたぬめる海藻の塊。",
   "clump_of_kelp.name": "海藻の塊",
   "coin_pile.description": "ばらばらの銅貨を集めた小さな山。",

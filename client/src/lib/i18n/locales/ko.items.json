@@ -37,6 +37,8 @@
   "chicken_curry.name": "닭고기 카레",
   "chicken_rice.description": "당근과 브로콜리를 곁들인 노릇한 닭고기 덮밥. 여관 식탁에서 제공됩니다.",
   "chicken_rice.name": "닭고기 덮밥",
+  "inn_soup.description": "쓰러졌던 이에게 여관 메이드가 가져다주는 뜨거운 수프. 여관에서 먹으면 잃은 것의 일부를 되찾는다.",
+  "inn_soup.name": "든든한 수프",
   "clump_of_kelp.description": "바닥에서 건져 올린 미끈한 해초 뭉치.",
   "clump_of_kelp.name": "해초 뭉치",
   "coin_pile.description": "흩어진 동화를 작게 모은 더미.",

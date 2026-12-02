@@ -760,6 +760,7 @@
   "server.partyLootPriority": "パーティー：ドロップ優先権 — 最も多くダメージを与えた人が30秒間先に拾えます。",
   "respawn.title": "倒れました",
   "respawn.prompt": "復活しますか？",
+  "respawn.innRecovery": "宿のメイドが運ぶスープを飲み、1時間戦わずにいると経験値を最大{{amount}}まで取り戻せます。",
   "respawn.useItem": "{{item}}を使用（HP {{health}}%、×{{count}}）",
   "respawn.town": "町で復活",
   "shelter.menuTitle": "ここで目覚められる人",
@@ -969,6 +970,10 @@
   "command.adminOnly": "{{name}}：管理者専用",
   "combat.xpGained": "経験値を{{amount}}獲得しました。",
   "combat.xpLost": "死亡ペナルティ：経験値を{{amount}}失いました。",
+  "combat.xpRecovered": "宿で経験値を{{amount}}取り戻しました。",
+  "xpRecovery.buffDescription": "戦闘のない1分ごとに失った経験値の1%を取り戻します。{{time}}でさらに{{amount}}。戦闘が始まると終わります。",
+  "xpRecovery.buff": "{{time}} · +{{amount}}",
+  "combat.soupBuffBroken": "戦闘が始まり、スープの温もりが消えました。ここまで取り戻した経験値は残ります。",
   "combat.deathPenalty": "死亡ペナルティが適用されました。",
   "combat.levelUp": "レベルアップ！レベル{{level}}になりました。",
   "combat.levelDown": "レベルダウン。レベル{{level}}になりました。",
@@ -1296,5 +1301,8 @@
   "estateDefense.banner": "旗",
   "estateTrophy.defended": "{{date}}、旗を守り抜いた",
   "estateTrophy.summoner": "角笛: {{name}}",
-  "estateTrophy.defenders": "共に守った者: {{names}}"
+  "estateTrophy.defenders": "共に守った者: {{names}}",
+  "xpRecovery.soup": "スープ · 最大{{amount}}",
+  "xpRecovery.soupDescription": "病室のベッドか宿の食卓でメイドが運んだスープを飲むと、その後戦闘のない1分ごとに失った経験値の1%を取り戻します。1時間で最大{{amount}}です。",
+  "xpRecovery.title": "宿のスープ"
 }

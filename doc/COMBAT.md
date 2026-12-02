@@ -663,6 +663,7 @@ current_hp = min(current_hp, new_max_hp)
 레벨 1에서는 레벨이 내려가지 않는다.
 
 - 구현: `apply_death_penalty` ([shared/src/xp.rs](../shared/src/xp.rs))
+- 실제로 깎인 양은 여관 메이드의 수프로 일부 되찾을 수 있다. 먹은 뒤 전투 없이 보내는 1분마다 1%, 최대 60% ([INN_RECOVERY.md](INN_RECOVERY.md)).
 
 ---
 

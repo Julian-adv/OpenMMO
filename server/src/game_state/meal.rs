@@ -1,17 +1,20 @@
-//! Table meals: an inn maid sets a dish on the table in front of a seated
-//! guest, who eats it in place (doc/HUNGER.md). Keyed by id, never persisted.
+//! Served meals: an inn maid sets a dish on the table in front of a seated
+//! guest, or at the bedside of one lying down, who eats it in place
+//! (doc/HUNGER.md, doc/INN_RECOVERY.md). Keyed by id, never persisted.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use onlinerpg_shared::furniture::{solid_occupancy, FurniturePlacement};
 use onlinerpg_shared::meal::{
-    is_servable, Meal, MealSlot, CHAIR_TABLE_RADIUS_M, MEAL_EDGE_INSET_M, MEAL_SERVICE_RADIUS_M,
-    TABLE_SURFACE_Y,
+    is_servable, Meal, MealSlot, BED_SERVE_Y, BED_TABLE_RADIUS_M, CHAIR_TABLE_RADIUS_M,
+    MEAL_EDGE_INSET_M, MEAL_SERVICE_RADIUS_M, NIGHTSTAND, NIGHTSTAND_SURFACE_Y, TABLE_SURFACE_Y,
 };
 use onlinerpg_shared::{Player, PlayerId, ServerMessage};
 
+use super::bed_rest::is_bed;
 use super::passability::regions_around;
+use super::player_interaction::placement_position;
 use super::GameState;
 use crate::types::Position;
 
@@ -23,6 +26,8 @@ const MEAL_MAX_AGE: Duration = Duration::from_secs(30 * 60);
 /// The guest's broadcast position is where they stood when they took the
 /// chair, so the chair placement must be about that close.
 const CHAIR_NEAR_GUEST_M: f32 = 3.0;
+/// A bed is long, so its origin can sit further from the lying guest.
+pub(super) const BED_NEAR_GUEST_M: f32 = 3.5;
 
 use onlinerpg_shared::meal::{CHAIR, TABLE};
 
@@ -32,14 +37,70 @@ pub(crate) struct MealEntry {
     pub expires_at: Instant,
 }
 
-/// Chairs and tables by region, retained so a served plate can be resolved
-/// to a table top server-side.
+/// Chairs, tables and nightstands by region, retained so a served plate can
+/// be resolved to a table top or bedside server-side.
 pub(crate) type DiningIndex = HashMap<(i32, i32), Vec<FurniturePlacement>>;
 
-fn seated_on(p: &Player, chair_object_id: u32, floor_level: i8) -> bool {
-    p.object_type.as_deref() == Some(CHAIR)
-        && p.object_id == Some(chair_object_id)
-        && p.floor_level == floor_level
+/// Sitting on the chair, or lying in the bed, `seat_object_id`.
+fn using_seat(p: &Player, seat_object_id: u32, floor_level: i8) -> bool {
+    on_seat(
+        p.object_type.as_deref(),
+        p.object_id,
+        p.floor_level,
+        seat_object_id,
+        floor_level,
+    )
+}
+
+fn on_seat(kind: Option<&str>, id: Option<u32>, floor: i8, seat: u32, seat_floor: i8) -> bool {
+    kind.is_some_and(|kind| kind == CHAIR || is_bed(kind))
+        && id == Some(seat)
+        && floor == seat_floor
+}
+
+/// The nearest placement within `radius` of `near`.
+fn nearest_within<'a>(
+    placements: impl Iterator<Item = &'a FurniturePlacement>,
+    near: &Position,
+    radius: f32,
+) -> Option<&'a FurniturePlacement> {
+    placements
+        .map(|p| (p, placement_position(p).dist_xz_sq(near)))
+        .filter(|(_, d)| *d <= radius * radius)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(p, _)| p)
+}
+
+/// Where a bedside dish goes: on the nearest nightstand top, or else on the
+/// bed beside the guest's hip. Rotation faces the bed.
+pub(crate) fn bedside_spot(
+    bed: &FurniturePlacement,
+    nightstand: Option<&FurniturePlacement>,
+) -> (Position, f32) {
+    if let Some(stand) = nightstand {
+        let rotation =
+            onlinerpg_shared::world::bearing_xz(bed.x - stand.x, bed.z - stand.z).unwrap_or(0.0);
+        return (
+            Position {
+                x: stand.x,
+                y: stand.y + NIGHTSTAND_SURFACE_Y,
+                z: stand.z,
+            },
+            rotation,
+        );
+    }
+    // Bed origins sit at the foot (local z = 0), the headboard toward -z
+    // (doc/assets/props.md); the plate goes beside the hip, clear of the body.
+    let (s, c) = bed.rotation_deg.to_radians().sin_cos();
+    let (lx, lz) = (0.32, -1.1);
+    (
+        Position {
+            x: bed.x + lx * c + lz * s,
+            y: bed.y + BED_SERVE_Y,
+            z: bed.z - lx * s + lz * c,
+        },
+        bed.rotation_deg.to_radians(),
+    )
 }
 
 /// Table-top point in front of `chair` on `table` for `slot`, and the yaw
@@ -83,7 +144,7 @@ impl GameState {
     pub(super) fn sync_dining(&self, rx: i32, rz: i32, placements: &[FurniturePlacement]) {
         let dining: Vec<FurniturePlacement> = placements
             .iter()
-            .filter(|p| p.type_id == CHAIR || p.type_id == TABLE)
+            .filter(|p| p.type_id == CHAIR || p.type_id == TABLE || p.type_id == NIGHTSTAND)
             .cloned()
             .collect();
         let mut index = self.dining.write().unwrap_or_else(|e| e.into_inner());
@@ -110,27 +171,59 @@ impl GameState {
             .flatten()
             .filter(|p| p.floor_level == floor)
             .collect();
-        let d2 = |p: &FurniturePlacement, x: f32, z: f32| (p.x - x).powi(2) + (p.z - z).powi(2);
-        let chair = nearby
-            .iter()
-            .filter(|p| p.type_id == CHAIR && p.id == chair_object_id)
-            .map(|p| (p, d2(p, near.x, near.z)))
-            .filter(|(_, d)| *d <= CHAIR_NEAR_GUEST_M.powi(2))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(p, _)| p)?;
-        let table = nearby
-            .iter()
-            .filter(|p| p.type_id == TABLE)
-            .map(|p| (p, d2(p, chair.x, chair.z)))
-            .filter(|(_, d)| *d <= CHAIR_TABLE_RADIUS_M.powi(2))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(p, _)| p)?;
-        Some(((*chair).clone(), (*table).clone()))
+        let chair = nearest_within(
+            nearby
+                .iter()
+                .copied()
+                .filter(|p| p.type_id == CHAIR && p.id == chair_object_id),
+            near,
+            CHAIR_NEAR_GUEST_M,
+        )?;
+        let table = nearest_within(
+            nearby.iter().copied().filter(|p| p.type_id == TABLE),
+            &placement_position(chair),
+            CHAIR_TABLE_RADIUS_M,
+        )?;
+        Some((chair.clone(), table.clone()))
     }
 
-    /// An official NPC sets `item_def_id` on the table in front of the guest
-    /// sitting on `chair_object_id`.
-    pub async fn serve_meal(&self, player_id: &PlayerId, chair_object_id: u32, item_def_id: &str) {
+    /// The bed `bed_object_id` near the guest and the nightstand beside it,
+    /// if any. Found by proximity like `resolve_table`.
+    fn resolve_bedside(
+        &self,
+        bed_object_id: u32,
+        near: &Position,
+        floor_level: i8,
+    ) -> Option<(FurniturePlacement, Option<FurniturePlacement>)> {
+        let floor = u8::try_from(floor_level).ok()?;
+        let bed = {
+            let index = self.beds.read().unwrap_or_else(|e| e.into_inner());
+            nearest_within(
+                regions_around(near.x, near.z)
+                    .filter_map(|key| index.get(&key))
+                    .flatten()
+                    .filter(|p| p.floor_level == floor && p.id == bed_object_id),
+                near,
+                BED_NEAR_GUEST_M,
+            )?
+            .clone()
+        };
+        let index = self.dining.read().unwrap_or_else(|e| e.into_inner());
+        let nightstand = nearest_within(
+            regions_around(bed.x, bed.z)
+                .filter_map(|key| index.get(&key))
+                .flatten()
+                .filter(|p| p.floor_level == floor && p.type_id == NIGHTSTAND),
+            &placement_position(&bed),
+            BED_TABLE_RADIUS_M,
+        )
+        .cloned();
+        Some((bed, nightstand))
+    }
+
+    /// An official NPC sets `item_def_id` in front of the guest on the chair
+    /// or bed `seat_object_id`.
+    pub async fn serve_meal(&self, player_id: &PlayerId, seat_object_id: u32, item_def_id: &str) {
         let Some(def) = self
             .item_defs
             .get(item_def_id)
@@ -163,34 +256,38 @@ impl GameState {
             let players = self.players.read().await;
             players
                 .get(player_id)
-                .filter(|p| seated_on(p, chair_object_id, floor_level))
+                .filter(|p| using_seat(p, seat_object_id, floor_level))
                 .or_else(|| {
                     near.iter()
                         .filter_map(|(id, _)| players.get(id))
-                        .find(|p| seated_on(p, chair_object_id, floor_level))
+                        .find(|p| using_seat(p, seat_object_id, floor_level))
                 })
-                .map(|p| (p.id, p.name.clone(), p.position))
+                .map(|p| (p.id, p.name.clone(), p.position, p.object_type.clone()))
         };
-        let Some((guest_id, guest_name, guest_position)) = guest else {
+        let Some((guest_id, guest_name, guest_position, seat_kind)) = guest else {
             self.send_system_message(
                 player_id,
-                "Nobody is sitting on that chair within reach — stand beside the seat first.",
+                "Nobody is on that chair or bed within reach — stand beside it first.",
             )
             .await;
             return;
         };
-        let Some((chair, table)) =
-            self.resolve_table(chair_object_id, &guest_position, floor_level)
-        else {
-            self.send_system_message(player_id, "That seat has no table to set a plate on.")
+        let spot = if seat_kind.as_deref() == Some(CHAIR) {
+            self.resolve_table(seat_object_id, &guest_position, floor_level)
+                .map(|(chair, table)| plate_spot(&chair, &table, slot))
+        } else {
+            self.resolve_bedside(seat_object_id, &guest_position, floor_level)
+                .map(|(bed, stand)| bedside_spot(&bed, stand.as_ref()))
+        };
+        let Some((position, rotation)) = spot else {
+            self.send_system_message(player_id, "There is nowhere by that seat to set a plate.")
                 .await;
             return;
         };
-        let (position, rotation) = plate_spot(&chair, &table, slot);
         let meal = Meal {
             id: self.next_instance_id().await,
             item_def_id: item_def_id.to_string(),
-            chair_object_id,
+            seat_object_id,
             for_player: guest_id,
             position,
             rotation,
@@ -204,7 +301,7 @@ impl GameState {
             let replaced = meals
                 .extract_if(|_, e| {
                     e.slot == slot
-                        && e.meal.chair_object_id == chair_object_id
+                        && e.meal.seat_object_id == seat_object_id
                         && e.meal.floor_level == floor_level
                         && e.meal.position.dist_xz_sq(&position) <= CHAIR_TABLE_RADIUS_M.powi(2)
                 })
@@ -243,9 +340,9 @@ impl GameState {
         .await;
     }
 
-    /// Eat the plate served to the chair the player is sitting on. Fills
-    /// satiation to the cap whatever it was; the emptied plate stays on the
-    /// table for the maid to clear.
+    /// Eat the plate served to the chair or bed the player is using. Fills
+    /// satiation to the cap whatever it was; the emptied plate stays for the
+    /// maid to clear. The inn soup also starts the soup buff (doc/INN_RECOVERY.md).
     pub async fn eat_meal(&self, player_id: &PlayerId, meal_id: u64) {
         if self
             .reject_if_defeated(player_id, "You can't eat while defeated")
@@ -268,10 +365,13 @@ impl GameState {
                     .await;
                 return;
             };
-            let seated_here = object_type.as_deref() == Some(CHAIR)
-                && object_id == Some(e.meal.chair_object_id)
-                && floor_level == e.meal.floor_level;
-            if !seated_here {
+            if !on_seat(
+                object_type.as_deref(),
+                object_id,
+                floor_level,
+                e.meal.seat_object_id,
+                e.meal.floor_level,
+            ) {
                 self.send_system_message(player_id, "Take the seat in front of the plate to eat.")
                     .await;
                 return;
@@ -309,6 +409,9 @@ impl GameState {
         self.settle_meal(player_id, outcome, gained).await;
         if let Some(units) = alcohol {
             self.apply_alcohol(player_id, units).await;
+        }
+        if self.starts_soup_buff(&meal.item_def_id) {
+            self.start_soup_buff(player_id).await;
         }
     }
 
@@ -362,7 +465,7 @@ impl GameState {
                     (
                         e.meal.id,
                         e.meal.for_player,
-                        e.meal.chair_object_id,
+                        e.meal.seat_object_id,
                         e.meal.floor_level,
                     )
                 })
@@ -372,10 +475,10 @@ impl GameState {
             let players = self.players.read().await;
             guests
                 .into_iter()
-                .filter(|(_, pid, chair, floor)| {
+                .filter(|(_, pid, seat, floor)| {
                     !players
                         .get(pid)
-                        .is_some_and(|p| seated_on(p, *chair, *floor))
+                        .is_some_and(|p| using_seat(p, *seat, *floor))
                 })
                 .map(|(id, ..)| id)
                 .collect()

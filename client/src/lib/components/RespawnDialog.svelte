@@ -5,6 +5,7 @@
   import { reviveItem } from '../stores/inventoryStore'
   import { networkManager } from '../network/socket'
   import { respawnOptions, type RespawnPlace } from '../stores/respawnStore'
+  import { xpRecovery } from '../stores/xpRecoveryStore'
 
   interface Props {
     onRespawn: (place: RespawnPlace) => void
@@ -31,6 +32,13 @@
   <div class="respawn-dialog" role="dialog" aria-modal="true">
     <h2>{$t('respawn.title')}</h2>
     <p>{$t('respawn.prompt')}</p>
+    {#if $xpRecovery && $xpRecovery.soupXp > 0}
+      <p class="recovery">
+        {$t('respawn.innRecovery', {
+          amount: $xpRecovery.soupXp.toLocaleString($locale),
+        })}
+      </p>
+    {/if}
     <div class="respawn-actions">
       {#if $reviveItem}
         <button
@@ -102,6 +110,11 @@
   .respawn-dialog p {
     margin: 0 0 16px 0;
     color: #d4d4d4;
+  }
+
+  .respawn-dialog p.recovery {
+    color: #f2dfa9;
+    font-size: 13px;
   }
 
   .respawn-actions {

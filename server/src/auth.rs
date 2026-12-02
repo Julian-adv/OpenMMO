@@ -24,7 +24,7 @@ pub use bans::{ban_message, DEFAULT_BAN_REASON};
 pub use characters::CharacterListing;
 #[cfg(test)]
 pub use characters::CharacterRecord;
-pub use persistence::{CharacterSaveData, ItemRow, SkillRow, TradeLedgerEntry};
+pub use persistence::{CharacterSaveData, ItemRow, SkillRow, TradeLedgerEntry, XpRecoverySave};
 pub use pricing::{PricingMeeting, PricingState, PRICING_MEASURE_DAYS};
 #[path = "auth_character_deletion.rs"]
 mod character_deletion;

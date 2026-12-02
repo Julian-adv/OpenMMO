@@ -7,6 +7,29 @@ use serde::{Deserialize, Serialize};
 
 /// Object type an NPC occupies while asleep.
 pub const BED_OBJECT_TYPE: &str = "bed";
+
+/// Anything one lies in: catalog objects with the `sleep` interaction,
+/// placed in a region or as estate furniture (the aid cot).
+pub fn is_bed_type(object_type: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Entry {
+        id: String,
+        interaction: Option<String>,
+    }
+    static BEDS: std::sync::OnceLock<std::collections::HashSet<String>> =
+        std::sync::OnceLock::new();
+    let model = crate::estate_storage::estate_storage_def(object_type)
+        .map_or(object_type, |def| def.model_id.as_str());
+    BEDS.get_or_init(|| {
+        serde_json::from_str::<Vec<Entry>>(include_str!("../../data/object_catalog.json"))
+            .expect("object_catalog.json is malformed")
+            .into_iter()
+            .filter(|e| e.interaction.as_deref() == Some("sleep"))
+            .map(|e| e.id)
+            .collect()
+    })
+    .contains(model)
+}
 pub const FISHING_ACTION: &str = "fishing";
 pub const CAMPFIRE_MEAL_ACTION: &str = "campfire_meal";
 pub const CAMPFIRE_ACTION: &str = "campfire";
@@ -150,10 +173,7 @@ impl ScheduleEntry {
     }
 
     pub fn is_sleeping(&self) -> bool {
-        matches!(
-            self.action.as_deref(),
-            Some(BED_OBJECT_TYPE | "rustic_bed" | "ysolde_field_cot")
-        )
+        self.action.as_deref().is_some_and(is_bed_type)
     }
 
     /// A chair entry naming no chair: `pos` is the building's entrance and any free seat inside will do.

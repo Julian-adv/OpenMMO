@@ -25,8 +25,9 @@ const SNOW_GRUMBLE_EVERY: u32 = 6;
 
 impl SharedState {
     /// Hand the queued sick-room respawns to the driver, emptying the queue.
-    pub fn drain_recent_respawns(&mut self) -> Vec<(String, u32)> {
-        self.recent_respawns.drain(..).collect()
+    /// Guests in a sick-room bed (`SickBedGuest`): `(name, bed id)`.
+    pub fn drain_sickbed_guests(&mut self) -> Vec<(String, u32)> {
+        self.sickbed_guests.drain(..).collect()
     }
 
     /// Hand the queued chair seatings to the driver, emptying the queue.
@@ -640,18 +641,6 @@ impl SharedState {
                     self.self_player = Some(player.clone());
                     self.relocate_self(player.position, player.rotation, player.floor_level);
                 } else {
-                    // The server delivers respawns across floors; who is in
-                    // sight stays the AOI's call (PlayerAppeared/Left), so
-                    // only note the woken sleeper for the sick-room visit.
-                    if !player.is_official_npc {
-                        if let Some(bed_id) = player.object_id {
-                            push_capped(
-                                &mut self.recent_respawns,
-                                (player.name.clone(), bed_id),
-                                MAX_RECENT_RESPAWNS,
-                            );
-                        }
-                    }
                     if let Some(p) = self.nearby_players.get_mut(&player.id) {
                         *p = player.clone();
                     }
@@ -1004,6 +993,12 @@ impl SharedState {
                 self.trade_declined_until
                     .insert(*player_id, now + TRADE_DECLINE_COOLDOWN);
             }
+            // Sent to inn staff on any floor (doc/INN_RECOVERY.md).
+            ServerMessage::SickBedGuest { name, bed_id, .. } => push_capped(
+                &mut self.sickbed_guests,
+                (name.clone(), *bed_id),
+                MAX_SICKBED_GUESTS,
+            ),
             ServerMessage::PlayerInteractionChanged {
                 player_id,
                 object_type,

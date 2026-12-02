@@ -699,11 +699,17 @@ export type ServerTipHat = {
   accepts_song_requests: boolean
 }
 
-/** A dish the inn maid set on a table in front of a seated guest. */
+/** Where an XpGained change came from. */
+export type XpSource =
+  | { Kill: { monster_id: string } }
+  | 'DeathPenalty'
+  | 'InnRecovery'
+
+/** A dish the inn maid set in front of a seated or bedded guest. */
 export type ServerMeal = {
   id: number
   item_def_id: string
-  chair_object_id: number
+  seat_object_id: number
   for_player: number
   position: Position
   rotation: number

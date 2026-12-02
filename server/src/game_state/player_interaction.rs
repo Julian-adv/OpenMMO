@@ -19,7 +19,6 @@ struct CatalogInteraction {
 
 #[derive(Clone, Copy)]
 pub(super) struct InteractionPose {
-    pub sleep: bool,
     pub offset: Position,
 }
 
@@ -34,17 +33,15 @@ pub(super) fn interaction_pose(kind: &str) -> Option<InteractionPose> {
             entries
                 .into_iter()
                 .filter_map(|entry| {
-                    let sleep = match entry.interaction.as_deref()? {
-                        "sit" => false,
-                        "sleep" => true,
-                        _ => return None,
-                    };
+                    if !matches!(entry.interaction.as_deref()?, "sit" | "sleep") {
+                        return None;
+                    }
                     let offset = entry.interact_offset.unwrap_or(Position {
                         x: 0.0,
                         y: 0.0,
                         z: 0.0,
                     });
-                    Some((entry.id, InteractionPose { sleep, offset }))
+                    Some((entry.id, InteractionPose { offset }))
                 })
                 .collect()
         })
@@ -427,6 +424,20 @@ impl GameState {
             && previous.object_type.as_deref() == Some(onlinerpg_shared::messages::MUSIC_EMOTE)
         {
             self.interrupt_battle_hymn(player_id).await;
+        }
+        if object_type.as_deref().is_some_and(super::bed_rest::is_bed)
+            && object_id != previous.object_id
+        {
+            if let Some(guest) = self
+                .players
+                .read()
+                .await
+                .get(player_id)
+                .filter(|guest| self.in_sickbed(guest))
+                .cloned()
+            {
+                self.call_sickbed_maids(&guest).await;
+            }
         }
         true
     }

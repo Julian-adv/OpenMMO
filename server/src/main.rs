@@ -940,6 +940,7 @@ async fn main() -> ExitCode {
                 if count.is_multiple_of(4) {
                     game_state.tick_campfires().await;
                     game_state.tick_meals().await;
+                    game_state.tick_xp_recovery(Duration::from_secs(1)).await;
                     game_state.tick_rain_soaking(Duration::from_secs(1)).await;
                     game_state
                         .tick_campfire_drying(Duration::from_secs(1))
@@ -947,6 +948,10 @@ async fn main() -> ExitCode {
                     game_state.tick_debuffs().await;
                     game_state.tick_buffs().await;
                     game_state.tick_food_regeneration().await;
+                }
+                // Every minute: maids again for guests still owed soup.
+                if count.is_multiple_of(240) {
+                    game_state.tick_sickbed_calls().await;
                 }
             }
         },

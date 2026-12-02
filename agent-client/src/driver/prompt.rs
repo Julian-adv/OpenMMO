@@ -838,14 +838,48 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             total_xp,
             new_level,
             leveled_up,
+            source,
             ..
         } => {
-            let mut s = format!("[XP] +{xp_amount} (total: {total_xp}, level: {new_level})");
+            let from = if *source == onlinerpg_shared::messages::XpSource::InnRecovery {
+                " won back at the inn"
+            } else {
+                ""
+            };
+            let mut s =
+                format!("[XP] +{xp_amount}{from} (total: {total_xp}, level: {new_level})");
             if *leveled_up {
                 s.push_str(" LEVEL UP!");
             }
             Some(s)
         }
+        ServerMessage::XpRecoveryUpdate {
+            broken_by_combat: true,
+            ..
+        } => Some(
+            "[InnRecovery] Combat ended the soup's effect; the XP won back so far stays."
+                .to_string(),
+        ),
+        ServerMessage::XpRecoveryUpdate {
+            soup_xp,
+            buff_xp_left,
+            buff_secs_left,
+            ..
+        } if *soup_xp > 0 || *buff_secs_left > 0 => Some(if *buff_secs_left > 0 {
+            format!(
+                "[InnRecovery] The inn soup is working: {buff_xp_left} more XP of your death \
+                 loss comes back over {} min, 1% a minute, as long as you stay out of \
+                 combat. Any fight ends it.",
+                buff_secs_left.div_ceil(60)
+            )
+        } else {
+            format!(
+                "[InnRecovery] Up to {soup_xp} XP of your last death's loss can come back. \
+                 Eat the hearty soup an inn maid brings to a sick-room bed or an inn table, \
+                 then stay out of combat: each minute returns 1% of the loss, for up to an \
+                 hour."
+            )
+        }),
         ServerMessage::CharacterError { message } => Some(format!("[CharacterError] {message}")),
         ServerMessage::CharacterCreated { character } => Some(format!(
             "[CharacterCreated] id={} {} Lv.{} {:?}",

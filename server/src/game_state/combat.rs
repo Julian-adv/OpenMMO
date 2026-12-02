@@ -23,13 +23,13 @@ impl From<EffectiveStats> for ServerMessage {
     }
 }
 use crate::types::{
-    AttackRejectReason, CharacterClass, MonsterLifecycle, MonsterState, PlayerId, Position,
-    ServerMessage,
+    AttackRejectReason, CharacterAttributes, CharacterClass, MonsterLifecycle, MonsterState,
+    PlayerId, Position, ServerMessage,
 };
 use onlinerpg_shared::ability::AbilityId;
 use onlinerpg_shared::interest::{Bounds, Space, SubjectArea};
 use onlinerpg_shared::inventory::{EquipSlot, GroundItem, ItemInstance, PlayerInventory};
-use onlinerpg_shared::messages::SkillVictim;
+use onlinerpg_shared::messages::{SkillVictim, XpSource};
 use onlinerpg_shared::monster_ai::{SkillArea, SkillDamage, GROUND_STRIKE_RADIUS, REACH_SLACK};
 use onlinerpg_shared::monster_body::reach_point;
 use onlinerpg_shared::reach::{PLAYER_MELEE_REACH_METERS, REACH_SLACK_METERS};
@@ -39,6 +39,15 @@ use std::f32::consts::TAU;
 use std::sync::LazyLock;
 use std::time::Duration;
 use tracing::{debug, info, warn};
+
+/// XP already added under `player_characters`, awaiting `settle_xp_grants`.
+pub(super) struct XpGrant {
+    pub player_id: PlayerId,
+    pub amount: u64,
+    pub old_xp: u64,
+    pub new_xp: u64,
+    pub attributes: CharacterAttributes,
+}
 
 const WEAPON_DROP_OFFSET_METERS: f32 = 2.0;
 // Out-of-range swings may still pull aggro when the monster is plausibly
@@ -590,6 +599,7 @@ impl super::GameState {
                     | ItemEffect::CoversEyes
                     | ItemEffect::Hit(_)
                     | ItemEffect::Telepathy
+                    | ItemEffect::SoupRecovery
                     | ItemEffect::CriticalChance(_)
                     | ItemEffect::CarryCapacity(_)
                     | ItemEffect::MaxHpPerLevel(_) => {}
@@ -1612,10 +1622,28 @@ impl super::GameState {
                 if let Some(entry) = map.get_mut(&player_id) {
                     let old_xp = entry.0;
                     entry.0 += u64::from(xp_amount);
-                    grants.push((player_id, xp_amount, old_xp, entry.0, entry.1.clone()));
+                    grants.push(XpGrant {
+                        player_id,
+                        amount: u64::from(xp_amount),
+                        old_xp,
+                        new_xp: entry.0,
+                        attributes: entry.1.clone(),
+                    });
                 }
             }
         }
+        self.settle_xp_grants(
+            &grants,
+            XpSource::Kill {
+                monster_id: monster_id.to_string(),
+            },
+        )
+        .await;
+    }
+
+    /// Everything after XP was added under `player_characters`: level-ups
+    /// (HP rolls plus the full heal), dirty marks and the XpGained notice.
+    pub(super) async fn settle_xp_grants(&self, grants: &[XpGrant], source: XpSource) {
         if grants.is_empty() {
             return;
         }
@@ -1627,7 +1655,14 @@ impl super::GameState {
         let mut leveled = Vec::new();
         {
             let mut players = self.players.write().await;
-            for (player_id, xp_amount, old_xp, new_xp, attributes) in &grants {
+            for XpGrant {
+                player_id,
+                amount: xp_amount,
+                old_xp,
+                new_xp,
+                attributes,
+            } in grants
+            {
                 let old_level = xp::level_from_xp(*old_xp);
                 let new_level = xp::level_from_xp(*new_xp);
                 let leveled_up = new_level > old_level;
@@ -1680,7 +1715,7 @@ impl super::GameState {
         self.dirty_players
             .write()
             .await
-            .extend(grants.iter().map(|(id, ..)| *id));
+            .extend(grants.iter().map(|grant| grant.player_id));
         for id in &leveled {
             // A level-up heals even the dead back to full.
             self.clear_stone_corpse(id).await;
@@ -1711,7 +1746,7 @@ impl super::GameState {
                     leveled_up: leveled_at.is_some(),
                     max_hp,
                     current_hp,
-                    monster_id: Some(monster_id.to_string()),
+                    source: source.clone(),
                 },
             )
             .await;
@@ -2548,6 +2583,7 @@ impl super::GameState {
         // would drop it.
         let applied = {
             let mut map = self.player_characters.write().await;
+            let mut recovery = self.xp_recovery.write().await;
             map.get_mut(player_id).and_then(|entry| {
                 let mut penalty = xp::apply_death_penalty(entry.0);
                 if let Some(def) = npc_def {
@@ -2564,12 +2600,20 @@ impl super::GameState {
                     return None;
                 }
                 entry.0 = penalty.new_xp;
-                Some((penalty, entry.1.clone()))
+                // Official NPCs are never registered, so they bank nothing.
+                let banked = recovery.get_mut(player_id).map(|pending| {
+                    pending.bank_loss(penalty.old_xp - penalty.new_xp);
+                    *pending
+                });
+                Some((penalty, entry.1.clone(), banked))
             })
         };
-        let Some((penalty, attributes)) = applied else {
+        let Some((penalty, attributes, banked)) = applied else {
             return;
         };
+        if let Some(pending) = banked {
+            self.send_xp_recovery(player_id, pending, false).await;
+        }
 
         let player_name = self.player_name_of(player_id).await;
 
@@ -2653,7 +2697,7 @@ impl super::GameState {
                 leveled_up: false,
                 max_hp: max_hp_for_msg,
                 current_hp: current_hp_for_msg,
-                monster_id: None,
+                source: XpSource::DeathPenalty,
             },
         )
         .await;
