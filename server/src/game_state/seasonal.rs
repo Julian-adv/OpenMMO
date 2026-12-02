@@ -122,6 +122,14 @@ impl GameState {
         self.seasonal_props_read().runs(event)
     }
 
+    fn running_events(&self) -> Vec<bool> {
+        let props = self.seasonal_props_read();
+        seasonal_event_defs()
+            .iter()
+            .map(|def| props.runs(&def.id))
+            .collect()
+    }
+
     /// The seasonal props standing today in this region.
     pub(super) fn seasonal_placements_in(&self, rx: i32, rz: i32) -> Vec<FurniturePlacement> {
         self.seasonal_props_read()
@@ -209,9 +217,12 @@ impl GameState {
     /// Put props up and take them down as the real-world date crosses the
     /// edge of a run.
     pub async fn refresh_seasonal_props(&self) {
+        let running = self.running_events();
         let regions = self.set_seasonal_date(today_kst());
         self.resync_seasonal_regions(regions).await;
-        self.redress_seasonal_npcs().await;
+        if self.running_events() != running {
+            self.redress_seasonal_npcs().await;
+        }
     }
 
     /// Run `event` on `schedule` from now on. Stored first, so a schedule
@@ -246,10 +257,13 @@ impl GameState {
             error!("Seasonal schedule write failed: {err}");
             return Err("Season: could not store the schedule.".to_string());
         }
+        let running = self.running_events();
         let regions = self.apply_seasonal_schedule(&def.id, schedule);
         info!(admin = ?admin_id, event = %def.id, ?schedule, "seasonal schedule set");
         self.resync_seasonal_regions(regions).await;
-        self.redress_seasonal_npcs().await;
+        if self.running_events() != running {
+            self.redress_seasonal_npcs().await;
+        }
         Ok(())
     }
 

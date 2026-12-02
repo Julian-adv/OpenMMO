@@ -59,13 +59,11 @@ fit['heel_lift_m'] = lift
 
 keep = faces[~blue]
 labels = source.components(keep)
-pieces = []
+parts, components = {}, []
 for label in sorted(np.unique(labels), key=lambda label: -(labels == label).sum()):
     triangles = keep[labels == label]
     low, high = source.extent(triangles)
-    pieces.append((triangles, low, high))
-parts = {}
-for triangles, low, high in pieces:
+    components.append({'triangles': len(triangles), 'min': low.round(3).tolist(), 'max': high.round(3).tolist()})
     if low[1] > HEAD:
         parts.setdefault('helmet', []).append(triangles)
     elif low[1] < FLOOR:
@@ -78,7 +76,7 @@ report = {'tool': 'tools/split-female-santa-outfit.py', 'source': str(SOURCE.rel
           'source_sha256': hashlib.sha256(SOURCE.read_bytes()).hexdigest(), 'body': str(BODY.relative_to(ROOT)),
           'hair': str(HAIR.relative_to(ROOT)), 'alignment': fit, 'source_triangles': len(faces),
           'mannequin_triangles': int(blue.sum()),
-          'components': [{'triangles': len(t), 'min': lo.round(3).tolist(), 'max': hi.round(3).tolist()} for t, lo, hi in pieces],
+          'components': components,
           'parts': source.part_report(parts),
           'output': str(output.relative_to(ROOT)), 'output_sha256': hashlib.sha256(output.read_bytes()).hexdigest()}
 (DIRECTORY / 'split.json').write_text(json.dumps(report, indent=2) + '\n')

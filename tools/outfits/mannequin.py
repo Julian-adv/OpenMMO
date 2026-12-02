@@ -113,17 +113,21 @@ class Source:
                 'mannequin_vertices': len(mannequin), 'mean_distance_m': float(distance.mean()),
                 'p95_distance_m': float(np.percentile(distance, 95))}
 
-    def clip(self, triangles, height, normal=(0, 1, 0)):
-        """Split triangles crossing the plane `normal · p = height` so each lies on one side of it."""
-        normal = np.asarray(normal, float)
-        side = self.points[triangles] @ normal > height
+    def clip(self, triangles, height=0, normal=(0, 1, 0), value=None):
+        """Split triangles crossing the plane `normal · p = height` so each lies on one side of it.
+
+        `value`, one number per point, replaces the plane: triangles are split where it crosses zero.
+        """
+        if value is None:
+            value = self.points @ np.asarray(normal, float) - height
+        side = value[triangles] > 0
         crossing = side.any(1) & ~side.all(1)
         made, added = {}, []
 
         def cut(a, b):
             key = (min(a, b), max(a, b))
             if key not in made:
-                t = (height - self.points[a] @ normal) / ((self.points[b] - self.points[a]) @ normal)
+                t = value[a] / (value[a] - value[b])
                 shading = self.normals[a] + t * (self.normals[b] - self.normals[a])
                 added.append((self.points[a] + t * (self.points[b] - self.points[a]), shading / np.linalg.norm(shading),
                               self.uv[a] + t * (self.uv[b] - self.uv[a])))

@@ -542,7 +542,8 @@ impl super::GameState {
         let Some(def) = npc_defs().get_by_npc_name(npc_name) else {
             return;
         };
-        self.seed_npc_items(npc_player_id, &def.issued()).await;
+        let issued: Vec<String> = def.issued().cloned().collect();
+        self.seed_npc_items(npc_player_id, &issued).await;
         self.dress_npc(npc_player_id, def).await;
     }
 
@@ -561,12 +562,8 @@ impl super::GameState {
             let Some(def) = npc_defs().get_by_npc_name(&name) else {
                 continue;
             };
-            if def.seasonal_event.is_none() || !self.dress_npc(&id, def).await {
-                continue;
-            }
-            let snapshot = self.inventories.read().await.get(&id).cloned();
-            if let Some(snapshot) = snapshot {
-                self.send_inventory_snapshot(&id, snapshot).await;
+            if def.seasonal_event.is_some() && self.dress_npc(&id, def).await {
+                self.push_inventory_update(&id).await;
             }
         }
     }

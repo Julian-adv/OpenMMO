@@ -502,18 +502,11 @@ const femaleStyle = (itemId: string | null | undefined): Style | null => {
   if (!itemId) return null
   const item = getItemDef(itemId)
   const model = item?.worldModel ?? ''
-  if (model.startsWith('armor/valkyrie_')) return 'valkyrie'
-  if (model.startsWith('armor/caveman_')) return 'caveman'
-  if (model.startsWith('armor/priest_')) return 'priest'
-  if (model.startsWith('armor/ranger_')) return 'ranger'
-  if (model.startsWith('armor/bard_')) return 'bard'
-  if (model.startsWith('armor/ceremony_')) return 'ceremony'
-  if (model.startsWith('armor/shopkeeper_')) return 'shopkeeper'
-  if (model === 'armor/chain_mail.glb' || model.startsWith('armor/guard_'))
-    return 'guard'
-  if (model.startsWith('armor/maid_')) return 'maid'
-  if (model.startsWith('armor/pink_maid_')) return 'pink_maid'
-  if (model.startsWith('armor/santa_')) return 'santa'
+  if (model === 'armor/chain_mail.glb') return 'guard'
+  const outfit = (Object.keys(LAZY_STYLES) as Style[]).find((style) =>
+    model.startsWith(`armor/${prefixes[style]}`)
+  )
+  if (outfit) return outfit
   if (model.startsWith('armor/rogue_') || ROGUE_LEATHER_MODELS.has(model))
     return 'rogue'
   return item?.material === 'leather' || model.startsWith('armor/barbarian_')

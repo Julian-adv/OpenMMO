@@ -107,19 +107,12 @@ impl NpcDefinition {
     }
 
     pub fn in_loadout(&self, item_def_id: &str) -> bool {
-        self.loadout
-            .iter()
-            .chain(&self.seasonal_loadout)
-            .any(|id| id == item_def_id)
+        self.issued().any(|id| id == item_def_id)
     }
 
     /// Every piece issued to this NPC, worn or kept for its season.
-    pub fn issued(&self) -> Vec<String> {
-        self.loadout
-            .iter()
-            .chain(&self.seasonal_loadout)
-            .cloned()
-            .collect()
+    pub fn issued(&self) -> impl Iterator<Item = &String> {
+        self.loadout.iter().chain(&self.seasonal_loadout)
     }
 
     /// The pieces worn while `runs` says whether an event is on.
@@ -181,7 +174,7 @@ impl NpcDefs {
                 "NPC {} lists an item as both loadout and keepsake",
                 def.npc_name
             );
-            for id in def.loadout.iter().chain(&def.seasonal_loadout) {
+            for id in def.issued() {
                 assert!(
                     item_defs().get(id).is_some(),
                     "NPC {} loadout item {id} is not in items.csv",
@@ -258,11 +251,10 @@ mod tests {
     #[test]
     fn the_inn_maids_wear_santa_clothes_in_the_winter_season() {
         let miriel = npc_defs().get_by_npc_name("Miriel").expect("Miriel");
-        assert_eq!(
-            miriel.worn_loadout(|event| event == "winter")[1],
-            "santa_top"
-        );
-        assert_eq!(miriel.worn_loadout(|_| false)[1], "maid_top");
+        let wears =
+            |runs: bool, id: &str| miriel.worn_loadout(|_| runs).iter().any(|worn| worn == id);
+        assert!(wears(true, "santa_top") && !wears(true, "maid_top"));
+        assert!(wears(false, "maid_top") && !wears(false, "santa_top"));
         assert!(miriel.in_loadout("santa_top") && miriel.in_loadout("maid_top"));
     }
 }
