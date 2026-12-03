@@ -1247,6 +1247,13 @@
 
   function loadSocialAnimations(): Promise<void> {
     if (socialLoadPromise) return socialLoadPromise
+    const femaleOnly = <T,>(load: () => Promise<T>, what: string) =>
+      isModularFemaleModel(modelPath)
+        ? load().catch((error) => {
+            console.error(`Failed to load ${what} seated clips`, error)
+            return undefined
+          })
+        : undefined
     socialLoadPromise = (async () => {
       const [socialGltf, fishingGltf, skirtSeat, crossSeat] = await Promise.all(
         [
@@ -1258,18 +1265,8 @@
             modelPath,
             CHARACTER_ANIMATION_PACK_PATHS.fishing
           ),
-          isModularFemaleModel(modelPath)
-            ? loadFemaleSeatedSkirtClips().catch((error) => {
-                console.error('Failed to load skirt seated clips', error)
-                return undefined
-              })
-            : undefined,
-          isModularFemaleModel(modelPath)
-            ? loadFemaleSeatedCrossClips().catch((error) => {
-                console.error('Failed to load crossed seated clips', error)
-                return undefined
-              })
-            : undefined,
+          femaleOnly(loadFemaleSeatedSkirtClips, 'skirt'),
+          femaleOnly(loadFemaleSeatedCrossClips, 'crossed'),
         ]
       )
       if (skirtSeat) skirtSeatClips = skirtSeat
@@ -1575,10 +1572,6 @@
         interactionAnim === SitAnimationName.SIT
           ? SitAnimationName.STAND_TO_SIT
           : interactionAnim
-      if (interactionAnim === SitAnimationName.SIT) {
-        sitSequence.lastTime = 0
-        sitSequence.crossLoopsRemaining = 0
-      }
       clip = clipName ? resolveSocialClip(clipName) : undefined
       // Hold the seated lower body while casting.
       if (clip && boating && fishingInteraction) {
@@ -1719,14 +1712,15 @@
     })
   })
 
-  /** Seated sequence: sit down → idle loop, handing off to talk or multi-loop crossed-leg idle. */
+  const hasCrossClips = () =>
+    !!resolveSocialClip(SitAnimationName.CROSS_ENTER) &&
+    !!resolveSocialClip(SitAnimationName.CROSS_IDLE) &&
+    !!resolveSocialClip(SitAnimationName.CROSS_EXIT)
+
+  /** Seated sequence: sit down → idle loop, then talk or a crossed-leg hold. */
   function advanceSitSequence() {
     if (!currentAction) return
     const clip = currentAction.getClip()
-    const hasCrossClips =
-      !!resolveSocialClip(SitAnimationName.CROSS_ENTER) &&
-      !!resolveSocialClip(SitAnimationName.CROSS_IDLE) &&
-      !!resolveSocialClip(SitAnimationName.CROSS_EXIT)
     const next = stepSitSequence(
       sitSequence,
       clip.name,

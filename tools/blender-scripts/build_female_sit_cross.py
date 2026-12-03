@@ -2,11 +2,10 @@
 
 import math
 from pathlib import Path
-import sys
 import tempfile
 
 import bpy
-from mathutils import Matrix, Quaternion, Vector
+from mathutils import Quaternion, Vector
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE_GLB = ROOT / "assets/modular_human_female_01/rig_v1/female-base.glb"
@@ -15,9 +14,9 @@ BLEND_PATH = OUT_DIR / "female_sit_cross.blend"
 RAW_GLB = Path(tempfile.gettempdir()) / "female_sit_cross_raw.glb"
 
 FPS = 30
-ENTER_FRAMES = 45   # 1.50s
-IDLE_FRAMES = 180   # 6.00s seamless loop
-EXIT_FRAMES = 45    # 1.50s
+ENTER_FRAMES = 45
+IDLE_FRAMES = 180
+EXIT_FRAMES = 45
 
 
 def smoothstep(t):
@@ -155,8 +154,7 @@ def eval_crossed_pose(arm, base_pose, cross_t, lift_arc=0.0, hand_lift=0.0, idle
         foot_swing = math.sin(w + 0.4) + 0.30 * math.sin(2.0 * w + 0.2)
         foot_bob = math.sin(w - 0.3)
 
-    # Subtle hip weight shift onto left buttock + forward-upright pelvis (-X in Z-up/-Y-forward)
-    # so lifting skirts drape smoothly over the crossed thigh instead of flaring upward.
+    # Weight on the left buttock, pelvis upright, so lifting skirts drape over the crossed thigh.
     hips_base = base_pose["Hips"]["world_head"]
     hips_target = hips_base + Vector((0.012 * s, 0.008 * s, 0.0))
     set_hips_world_position(arm, hips_target)
@@ -164,22 +162,21 @@ def eval_crossed_pose(arm, base_pose, cross_t, lift_arc=0.0, hand_lift=0.0, idle
     apply_world_delta(arm, "Hips", Vector((0.0, 1.0, 0.0)), math.radians(-2.0 * s))
     apply_world_delta(arm, "Hips", Vector((0.0, 0.0, 1.0)), math.radians(4.5 * s))
 
-    # Counter-balance pelvic tilt so upper torso stays comfortably poised + breathing.
-    spine_lean = math.radians(3.2 * lift_arc + 6.5 * s)
+    # Counter the pelvic tilt.
+    spine_lean = math.radians(4.5 * lift_arc + 6.5 * s)
     apply_world_delta(arm, "Spine", Vector((1.0, 0.0, 0.0)), spine_lean)
     apply_world_delta(arm, "Spine", Vector((0.0, 1.0, 0.0)), math.radians(1.4 * s))
     apply_world_delta(arm, "Spine1", Vector((1.0, 0.0, 0.0)), math.radians(0.7 * breath))
     apply_world_delta(arm, "Spine2", Vector((1.0, 0.0, 0.0)), math.radians(0.8 * breath))
     apply_world_delta(arm, "Spine2", Vector((0.0, 0.0, 1.0)), math.radians(-2.5 * s + 0.8 * gaze_yaw))
 
-    # Poised head/neck posture + slow idle glance.
     apply_world_delta(arm, "Neck", Vector((0.0, 0.0, 1.0)), math.radians(-2.0 * s + 1.8 * gaze_yaw))
     apply_world_delta(arm, "Neck", Vector((0.0, 1.0, 0.0)), math.radians(1.0 * s + 0.6 * gaze_tilt))
     apply_world_delta(arm, "Head", Vector((0.0, 0.0, 1.0)), math.radians(-3.0 * s + 3.2 * gaze_yaw))
     apply_world_delta(arm, "Head", Vector((0.0, 1.0, 0.0)), math.radians(1.5 * s + 1.2 * gaze_tilt))
     apply_world_delta(arm, "Head", Vector((1.0, 0.0, 0.0)), math.radians(-2.2 * s + 0.6 * breath))
 
-    # Left (supporting) leg glides inward and slightly forward so knee sits gracefully lower.
+    # Supporting leg moves inward and forward so the knee sits lower.
     l_foot_base = base_pose["LeftFoot"]["world_head"]
     l_foot_cross = Vector((0.022, -0.500, l_foot_base.z))
     l_foot_tgt = l_foot_base.lerp(l_foot_cross, s)
@@ -187,45 +184,41 @@ def eval_crossed_pose(arm, base_pose, cross_t, lift_arc=0.0, hand_lift=0.0, idle
     l_foot_q = (Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-8.0 * s)) @ base_pose["LeftFoot"]["world_quat"]).normalized()
     solve_limb_world(arm, "LeftUpLeg", "LeftLeg", "LeftFoot", l_foot_tgt, l_knee_pole, l_foot_q)
 
-    # Right (crossed) leg: knee sits cleanly over left thigh without flaring skirts upward.
+    # Crossed knee rests on the left thigh; lifts higher during swing-over.
     r_knee_base = base_pose["RightLeg"]["world_head"]
     r_knee_cross = Vector((0.092, -0.382, 0.582))
     r_knee_tgt = r_knee_base.lerp(r_knee_cross, s)
-    r_knee_tgt.z += 0.120 * lift_arc
-    r_knee_tgt.y -= 0.045 * lift_arc
+    r_knee_tgt.z += 0.200 * lift_arc
+    r_knee_tgt.y -= 0.020 * lift_arc
 
     r_upleg = arm.pose.bones["RightUpLeg"]
     r_leg = arm.pose.bones["RightLeg"]
     r_foot = arm.pose.bones["RightFoot"]
     aim_bone_world(arm, r_upleg, r_leg, r_knee_tgt)
 
-    # Hang right shin down and slightly forward-left of the supporting left shin.
+    # Right shin hangs forward-left of the left shin; extends forward (-Y) during swing-over.
     r_knee_now = world_head(arm, r_leg)
     r_foot_base = base_pose["RightFoot"]["world_head"]
     r_shin_base_dir = (r_foot_base - r_knee_base).normalized()
     r_shin_cross_dir = Vector((0.28, -0.30, -0.91)).normalized()
     r_shin_dir = r_shin_base_dir.lerp(r_shin_cross_dir, s).normalized()
-    # During lift-over, bend knee slightly further back so foot clears the supporting shin.
-    r_shin_dir = (r_shin_dir + Vector((0.06 * lift_arc, 0.24 * lift_arc, 0.08 * lift_arc))).normalized()
+    r_shin_dir = (r_shin_dir + Vector((0.04 * lift_arc, -0.40 * lift_arc, 0.16 * lift_arc))).normalized()
     if idle_phase is not None:
         r_shin_dir = (r_shin_dir + Vector((0.018 * foot_swing, -0.028 * foot_swing, 0.0))).normalized()
     aim_bone_world(arm, r_leg, r_foot, r_knee_now + r_shin_dir * 0.5)
 
-    # Keep RightFoot aligned with the shin's diagonal axis (no lateral ankle inversion),
-    # and keep the ankle slightly flexed (-6 deg) so heeled boots (+30 deg) form a natural
-    # arch without over-extending the instep.
+    # Foot follows the shin; ankle stays 6° flexed so heeled boots do not over-extend.
     r_toe = arm.pose.bones["RightToeBase"]
     foot_fwd = (world_head(arm, r_toe) - world_head(arm, r_foot)).normalized()
     ankle_axis = foot_fwd.cross(r_shin_dir).normalized()
-    r_foot_pitch = math.radians(-6.0 * s + 6.0 * lift_arc + 2.5 * foot_bob)
+    r_foot_pitch = math.radians(-6.0 * s + 2.5 * foot_bob)
     apply_world_delta(arm, "RightFoot", ankle_axis, r_foot_pitch)
     apply_world_delta(arm, "RightToeBase", ankle_axis, math.radians(1.5 * foot_bob))
 
-    # Shoulders follow breathing gently.
     apply_world_delta(arm, "LeftShoulder", Vector((0.0, 1.0, 0.0)), math.radians(0.6 * breath))
     apply_world_delta(arm, "RightShoulder", Vector((0.0, 1.0, 0.0)), math.radians(-0.6 * breath))
 
-    # Hands lift clear during leg-cross transition, then rest gracefully on mid-thigh.
+    # Hands lift clear during the cross, then rest on the thigh.
     r_knee = world_head(arm, r_leg)
     r_hip = world_head(arm, r_upleg)
     thigh_mid = r_hip.lerp(r_knee, 0.62)
@@ -234,30 +227,27 @@ def eval_crossed_pose(arm, base_pose, cross_t, lift_arc=0.0, hand_lift=0.0, idle
     l_hand_base = base_pose["LeftHand"]["world_head"]
     r_hand_base = base_pose["RightHand"]["world_head"]
 
-    # Both hands rest gracefully on top of the crossed thigh (right on mid-thigh, left near knee)
-    # so both sit squarely over the thigh on bare legs and cleanly on top of lifting skirts.
     r_hand_cross = Vector((thigh_mid.x - 0.015, thigh_mid.y - 0.010, thigh_mid.z + 0.090))
     l_hand_cross = Vector((thigh_near_knee.x + 0.045, thigh_near_knee.y + 0.025, thigh_near_knee.z + 0.080))
 
     r_hand_tgt = r_hand_base.lerp(r_hand_cross, s)
     l_hand_tgt = l_hand_base.lerp(l_hand_cross, s)
 
-    r_hand_tgt.z += 0.085 * hand_lift + 0.002 * breath
-    r_hand_tgt.x -= 0.055 * hand_lift
-    l_hand_tgt.z += 0.065 * hand_lift + 0.002 * breath
-    l_hand_tgt.x += 0.045 * hand_lift
+    r_hand_tgt.z += 0.075 * hand_lift + 0.002 * breath
+    r_hand_tgt.x -= 0.095 * hand_lift
+    l_hand_tgt.z += 0.045 * hand_lift + 0.002 * breath
+    l_hand_tgt.x += 0.065 * hand_lift
 
     l_sh = world_head(arm, arm.pose.bones["LeftArm"])
     r_sh = world_head(arm, arm.pose.bones["RightArm"])
     l_elbow_pole = Vector((l_sh.x + 0.075, l_sh.y + 0.08, l_sh.z - 0.27))
     r_elbow_pole = Vector((r_sh.x - 0.075, r_sh.y + 0.08, r_sh.z - 0.27))
 
-    # Keep the natural sit_idle local wrist bend so forearm -> wrist -> palm stays smooth,
-    # with a gentle world pitch-up (-X in Z-up/-Y-forward) so palms lie flat along the thigh.
+    # Keep sit_idle's local wrist bend.
     solve_limb_world(arm, "LeftArm", "LeftForeArm", "LeftHand", l_hand_tgt, l_elbow_pole, None)
     solve_limb_world(arm, "RightArm", "RightForeArm", "RightHand", r_hand_tgt, r_elbow_pole, None)
 
-    # Gently angle palms to follow the crossed thigh without kinking the wrists.
+    # Palms follow the crossed thigh.
     apply_world_delta(arm, "LeftHand", Vector((1.0, 0.0, 0.0)), math.radians(-12.0 * s))
     apply_world_delta(arm, "LeftHand", Vector((0.0, 0.0, 1.0)), math.radians(16.0 * s))
     apply_world_delta(arm, "LeftHand", Vector((0.0, 1.0, 0.0)), math.radians(-10.0 * s))
@@ -265,7 +255,6 @@ def eval_crossed_pose(arm, base_pose, cross_t, lift_arc=0.0, hand_lift=0.0, idle
     apply_world_delta(arm, "RightHand", Vector((0.0, 0.0, 1.0)), math.radians(-18.0 * s))
     apply_world_delta(arm, "RightHand", Vector((0.0, 1.0, 0.0)), math.radians(10.0 * s))
 
-    # Keep palms cleanly resting on the bare thigh skin surface while preserving local wrist angle.
     if s > 0.05 or hand_lift > 0.05:
         _lift_hands_above_thighs(arm, l_hand_tgt, l_elbow_pole, r_hand_tgt, r_elbow_pole)
 
@@ -400,7 +389,6 @@ def build_actions(arm, base_pose, tracked_bones):
 
     created = []
 
-    # 1. sit_cross_enter (0..45)
     act_enter = bpy.data.actions.new("sit_cross_enter")
     act_enter.use_fake_user = True
     arm.animation_data.action = act_enter
@@ -415,7 +403,6 @@ def build_actions(arm, base_pose, tracked_bones):
     set_linear_interpolation(act_enter)
     created.append(act_enter)
 
-    # 2. sit_cross_idle (0..180, seamless loop)
     act_idle = bpy.data.actions.new("sit_cross_idle")
     act_idle.use_fake_user = True
     arm.animation_data.action = act_idle
@@ -428,7 +415,6 @@ def build_actions(arm, base_pose, tracked_bones):
     set_linear_interpolation(act_idle)
     created.append(act_idle)
 
-    # 3. sit_cross_exit (0..45)
     act_exit = bpy.data.actions.new("sit_cross_exit")
     act_exit.use_fake_user = True
     arm.animation_data.action = act_exit
@@ -473,8 +459,6 @@ def check_mesh_clearances(arm, body, base_pose):
 
         lu = group_pts("LeftUpLeg", True)
         ru = group_pts("RightUpLeg", True)
-        ll = group_pts("LeftLeg", True)
-        rl = group_pts("RightLeg", True)
         rf = group_pts("RightFoot", True)
         lf = group_pts("LeftFoot", True)
         lh = group_pts("LeftHand")
@@ -517,7 +501,6 @@ def check_mesh_clearances(arm, body, base_pose):
 
 
 def export_raw(arm, actions):
-    # Push actions to NLA for glTF export.
     while arm.animation_data.nla_tracks:
         arm.animation_data.nla_tracks.remove(arm.animation_data.nla_tracks[0])
     for act in actions:
@@ -573,14 +556,13 @@ def main():
     base_pose = capture_pose(arm)
     arm.animation_data.action = None
 
-    # Clear imported actions so the saved .blend holds only our authored clips.
+    # The saved .blend keeps only the authored clips.
     for act in list(bpy.data.actions):
         bpy.data.actions.remove(act)
 
     check_mesh_clearances(arm, body, base_pose)
     actions = build_actions(arm, base_pose, tracked_bones)
 
-    # Save editable .blend source with NLA tracks.
     while arm.animation_data.nla_tracks:
         arm.animation_data.nla_tracks.remove(arm.animation_data.nla_tracks[0])
     for act in actions:

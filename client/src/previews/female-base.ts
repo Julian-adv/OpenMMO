@@ -9,7 +9,10 @@ import { femaleSeat, femaleSeatOffset } from './female-seat'
 import { femaleUnderwearColor } from './female-underwear-color'
 import { femaleTorchMotions, mirroredSwordGrip } from './female-torch'
 import { poseMainHandProp, poseOffHandProp } from '../lib/utils/handProps'
-import { MODULAR_FEMALE_MODEL_PATH } from '../lib/utils/modelPaths'
+import {
+  MODULAR_FEMALE_DIRECTORY,
+  MODULAR_FEMALE_MODEL_PATH,
+} from '../lib/utils/modelPaths'
 import {
   bindFemaleFacePart,
   femaleFacePartPath,
@@ -466,29 +469,24 @@ export async function showFemaleBase(
       }
     }),
     loader
-      .loadAsync('/models/characters/modular_female/animations/sit_cross.glb')
+      .loadAsync(`${MODULAR_FEMALE_DIRECTORY}/animations/sit_cross.glb`)
       .catch(() => null),
     loader
-      .loadAsync('/models/characters/modular_female/animations/sit_skirt.glb')
+      .loadAsync(`${MODULAR_FEMALE_DIRECTORY}/animations/sit_skirt.glb`)
       .catch(() => null),
     initialHair === 'none' ? null : loader.loadAsync(hairUrl(initialHair)),
     loader.loadAsync(femaleFacePartPath(face)),
   ])
   const { scene: model, animations } = base
   loader.manager.onProgress = () => {}
-  for (const data of prepared.clips) {
-    const clip = THREE.AnimationClip.parse(data)
+  const upsert = (clip: THREE.AnimationClip) => {
     const index = animations.findIndex((entry) => entry.name === clip.name)
     if (index === -1) animations.push(clip)
     else animations[index] = clip
   }
-  if (sitCrossPack) {
-    for (const clip of sitCrossPack.animations) {
-      if (clip.name.includes('|femaleBoots:')) continue
-      const index = animations.findIndex((entry) => entry.name === clip.name)
-      if (index === -1) animations.push(clip)
-      else animations[index] = clip
-    }
+  for (const data of prepared.clips) upsert(THREE.AnimationClip.parse(data))
+  for (const clip of sitCrossPack?.animations ?? []) {
+    if (!clip.name.includes('|femaleBoots:')) upsert(clip)
   }
   const skirtSeatClips = new Map<string, THREE.AnimationClip>()
   if (sitSkirtPack) {
@@ -938,12 +936,11 @@ export async function showFemaleBase(
           ? femaleTorchMotions[motion.value]
           : motion.value
     const bottomStyle = (
-      document.getElementById('female-bottom') as HTMLSelectElement | null
-    )?.value
-    const skirtClip =
-      seatedMotions.has(clipName) && bottomStyle
-        ? skirtSeatClips.get(femaleSeatedSkirtClipName(clipName, bottomStyle))
-        : undefined
+      document.getElementById('female-bottom') as HTMLSelectElement
+    ).value
+    const skirtClip = seatedMotions.has(clipName)
+      ? skirtSeatClips.get(femaleSeatedSkirtClipName(clipName, bottomStyle))
+      : undefined
     const clip =
       skirtClip ?? animations.find((entry) => entry.name === clipName)
     action = clip ? mixer.clipAction(clip).reset().play() : undefined

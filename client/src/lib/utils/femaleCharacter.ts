@@ -827,20 +827,12 @@ export const femaleSeatedSkirtClipName = (clip: string, skirt: string) =>
   `${clip}@${skirt}`
 
 let seatedSkirtClips: Promise<Map<string, THREE.AnimationClip>> | undefined
-let seatedCrossClips: Promise<THREE.AnimationClip[]> | undefined
 
 /** Seated leg-cross clips shared by all `modular_female` characters. */
-export function loadFemaleSeatedCrossClips(): Promise<THREE.AnimationClip[]> {
-  seatedCrossClips ??= loadFemaleAnimationPack(
+export const loadFemaleSeatedCrossClips = () =>
+  loadFemaleAnimationPack(
     `${MODULAR_FEMALE_DIRECTORY}/animations/sit_cross.glb`
-  )
-    .then((pack) => pack.animations)
-    .catch((error) => {
-      seatedCrossClips = undefined
-      throw error
-    })
-  return seatedCrossClips
-}
+  ).then((pack) => pack.animations)
 
 /** Seated clips for each lifting skirt, keyed by `femaleSeatedSkirtClipName` and named like the clip they replace. */
 export function loadFemaleSeatedSkirtClips(): Promise<

@@ -1,5 +1,3 @@
-// Builds client/public/models/characters/modular_female/animations/sit_cross.glb from the
-// Blender-exported raw pack, baking femaleBoots and shared_heel companion tracks.
 import assert from 'node:assert/strict'
 import { renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,17 +29,18 @@ try {
   const { bakeFemaleClips } = await server.ssrLoadModule('/src/lib/utils/female-clip-bake.ts')
 
   const partNames = [...new Set([...female.FEMALE_PARTS, ...female.FEMALE_BOOTS_PARTS])]
-  const [base, ...parts] = await Promise.all(['base', ...partNames].map(name => load(`${runtime}/${name}.glb`)))
-  const sharedGround = 'assets/modular_human_female_01/rig_v1/heel-ground-samples.glb'
-  parts.push(await load(sharedGround))
+  const [rawGltf, socialGltf, base, ...parts] = await Promise.all([
+    load(rawPath),
+    load(`${runtime}/animations/social.glb`),
+    ...['base', ...partNames].map(name => load(`${runtime}/${name}.glb`)),
+    load('assets/modular_human_female_01/rig_v1/heel-ground-samples.glb'),
+  ])
   partNames.push(female.SHARED_HEEL_GROUND)
 
   const assembled = female.assembleFemaleCharacter(base, parts, partNames)
-  const rawGltf = await load(rawPath)
   const rawByName = new Map(rawGltf.animations.map(clip => [clip.name, clip]))
 
-  // Match the exact track set of social.glb's sit_idle (strip scale/unused tracks if exported).
-  const socialGltf = await load(`${runtime}/animations/social.glb`)
+  // Same track set as sit_idle.
   const sitIdle = socialGltf.animations.find(clip => clip.name === 'sit_idle')
   assert.ok(sitIdle, 'sit_idle missing from social.glb')
   const allowedTracks = new Set(sitIdle.tracks.map(track => track.name))
@@ -54,7 +53,6 @@ try {
     return new THREE.AnimationClip(name, src.duration, tracks)
   })
 
-  // Export clean skeleton-only base GLB with the 3 raw clips, then attach boots companions.
   const skeletonScene = base.scene.clone(true)
   const meshes = []
   skeletonScene.traverse(node => { if (node.isMesh) meshes.push(node) })
@@ -63,7 +61,6 @@ try {
   const bytes = await new GLTFExporter().parseAsync(skeletonScene, { binary: true, animations: rawClips })
   const doc = await io.readBinary(new Uint8Array(bytes))
 
-  // Empty grip map: seated clips do not use sword grip.
   const bakes = bakeFemaleClips(assembled, rawClips, {})
   const root = doc.getRoot()
   const buffer = root.listBuffers()[0]
@@ -101,16 +98,12 @@ try {
   writeFileSync(`${output}.tmp`, await io.writeBinary(doc))
   renameSync(`${output}.tmp`, output)
 
-  // Verify continuity of Hips.position lift against sit_idle|femaleBoots:shared_heel.
   const built = await load(output)
-  const sitIdleShared = socialGltf.animations.find(c => c.name === 'sit_idle|femaleBoots:shared_heel')
-  const enterShared = built.animations.find(c => c.name === 'sit_cross_enter|femaleBoots:shared_heel')
-  const idleShared = built.animations.find(c => c.name === 'sit_cross_idle|femaleBoots:shared_heel')
-  const y0Sit = sitIdleShared.tracks.find(t => t.name === 'Hips.position').values[1]
-  const y0Enter = enterShared.tracks.find(t => t.name === 'Hips.position').values[1]
-  const y0Idle = idleShared.tracks.find(t => t.name === 'Hips.position').values[1]
+  const hipsY = (clips, name) => clips
+    .find(c => c.name === female.femaleBootsClipName(name, female.SHARED_HEEL_GROUND))
+    .tracks.find(t => t.name === 'Hips.position').values[1].toFixed(4)
   console.log(`${output}: ${built.animations.length} clips`)
-  console.log(`Hips.y (shared_heel): sit_idle=${y0Sit.toFixed(4)} sit_cross_enter[0]=${y0Enter.toFixed(4)} sit_cross_idle[0]=${y0Idle.toFixed(4)}`)
+  console.log(`Hips.y (shared_heel): sit_idle=${hipsY(socialGltf.animations, 'sit_idle')} sit_cross_enter[0]=${hipsY(built.animations, 'sit_cross_enter')} sit_cross_idle[0]=${hipsY(built.animations, 'sit_cross_idle')}`)
 } finally {
   await server.close()
 }

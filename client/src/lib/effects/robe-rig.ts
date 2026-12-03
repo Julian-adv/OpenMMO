@@ -43,6 +43,7 @@ const controlIndex = (side: number, column: number) =>
     : column === COLUMNS - 1
       ? 1
       : 1 + side * (COLUMNS - 2) + column
+const FRONT_NEIGHBORS = [controlIndex(0, 1), controlIndex(1, 1)]
 function controlFrame(config: RobePhysics, index: number) {
   const { sides, column } = CONTROLS[index]
   const angle = (column / (COLUMNS - 1)) * Math.PI
@@ -450,14 +451,9 @@ function createHinge(
     const solved = controls.map((control, i) =>
       Math.max(even[i], minimum(control, even))
     )
-    // Fabric tension carries adjacent front-side panels partway up when the center lifts (e.g. crossed legs).
+    // A lifted front center carries its neighbours partway up.
     const carry = solved[0] * 0.55
-    if (carry > 0) {
-      for (const side of [0, 1]) {
-        const idx = controlIndex(side, 1)
-        if (solved[idx] < carry) solved[idx] = carry
-      }
-    }
+    for (const i of FRONT_NEIGHBORS) solved[i] = Math.max(solved[i], carry)
     return solved
   }
 
