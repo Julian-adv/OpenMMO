@@ -12,10 +12,11 @@ import { poseMainHandProp, poseOffHandProp } from '../lib/utils/handProps'
 import { MODULAR_FEMALE_MODEL_PATH } from '../lib/utils/modelPaths'
 import {
   bindFemaleFacePart,
+  femaleFacePartPath,
+  femaleSeatedSkirtClipName,
+  markFemaleBase,
   neckSlot,
   neckStripMask,
-  femaleFacePartPath,
-  markFemaleBase,
   SHARED_HEEL_GROUND,
   type FemaleFace,
 } from '../lib/utils/femaleCharacter'
@@ -361,6 +362,9 @@ export async function showFemaleBase(
         <option value="slash1">베기</option>
         <option value="dying">쓰러지기</option>
         <option value="sit_idle">앉기</option>
+        <option value="sit_cross_enter">앉기 (다리 꼬기 진입)</option>
+        <option value="sit_cross_idle">앉기 (다리 꼬고 대기)</option>
+        <option value="sit_cross_exit">앉기 (다리 풀기)</option>
       </select>
       <label for="female-equipment">장착 상태</label>
       <select id="female-equipment">
@@ -445,6 +449,8 @@ export async function showFemaleBase(
     { scene: torch },
     { scene: shield },
     prepared,
+    sitCrossPack,
+    sitSkirtPack,
     initialHairAsset,
     facePart,
   ] = await Promise.all([
@@ -459,6 +465,12 @@ export async function showFemaleBase(
         clips: ReturnType<typeof THREE.AnimationClip.toJSON>[]
       }
     }),
+    loader
+      .loadAsync('/models/characters/modular_female/animations/sit_cross.glb')
+      .catch(() => null),
+    loader
+      .loadAsync('/models/characters/modular_female/animations/sit_skirt.glb')
+      .catch(() => null),
     initialHair === 'none' ? null : loader.loadAsync(hairUrl(initialHair)),
     loader.loadAsync(femaleFacePartPath(face)),
   ])
@@ -470,6 +482,27 @@ export async function showFemaleBase(
     if (index === -1) animations.push(clip)
     else animations[index] = clip
   }
+  if (sitCrossPack) {
+    for (const clip of sitCrossPack.animations) {
+      if (clip.name.includes('|femaleBoots:')) continue
+      const index = animations.findIndex((entry) => entry.name === clip.name)
+      if (index === -1) animations.push(clip)
+      else animations[index] = clip
+    }
+  }
+  const skirtSeatClips = new Map<string, THREE.AnimationClip>()
+  if (sitSkirtPack) {
+    for (const clip of sitSkirtPack.animations) {
+      if (!clip.name.includes('|femaleBoots:'))
+        skirtSeatClips.set(clip.name, clip)
+    }
+  }
+  const seatedMotions = new Set([
+    'sit_idle',
+    'sit_cross_enter',
+    'sit_cross_idle',
+    'sit_cross_exit',
+  ])
   markFemaleBase(base, model, true)
   bindFemaleFacePart(model, facePart)
   const hairOptions: Record<string, THREE.SkinnedMesh[]> = { none: [] }
@@ -883,7 +916,7 @@ export async function showFemaleBase(
   const play = () => {
     bootGround?.restore()
     mixer.stopAllAction()
-    chair.visible = motion.value === 'sit_idle'
+    chair.visible = seatedMotions.has(motion.value)
     model.position.y = chair.visible ? femaleSeatOffset : 0
     for (const state of rest) {
       state.bone.position.copy(state.position)
@@ -904,11 +937,25 @@ export async function showFemaleBase(
         : torch.visible
           ? femaleTorchMotions[motion.value]
           : motion.value
-    const clip = animations.find((entry) => entry.name === clipName)
+    const bottomStyle = (
+      document.getElementById('female-bottom') as HTMLSelectElement | null
+    )?.value
+    const skirtClip =
+      seatedMotions.has(clipName) && bottomStyle
+        ? skirtSeatClips.get(femaleSeatedSkirtClipName(clipName, bottomStyle))
+        : undefined
+    const clip =
+      skirtClip ?? animations.find((entry) => entry.name === clipName)
     action = clip ? mixer.clipAction(clip).reset().play() : undefined
     if (action) {
       action.setLoop(
-        ['jump', 'slash1', 'dying'].includes(motion.value)
+        [
+          'jump',
+          'slash1',
+          'dying',
+          'sit_cross_enter',
+          'sit_cross_exit',
+        ].includes(motion.value)
           ? THREE.LoopOnce
           : THREE.LoopRepeat,
         Infinity
@@ -2382,6 +2429,7 @@ export async function showFemaleBase(
         await updateGarters()
         if (disposed() || select.value !== requested) return
         updateModularPoseCorrectives(model, motion.value)
+        if (slot === 'bottom' && seatedMotions.has(motion.value)) replay()
         updateGround()
         updateStats()
         updateStatus()

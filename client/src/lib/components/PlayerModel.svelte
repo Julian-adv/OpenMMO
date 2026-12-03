@@ -5,6 +5,7 @@
     FEMALE_BOOTS_PROPERTY,
     femaleSeatedSkirt,
     femaleSeatedSkirtClipName,
+    loadFemaleSeatedCrossClips,
     loadFemaleSeatedSkirtClips,
   } from '../utils/femaleCharacter'
 
@@ -103,6 +104,7 @@
   } from '../utils/ysoldeExcavation'
   import { BoatWaterEffects } from '../effects/boat-water'
   import { seatedFishingClip } from '../utils/seatedFishing'
+  import { createSitSequenceState, stepSitSequence } from '../utils/sitSequence'
   import type { MountKind } from '../network/networkTypes'
   import { SvelteMap } from 'svelte/reactivity'
   import { get } from 'svelte/store'
@@ -114,7 +116,6 @@
     FishingAnimationName,
     OffhandAnimationName,
     RangedAnimationName,
-    SIT_TALK_CHANCE,
     SitAnimationName,
     TORCH_IDLE_CLIP_NAMES,
   } from '../types/animations'
@@ -603,7 +604,7 @@
   let socialLoadPromise: Promise<void> | null = null
   let lastAnimKey: string | undefined
   let hitAction: THREE.AnimationAction | null = null
-  let sitIdleLastTime = 0
+  const sitSequence = createSitSequenceState()
   // Avoid using the fallback slash animation as a hit reaction.
   let hitClipLoaded = false
   let combatIdleClipLoaded = false
@@ -1247,25 +1248,38 @@
   function loadSocialAnimations(): Promise<void> {
     if (socialLoadPromise) return socialLoadPromise
     socialLoadPromise = (async () => {
-      const [socialGltf, fishingGltf, skirtSeat] = await Promise.all([
-        loadCharacterAnimationPack(
-          modelPath,
-          CHARACTER_ANIMATION_PACK_PATHS.social
-        ),
-        loadCharacterAnimationPack(
-          modelPath,
-          CHARACTER_ANIMATION_PACK_PATHS.fishing
-        ),
-        isModularFemaleModel(modelPath)
-          ? loadFemaleSeatedSkirtClips().catch((error) => {
-              console.error('Failed to load skirt seated clips', error)
-              return undefined
-            })
-          : undefined,
-      ])
+      const [socialGltf, fishingGltf, skirtSeat, crossSeat] = await Promise.all(
+        [
+          loadCharacterAnimationPack(
+            modelPath,
+            CHARACTER_ANIMATION_PACK_PATHS.social
+          ),
+          loadCharacterAnimationPack(
+            modelPath,
+            CHARACTER_ANIMATION_PACK_PATHS.fishing
+          ),
+          isModularFemaleModel(modelPath)
+            ? loadFemaleSeatedSkirtClips().catch((error) => {
+                console.error('Failed to load skirt seated clips', error)
+                return undefined
+              })
+            : undefined,
+          isModularFemaleModel(modelPath)
+            ? loadFemaleSeatedCrossClips().catch((error) => {
+                console.error('Failed to load crossed seated clips', error)
+                return undefined
+              })
+            : undefined,
+        ]
+      )
       if (skirtSeat) skirtSeatClips = skirtSeat
       for (const clip of getGltfAnimations(socialGltf)) {
         socialClipsByName.set(clip.name, clip)
+      }
+      if (crossSeat) {
+        for (const clip of crossSeat) {
+          socialClipsByName.set(clip.name, clip)
+        }
       }
       for (const source of getGltfAnimations(fishingGltf)) {
         const clip = source.clone()
@@ -1561,6 +1575,10 @@
         interactionAnim === SitAnimationName.SIT
           ? SitAnimationName.STAND_TO_SIT
           : interactionAnim
+      if (interactionAnim === SitAnimationName.SIT) {
+        sitSequence.lastTime = 0
+        sitSequence.crossLoopsRemaining = 0
+      }
       clip = clipName ? resolveSocialClip(clipName) : undefined
       // Hold the seated lower body while casting.
       if (clip && boating && fishingInteraction) {
@@ -1680,11 +1698,11 @@
     currentAction = newAction
   }
 
-  function switchSitClip(name: string, loop: boolean) {
+  function switchSitClip(name: string, loop: boolean, fadeSeconds?: number) {
     const clip = resolveSocialClip(name)
     if (!clip) return
-    startAction(clip, !loop)
-    sitIdleLastTime = 0
+    startAction(clip, !loop, fadeSeconds)
+    sitSequence.lastTime = 0
   }
 
   /** A new chat message while seated plays the talk clip right away. */
@@ -1701,22 +1719,22 @@
     })
   })
 
-  /** Seated sequence: sit down → idle loop, each loop occasionally handing
-   *  off to the talk clip once. Runs off the frame loop since the anim key
-   *  doesn't change while the player stays seated. */
+  /** Seated sequence: sit down → idle loop, handing off to talk or multi-loop crossed-leg idle. */
   function advanceSitSequence() {
     if (!currentAction) return
     const clip = currentAction.getClip()
-    const finished = currentAction.time >= clip.duration - 0.001
-    if (clip.name === SitAnimationName.IDLE) {
-      const wrapped = currentAction.time < sitIdleLastTime
-      sitIdleLastTime = currentAction.time
-      if (wrapped && Math.random() < SIT_TALK_CHANCE) {
-        switchSitClip(SitAnimationName.TALK, false)
-      }
-    } else if (finished) {
-      switchSitClip(SitAnimationName.IDLE, true)
-    }
+    const hasCrossClips =
+      !!resolveSocialClip(SitAnimationName.CROSS_ENTER) &&
+      !!resolveSocialClip(SitAnimationName.CROSS_IDLE) &&
+      !!resolveSocialClip(SitAnimationName.CROSS_EXIT)
+    const next = stepSitSequence(
+      sitSequence,
+      clip.name,
+      currentAction.time,
+      clip.duration,
+      hasCrossClips
+    )
+    if (next) switchSitClip(next.clip, next.loop, next.fadeSeconds)
   }
 
   async function setupRealAnimation() {

@@ -573,3 +573,18 @@ tip followed the handle. Other rigs and offhand props kept their previous placem
 - 개발 서버에서 남성 캐릭터가 창을 세워 들고 서 있는 것과 두 손으로 창을 잡고 고블린을 찌르는 것을 확인했다. 여성 캐릭터와 NPC 경비병의
   공격은 확인하지 않았다.
 - 처음에는 단검의 `Stabbing.fbx`로 한 손 찌르기를 만들었고, 같은 날 이 FBX로 바꿨다.
+
+## Modular Female Seated Leg-Cross / 다리 꼬고 앉기 (2026-12-04)
+
+- 대상: 모든 `modular_female` 캐릭터(플레이어·NPC 공통, 인력 사무소 공식 메이드 포함).
+- 출처: 기존 `assets/modular_human_female_01/rig_v1/female-base.glb`의 65본 리그와 `sit_idle` 0프레임 자세를 기준으로 Blender 5.2.0 LTS에서 자체 제작한 절차적 IK·키프레임 동작(30fps). 신규 AI 모션 생성·외부 유료 도구·Mixamo 다운로드 없음. 프로젝트 코드·에셋 라이선스를 따르며, 기반 리그의 라이선스는 [modular-human-female-01.md](modular-human-female-01.md)를 따른다.
+- 소스·편집 파일: `assets/animations/female_sit_cross/female_sit_cross.blend` (임시 raw GLB는 OS 임시 디렉터리에 내보낸 뒤 베이크에 사용).
+- 출력:
+  - `client/public/models/characters/modular_female/animations/sit_cross.glb` (`sit_cross_enter` 1.50초, `sit_cross_idle` 6.00초 무한 루프, `sit_cross_exit` 1.50초 + `boots`/`shared_heel` 보정 트랙, Meshopt 압축, 약 111KB).
+  - `client/public/models/characters/modular_female/animations/sit_skirt.glb`에 치마 착용 시 손 높이 보정판(`maid`, `pink_maid`, `santa`, `ceremony`)을 함께 굽는다.
+- 치마 드레이프 보정: `client/src/lib/effects/robe-rig.ts`에서 중앙 앞 패널이 들릴 때 인접한 좌우 앞 패널로 장력을 55% 전달해 다리를 꼬았을 때 치마 중앙이 뾰족하게 들리지 않고 부드럽게 덮이게 했다.
+- 클라이언트 재생: `PlayerModel.svelte`와 `sitSequence.ts`에서 `sit_idle` 루프 끝마다 45% 확률로 `sit_cross_enter` → `sit_cross_idle`(4~6회 반복, 24~36초 유지) → `sit_cross_exit` → `sit_idle` 순으로 전환해 기존 `sit_idle`(4.33초)·`sit_talk`(10.03초)보다 길게 유지된다.
+- 재생성:
+  1. `blender -b --python-exit-code 1 -P tools/blender-scripts/build_female_sit_cross.py`
+  2. `node tools/bake-female-sit-cross.mjs`
+  3. `node tools/bake-female-skirt-seat.mjs`

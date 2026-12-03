@@ -62,17 +62,24 @@ export const FishingAnimationName = {
 } as const
 
 /** Chair interaction. `SIT` is the catalog name the FSM holds; PlayerModel
- *  expands it into the enter clip, the seated loop (with the occasional
- *  talk), and `SIT_TO_STAND` is what the exit swaps in. */
+ *  expands it into the enter clip, the seated loop (with occasional talk or
+ *  crossed-leg hold), and `SIT_TO_STAND` is what the exit swaps in. */
 export const SitAnimationName = {
   SIT: 'sit',
   STAND_TO_SIT: 'stand_to_sit',
   IDLE: 'sit_idle',
   TALK: 'sit_talk',
+  CROSS_ENTER: 'sit_cross_enter',
+  CROSS_IDLE: 'sit_cross_idle',
+  CROSS_EXIT: 'sit_cross_exit',
   SIT_TO_STAND: 'sit_to_stand',
 } as const
 
 export const SIT_TALK_CHANCE = 0.3
+export const SIT_CROSS_CHANCE = 0.45
+export const SIT_CROSS_TALK_CHANCE = 0.25
+export const SIT_CROSS_MIN_LOOPS = 4
+export const SIT_CROSS_MAX_LOOPS = 6
 
 /** Idle clips a class plays instead of the default idles. May mix packs:
  *  the maid holds social poses (static, stretched to 6s) between the shared

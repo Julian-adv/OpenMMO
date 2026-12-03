@@ -447,9 +447,18 @@ function createHinge(
   function targets() {
     const even = controls.map((control) => minimum(control, null))
     if (even.every((angle) => angle === 0)) return even
-    return controls.map((control, i) =>
+    const solved = controls.map((control, i) =>
       Math.max(even[i], minimum(control, even))
     )
+    // Fabric tension carries adjacent front-side panels partway up when the center lifts (e.g. crossed legs).
+    const carry = solved[0] * 0.55
+    if (carry > 0) {
+      for (const side of [0, 1]) {
+        const idx = controlIndex(side, 1)
+        if (solved[idx] < carry) solved[idx] = carry
+      }
+    }
+    return solved
   }
 
   function draw() {

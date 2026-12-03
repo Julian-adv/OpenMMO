@@ -13,7 +13,10 @@ import { solveLimb } from './lib/female-seated.mjs'
 
 const runtime = 'client/public/models/characters/modular_female'
 const output = `${runtime}/animations/sit_skirt.glb`
-const clipNames = process.env.CLIPS?.split(',') ?? ['stand_to_sit', 'sit_idle', 'sit_talk', 'sit_to_stand']
+const clipNames = process.env.CLIPS?.split(',') ?? [
+  'stand_to_sit', 'sit_idle', 'sit_talk', 'sit_to_stand',
+  'sit_cross_enter', 'sit_cross_idle', 'sit_cross_exit',
+]
 // The hand rests this far into the skirt top, measured at a low percentile of its points.
 const CLEARANCE_M = -0.02
 const CONTACT_PERCENTILE = 0.05
@@ -65,7 +68,8 @@ try {
     await server.ssrLoadModule('/src/lib/utils/femaleCharacter.ts')
   const base = await load(`${runtime}/base.glb`)
   const social = (await load(`${runtime}/animations/social.glb`)).animations
-  const byName = new Map(social.map(clip => [clip.name, clip]))
+  const cross = (await load(`${runtime}/animations/sit_cross.glb`)).animations
+  const byName = new Map([...social, ...cross].map(clip => [clip.name, clip]))
   const animations = []
   for (const style of process.env.STYLES?.split(',') ?? FEMALE_SEATED_SKIRTS) {
     const root = clone(base.scene)
