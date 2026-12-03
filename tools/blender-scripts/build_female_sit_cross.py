@@ -178,9 +178,11 @@ def eval_crossed_pose(arm, base_pose, cross_t, lift_arc=0.0, hand_lift=0.0, idle
 
     # Supporting leg moves inward and forward so the knee sits lower.
     l_foot_base = base_pose["LeftFoot"]["world_head"]
+    l_knee_base = base_pose["LeftLeg"]["world_head"]
     l_foot_cross = Vector((0.022, -0.500, l_foot_base.z))
     l_foot_tgt = l_foot_base.lerp(l_foot_cross, s)
-    l_knee_pole = Vector((0.155, -0.95, 0.50)).lerp(Vector((-0.020, -0.98, 0.44)), s)
+    l_knee_pole_base = l_knee_base + Vector((0.0, -0.55, 0.0))
+    l_knee_pole = l_knee_pole_base.lerp(Vector((-0.020, -0.98, 0.44)), s)
     l_foot_q = (Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-8.0 * s)) @ base_pose["LeftFoot"]["world_quat"]).normalized()
     solve_limb_world(arm, "LeftUpLeg", "LeftLeg", "LeftFoot", l_foot_tgt, l_knee_pole, l_foot_q)
 
