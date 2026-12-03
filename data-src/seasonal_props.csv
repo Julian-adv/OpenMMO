@@ -1,2 +1,5 @@
 id,event,object,x,z,rotation
+snowman_bucket_aldermark,winter,snowman_bucket,-1463,4755.5,300
+snowman_small_aldermark,winter,snowman_small,-1470.8,4757,300
+snowman_tophat_aldermark,winter,snowman_tophat,-1472,4756,330
 winter_tree_aldermark,winter,winter_tree,-1467,4752,0

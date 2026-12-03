@@ -12,6 +12,24 @@
     "minZ": -1.7,
     "maxZ": 1.7
   },
+  "snowman_tophat": {
+    "minX": -0.45,
+    "maxX": 0.45,
+    "minZ": -0.45,
+    "maxZ": 0.45
+  },
+  "snowman_bucket": {
+    "minX": -0.5,
+    "maxX": 0.5,
+    "minZ": -0.5,
+    "maxZ": 0.5
+  },
+  "snowman_small": {
+    "minX": -0.3,
+    "maxX": 0.3,
+    "minZ": -0.3,
+    "maxZ": 0.3
+  },
   "mannequin": {
     "minX": -0.42,
     "maxX": 0.42,

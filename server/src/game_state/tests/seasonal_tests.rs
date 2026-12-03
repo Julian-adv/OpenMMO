@@ -23,14 +23,23 @@ fn setup(today: MonthDay) -> (GameState, (i32, i32)) {
     (game, region_of(tree.x, tree.z))
 }
 
+/// Winter props in the tree's region: the tree and the snowmen around it.
+fn plaza_props(rx: i32, rz: i32) -> usize {
+    seasonal_prop_defs()
+        .iter()
+        .filter(|def| def.event == "winter" && region_of(def.x, def.z) == (rx, rz))
+        .count()
+}
+
 #[tokio::test]
 async fn the_winter_tree_stands_and_blocks_only_in_season() {
     let (game, (rx, rz)) = setup(day(12, 24));
 
     let standing = game.fixed_placements_in(rx, rz);
-    assert_eq!(standing.len(), 1);
-    assert_eq!(standing[0].type_id, "winter_tree");
-    assert_eq!(standing[0].y, GROUND);
+    assert!(plaza_props(rx, rz) > 1, "snowmen stand by the tree");
+    assert_eq!(standing.len(), plaza_props(rx, rz));
+    assert!(standing.iter().any(|site| site.type_id == "winter_tree"));
+    assert!(standing.iter().all(|site| site.y == GROUND));
     assert!(
         game.sync_region_furniture(rx, rz, &[]),
         "the tree seals its cells"
@@ -47,7 +56,7 @@ async fn a_day_inside_the_season_changes_no_region() {
 
     assert!(game.set_seasonal_date(day(12, 25)).is_empty());
     assert!(game.set_seasonal_date(day(12, 30)).is_empty());
-    assert_eq!(game.fixed_placements_in(rx, rz).len(), 1);
+    assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
 }
 
 #[tokio::test]
@@ -56,7 +65,7 @@ async fn the_tree_goes_up_when_the_season_opens() {
     assert!(game.fixed_placements_in(rx, rz).is_empty());
 
     assert_eq!(game.set_seasonal_date(day(11, 24)), vec![(rx, rz)]);
-    assert_eq!(game.fixed_placements_in(rx, rz).len(), 1);
+    assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
 }
 
 fn period(start: MonthDay, end: MonthDay) -> SeasonSchedule {
@@ -73,7 +82,7 @@ async fn an_operator_run_replaces_the_table_dates() {
         game.apply_seasonal_schedule("winter", november),
         vec![(rx, rz)]
     );
-    assert_eq!(game.fixed_placements_in(rx, rz).len(), 1);
+    assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
 
     assert_eq!(game.set_seasonal_date(day(12, 24)), vec![(rx, rz)]);
     assert!(game.fixed_placements_in(rx, rz).is_empty());
@@ -82,7 +91,7 @@ async fn an_operator_run_replaces_the_table_dates() {
         game.apply_seasonal_schedule("winter", SeasonSchedule::Default),
         vec![(rx, rz)]
     );
-    assert_eq!(game.fixed_placements_in(rx, rz).len(), 1);
+    assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
 }
 
 #[tokio::test]
@@ -125,7 +134,11 @@ async fn a_set_schedule_is_stored_announced_and_kept_across_a_restart() {
         ServerMessage::SeasonalEvents { today, events, .. } => {
             assert_eq!(today, day(11, 10));
             assert_eq!(events.len(), 1);
-            assert_eq!((events[0].id.as_str(), events[0].props), ("winter", 1));
+            let winter = seasonal_prop_defs()
+                .iter()
+                .filter(|def| def.event == "winter")
+                .count() as u32;
+            assert_eq!((events[0].id.as_str(), events[0].props), ("winter", winter));
             assert_eq!(events[0].schedule, run);
             assert!(events[0].active);
         }
@@ -134,7 +147,10 @@ async fn a_set_schedule_is_stored_announced_and_kept_across_a_restart() {
 
     let (restarted, _) = setup(day(11, 10));
     restarted.load_seasonal_schedules(auth.seasonal_schedules().unwrap());
-    assert_eq!(restarted.fixed_placements_in(rx, rz).len(), 1);
+    assert_eq!(
+        restarted.fixed_placements_in(rx, rz).len(),
+        plaza_props(rx, rz)
+    );
 
     game.set_seasonal_schedule(&admin, "winter", SeasonSchedule::Off, &auth)
         .await
@@ -204,7 +220,7 @@ async fn the_season_command_lists_sets_and_explains_itself() {
         say("/season winter 11-01 1/5").await,
         "Season (KST 11-10): winter 11-01..01-05, up"
     );
-    assert_eq!(game.fixed_placements_in(rx, rz).len(), 1);
+    assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
     assert_eq!(
         say("/season winter off").await,
         "Season (KST 11-10): winter off, down"

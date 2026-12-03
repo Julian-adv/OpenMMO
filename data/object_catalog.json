@@ -541,6 +541,42 @@
     }
   },
   {
+    "id": "snowman_tophat",
+    "name": "Snowman (Top Hat)",
+    "model": "objects/snowman_tophat.glb",
+    "solid": true,
+    "footprint": {
+      "minX": -0.45,
+      "maxX": 0.45,
+      "minZ": -0.45,
+      "maxZ": 0.45
+    }
+  },
+  {
+    "id": "snowman_bucket",
+    "name": "Snowman (Bucket)",
+    "model": "objects/snowman_bucket.glb",
+    "solid": true,
+    "footprint": {
+      "minX": -0.5,
+      "maxX": 0.5,
+      "minZ": -0.5,
+      "maxZ": 0.5
+    }
+  },
+  {
+    "id": "snowman_small",
+    "name": "Small Snowman",
+    "model": "objects/snowman_small.glb",
+    "solid": true,
+    "footprint": {
+      "minX": -0.3,
+      "maxX": 0.3,
+      "minZ": -0.3,
+      "maxZ": 0.3
+    }
+  },
+  {
     "id": "mannequin",
     "name": "Mannequin",
     "procedural": "mannequin",
