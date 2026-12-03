@@ -826,20 +826,30 @@ export const FEMALE_SEATED_SKIRTS = [
 export const femaleSeatedSkirtClipName = (clip: string, skirt: string) =>
   `${clip}@${skirt}`
 
+let seatedSkirtClips: Promise<Map<string, THREE.AnimationClip>> | undefined
+
 /** Seated clips for each lifting skirt, keyed by `femaleSeatedSkirtClipName` and named like the clip they replace. */
-export async function loadFemaleSeatedSkirtClips(): Promise<
+export function loadFemaleSeatedSkirtClips(): Promise<
   Map<string, THREE.AnimationClip>
 > {
-  const pack = await loadFemaleAnimationPack(
+  seatedSkirtClips ??= loadFemaleAnimationPack(
     `${MODULAR_FEMALE_DIRECTORY}/animations/sit_skirt.glb`
   )
-  return new Map(
-    pack.animations.map((source) => {
-      const clip = source.clone()
-      clip.name = source.name.slice(0, source.name.indexOf('@'))
-      return [source.name, clip]
+    .then(
+      (pack) =>
+        new Map(
+          pack.animations.map((source) => {
+            const clip = source.clone()
+            clip.name = source.name.slice(0, source.name.indexOf('@'))
+            return [source.name, clip]
+          })
+        )
+    )
+    .catch((error) => {
+      seatedSkirtClips = undefined
+      throw error
     })
-  )
+  return seatedSkirtClips
 }
 
 /** The worn skirt whose seated clips replace the shared ones, if any. */

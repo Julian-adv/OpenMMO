@@ -1429,11 +1429,6 @@ async fn handle_client_message(
                     .await;
             }
         }
-        ClientMessage::MaidContractsOpen => {
-            if let Some(id) = &state.player_id {
-                game_state.send_maid_contracts(id, auth_service).await;
-            }
-        }
         ClientMessage::TakeMaidSoup { furniture_id } => {
             if let Some(id) = &state.player_id {
                 game_state.take_maid_soup(id, furniture_id).await;

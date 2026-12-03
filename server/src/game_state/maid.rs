@@ -18,7 +18,7 @@ use crate::auth::{AuthService, MaidContractRow, MaidPay, MaidSettlement};
 use crate::npc_defs::npc_defs;
 use crate::types::{PlayerId, ServerMessage};
 
-use super::inventory::{stack_into_bag, BagInsert};
+use super::inventory::draw_from_bag;
 use super::land::plot_key;
 use super::localization::{format_copper, localized, PlayerMessage};
 use super::road_patrol::{is_registry_npc, NpcReach};
@@ -51,6 +51,18 @@ pub(crate) struct MaidContract {
 }
 
 impl MaidContract {
+    fn new(row: MaidContractRow, plots: HashSet<(i32, i32, u8)>) -> Self {
+        Self {
+            row,
+            plots,
+            waiting: Vec::new(),
+            last_duty: None,
+            dirty: false,
+            posted: None,
+            dispatched_ms: 0,
+        }
+    }
+
     fn covers(&self, shift: i64) -> bool {
         shift >= self.row.first_shift
             && shift <= self.row.last_shift()
@@ -137,18 +149,7 @@ impl GameState {
         let mut contracts = HashMap::new();
         for row in rows {
             let plots = self.load_estate_plots(row.estate_id, auth).await;
-            contracts.insert(
-                row.id,
-                MaidContract {
-                    row,
-                    plots,
-                    waiting: Vec::new(),
-                    last_duty: None,
-                    dirty: false,
-                    posted: None,
-                    dispatched_ms: 0,
-                },
-            );
+            contracts.insert(row.id, MaidContract::new(row, plots));
         }
         let mut office = self.maid_office.lock().await;
         if !office.loaded {
@@ -235,17 +236,19 @@ impl GameState {
         if shelter == ShelterAccess::Public {
             return true;
         }
-        let character_id = guest.character_id();
-        let auth = auth.clone();
-        auth_db(move || auth.own_shelters(character_id))
+        let own = self.own_shelters(guest.character_id(), auth).await;
+        own.estate.is_some_and(|site| site.estate_id == estate_id)
+            || own
+                .family_seat
+                .is_some_and(|site| site.estate_id == estate_id)
+    }
+
+    async fn estate_has_soup_pot(&self, estate_id: i64) -> bool {
+        self.estate_chests
+            .read()
             .await
-            .map(|own| {
-                own.estate.is_some_and(|site| site.estate_id == estate_id)
-                    || own
-                        .family_seat
-                        .is_some_and(|site| site.estate_id == estate_id)
-            })
-            .unwrap_or(false)
+            .all()
+            .any(|chest| chest.estate_id == estate_id && chest.item_def_id == SOUP_POT)
     }
 
     /// Every few seconds: start and settle shifts, clock maids in, follow the
@@ -254,8 +257,6 @@ impl GameState {
         if !self.load_maid_office(auth).await {
             return;
         }
-        let now_shift = shift_number(self.game_minutes_now());
-        let now_ms = Self::now_ms();
         let ids: Vec<i64> = self
             .maid_office
             .lock()
@@ -264,6 +265,11 @@ impl GameState {
             .keys()
             .copied()
             .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let now_shift = shift_number(self.game_minutes_now());
+        let now_ms = Self::now_ms();
         for id in ids {
             self.advance_maid_contract(id, now_shift, auth).await;
         }
@@ -271,11 +277,11 @@ impl GameState {
         self.follow_cot_guests(now_shift, now_ms, auth).await;
         self.tidy_maid_soup(now_shift).await;
         self.send_maid_duties(now_shift, now_ms).await;
-        self.post_official_maids(now_shift, now_ms).await;
+        self.post_official_maids(now_ms).await;
     }
 
     /// An official maid's post on the estate: its pot and aid cots.
-    async fn maid_posting(&self, contract: &MaidContract, now_shift: i64) -> MaidPosting {
+    async fn maid_posting(&self, contract: &MaidContract) -> MaidPosting {
         let chests = self.estate_chests.read().await;
         let spot = |chest: &onlinerpg_shared::estate_storage::EstateChest| MaidSpot {
             id: chest.id,
@@ -289,10 +295,8 @@ impl GameState {
             .collect();
         MaidPosting {
             contract_id: contract.row.id,
-            estate_id: contract.row.estate_id,
             estate_name: contract.row.estate_name.clone(),
             shift: contract.row.maid_shift(),
-            on_shift: contract.on_shift(now_shift),
             pot: on_estate
                 .iter()
                 .find(|chest| chest.item_def_id == SOUP_POT)
@@ -307,7 +311,7 @@ impl GameState {
 
     /// Official maids keep to their estate: their agent learns the post, and
     /// one found off the estate is carried back to it.
-    async fn post_official_maids(&self, now_shift: i64, now_ms: u64) {
+    async fn post_official_maids(&self, now_ms: u64) {
         let contracts: Vec<MaidContract> = {
             let office = self.maid_office.lock().await;
             office
@@ -323,7 +327,7 @@ impl GameState {
                 Some(player) => player.health > 0 && !on_estate(&contract.plots, player),
                 None => continue,
             };
-            let posting = self.maid_posting(&contract, now_shift).await;
+            let posting = self.maid_posting(&contract).await;
             if contract.posted.as_ref() != Some(&posting) {
                 self.send_direct_message(
                     &maid,
@@ -651,7 +655,7 @@ impl GameState {
     async fn end_maid_contract(&self, id: i64, reason: MaidEndReason, auth: &AuthService) {
         let auth_copy = auth.clone();
         let refund = match auth_db(move || auth_copy.end_maid_contract(id, reason)).await {
-            Ok(refund) => refund,
+            Ok(refund) => refund.unwrap_or(0),
             Err(error) => {
                 warn!(%error, contract = id, "Failed to end a maid contract");
                 return;
@@ -666,7 +670,7 @@ impl GameState {
             estate = row.estate_id,
             maid = %row.maid_name,
             reason = reason.code(),
-            refund = refund.unwrap_or(0),
+            refund,
             "maid contract ended"
         );
         let maid = PlayerId::of_character(row.maid_character_id);
@@ -708,25 +712,22 @@ impl GameState {
         let owner_text = format!(
             "{}'s contract at {{estate}} has ended. The unpaid wages, {}, are back in the tax account.",
             row.maid_name,
-            format_copper(refund.unwrap_or(0))
+            format_copper(refund)
         );
-        let owners = self.online_account_characters(&row.owner_account).await;
-        for owner in owners {
+        if let Some(owner) = self.online_account_character(&row.owner_account).await {
             let message = note("server.maidContractEndedOwner", &owner_text)
-                .with_param("amount", refund.unwrap_or(0).to_string());
+                .with_param("amount", refund.to_string());
             self.send_system_message(&owner, message).await;
         }
     }
 
     /// The account's character in the world now, if any.
-    async fn online_account_characters(&self, account: &str) -> Vec<PlayerId> {
+    async fn online_account_character(&self, account: &str) -> Option<PlayerId> {
         self.account_sessions
             .read()
             .await
-            .get(&account.to_ascii_lowercase())
-            .and_then(|session| session.player_id)
-            .into_iter()
-            .collect()
+            .get(&account.to_ascii_lowercase())?
+            .player_id
     }
 
     /// The account a character plays under.
@@ -778,17 +779,16 @@ impl GameState {
             if known || refused || !hired {
                 continue;
             }
-            if !self
-                .may_have_estate_soup(&guest.player_id, guest.estate_id, guest.shelter, auth)
-                .await
+            // A told guest already passed this check.
+            if !told
+                && !self
+                    .may_have_estate_soup(&guest.player_id, guest.estate_id, guest.shelter, auth)
+                    .await
             {
                 self.maid_office.lock().await.refused.insert(key);
                 continue;
             }
-            let has_pot =
-                self.estate_chests.read().await.all().any(|chest| {
-                    chest.estate_id == guest.estate_id && chest.item_def_id == SOUP_POT
-                });
+            let has_pot = self.estate_has_soup_pot(guest.estate_id).await;
             let notice = match (on_shift, has_pot) {
                 (Some(_), true) => None,
                 (_, false) => Some(localized(
@@ -955,17 +955,7 @@ impl GameState {
             if held <= keep {
                 return;
             }
-            let mut extra = held - keep;
-            for item in inventory
-                .bag
-                .iter_mut()
-                .filter(|i| i.item_def_id == MAID_SOUP)
-            {
-                let take = item.quantity.min(extra);
-                item.quantity -= take;
-                extra -= take;
-            }
-            inventory.bag.retain(|item| item.quantity > 0);
+            draw_from_bag(&mut inventory.bag, MAID_SOUP, held - keep, true);
             inventory.clone()
         };
         self.mark_inventory_dirty(maid).await;
@@ -975,17 +965,16 @@ impl GameState {
     /// Soup leaves a maid's bag when her shift ends or she leaves the estate,
     /// and never outnumbers the guests waiting for it.
     async fn tidy_maid_soup(&self, now_shift: i64) {
-        let contracts: Vec<MaidContract> = {
+        let maids: Vec<(i64, PlayerId)> = {
             let office = self.maid_office.lock().await;
             office
                 .contracts
                 .values()
                 .filter(|c| !c.row.official)
-                .cloned()
+                .map(|c| (c.row.id, PlayerId::of_character(c.row.maid_character_id)))
                 .collect()
         };
-        for contract in contracts {
-            let maid = PlayerId::of_character(contract.row.maid_character_id);
+        for (id, maid) in maids {
             let held = self
                 .inventories
                 .read()
@@ -995,6 +984,9 @@ impl GameState {
             if held == 0 {
                 continue;
             }
+            let Some(contract) = self.maid_office.lock().await.contracts.get(&id).cloned() else {
+                continue;
+            };
             let keep = self.maid_soup_allowance(&contract, now_shift).await;
             self.remove_maid_soup(&maid, keep).await;
         }
@@ -1077,9 +1069,7 @@ impl GameState {
         let Some(contract) = official else {
             return;
         };
-        let posting = self
-            .maid_posting(&contract, shift_number(self.game_minutes_now()))
-            .await;
+        let posting = self.maid_posting(&contract).await;
         self.send_direct_message(
             player_id,
             ServerMessage::MaidPosting {
@@ -1143,20 +1133,10 @@ impl GameState {
             self.send_system_message(player_id, message).await;
             return;
         }
-        let instance_id = self.reserve_instance_ids(1).await;
-        let snapshot = {
-            let mut inventories = self.inventories.write().await;
-            let Some(inventory) = inventories.get_mut(player_id) else {
-                return;
-            };
-            stack_into_bag(
-                &mut inventory.bag,
-                BagInsert::one(true, MAID_SOUP, 0, instance_id),
-            );
-            inventory.clone()
-        };
-        self.mark_inventory_dirty(player_id).await;
-        self.send_inventory_snapshot(player_id, snapshot).await;
+        if let Err(error) = self.give_items(player_id, MAID_SOUP, 1).await {
+            warn!(%error, "Failed to hand a maid her soup");
+            return;
+        }
         let message = localized(
             "server.maidSoupTaken",
             "You ladle a bowl of hearty soup. Set it by the guest's aid cot.",
@@ -1230,16 +1210,8 @@ impl GameState {
             let Some(inventory) = inventories.get_mut(maid) else {
                 return false;
             };
-            let Some(index) = inventory
-                .bag
-                .iter()
-                .position(|item| item.item_def_id == MAID_SOUP && item.quantity > 0)
-            else {
+            if draw_from_bag(&mut inventory.bag, MAID_SOUP, 1, true).is_empty() {
                 return false;
-            };
-            inventory.bag[index].quantity -= 1;
-            if inventory.bag[index].quantity == 0 {
-                inventory.bag.remove(index);
             }
             inventory.clone()
         };
@@ -1280,10 +1252,7 @@ impl GameState {
             .collect();
         let mut out = Vec::new();
         for contract in working {
-            let has_pot = self.estate_chests.read().await.all().any(|chest| {
-                chest.estate_id == contract.row.estate_id && chest.item_def_id == SOUP_POT
-            });
-            if has_pot
+            if self.estate_has_soup_pot(contract.row.estate_id).await
                 && self.maid_at_work(&contract).await
                 && !out.contains(&contract.row.estate_id)
             {
@@ -1580,18 +1549,8 @@ impl GameState {
         }
         let owner = player_id.character_id();
         if official {
-            let first = next_shift(self.game_minutes_now(), shift);
-            self.sign_maid_contract(
-                player_id,
-                owner,
-                maid_character_id,
-                shift,
-                days,
-                first,
-                true,
-                auth,
-            )
-            .await;
+            self.sign_maid_contract(player_id, owner, maid_character_id, shift, days, true, auth)
+                .await;
         } else {
             let auth_copy = auth.clone();
             match auth_db(move || auth_copy.make_maid_offer(owner, maid_character_id, shift, days))
@@ -1638,10 +1597,10 @@ impl GameState {
         maid: i64,
         shift: MaidShift,
         days: u32,
-        first_shift: i64,
         official: bool,
         auth: &AuthService,
     ) -> bool {
+        let first_shift = next_shift(self.game_minutes_now(), shift);
         let auth_copy = auth.clone();
         let signed = auth_db(move || {
             auth_copy.sign_maid_contract(owner, maid, shift, days, first_shift, official)
@@ -1680,18 +1639,11 @@ impl GameState {
         );
         let plots = self.load_estate_plots(row.estate_id, auth).await;
         let (estate, maid_name) = (row.estate_name.clone(), row.maid_name.clone());
-        self.maid_office.lock().await.contracts.insert(
-            row.id,
-            MaidContract {
-                row,
-                plots,
-                waiting: Vec::new(),
-                last_duty: None,
-                dirty: false,
-                posted: None,
-                dispatched_ms: 0,
-            },
-        );
+        self.maid_office
+            .lock()
+            .await
+            .contracts
+            .insert(row.id, MaidContract::new(row, plots));
         let message = localized(
             "server.maidHired",
             format!("{maid_name} is hired for {estate}."),
@@ -1732,15 +1684,12 @@ impl GameState {
             }
         };
         if accept {
-            let shift = MaidShift::from_code(offer.shift);
-            let first = next_shift(self.game_minutes_now(), shift);
             self.sign_maid_contract(
                 player_id,
                 offer.owner_character_id,
                 maid,
-                shift,
+                MaidShift::from_code(offer.shift),
                 offer.days,
-                first,
                 false,
                 auth,
             )
@@ -1793,15 +1742,6 @@ impl GameState {
             return;
         }
         self.end_maid_contract(contract_id, reason, auth).await;
-        let contracts = self.maid_contract_views(player_id, auth).await;
-        self.send_direct_message(player_id, ServerMessage::MaidContracts { contracts })
-            .await;
-    }
-
-    pub async fn send_maid_contracts(&self, player_id: &PlayerId, auth: &AuthService) {
-        if !self.load_maid_office(auth).await {
-            return;
-        }
         let contracts = self.maid_contract_views(player_id, auth).await;
         self.send_direct_message(player_id, ServerMessage::MaidContracts { contracts })
             .await;

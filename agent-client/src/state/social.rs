@@ -227,7 +227,6 @@ impl SharedState {
             .collect()
     }
 
-    /// The guard captain, when he is in sight on this floor.
     /// The hiring office's manager, if in sight on our floor.
     pub fn nearby_maid_manager(&self) -> Option<PlayerId> {
         let name = crate::shop_info::npc_by_id(onlinerpg_shared::maid::MAID_MANAGER)?
@@ -248,6 +247,7 @@ impl SharedState {
             .map(|(_, chest)| chest.id)
     }
 
+    /// The guard captain, when he is in sight on this floor.
     pub fn nearby_guard_captain(&self) -> Option<PlayerId> {
         self.players_on_my_floor().find_map(|(id, p)| {
             (p.is_official_npc && p.rank.as_deref() == Some("captain")).then_some(*id)

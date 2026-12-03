@@ -14,15 +14,45 @@ import { solveLimb } from './lib/female-seated.mjs'
 const runtime = 'client/public/models/characters/modular_female'
 const output = `${runtime}/animations/sit_skirt.glb`
 const clipNames = process.env.CLIPS?.split(',') ?? ['stand_to_sit', 'sit_idle', 'sit_talk', 'sit_to_stand']
-const CLEARANCE_M = +(process.env.CLEARANCE_M ?? -0.02)
-const CONTACT_PERCENTILE = +(process.env.CONTACT_PERCENTILE ?? 0.05)
-// How far the hand turns with the raised forearm instead of keeping its world angle.
-const WRIST_FOLLOW = +(process.env.WRIST_FOLLOW ?? 1)
+// The hand rests this far into the skirt top, measured at a low percentile of its points.
+const CLEARANCE_M = -0.02
+const CONTACT_PERCENTILE = 0.05
 const CELL_M = 0.02
 // Hands count as resting on the lap within this height of the thigh, and only skirt layers this close
 // above the thigh are what they rest on; a flare overhead is not.
 const LAP_M = 0.1
 const LAYER_M = 0.12
+
+// Heights of a triangle soup straight above or below a point, highest first.
+function surface(faces) {
+  const grid = new Map()
+  for (const [a, b, c] of faces) {
+    const minX = Math.min(a.x, b.x, c.x), maxX = Math.max(a.x, b.x, c.x), minZ = Math.min(a.z, b.z, c.z), maxZ = Math.max(a.z, b.z, c.z)
+    for (let x = Math.floor(minX / CELL_M); x <= Math.floor(maxX / CELL_M); x++)
+      for (let z = Math.floor(minZ / CELL_M); z <= Math.floor(maxZ / CELL_M); z++) {
+        const key = `${x},${z}`
+        if (!grid.has(key)) grid.set(key, [])
+        grid.get(key).push([a, b, c])
+      }
+  }
+  return p => {
+    const heights = []
+    for (const [a, b, c] of grid.get(`${Math.floor(p.x / CELL_M)},${Math.floor(p.z / CELL_M)}`) ?? []) {
+      const denominator = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z)
+      if (Math.abs(denominator) < 1e-10) continue
+      const u = ((b.z - c.z) * (p.x - c.x) + (c.x - b.x) * (p.z - c.z)) / denominator
+      const v = ((c.z - a.z) * (p.x - c.x) + (a.x - c.x) * (p.z - c.z)) / denominator
+      if (u >= 0 && v >= 0 && u + v <= 1) heights.push(u * a.y + v * b.y + (1 - u - v) * c.y)
+    }
+    return heights.sort((x, y) => y - x)
+  }
+}
+
+function posedVertices(mesh) {
+  mesh.skeleton.update()
+  const count = mesh.geometry.attributes.position.count
+  return Array.from({ length: count }, (_, i) => mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld))
+}
 
 globalThis.FileReader = class {
   readAsArrayBuffer(blob) { blob.arrayBuffer().then(result => { this.result = result; this.onloadend?.() }) }
@@ -31,8 +61,8 @@ const { server, load } = await headlessThree()
 try {
   const { bindModularPart } = await server.ssrLoadModule('/src/lib/utils/modularCharacter.ts')
   const { updatePeltPhysics, resetPeltPhysics } = await server.ssrLoadModule('/src/lib/effects/pelt-rig.ts')
-  const { FEMALE_SEATED_SKIRTS, femaleSeatedSkirtClipName } = await server.ssrLoadModule('/src/lib/utils/femaleCharacter.ts')
-  const { femaleBootsClipName, SHARED_HEEL_GROUND } = await server.ssrLoadModule('/src/lib/utils/femaleCharacter.ts')
+  const { FEMALE_SEATED_SKIRTS, femaleSeatedSkirtClipName, femaleBootsClipName, SHARED_HEEL_GROUND } =
+    await server.ssrLoadModule('/src/lib/utils/femaleCharacter.ts')
   const base = await load(`${runtime}/base.glb`)
   const social = (await load(`${runtime}/animations/social.glb`)).animations
   const byName = new Map(social.map(clip => [clip.name, clip]))
@@ -84,9 +114,9 @@ try {
       assert.ok(bare && heel && shared, name)
       // The skirts are worn with heels: foot tracks from the boots variant, hips from the shared heel ground.
       const overrides = new Map([...heel.tracks, ...shared.tracks].map(track => [track.name, track]))
-      const posed = new THREE.AnimationClip(name, bare.duration, bare.tracks.map(track => overrides.get(track.name) ?? track))
+      const worn = new THREE.AnimationClip(name, bare.duration, bare.tracks.map(track => overrides.get(track.name) ?? track))
       const mixer = new THREE.AnimationMixer(root)
-      mixer.clipAction(posed).play()
+      mixer.clipAction(worn).play()
       const times = Array.from(bare.tracks.find(track => track.name === 'LeftArm.quaternion').times)
       const values = new Map(changed.map(bone => [bone.name, []]))
       let lifted = 0
@@ -96,41 +126,12 @@ try {
         resetPeltPhysics(root)
         updatePeltPhysics(root, 1 / 30)
         const point = new THREE.Vector3()
-        const surface = faces => {
-          const grid = new Map()
-          for (const [a, b, c] of faces) {
-            const minX = Math.min(a.x, b.x, c.x), maxX = Math.max(a.x, b.x, c.x), minZ = Math.min(a.z, b.z, c.z), maxZ = Math.max(a.z, b.z, c.z)
-            for (let x = Math.floor(minX / CELL_M); x <= Math.floor(maxX / CELL_M); x++)
-              for (let z = Math.floor(minZ / CELL_M); z <= Math.floor(maxZ / CELL_M); z++) {
-                const key = `${x},${z}`
-                if (!grid.has(key)) grid.set(key, [])
-                grid.get(key).push([a, b, c])
-              }
-          }
-          // Heights of the surface straight above or below p, highest first.
-          return p => {
-            const heights = []
-            for (const [a, b, c] of grid.get(`${Math.floor(p.x / CELL_M)},${Math.floor(p.z / CELL_M)}`) ?? []) {
-              const denominator = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z)
-              if (Math.abs(denominator) < 1e-10) continue
-              const u = ((b.z - c.z) * (p.x - c.x) + (c.x - b.x) * (p.z - c.z)) / denominator
-              const v = ((c.z - a.z) * (p.x - c.x) + (a.x - c.x) * (p.z - c.z)) / denominator
-              if (u >= 0 && v >= 0 && u + v <= 1) heights.push(u * a.y + v * b.y + (1 - u - v) * c.y)
-            }
-            return heights.sort((x, y) => y - x)
-          }
-        }
-        const posed = mesh => {
-          mesh.skeleton.update()
-          const count = mesh.geometry.attributes.position.count
-          return Array.from({ length: count }, (_, i) => mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld))
-        }
         const skirtAt = surface(skirt.flatMap(mesh => {
-          const at = posed(mesh), index = mesh.geometry.index.array, faces = []
+          const at = posedVertices(mesh), index = mesh.geometry.index.array, faces = []
           for (let i = 0; i < index.length; i += 3) faces.push([at[index[i]], at[index[i + 1]], at[index[i + 2]]])
           return faces
         }))
-        const bodyAt = posed(body)
+        const bodyAt = posedVertices(body)
         const legAt = surface(legFaces.map(face => face.map(i => bodyAt[i])))
         // A low percentile, not the minimum, so a fingertip may press into the cloth while the palm rests on it.
         const clearance = s => {
@@ -162,7 +163,7 @@ try {
             if (gap >= CLEARANCE_M - 0.001) break
             target.y += CLEARANCE_M - gap
             solveLimb(s.arm, s.forearm, s.hand, target, pole, rotation)
-            s.hand.quaternion.slerp(wrist, WRIST_FOLLOW)
+            s.hand.quaternion.copy(wrist)
             root.updateMatrixWorld(true)
           }
           lifted = Math.max(lifted, target.y - start)

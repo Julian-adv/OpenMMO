@@ -1530,8 +1530,6 @@ pub enum ClientMessage {
     MaidEndContract {
         contract_id: i64,
     },
-    /// The running contracts one owns or works; answered with `MaidContracts`.
-    MaidContractsOpen,
     /// A maid on shift ladles a bowl of soup from her estate's pot.
     TakeMaidSoup {
         furniture_id: i64,

@@ -195,10 +195,8 @@ pub struct MaidSpot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaidPosting {
     pub contract_id: i64,
-    pub estate_id: i64,
     pub estate_name: String,
     pub shift: MaidShift,
-    pub on_shift: bool,
     pub pot: Option<MaidSpot>,
     pub cots: Vec<MaidSpot>,
 }

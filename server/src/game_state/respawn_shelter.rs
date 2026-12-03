@@ -65,7 +65,7 @@ impl GameState {
         }
     }
 
-    async fn own_shelters(&self, character_id: i64, auth: &AuthService) -> OwnShelters {
+    pub(super) async fn own_shelters(&self, character_id: i64, auth: &AuthService) -> OwnShelters {
         let auth = auth.clone();
         auth_db(move || auth.own_shelters(character_id))
             .await
@@ -116,16 +116,18 @@ impl GameState {
                 }
             }
         }
-        let maid_at = |id: Option<i64>| async move {
-            match id {
-                Some(id) => !self.estates_with_maid_at_work(&[id]).await.is_empty(),
-                None => false,
-            }
-        };
-        let estate_maid = estate && maid_at(own.estate.as_ref().map(|s| s.estate_id)).await;
-        let family_seat_maid =
-            family_seat && maid_at(own.family_seat.as_ref().map(|s| s.estate_id)).await;
-        let nearby_maid = maid_at(nearby.as_ref().map(|s| s.estate_id)).await;
+        let estate_id = own.estate.as_ref().map(|s| s.estate_id);
+        let family_seat_id = own.family_seat.as_ref().map(|s| s.estate_id);
+        let nearby_id = nearby.as_ref().map(|s| s.estate_id);
+        let offered: Vec<i64> = [estate_id, family_seat_id, nearby_id]
+            .into_iter()
+            .flatten()
+            .collect();
+        let working = self.estates_with_maid_at_work(&offered).await;
+        let maid_at = |id: Option<i64>| id.is_some_and(|id| working.contains(&id));
+        let estate_maid = estate && maid_at(estate_id);
+        let family_seat_maid = family_seat && maid_at(family_seat_id);
+        let nearby_maid = maid_at(nearby_id);
         self.send_direct_message(
             player_id,
             ServerMessage::RespawnOptions {

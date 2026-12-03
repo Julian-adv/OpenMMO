@@ -73,10 +73,8 @@ mod tests {
     fn the_post_is_the_pot_all_day() {
         let post = MaidPosting {
             contract_id: 1,
-            estate_id: 2,
             estate_name: "Hearth".into(),
             shift: MaidShift::Day,
-            on_shift: true,
             pot: Some(spot(5, 10.0)),
             cots: vec![spot(6, 20.0)],
         };

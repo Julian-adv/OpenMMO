@@ -729,21 +729,6 @@ pub(super) async fn run_turn(
             continue;
         }
 
-        if let AgentAction::MaidDesk { player } = action {
-            let mut s = state.lock().await;
-            let Some((target_player_id, _)) = s.resolve_nearby_player(player) else {
-                s.push_agent_event(format!(
-                    "[Maid] No one named '{player}' is nearby; the roster stayed shut."
-                ));
-                continue;
-            };
-            let cmd = onlinerpg_shared::ClientMessage::OfferMaidDesk { target_player_id };
-            if let Err(e) = s.send_command(cmd).await {
-                error!("Failed to send {}: {e}", action.label());
-            }
-            continue;
-        }
-
         if let Some(cmd) = maid_command(state, action).await {
             let mut s = state.lock().await;
             match cmd {
@@ -760,7 +745,8 @@ pub(super) async fn run_turn(
         if let AgentAction::OfferPledge { player }
         | AgentAction::OfferBlessing { player }
         | AgentAction::OpenImpound { player }
-        | AgentAction::WatchShift { player } = action
+        | AgentAction::WatchShift { player }
+        | AgentAction::MaidDesk { player } = action
         {
             let mut s = state.lock().await;
             let Some((target_player_id, _)) = s.resolve_nearby_player(player) else {
@@ -774,6 +760,9 @@ pub(super) async fn run_turn(
                     AgentAction::OpenImpound { .. } => format!(
                         "[Impound] No one named '{player}' is nearby; no reclaim window was opened."
                     ),
+                    AgentAction::MaidDesk { .. } => {
+                        format!("[Maid] No one named '{player}' is nearby; the roster stayed shut.")
+                    }
                     _ => {
                         format!("[Watch] No one named '{player}' is nearby; your roll stayed shut.")
                     }
@@ -789,6 +778,9 @@ pub(super) async fn run_turn(
                 }
                 AgentAction::OpenImpound { .. } => {
                     onlinerpg_shared::ClientMessage::OfferImpound { target_player_id }
+                }
+                AgentAction::MaidDesk { .. } => {
+                    onlinerpg_shared::ClientMessage::OfferMaidDesk { target_player_id }
                 }
                 _ => onlinerpg_shared::ClientMessage::OfferWatchShift { target_player_id },
             };

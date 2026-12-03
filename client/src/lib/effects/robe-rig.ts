@@ -279,7 +279,6 @@ function createHinge(
       .multiplyMatrices(base.bones[index].matrixWorld, base.boneInverses[index])
       .multiply(bindMatrix)
   const hipSkin = new THREE.Matrix4()
-  const start = new THREE.Vector3()
   const end = new THREE.Vector3()
   const swing = new THREE.Quaternion()
   const rotated = new THREE.Vector3()
@@ -314,7 +313,9 @@ function createHinge(
         .invert()
         .multiply(hipSkin)
       shield.linear.setFromMatrix4(shield.toUnit)
-      shield.stretch = Math.hypot(...shield.linear.elements)
+      let squares = 0
+      for (const value of shield.linear.elements) squares += value * value
+      shield.stretch = Math.sqrt(squares)
     }
     // A collider farther than the longest hem point can reach is skipped for this tick.
     for (const control of controls)
@@ -332,25 +333,28 @@ function createHinge(
   function extend(hems: HemPoint[][]) {
     if (extended.has(hems)) return
     extended.add(hems)
-    const toUnit = new THREE.Matrix4()
-    const linear = new THREE.Matrix3()
-    for (const [i, control] of controls.entries())
+    const bind = shields.map((shield) => {
+      const toUnit = new THREE.Matrix4()
+        .multiplyMatrices(bindMatrix, shield.rest)
+        .invert()
+        .multiply(bindMatrix)
+      return { toUnit, linear: new THREE.Matrix3().setFromMatrix4(toUnit) }
+    })
+    for (const [i, control] of controls.entries()) {
+      const starts = bind.map(({ toUnit }) =>
+        control.rest.clone().applyMatrix4(toUnit)
+      )
       for (const point of hems[i]) {
         control.reach = Math.max(control.reach, point.hem.length())
         control.hems.push({
           ...point,
-          limits: shields.map((shield) => {
-            toUnit
-              .multiplyMatrices(bindMatrix, shield.rest)
-              .invert()
-              .multiply(bindMatrix)
-            linear.setFromMatrix4(toUnit)
-            start.copy(control.rest).applyMatrix4(toUnit)
+          limits: bind.map(({ linear }, s) => {
             end.copy(point.hem).applyMatrix3(linear)
-            return Math.min(CLEARANCE, distance(start, end))
+            return Math.min(CLEARANCE, distance(starts[s], end))
           }),
         })
       }
+    }
   }
 
   // Squared distance from the unit sphere's centre to the segment start..start+end.
@@ -371,9 +375,9 @@ function createHinge(
     rotated
       .copy(hem)
       .applyQuaternion(swing.setFromAxisAngle(control.restAxis, angle))
-    for (const [i, shield] of shields.entries()) {
+    for (let i = 0; i < shields.length; i++) {
       if (!control.near[i]) continue
-      end.copy(rotated).applyMatrix3(shield.linear)
+      end.copy(rotated).applyMatrix3(shields[i].linear)
       if (distance(control.starts[i], end) < limits[i]) return false
     }
     return true

@@ -70,7 +70,6 @@ async fn hired(tag: &str) -> Estate {
             pid("Hana").character_id(),
             MaidShift::Day,
             2,
-            first,
             false,
             &auth,
         )

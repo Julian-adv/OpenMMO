@@ -5,7 +5,6 @@ import { clone } from '../client/node_modules/three/examples/jsm/utils/SkeletonU
 import { headlessThree } from './lib/headless-three.mjs'
 
 const runtime = 'client/public/models/characters/modular_female'
-const outfits = ['maid', 'pink_maid', 'santa', 'ceremony']
 const clips = { social: { sit_idle: 5 }, locomotion: { walk: 8, run: 8 } }
 // Vertices deeper than this behind the leg skin count as poking through.
 const DEPTH_M = 0.005
@@ -15,6 +14,7 @@ const { server, load } = await headlessThree()
 try {
   const { bindModularPart } = await server.ssrLoadModule('/src/lib/utils/modularCharacter.ts')
   const { updatePeltPhysics, resetPeltPhysics } = await server.ssrLoadModule('/src/lib/effects/pelt-rig.ts')
+  const { FEMALE_SEATED_SKIRTS: outfits } = await server.ssrLoadModule('/src/lib/utils/femaleCharacter.ts')
   const base = await load(`${runtime}/base.glb`)
   const animations = {}
   for (const pack of Object.keys(clips)) animations[pack] = (await load(`${runtime}/animations/${pack}.glb`)).animations
