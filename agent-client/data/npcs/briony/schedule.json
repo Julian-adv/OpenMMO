@@ -1,0 +1,30 @@
+{
+  "schedule": [
+    {
+      "at": "day",
+      "pos": [
+        -1487.2,
+        1.25,
+        4758.8
+      ],
+      "rotation": 90.0,
+      "floor_level": 0,
+      "label": "sitting at the hiring office, waiting for an estate to hire her",
+      "action": "chair",
+      "object_id": 173
+    },
+    {
+      "at": "night",
+      "pos": [
+        -1487.2,
+        1.25,
+        4758.8
+      ],
+      "rotation": 90.0,
+      "floor_level": 0,
+      "label": "sitting at the hiring office, waiting for an estate to hire her",
+      "action": "chair",
+      "object_id": 173
+    }
+  ]
+}

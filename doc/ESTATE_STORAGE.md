@@ -65,6 +65,8 @@
 
 보관함이 놓인 건물은 철거할 수 없다. 모든 층의 보관함을 먼저 비우고 회수해야 한다.
 
+수프 솥(`furniture_soup_pot`, 6,000c)과 근무복 옷장(`furniture_uniform_wardrobe`, 3,000c, 20kg 보관함)은 고용한 메이드가 쓰는 가구다. 근무 중인 메이드가 솥에서 구호 침상 손님 몫의 수프를 뜬다([MAID_HIRE.md](MAID_HIRE.md)).
+
 가문 창고(`family_chest`, 200kg)는 가문 영지에만 놓는다. 가문당 4개, 내용물은 가문 것이며
 가문원이 계급 권한으로 넣고 꺼낸다. 규칙은 doc/FAMILY_SYSTEM.md 9절.
 

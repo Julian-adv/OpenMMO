@@ -729,6 +729,34 @@ pub(super) async fn run_turn(
             continue;
         }
 
+        if let AgentAction::MaidDesk { player } = action {
+            let mut s = state.lock().await;
+            let Some((target_player_id, _)) = s.resolve_nearby_player(player) else {
+                s.push_agent_event(format!(
+                    "[Maid] No one named '{player}' is nearby; the roster stayed shut."
+                ));
+                continue;
+            };
+            let cmd = onlinerpg_shared::ClientMessage::OfferMaidDesk { target_player_id };
+            if let Err(e) = s.send_command(cmd).await {
+                error!("Failed to send {}: {e}", action.label());
+            }
+            continue;
+        }
+
+        if let Some(cmd) = maid_command(state, action).await {
+            let mut s = state.lock().await;
+            match cmd {
+                Ok(cmd) => {
+                    if let Err(e) = s.send_command(cmd).await {
+                        error!("Failed to send {}: {e}", action.label());
+                    }
+                }
+                Err(reason) => s.push_agent_event(format!("[Maid] {reason}")),
+            }
+            continue;
+        }
+
         if let AgentAction::OfferPledge { player }
         | AgentAction::OfferBlessing { player }
         | AgentAction::OpenImpound { player }
@@ -3611,4 +3639,58 @@ mod family_chest_command_tests {
             Ok(ClientMessage::OpenEstateChest { chest_id: 31 })
         ));
     }
+}
+
+/// A player maid's office and shift actions (doc/MAID_HIRE.md): the command
+/// to send, a reason it cannot be sent, or `None` for other actions.
+async fn maid_command(
+    state: &Arc<Mutex<SharedState>>,
+    action: &AgentAction,
+) -> Option<Result<onlinerpg_shared::ClientMessage, String>> {
+    use onlinerpg_shared::ClientMessage as Msg;
+    let s = state.lock().await;
+    let manager = || {
+        s.nearby_maid_manager()
+            .ok_or_else(|| "Hortensia is not in sight; go to the hiring office first.".to_string())
+    };
+    Some(match action {
+        AgentAction::MaidOffice => {
+            manager().map(|npc_player_id| Msg::MaidDeskVisit { npc_player_id })
+        }
+        AgentAction::MaidApply { intro } => manager().map(|npc_player_id| Msg::MaidApply {
+            npc_player_id,
+            intro: intro.clone(),
+        }),
+        AgentAction::MaidAccept { offer } => manager().and_then(|npc_player_id| {
+            let offer_id = offer
+                .or_else(|| s.maid_offers.first().copied())
+                .ok_or_else(|| "No offer is open to you; look with maid_office.".to_string())?;
+            Ok(Msg::MaidOfferRespond {
+                npc_player_id,
+                offer_id,
+                accept: true,
+            })
+        }),
+        AgentAction::MaidQuit => s
+            .maid_contract
+            .map(|contract_id| Msg::MaidEndContract { contract_id })
+            .ok_or_else(|| "You work no maid contract.".to_string()),
+        AgentAction::TakeSoup => s
+            .estate_furniture_near(onlinerpg_shared::maid::SOUP_POT, 3.0)
+            .map(|furniture_id| Msg::TakeMaidSoup { furniture_id })
+            .ok_or_else(|| "No soup pot within reach; stand beside the estate's pot.".to_string()),
+        AgentAction::ServeSoup { player } => s
+            .resolve_nearby_player(player)
+            .and_then(|(id, _)| s.nearby_players.get(&id))
+            .filter(|guest| {
+                guest.object_type.as_deref() == Some(onlinerpg_shared::respawn::AID_COT)
+            })
+            .and_then(|guest| guest.object_id)
+            .map(|seat_object_id| Msg::ServeMeal {
+                seat_object_id,
+                item_def_id: onlinerpg_shared::maid::MAID_SOUP.to_string(),
+            })
+            .ok_or_else(|| format!("{player} is not lying on an aid cot nearby.")),
+        _ => return None,
+    })
 }

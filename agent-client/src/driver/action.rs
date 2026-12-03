@@ -167,6 +167,39 @@ pub(super) enum AgentAction {
         #[serde(alias = "target", alias = "player_name", alias = "target_player")]
         player: String,
     },
+    /// Open the maid roster for a nearby player (the hiring office manager only).
+    #[serde(rename = "maid_desk")]
+    MaidDesk {
+        #[serde(alias = "target", alias = "player_name", alias = "target_player")]
+        player: String,
+    },
+    /// Look at the maid roster, own listing and offers at the office manager.
+    #[serde(rename = "maid_office")]
+    MaidOffice,
+    /// Join the maid roster, at the office manager.
+    #[serde(rename = "maid_apply")]
+    MaidApply {
+        #[serde(default)]
+        intro: String,
+    },
+    /// Take an estate owner's offer, at the office manager.
+    #[serde(rename = "maid_accept")]
+    MaidAccept {
+        #[serde(default)]
+        offer: Option<i64>,
+    },
+    /// Leave the contract one works.
+    #[serde(rename = "maid_quit")]
+    MaidQuit,
+    /// Ladle soup from the estate's pot nearby, on shift.
+    #[serde(rename = "take_soup")]
+    TakeSoup,
+    /// Set the pot's soup by a guest on a nearby aid cot.
+    #[serde(rename = "serve_soup")]
+    ServeSoup {
+        #[serde(alias = "target", alias = "player_name", alias = "target_player")]
+        player: String,
+    },
     /// Ask the guard captain for a day's watch work, or for the pay.
     #[serde(rename = "watch_work")]
     WatchWork,
@@ -673,6 +706,8 @@ pub(crate) struct Roles {
     pub(crate) bard: bool,
     /// Holds impounded goods for buy-back.
     pub(crate) guard_captain: bool,
+    /// Keeps the hiring office's roster.
+    pub(crate) maid_manager: bool,
     /// An adventurer, who may take day work.
     pub(crate) adventurer: bool,
 }
@@ -685,6 +720,9 @@ impl Roles {
             "offer_deal" | "open_trade" => Some(self.trader),
             "offer_pledge" | "offer_blessing" => Some(self.officiant),
             "open_impound" | "watch_shift" => Some(self.guard_captain),
+            "maid_desk" => Some(self.maid_manager),
+            "maid_office" | "maid_apply" | "maid_accept" | "maid_quit" | "take_soup"
+            | "serve_soup" => Some(self.adventurer),
             "watch_work" | "watch_accept" | "watch_rack" | "clear_road" | "shovel_snow"
             | "bookmark" | "delete_bookmark" | "bless_scrolls" | "sit" | "stand" => {
                 Some(self.adventurer)
@@ -1024,6 +1062,35 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   day's work with the guard, or who reports back from the road. The roll
   puts the terms to them, or pays them, and a [Watch] line tells you which:
   {"type": "watch_shift", "target": "darkcocoa"}"#,
+    },
+    ActionSpec {
+        names: &["maid_desk"],
+        aliases: &[],
+        doc: r#"- Open the maid roster on a nearby player's screen when they want
+  to hire a maid, see who is on the roster, or sign up as a maid:
+  {"type": "maid_desk", "target": "darkcocoa"}"#,
+    },
+    ActionSpec {
+        names: &[
+            "maid_office",
+            "maid_apply",
+            "maid_accept",
+            "maid_quit",
+            "take_soup",
+            "serve_soup",
+        ],
+        aliases: &[],
+        doc: r#"- Work as a maid on players' estates (doc: hiring office). Beside
+  Hortensia at the hiring office, look at the roster and your offers, or sign up:
+  {"type": "maid_office"}
+  {"type": "maid_apply", "intro": "Quiet and quick with soup"}
+  Take an owner's offer, there too ([Maid] lists them):
+  {"type": "maid_accept", "offer": 12}
+  On your shift go to that estate; when a guest lies on its aid cot, stand by
+  its soup pot and ladle a bowl, then stand beside the cot and set it down:
+  {"type": "take_soup"}
+  {"type": "serve_soup", "target": "darkcocoa"}
+  Leave a contract: {"type": "maid_quit"}"#,
     },
     ActionSpec {
         names: &["watch_work", "watch_accept", "watch_rack"],
@@ -1438,6 +1505,13 @@ impl AgentAction {
             | Self::OfferBlessing { .. }
             | Self::OpenImpound { .. }
             | Self::WatchShift { .. }
+            | Self::MaidDesk { .. }
+            | Self::MaidOffice
+            | Self::MaidApply { .. }
+            | Self::MaidAccept { .. }
+            | Self::MaidQuit
+            | Self::TakeSoup
+            | Self::ServeSoup { .. }
             | Self::WatchWork
             | Self::WatchAccept
             | Self::WatchRack
@@ -1627,6 +1701,13 @@ impl AgentAction {
             | Self::OfferBlessing { .. }
             | Self::OpenImpound { .. }
             | Self::WatchShift { .. }
+            | Self::MaidDesk { .. }
+            | Self::MaidOffice
+            | Self::MaidApply { .. }
+            | Self::MaidAccept { .. }
+            | Self::MaidQuit
+            | Self::TakeSoup
+            | Self::ServeSoup { .. }
             | Self::WatchWork
             | Self::WatchAccept
             | Self::WatchRack
@@ -1689,6 +1770,13 @@ impl AgentAction {
             Self::OfferBlessing { .. } => "offer_blessing",
             Self::OpenImpound { .. } => "open_impound",
             Self::WatchShift { .. } => "watch_shift",
+            Self::MaidDesk { .. } => "maid_desk",
+            Self::MaidOffice => "maid_office",
+            Self::MaidApply { .. } => "maid_apply",
+            Self::MaidAccept { .. } => "maid_accept",
+            Self::MaidQuit => "maid_quit",
+            Self::TakeSoup => "take_soup",
+            Self::ServeSoup { .. } => "serve_soup",
             Self::WatchWork => "watch_work",
             Self::WatchAccept => "watch_accept",
             Self::WatchRack => "watch_rack",
@@ -2345,6 +2433,13 @@ pub(super) fn action_to_command(
         AgentAction::OfferPledge { .. } => None,
         AgentAction::OfferBlessing { .. } => None,
         AgentAction::OpenImpound { .. } => None,
+        AgentAction::MaidDesk { .. }
+        | AgentAction::MaidOffice
+        | AgentAction::MaidApply { .. }
+        | AgentAction::MaidAccept { .. }
+        | AgentAction::MaidQuit
+        | AgentAction::TakeSoup
+        | AgentAction::ServeSoup { .. } => None,
         AgentAction::WatchShift { .. }
         | AgentAction::WatchWork
         | AgentAction::WatchAccept
@@ -3552,6 +3647,7 @@ mod tests {
                         inn_staff: true,
                         bard: true,
                         guard_captain: true,
+                        maid_manager: true,
                         adventurer: true,
                     }),
                 );

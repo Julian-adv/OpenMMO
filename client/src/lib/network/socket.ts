@@ -1110,6 +1110,58 @@ class NetworkManager {
     this.sendMessage({ ImpoundReclaim: { npc_player_id: npcPlayerId } })
   }
 
+  sendMaidDeskVisit(npcPlayerId: number) {
+    this.sendMessage({ MaidDeskVisit: { npc_player_id: npcPlayerId } })
+  }
+
+  sendMaidApply(npcPlayerId: number, intro: string) {
+    this.sendMessage({ MaidApply: { npc_player_id: npcPlayerId, intro } })
+  }
+
+  sendMaidWithdraw() {
+    this.sendMessage('MaidWithdraw')
+  }
+
+  sendMaidOffer(
+    npcPlayerId: number,
+    maidCharacterId: number,
+    shift: 'Day' | 'Night',
+    days: number
+  ) {
+    this.sendMessage({
+      MaidOffer: {
+        npc_player_id: npcPlayerId,
+        maid_character_id: maidCharacterId,
+        shift,
+        days,
+      },
+    })
+  }
+
+  sendMaidOfferRespond(npcPlayerId: number, offerId: number, accept: boolean) {
+    this.sendMessage({
+      MaidOfferRespond: {
+        npc_player_id: npcPlayerId,
+        offer_id: offerId,
+        accept,
+      },
+    })
+  }
+
+  sendMaidEndContract(contractId: number) {
+    this.sendMessage({ MaidEndContract: { contract_id: contractId } })
+  }
+
+  sendTakeMaidSoup(furnitureId: number) {
+    this.sendMessage({ TakeMaidSoup: { furniture_id: furnitureId } })
+  }
+
+  sendServeMeal(seatObjectId: number, itemDefId: string) {
+    this.sendMessage({
+      ServeMeal: { seat_object_id: seatObjectId, item_def_id: itemDefId },
+    })
+  }
+
   sendWatchShiftVisit(npcPlayerId: number) {
     this.sendMessage({ WatchShiftVisit: { npc_player_id: npcPlayerId } })
   }

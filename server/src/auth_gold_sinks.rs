@@ -119,6 +119,8 @@ impl AuthService {
                 "land_recovery" => GoldSink::LandRecovery,
                 "salon" => GoldSink::Salon,
                 "blessing" => GoldSink::Blessing,
+                "maid_wage" => GoldSink::MaidWage,
+                "maid_office_fee" => GoldSink::MaidOfficeFee,
                 _ => {
                     other.quantity += quantity;
                     other.gold += gold;
@@ -131,6 +133,8 @@ impl AuthService {
                 GoldSink::LandRecovery => "토지 체납 복구 비용".into(),
                 GoldSink::Salon => "미장원 외형 변경".into(),
                 GoldSink::Blessing => "순간이동 주문서 축복".into(),
+                GoldSink::MaidWage => "공식 메이드 일당".into(),
+                GoldSink::MaidOfficeFee => "인력 사무소 수수료".into(),
                 GoldSink::Other => unreachable!("folded above"),
                 GoldSink::ItemPurchase { item_def_id }
                 | GoldSink::ItemBuyback { item_def_id }

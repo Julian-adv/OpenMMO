@@ -116,12 +116,25 @@ impl GameState {
                 }
             }
         }
+        let maid_at = |id: Option<i64>| async move {
+            match id {
+                Some(id) => !self.estates_with_maid_at_work(&[id]).await.is_empty(),
+                None => false,
+            }
+        };
+        let estate_maid = estate && maid_at(own.estate.as_ref().map(|s| s.estate_id)).await;
+        let family_seat_maid =
+            family_seat && maid_at(own.family_seat.as_ref().map(|s| s.estate_id)).await;
+        let nearby_maid = maid_at(nearby.as_ref().map(|s| s.estate_id)).await;
         self.send_direct_message(
             player_id,
             ServerMessage::RespawnOptions {
                 estate,
                 family_seat,
                 nearby,
+                estate_maid,
+                family_seat_maid,
+                nearby_maid,
             },
         )
         .await;

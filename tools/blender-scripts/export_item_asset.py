@@ -44,6 +44,8 @@ def parse_args():
     parser.add_argument("--exposure", type=float, default=0)
     parser.add_argument("--texture-size", type=int, default=512, help="maximum texture edge in pixels")
     parser.add_argument("--keep-emission", action="store_true")
+    parser.add_argument("--max-triangles", type=int,
+                        help="decimate to about this many triangles (Tripo HD starts at 20,000)")
     parser.add_argument("--grip-fraction", type=float,
                         help="grip origin along +X from the pommel, as a fraction of length")
     parser.add_argument("--keep-origin", action="store_true",
@@ -99,6 +101,13 @@ if len(meshes) > 1:
 item = bpy.context.view_layer.objects.active
 item.name = item.data.name = args.name
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+if args.max_triangles:
+    triangles = sum(len(poly.vertices) - 2 for poly in item.data.polygons)
+    if triangles > args.max_triangles:
+        decimate = item.modifiers.new("Decimate", "DECIMATE")
+        decimate.ratio = args.max_triangles / triangles
+        bpy.ops.object.modifier_apply(modifier=decimate.name)
 
 item.rotation_mode = "XYZ"
 item.rotation_euler = tuple(math.radians(angle) for angle in args.rotation)

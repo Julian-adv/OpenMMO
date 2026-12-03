@@ -26,6 +26,10 @@ export type RespawnOptions = {
   estate: boolean
   family_seat: boolean
   nearby: NearbyShelter | null
+  /** The offered estate's maid is at work with a soup pot (doc/MAID_HIRE.md). */
+  estate_maid: boolean
+  family_seat_maid: boolean
+  nearby_maid: boolean
 }
 
 /** A public shelter on the world map. */

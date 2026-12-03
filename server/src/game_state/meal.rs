@@ -29,7 +29,10 @@ const CHAIR_NEAR_GUEST_M: f32 = 3.0;
 /// A bed is long, so its origin can sit further from the lying guest.
 pub(super) const BED_NEAR_GUEST_M: f32 = 3.5;
 
+use super::localization::localized;
+use onlinerpg_shared::maid::MAID_SOUP;
 use onlinerpg_shared::meal::{CHAIR, TABLE};
+use onlinerpg_shared::respawn::AID_COT;
 
 pub(crate) struct MealEntry {
     pub meal: Meal,
@@ -43,19 +46,17 @@ pub(crate) type DiningIndex = HashMap<(i32, i32), Vec<FurniturePlacement>>;
 
 /// Sitting on the chair, or lying in the bed, `seat_object_id`.
 fn using_seat(p: &Player, seat_object_id: u32, floor_level: i8) -> bool {
-    on_seat(
-        p.object_type.as_deref(),
-        p.object_id,
-        p.floor_level,
-        seat_object_id,
-        floor_level,
-    )
+    p.object_type
+        .as_deref()
+        .is_some_and(|kind| kind == CHAIR || is_bed(kind))
+        && p.object_id == Some(seat_object_id)
+        && p.floor_level == floor_level
 }
 
-fn on_seat(kind: Option<&str>, id: Option<u32>, floor: i8, seat: u32, seat_floor: i8) -> bool {
-    kind.is_some_and(|kind| kind == CHAIR || is_bed(kind))
-        && id == Some(seat)
-        && floor == seat_floor
+/// Using the seat a plate was served to: same id, same kind, same floor.
+fn on_seat(p: &Player, meal: &Meal) -> bool {
+    using_seat(p, meal.seat_object_id, meal.floor_level)
+        && p.object_type.as_deref() == Some(meal.seat_kind.as_str())
 }
 
 /// The world point at `(lx, lz)` in a placement's local frame.
@@ -248,15 +249,12 @@ impl GameState {
             return;
         };
         let slot = MealSlot::for_category(def.category.as_deref());
-        let Some((maid_name, maid_position, floor_level)) = ({
+        let Some((maid_name, maid_position, floor_level, official)) = ({
             let players = self.players.read().await;
             players
                 .get(player_id)
-                .filter(|p| p.is_official_npc)
-                .map(|p| (p.name.clone(), p.position, p.floor_level))
+                .map(|p| (p.name.clone(), p.position, p.floor_level, p.is_official_npc))
         }) else {
-            self.send_system_message(player_id, "Only the inn staff serve tables.")
-                .await;
             return;
         };
         let near = self
@@ -267,7 +265,7 @@ impl GameState {
             let players = self.players.read().await;
             players
                 .get(player_id)
-                .filter(|p| using_seat(p, seat_object_id, floor_level))
+                .filter(|p| official && using_seat(p, seat_object_id, floor_level))
                 .or_else(|| {
                     near.iter()
                         .filter_map(|(id, _)| players.get(id))
@@ -276,29 +274,85 @@ impl GameState {
                 .map(|p| (p.id, p.name.clone(), p.position, p.object_type.clone()))
         };
         let Some((guest_id, guest_name, guest_position, seat_kind)) = guest else {
-            self.send_system_message(
-                player_id,
-                "Nobody is on that chair or bed within reach — stand beside it first.",
-            )
-            .await;
+            let message = if official {
+                "Nobody is on that chair or bed within reach — stand beside it first.".into()
+            } else if item_def_id == MAID_SOUP {
+                localized(
+                    "server.maidStandBeside",
+                    "Stand beside the guest's aid cot to set the soup down.",
+                )
+            } else {
+                "Only the inn staff serve tables.".into()
+            };
+            self.send_system_message(player_id, message).await;
             return;
         };
-        let spot = if seat_kind.as_deref() == Some(CHAIR) {
-            self.resolve_table(seat_object_id, &guest_position, floor_level)
-                .map(|(chair, table)| plate_spot(&chair, &table, slot))
+        let seat_kind = seat_kind.unwrap_or_default();
+        // An estate's aid cot takes only the soup its maid carried from the pot.
+        let estate_contract = if seat_kind == AID_COT {
+            let Some(cot) = self
+                .estate_chests
+                .read()
+                .await
+                .get(i64::from(seat_object_id))
+                .filter(|cot| cot.item_def_id == AID_COT && cot.floor_level == floor_level)
+                .cloned()
+            else {
+                return;
+            };
+            if item_def_id != MAID_SOUP {
+                let message = localized(
+                    "server.maidCotSoupOnly",
+                    "An aid cot takes only the soup from its estate's pot.",
+                );
+                self.send_system_message(player_id, message).await;
+                return;
+            }
+            match self
+                .maid_serves_cot(player_id, &guest_id, cot.estate_id)
+                .await
+            {
+                Ok(contract) => Some((contract, cot)),
+                Err(message) => {
+                    self.send_system_message(player_id, message).await;
+                    return;
+                }
+            }
         } else {
-            self.resolve_bedside(seat_object_id, &guest_position, floor_level)
-                .map(|(bed, stand)| bedside_spot(&bed, stand.as_ref()))
+            if !official || item_def_id == MAID_SOUP {
+                self.send_system_message(player_id, "Only the inn staff serve tables.")
+                    .await;
+                return;
+            }
+            None
+        };
+        let spot = match &estate_contract {
+            Some((_, cot)) => Some(bedside_spot(&super::estate_storage::placement(cot), None)),
+            None if seat_kind == CHAIR => self
+                .resolve_table(seat_object_id, &guest_position, floor_level)
+                .map(|(chair, table)| plate_spot(&chair, &table, slot)),
+            None => self
+                .resolve_bedside(seat_object_id, &guest_position, floor_level)
+                .map(|(bed, stand)| bedside_spot(&bed, stand.as_ref())),
         };
         let Some((position, rotation)) = spot else {
             self.send_system_message(player_id, "There is nowhere by that seat to set a plate.")
                 .await;
             return;
         };
+        if estate_contract.is_some() && !self.take_one_maid_soup(player_id).await {
+            let message = localized(
+                "server.maidCarrySoup",
+                "Carry a bowl from the estate's soup pot first.",
+            );
+            self.send_system_message(player_id, message).await;
+            return;
+        }
         let meal = Meal {
             id: self.next_instance_id().await,
             item_def_id: item_def_id.to_string(),
             seat_object_id,
+            seat_kind: seat_kind.clone(),
             for_player: guest_id,
             position,
             rotation,
@@ -349,6 +403,9 @@ impl GameState {
             format!("{maid_name} sets a {name} down in front of you."),
         )
         .await;
+        if let Some((contract, _)) = estate_contract {
+            self.maid_served(contract, &guest_id).await;
+        }
     }
 
     /// Eat the plate served to the chair or bed the player is using. Fills
@@ -361,12 +418,7 @@ impl GameState {
         {
             return;
         }
-        let Some((object_type, object_id, floor_level)) = ({
-            let players = self.players.read().await;
-            players
-                .get(player_id)
-                .map(|p| (p.object_type.clone(), p.object_id, p.floor_level))
-        }) else {
+        let Some(eater) = self.players.read().await.get(player_id).cloned() else {
             return;
         };
         let meal = {
@@ -376,13 +428,7 @@ impl GameState {
                     .await;
                 return;
             };
-            if !on_seat(
-                object_type.as_deref(),
-                object_id,
-                floor_level,
-                e.meal.seat_object_id,
-                e.meal.floor_level,
-            ) {
+            if !on_seat(&eater, &e.meal) {
                 self.send_system_message(player_id, "Take the seat in front of the plate to eat.")
                     .await;
                 return;
@@ -421,8 +467,8 @@ impl GameState {
         if let Some(units) = alcohol {
             self.apply_alcohol(player_id, units).await;
         }
-        if self.starts_soup_buff(&meal.item_def_id) {
-            self.start_soup_buff(player_id).await;
+        if let Some(minutes) = self.soup_minutes(&meal.item_def_id) {
+            self.start_soup_buff(player_id, minutes).await;
         }
     }
 

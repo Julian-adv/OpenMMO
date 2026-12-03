@@ -131,6 +131,10 @@ pub enum GoldSink {
     LandRecovery,
     Salon,
     Blessing,
+    /// An official maid's wages (doc/MAID_HIRE.md).
+    MaidWage,
+    /// The hiring office's fee on an applicant's contract.
+    MaidOfficeFee,
     /// Report only: stored kinds no longer recorded, such as NPC outfit sales, summed into one row.
     Other,
 }
@@ -146,6 +150,8 @@ impl GoldSink {
             Self::LandRecovery => ("land_recovery", ""),
             Self::Salon => ("salon", ""),
             Self::Blessing => ("blessing", ""),
+            Self::MaidWage => ("maid_wage", ""),
+            Self::MaidOfficeFee => ("maid_office_fee", ""),
             Self::Other => ("other", ""),
         }
     }

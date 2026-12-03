@@ -6,6 +6,7 @@
   import { translate } from '../i18n'
   import { onDestroy, onMount } from 'svelte'
   import { GUARD_CAPTAIN, openImpound } from '../stores/impoundStore'
+  import { isMaidManager } from '../data/traderDefs'
   import { BLESSER } from '../stores/bookmarkStore'
   import {
     followTarget,
@@ -2241,6 +2242,16 @@
               ),
           })
         }
+        if (isMaidManager(npc.name)) {
+          entries.push({
+            label: translate('maid.menu'),
+            action: () =>
+              approachAndAct(
+                { position: intent.position, ...NPC_TRADE_APPROACH },
+                () => networkManager.sendMaidDeskVisit(intent.playerId)
+              ),
+          })
+        }
         if (npc.name === GUARD_CAPTAIN) {
           entries.push({
             label: translate('impound.menu'),
@@ -2430,6 +2441,13 @@
         if (!npc?.isOfficialNpc) return
         // Click default per NPC kind: merchants open their shop, everyone
         // else starts a conversation. Right-click offers both explicitly.
+        if (isMaidManager(npc.name)) {
+          approachAndAct(
+            { position: intent.position, ...NPC_TRADE_APPROACH },
+            () => networkManager.sendMaidDeskVisit(intent.playerId)
+          )
+          return
+        }
         const caps = getNpcCapabilities(npc.name)
         if (caps.defaultAction === 'trade') {
           tradeWithNpc(intent)

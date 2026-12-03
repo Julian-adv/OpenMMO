@@ -461,6 +461,27 @@ export type ClientMessage =
     }
   | { WatchRackSettle: { object_id: number } }
   | 'WatchShiftQuit'
+  | { MaidDeskVisit: { npc_player_id: number } }
+  | { MaidApply: { npc_player_id: number; intro: string } }
+  | 'MaidWithdraw'
+  | {
+      MaidOffer: {
+        npc_player_id: number
+        maid_character_id: number
+        shift: 'Day' | 'Night'
+        days: number
+      }
+    }
+  | {
+      MaidOfferRespond: {
+        npc_player_id: number
+        offer_id: number
+        accept: boolean
+      }
+    }
+  | { MaidEndContract: { contract_id: number } }
+  | { TakeMaidSoup: { furniture_id: number } }
+  | { ServeMeal: { seat_object_id: number; item_def_id: string } }
   | {
       ChangeAppearance: {
         npc_player_id: number
@@ -710,6 +731,7 @@ export type ServerMeal = {
   id: number
   item_def_id: string
   seat_object_id: number
+  seat_kind: string
   for_player: number
   position: Position
   rotation: number

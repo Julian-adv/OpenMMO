@@ -1,0 +1,30 @@
+{
+  "schedule": [
+    {
+      "at": "day",
+      "pos": [
+        -1484.0,
+        1.25,
+        4755.5
+      ],
+      "rotation": 0.0,
+      "floor_level": 0,
+      "label": "keeping the roster at the hiring office desk",
+      "action": "chair",
+      "object_id": 171
+    },
+    {
+      "at": "night",
+      "pos": [
+        -1484.0,
+        1.25,
+        4755.5
+      ],
+      "rotation": 0.0,
+      "floor_level": 0,
+      "label": "keeping the roster at the hiring office desk",
+      "action": "chair",
+      "object_id": 171
+    }
+  ]
+}

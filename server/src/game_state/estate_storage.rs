@@ -67,7 +67,7 @@ impl EstateChestIndex {
         }
     }
 
-    fn remove(&mut self, id: i64) -> Option<EstateChest> {
+    pub(super) fn remove(&mut self, id: i64) -> Option<EstateChest> {
         self.aid_cots.remove(&id);
         let chest = self.by_id.remove(&id)?;
         self.remove_bucket(id, Self::bucket(&chest.position));
@@ -76,6 +76,10 @@ impl EstateChestIndex {
 
     pub(super) fn get(&self, id: i64) -> Option<&EstateChest> {
         self.by_id.get(&id)
+    }
+
+    pub(super) fn all(&self) -> impl Iterator<Item = &EstateChest> {
+        self.by_id.values()
     }
 
     pub(super) fn aid_cots(&self) -> impl Iterator<Item = &EstateChest> {

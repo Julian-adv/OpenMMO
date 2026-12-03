@@ -3,7 +3,7 @@
 //! string suitable for sending to an LLM. Also resolves which schedule
 //! entry should currently be active based on game time.
 
-use onlinerpg_shared::messages::WatchNote;
+use onlinerpg_shared::messages::{WatchNote, XpRecoveryEnd};
 use onlinerpg_shared::pricing::{PricingNotice, Trend};
 use onlinerpg_shared::{PlayerId, ServerMessage};
 
@@ -854,14 +854,26 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             Some(s)
         }
         ServerMessage::XpRecoveryUpdate {
-            broken_by_combat: true,
-            ..
+            ended: Some(end), ..
         } => Some(
-            "[InnRecovery] Combat ended the soup's effect; the XP won back so far stays."
-                .to_string(),
+            match end {
+                XpRecoveryEnd::BuffCombat => {
+                    "[InnRecovery] Combat ended the soup's effect; the XP won back so far stays."
+                }
+                XpRecoveryEnd::CombatBeforeSoup => {
+                    "[InnRecovery] You fought before eating the soup, so your death's XP loss \
+                     can no longer be won back."
+                }
+                XpRecoveryEnd::SoupLapsed => {
+                    "[InnRecovery] Ten minutes passed without the soup, so your death's XP \
+                     loss can no longer be won back."
+                }
+            }
+            .to_string(),
         ),
         ServerMessage::XpRecoveryUpdate {
             soup_xp,
+            soup_secs_left,
             buff_xp_left,
             buff_secs_left,
             ..
@@ -875,9 +887,15 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         } else {
             format!(
                 "[InnRecovery] Up to {soup_xp} XP of your last death's loss can come back. \
-                 Eat the hearty soup an inn maid brings to a sick-room bed or an inn table, \
-                 then stay out of combat: each minute returns 1% of the loss, for up to an \
-                 hour (50 minutes lying in a bed)."
+                 Eat the hearty soup an inn maid brings to a sick-room bed or an inn table \
+                 within {} min of waking, without fighting first, then stay out of combat: \
+                 each minute returns 1% of the loss, for up to an hour (50 minutes lying in \
+                 a bed).",
+                if *soup_secs_left == 0 {
+                    10
+                } else {
+                    soup_secs_left.div_ceil(60)
+                }
             )
         }),
         ServerMessage::CharacterError { message } => Some(format!("[CharacterError] {message}")),

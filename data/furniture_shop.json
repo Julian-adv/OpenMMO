@@ -255,6 +255,22 @@
       "displayIds": [
         120
       ]
+    },
+    {
+      "objectType": "uniform_wardrobe",
+      "itemDefId": "furniture_uniform_wardrobe",
+      "price": 3000,
+      "displayIds": [
+        177
+      ]
+    },
+    {
+      "objectType": "soup_pot",
+      "itemDefId": "furniture_soup_pot",
+      "price": 6000,
+      "displayIds": [
+        178
+      ]
     }
   ]
 }

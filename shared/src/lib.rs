@@ -28,6 +28,7 @@ pub mod interest;
 pub mod inventory;
 pub mod land;
 pub mod landscaping;
+pub mod maid;
 pub mod mail;
 pub mod mana;
 pub mod meal;
@@ -342,7 +343,10 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// `RespondOutfitOffer`, `OutfitOffered`, `OutfitStatus`).
 /// v191: inn recovery — `XpGained.source` replaces `monster_id`, `xp_amount`
 /// is u64, `XpRecoveryUpdate`, and meals serve beds (`seat_object_id`);
-/// `PlayerMoveGoal.y`, the clicked storey.
+/// `PlayerMoveGoal.y`, the clicked storey; `XpRecoveryUpdate.soup_secs_left`
+/// and `ended`, the soup's ten minutes after waking; the maid office
+/// (`Maid*` messages, `TakeMaidSoup`, `OfferMaidDesk`, `MaidPosting`),
+/// `Meal.seat_kind` and `SickBedGuest.estate_id` (doc/MAID_HIRE.md).
 pub const PROTOCOL_VERSION: u32 = 191;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by

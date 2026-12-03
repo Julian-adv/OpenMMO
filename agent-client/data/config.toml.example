@@ -291,3 +291,29 @@ id = "hairdresser"
 account = "npc_hairdresser"
 gender = "female"
 llm = "codex"
+
+# Maid office (doc/MAID_HIRE.md): the manager keeps the roster; the three
+# official maids are hired out to estates and posted there by the server.
+[[npcs]]
+id = "maid_manager"
+account = "npc_maid_manager"
+gender = "female"
+llm = "codex"
+
+[[npcs]]
+id = "tessaly"
+account = "npc_maid_tessaly"
+gender = "female"
+llm = "codex"
+
+[[npcs]]
+id = "briony"
+account = "npc_maid_briony"
+gender = "female"
+llm = "codex"
+
+[[npcs]]
+id = "fenna"
+account = "npc_maid_fenna"
+gender = "female"
+llm = "codex"

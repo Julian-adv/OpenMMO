@@ -78,6 +78,10 @@ pub struct NpcDefinition {
     /// Set on the character at boot: a registry NPC is created with the agent client's default.
     #[serde(default)]
     pub gender: Option<onlinerpg_shared::Gender>,
+    /// `maid` for an official maid for hire, `manager` for the office's
+    /// manager (doc/MAID_HIRE.md).
+    #[serde(rename = "maidOffice", default)]
+    pub maid_office: Option<String>,
 }
 
 impl NpcDefinition {

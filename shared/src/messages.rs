@@ -67,6 +67,17 @@ pub enum XpSource {
     InnRecovery,
 }
 
+/// Why soup recovery ended early (doc/INN_RECOVERY.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum XpRecoveryEnd {
+    /// Combat ended a running buff; what it paid stays.
+    BuffCombat,
+    /// Combat before the soup: the loss is gone.
+    CombatBeforeSoup,
+    /// The soup was not eaten in time after waking.
+    SoupLapsed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MoveStatus {
@@ -1485,6 +1496,46 @@ pub enum ClientMessage {
     },
     /// Give up a watch that is not home yet: off the roll, gear handed in, no pay.
     WatchShiftQuit,
+    /// NPC-only: the hiring office manager opens the roster for a nearby
+    /// player (doc/MAID_HIRE.md).
+    OfferMaidDesk {
+        target_player_id: PlayerId,
+    },
+    /// A player asking the hiring office manager for the roster; answered
+    /// with `MaidRoster`.
+    MaidDeskVisit {
+        npc_player_id: PlayerId,
+    },
+    /// List oneself as a maid with a short introduction, at the manager.
+    MaidApply {
+        npc_player_id: PlayerId,
+        intro: String,
+    },
+    /// Leave the roster.
+    MaidWithdraw,
+    /// Offer a contract to a maid on the roster, at the manager.
+    MaidOffer {
+        npc_player_id: PlayerId,
+        maid_character_id: i64,
+        shift: crate::maid::MaidShift,
+        days: u32,
+    },
+    /// An applicant answers an offer, at the manager.
+    MaidOfferRespond {
+        npc_player_id: PlayerId,
+        offer_id: i64,
+        accept: bool,
+    },
+    /// The owner ends a contract, or the maid quits it; anywhere.
+    MaidEndContract {
+        contract_id: i64,
+    },
+    /// The running contracts one owns or works; answered with `MaidContracts`.
+    MaidContractsOpen,
+    /// A maid on shift ladles a bowl of soup from her estate's pot.
+    TakeMaidSoup {
+        furniture_id: i64,
+    },
     /// Settle a finished watch with lent gear that cannot be put back.
     WatchRackSettle {
         object_id: u32,
@@ -2178,6 +2229,9 @@ pub enum ServerMessage {
         player_id: PlayerId,
         name: String,
         bed_id: u32,
+        /// The estate whose aid cot it is; `None` for the inn's sick room.
+        #[serde(default)]
+        estate_id: Option<i64>,
     },
     ManaUpdate {
         mana: u32,
@@ -2205,14 +2259,16 @@ pub enum ServerMessage {
         current_hp: u32,
         source: XpSource,
     },
-    /// Private: what the maid's soup would return for the last death, and
-    /// the running soup buff — XP still to come and its time left. Combat
-    /// ending a buff early says so (doc/INN_RECOVERY.md).
+    /// Private: what the maid's soup would return for the last death and
+    /// the seconds left to eat it (0 while still dead), and the running soup
+    /// buff — XP still to come and its time left. `ended` says why recovery
+    /// stopped early (doc/INN_RECOVERY.md).
     XpRecoveryUpdate {
         soup_xp: u64,
+        soup_secs_left: u32,
         buff_xp_left: u64,
         buff_secs_left: u32,
-        broken_by_combat: bool,
+        ended: Option<XpRecoveryEnd>,
     },
     /// Private learned skills, sent on login and acquisition.
     SkillsUpdate {
@@ -2461,6 +2517,11 @@ pub enum ServerMessage {
         estate: bool,
         family_seat: bool,
         nearby: Option<crate::respawn::NearbyShelter>,
+        /// Whether each offered estate has its maid at work with a soup pot
+        /// (doc/MAID_HIRE.md).
+        estate_maid: bool,
+        family_seat_maid: bool,
+        nearby_maid: bool,
     },
     LandAccountState {
         merchant_player_id: PlayerId,
@@ -2824,6 +2885,29 @@ pub enum ServerMessage {
     /// Direct to a player: their standing as a day recruit, `None` once off the roll.
     WatchDuty {
         duty: Option<WatchDuty>,
+    },
+    /// Direct: the hiring office roster, one's own listing and offers, and
+    /// the contracts one owns or works (doc/MAID_HIRE.md).
+    MaidRoster {
+        npc_player_id: PlayerId,
+        entries: Vec<crate::maid::MaidRosterEntry>,
+        intro: Option<String>,
+        offers: Vec<crate::maid::MaidOfferView>,
+        contracts: Vec<crate::maid::MaidContractView>,
+        owns_estate: bool,
+    },
+    /// Direct: the contracts one owns or works.
+    MaidContracts {
+        contracts: Vec<crate::maid::MaidContractView>,
+    },
+    /// Direct to a maid: her shift, `None` when off shift.
+    MaidDuty {
+        duty: Option<crate::maid::MaidDutyView>,
+    },
+    /// Direct to an official maid's agent: her estate post, `None` when
+    /// she is not hired.
+    MaidPosting {
+        posting: Option<crate::maid::MaidPosting>,
     },
     /// Direct to an admin: who `/follow` now shadows, `None` once it ends.
     /// `name` is the target's either way.
@@ -3432,6 +3516,10 @@ impl ServerMessage {
             | Self::WatchVerdict { .. }
             | Self::WatchRackState { .. }
             | Self::WatchDuty { .. }
+            | Self::MaidRoster { .. }
+            | Self::MaidContracts { .. }
+            | Self::MaidDuty { .. }
+            | Self::MaidPosting { .. }
             | Self::AdminFollowChanged { .. }
             | Self::FamilyEmblemShown { .. }
             | Self::TradeDeclined { .. }

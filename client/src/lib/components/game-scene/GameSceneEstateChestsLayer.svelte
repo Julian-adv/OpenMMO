@@ -35,6 +35,9 @@
     type FireParticles,
   } from '../../effects/fire-particles'
   import { networkManager } from '../../network/socket'
+  import { inventoryStore } from '../../stores/inventoryStore'
+  import { MAID_SOUP, SOUP_POT } from '../../stores/maidStore'
+  import { AID_COT } from '../../stores/respawnStore'
   import { playPropSound } from '../../managers/sfxManager'
   import { housingManager } from '../../managers/housingManager'
   import {
@@ -439,6 +442,17 @@
       setPointer(event.clientX, event.clientY)
       const hit = raycaster.intersectObject(chestGroup, true)[0]
       const chest = hit && chestFromHit(hit)
+      // A maid carrying the pot's soup sets it by the guest on an aid cot.
+      if (
+        !selecting &&
+        chest?.item_def_id === AID_COT &&
+        get(inventoryStore).bag.some((item) => item.item_def_id === MAID_SOUP)
+      ) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        networkManager.sendServeMeal(chest.id, MAID_SOUP)
+        return
+      }
       if (
         !selecting &&
         chest &&
@@ -474,7 +488,9 @@
         openEstateChest.set(null)
         if (selectEstateFurniture(chest))
           networkManager.sendStartEstateFurnitureMove(chest.id)
-      } else if (definition?.capacityKg)
+      } else if (chest.item_def_id === SOUP_POT)
+        networkManager.sendTakeMaidSoup(chest.id)
+      else if (definition?.capacityKg)
         networkManager.sendOpenEstateChest(chest.id)
       else if (getObjectDef(definition?.modelId)?.mailbox)
         networkManager.sendOpenMailbox({ Estate: { furniture_id: chest.id } })

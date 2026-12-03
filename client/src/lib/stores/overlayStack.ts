@@ -39,6 +39,7 @@ export type OverlayId =
   | 'bless'
   | 'watchOffer'
   | 'watchRack'
+  | 'maidRoster'
   | 'salon'
   | 'noticeBoard'
   | 'mailbox'
@@ -87,6 +88,8 @@ const OVERLAYS: Record<OverlayId, { layer: number; close?: () => void }> = {
   bless: { layer: 3 },
   watchOffer: { layer: 3 },
   watchRack: { layer: 3 },
+
+  maidRoster: { layer: 3 },
   salon: { layer: 3 },
   noticeBoard: { layer: 3 },
   mailbox: { layer: 3 },

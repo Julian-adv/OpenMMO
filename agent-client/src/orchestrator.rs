@@ -174,6 +174,7 @@ impl NpcConfig {
             inn_staff: self.serves_tables(),
             bard: self.plays_music(),
             guard_captain: self.id.as_deref() == Some(onlinerpg_shared::schedule::GUARD_CAPTAIN),
+            maid_manager: self.id.as_deref() == Some(onlinerpg_shared::maid::MAID_MANAGER),
             adventurer: self.id.is_none(),
         }
     }

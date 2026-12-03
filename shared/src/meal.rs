@@ -12,6 +12,9 @@ pub struct Meal {
     /// Placement id of the chair or bed it was served to; eating requires
     /// using exactly this seat.
     pub seat_object_id: u32,
+    /// The seat's `object_type`: town placement ids and estate furniture ids
+    /// can share a number, so both must match.
+    pub seat_kind: String,
     pub for_player: crate::entity::PlayerId,
     /// Table top in front of the chair, or the bedside.
     pub position: crate::world::Position,

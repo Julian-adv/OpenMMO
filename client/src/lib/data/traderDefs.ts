@@ -13,6 +13,8 @@ export interface NpcDefinition {
   wishlistRatePercent?: number
   salaryPerDay?: number
   walletCap?: number
+  /** `maid` or `manager` at the hiring office (doc/MAID_HIRE.md). */
+  maidOffice?: string
 }
 
 const npcDefs = npcsJson as Record<string, NpcDefinition>
@@ -23,6 +25,10 @@ export const npcNameById = (id: string) => npcDefs[id]?.npcName
 const byNpcName = new Map(
   Object.values(npcDefs).map((def) => [def.npcName, def])
 )
+
+/** The hiring office's manager, who keeps the roster. */
+export const isMaidManager = (npcName: string) =>
+  byNpcName.get(npcName)?.maidOffice === 'manager'
 
 export function getNpcTraderByNpcName(
   npcName: string

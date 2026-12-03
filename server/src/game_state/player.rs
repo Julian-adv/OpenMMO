@@ -1351,6 +1351,7 @@ impl super::GameState {
             update_msg,
         )
         .await;
+        self.start_soup_clock(player_id).await;
         self.call_sickbed_maids(&player).await;
         self.reset_hunger_on_respawn(player_id).await;
         self.mark_party_vitals_dirty(player_id).await;
@@ -1382,6 +1383,7 @@ impl super::GameState {
             player.clone()
         };
         info!("Player {} ({}) revived in place", revived.name, revived.id);
+        self.start_soup_clock(player_id).await;
         self.mark_dirty(player_id).await;
         self.mark_party_vitals_dirty(player_id).await;
         self.end_dance_beat(player_id).await;

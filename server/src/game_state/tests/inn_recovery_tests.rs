@@ -85,6 +85,7 @@ async fn fallen_guest(game_state: &GameState, at: Position) -> (PlayerId, u64, u
         p.health = p.max_health.max(1);
         p.last_combat_at = 0;
     }
+    game_state.start_soup_clock(&guest).await;
     game_state
         .set_player_interaction(&guest, Some("rustic_bed".to_string()), Some(BED))
         .await;
@@ -158,6 +159,57 @@ async fn combat_ends_the_buff_and_keeps_what_was_paid() {
     assert_eq!(pending(&game_state, &guest).await, (0, false));
     game_state.tick_xp_recovery(Duration::from_secs(60)).await;
     assert_eq!(xp_of(&game_state, &guest).await, after + paid);
+}
+
+/// Soup eaten after the ten minutes, or after a fight, only feeds.
+#[tokio::test]
+async fn late_soup_or_a_fight_first_loses_the_bank() {
+    let game_state = make_test_game_state("inn_recovery_window");
+    let at = sick_room(&game_state);
+    let (guest, _, after) = fallen_guest(&game_state, at).await;
+    game_state
+        .xp_recovery
+        .write()
+        .await
+        .get_mut(&guest)
+        .unwrap()
+        .eat_by_ms = 1;
+    let maid = add_at(&game_state, "miriel", at, true).await;
+    game_state.serve_meal(&maid, BED, INN_SOUP).await;
+    let meal_id = served_meal(&game_state).await;
+    game_state.eat_meal(&guest, meal_id).await;
+    assert!(!pending(&game_state, &guest).await.1);
+    game_state.tick_xp_recovery(Duration::from_secs(1)).await;
+    assert_eq!(pending(&game_state, &guest).await, (0, false));
+    assert_eq!(xp_of(&game_state, &guest).await, after);
+
+    let game_state = make_test_game_state("inn_recovery_fight_first");
+    let at = sick_room(&game_state);
+    let (guest, _, _) = fallen_guest(&game_state, at).await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    game_state.mark_in_combat(&guest).await;
+    game_state.tick_xp_recovery(Duration::from_secs(1)).await;
+    assert_eq!(pending(&game_state, &guest).await, (0, false));
+}
+
+/// However the player got back on their feet, the ten minutes start.
+#[tokio::test]
+async fn the_soup_clock_starts_for_anyone_alive_with_a_bank() {
+    let game_state = make_test_game_state("inn_recovery_clock");
+    let at = sick_room(&game_state);
+    let guest = add_at(&game_state, "guest", at, false).await;
+    game_state
+        .register_xp_recovery(
+            &guest,
+            crate::auth::XpRecoverySave {
+                banked_xp: 100,
+                ..Default::default()
+            },
+        )
+        .await;
+    game_state.tick_xp_recovery(Duration::from_secs(1)).await;
+    let eat_by = game_state.xp_recovery.read().await[&guest].eat_by_ms;
+    assert!(eat_by > GameState::now_ms());
 }
 
 #[tokio::test]

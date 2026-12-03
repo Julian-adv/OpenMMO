@@ -228,6 +228,26 @@ impl SharedState {
     }
 
     /// The guard captain, when he is in sight on this floor.
+    /// The hiring office's manager, if in sight on our floor.
+    pub fn nearby_maid_manager(&self) -> Option<PlayerId> {
+        let name = crate::shop_info::npc_by_id(onlinerpg_shared::maid::MAID_MANAGER)?
+            .npc_name
+            .as_str();
+        self.players_on_my_floor()
+            .find_map(|(id, p)| (p.is_official_npc && p.name == name).then_some(*id))
+    }
+
+    /// The nearest estate furniture of this kind within `max_dist`.
+    pub fn estate_furniture_near(&self, item_def_id: &str, max_dist: f32) -> Option<i64> {
+        let player = self.self_player.as_ref()?;
+        self.world_cache
+            .read()
+            .unwrap()
+            .estate_furniture_near(&player.position, max_dist, item_def_id)
+            .first()
+            .map(|(_, chest)| chest.id)
+    }
+
     pub fn nearby_guard_captain(&self) -> Option<PlayerId> {
         self.players_on_my_floor().find_map(|(id, p)| {
             (p.is_official_npc && p.rank.as_deref() == Some("captain")).then_some(*id)

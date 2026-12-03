@@ -41,9 +41,9 @@ pub enum ItemEffect {
     Hit(i32),
     /// Food that teaches telepathy to whoever eats it.
     Telepathy,
-    /// Served by an inn maid, starts the soup buff that wins back death loss
-    /// (doc/INN_RECOVERY.md).
-    SoupRecovery,
+    /// Served by a maid, starts the soup buff that wins back death loss for
+    /// up to this many minutes, 1% each (doc/INN_RECOVERY.md).
+    SoupRecovery(u32),
 }
 
 impl ItemEffect {
@@ -67,6 +67,18 @@ impl ItemEffect {
         if let Some(amount) = token.strip_prefix("hit") {
             return amount.parse().ok().map(ItemEffect::Hit);
         }
+        if token == "souprecovery" {
+            return Some(ItemEffect::SoupRecovery(
+                onlinerpg_shared::xp::SOUP_RECOVERY_MINUTES,
+            ));
+        }
+        if let Some(minutes) = token.strip_prefix("souprecovery:") {
+            return minutes
+                .parse()
+                .ok()
+                .filter(|m| (1..=100).contains(m))
+                .map(ItemEffect::SoupRecovery);
+        }
         if let Some(amount) = token.strip_prefix("int") {
             return amount.parse().ok().map(ItemEffect::Int);
         }
@@ -84,7 +96,6 @@ impl ItemEffect {
             "gazereflect" => Some(ItemEffect::GazeReflect),
             "blindfold" => Some(ItemEffect::CoversEyes),
             "telepathy" => Some(ItemEffect::Telepathy),
-            "souprecovery" => Some(ItemEffect::SoupRecovery),
             _ => None,
         }
     }
@@ -340,8 +351,12 @@ impl ItemDefinition {
         &self.effects
     }
 
-    pub fn starts_soup_buff(&self) -> bool {
-        self.effects.contains(&ItemEffect::SoupRecovery)
+    /// The soup buff's length in minutes, for a soup.
+    pub fn soup_minutes(&self) -> Option<u32> {
+        self.effects.iter().find_map(|effect| match effect {
+            ItemEffect::SoupRecovery(minutes) => Some(*minutes),
+            _ => None,
+        })
     }
 
     pub fn has_sustenance(&self) -> bool {

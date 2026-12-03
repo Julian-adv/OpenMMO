@@ -26,6 +26,8 @@
   import FishingPrompt from './FishingPrompt.svelte'
   import ChargeTargetPrompt from './ChargeTargetPrompt.svelte'
   import WatchDutyChip from './WatchDutyChip.svelte'
+  import MaidDutyChip from './MaidDutyChip.svelte'
+  import MaidRosterWindow from './MaidRosterWindow.svelte'
   import EstateDefenseHud from './EstateDefenseHud.svelte'
   import EstateTrophyWindow from './EstateTrophyWindow.svelte'
   import DanceJoinPrompt from './DanceJoinPrompt.svelte'
@@ -301,6 +303,7 @@
     <InstrumentPanel />
     <NpcContextMenu />
     <WatchDutyChip />
+    <MaidDutyChip />
     <EstateDefenseHud />
     <!-- A watcher can only look. -->
     {#if !watchMode}
@@ -597,6 +600,7 @@
 
   <WatchOfferDialog />
   <WatchRackWindow />
+  <MaidRosterWindow />
 
   {#if $salonSession}
     <SalonDialog />

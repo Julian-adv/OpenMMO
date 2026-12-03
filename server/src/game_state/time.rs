@@ -120,6 +120,13 @@ impl super::GameState {
     }
 
     #[cfg(test)]
+    pub(crate) fn debug_set_game_seconds(&self, total: i64) {
+        let mut clock = self.game_clock.write().expect("game clock lock poisoned");
+        clock.start_real = std::time::Instant::now();
+        clock.start_game_seconds = total;
+    }
+
+    #[cfg(test)]
     pub(crate) fn debug_set_datetime(&self, datetime: &GameDateTime) {
         let mut clock = self.game_clock.write().expect("game clock lock poisoned");
         clock.start_real = std::time::Instant::now();

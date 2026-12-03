@@ -1,0 +1,292 @@
+use super::*;
+use onlinerpg_shared::estate_storage::EstateChest;
+use onlinerpg_shared::maid::{
+    next_shift, shift_start_minutes, MaidShift, MAID_SOUP, SHIFT_WAGE, SOUP_POT,
+};
+use onlinerpg_shared::respawn::AID_COT;
+
+const COT: Position = Position {
+    x: 6.5,
+    y: 5.0,
+    z: 6.5,
+};
+const POT: Position = Position {
+    x: 3.5,
+    y: 5.0,
+    z: 6.5,
+};
+
+struct Estate {
+    game: GameState,
+    auth: crate::auth::AuthService,
+    db: rusqlite::Connection,
+    cot: EstateChest,
+    pot: EstateChest,
+    contract: i64,
+}
+
+/// Keeper owns an estate with an aid cot and a soup pot; Hana is hired for
+/// the next day shift, and the clock stands at its start.
+async fn hired(tag: &str) -> Estate {
+    let game = make_test_game_state(&format!("maid_{tag}"));
+    let (auth, path) = make_test_auth_with_path(&format!("maid_{tag}"));
+    let account = auth.login_google(&format!("maid-keeper-{tag}")).unwrap();
+    let bag = vec![
+        bag_item(1, "land_deed", 1),
+        bag_item(2, AID_COT, 1),
+        bag_item(3, SOUP_POT, 1),
+    ];
+    let keeper = estate_owner(&game, &auth, &account, "Keeper", pos3(1.0, 0.0, 1.0), bag).await;
+    claim_plot_at(&game, &auth, "Keeper", 1.0, 1.0).await;
+    for (slot, at) in [(2, COT), (3, POT)] {
+        {
+            let mut players = game.players.write().await;
+            let player = players.get_mut(&pid("Keeper")).unwrap();
+            player.position = at;
+            player.floor_level = 0;
+        }
+        game.place_estate_chest(&pid("Keeper"), slot, at, 90.0, 0, &auth)
+            .await;
+    }
+    let chests = auth.load_estate_chests().unwrap();
+    let find = |kind: &str| {
+        chests
+            .iter()
+            .find(|chest| chest.item_def_id == kind)
+            .cloned()
+            .unwrap_or_else(|| panic!("{kind} placed"))
+    };
+    let (cot, pot) = (find(AID_COT), find(SOUP_POT));
+    let maid_account = auth.login_google(&format!("maid-hana-{tag}")).unwrap();
+    estate_owner(&game, &auth, &maid_account, "Hana", POT, vec![]).await;
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch("UPDATE land_estates SET treasury=1000000")
+        .unwrap();
+    let first = next_shift(game.game_minutes_now(), MaidShift::Day);
+    assert!(
+        game.sign_maid_contract(
+            &pid("Keeper"),
+            keeper,
+            pid("Hana").character_id(),
+            MaidShift::Day,
+            2,
+            first,
+            false,
+            &auth,
+        )
+        .await
+    );
+    let contract: i64 = db
+        .query_row("SELECT id FROM maid_contracts", [], |row| row.get(0))
+        .unwrap();
+    game.debug_set_game_seconds(shift_start_minutes(first) * 60 + 60);
+    Estate {
+        game,
+        auth,
+        db,
+        cot,
+        pot,
+        contract,
+    }
+}
+
+/// Keeper woke on the aid cot with a death's loss to win back.
+async fn keeper_on_cot(estate: &Estate) {
+    let game = &estate.game;
+    game.register_xp_recovery(
+        &pid("Keeper"),
+        crate::auth::XpRecoverySave {
+            banked_xp: 100_000,
+            eat_by_ms: GameState::now_ms() + 600_000,
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut players = game.players.write().await;
+    let keeper = players.get_mut(&pid("Keeper")).unwrap();
+    keeper.position = COT;
+    keeper.object_type = Some(AID_COT.to_string());
+    keeper.object_id = Some(estate.cot.id as u32);
+}
+
+async fn soup_held(game: &GameState) -> u32 {
+    game.inventories.read().await[&pid("Hana")]
+        .bag
+        .iter()
+        .filter(|item| item.item_def_id == MAID_SOUP)
+        .map(|item| item.quantity)
+        .sum()
+}
+
+async fn walk(game: &GameState, name: &str, to: Position) {
+    game.players
+        .write()
+        .await
+        .get_mut(&pid(name))
+        .unwrap()
+        .position = to;
+}
+
+fn gold_in_db(db: &rusqlite::Connection, name: &str) -> i64 {
+    db.query_row(
+        "SELECT gold FROM characters WHERE id=?1",
+        [pid(name).character_id()],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_maid_brings_soup_from_the_pot_and_is_paid_for_the_shift() {
+    let estate = hired("served").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    let escrow: i64 = estate
+        .db
+        .query_row("SELECT escrow FROM maid_contracts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(escrow, 2 * SHIFT_WAGE);
+
+    game.tick_maid_shifts(auth).await;
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    assert!(row.clocked_in, "Hana is on the estate as the shift starts");
+
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(game.maid_waiting(estate.contract).await, 1);
+
+    game.take_maid_soup(&pid("Hana"), estate.pot.id).await;
+    game.take_maid_soup(&pid("Hana"), estate.pot.id).await;
+
+    assert_eq!(soup_held(game).await, 1, "one bowl per waiting guest");
+
+    walk(game, "Hana", pos3(5.0, 5.0, 6.5)).await;
+    game.serve_meal(&pid("Hana"), estate.cot.id as u32, MAID_SOUP)
+        .await;
+    assert_eq!(soup_held(game).await, 0);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(
+        game.maid_waiting(estate.contract).await,
+        0,
+        "a guest resting by the soup is not waited on again"
+    );
+    let meal_id = *game.meals.read().await.keys().next().unwrap();
+    game.eat_meal(&pid("Keeper"), meal_id).await;
+    let buff = game.xp_recovery.read().await[&pid("Keeper")].buff.unwrap();
+    assert_eq!(buff.cap, 65, "the estate maid's soup goes to 65%");
+
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    assert_eq!((row.guests, row.served), (1, 1));
+
+    let before = game.player_gold.read().await[&pid("Hana")];
+    game.debug_set_game_seconds(shift_start_minutes(row.cur_shift + 1) * 60 + 60);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(
+        game.player_gold.read().await[&pid("Hana")],
+        before + SHIFT_WAGE
+    );
+    assert_eq!(gold_in_db(&estate.db, "Hana"), before + SHIFT_WAGE);
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    assert_eq!((row.shifts_done, row.escrow), (1, SHIFT_WAGE));
+}
+
+#[tokio::test]
+async fn a_guest_left_waiting_while_the_maid_is_away_costs_her_share() {
+    let estate = hired("missed").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    game.tick_maid_shifts(auth).await;
+    walk(game, "Hana", pos3(500.0, 0.0, 500.0)).await;
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(game.maid_waiting(estate.contract).await, 1);
+
+    // Keeper gives up and goes to the inn: Hana was not there, so it counts.
+    {
+        let mut players = game.players.write().await;
+        let keeper = players.get_mut(&pid("Keeper")).unwrap();
+        keeper.object_type = None;
+        keeper.object_id = None;
+    }
+    game.tick_maid_shifts(auth).await;
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    assert_eq!((row.guests, row.served), (1, 0));
+
+    let before = game.player_gold.read().await[&pid("Hana")];
+    game.debug_set_game_seconds(shift_start_minutes(row.cur_shift + 1) * 60 + 60);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(game.player_gold.read().await[&pid("Hana")], before);
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    assert_eq!((row.shifts_done, row.escrow), (1, 2 * SHIFT_WAGE));
+}
+
+#[tokio::test]
+async fn only_the_maid_on_shift_serves_an_aid_cot() {
+    let estate = hired("refused").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    game.tick_maid_shifts(auth).await;
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    // Keeper has no pot soup and is no maid; an inn maid cannot serve it either.
+    let miriel = {
+        let mut npc = make_player("Miriel", 5.0, 6.5);
+        npc.is_official_npc = true;
+        npc.position.y = 5.0;
+        let id = npc.id;
+        game.add_player(npc).await;
+        id
+    };
+    game.serve_meal(
+        &miriel,
+        estate.cot.id as u32,
+        onlinerpg_shared::xp::INN_SOUP,
+    )
+    .await;
+    assert!(game.meals.read().await.is_empty());
+    game.take_maid_soup(&pid("Keeper"), estate.pot.id).await;
+    assert!(!game.inventories.read().await[&pid("Keeper")]
+        .bag
+        .iter()
+        .any(|item| item.item_def_id == MAID_SOUP));
+}
+
+#[tokio::test]
+async fn ending_early_returns_the_unpaid_escrow() {
+    let estate = hired("ended").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    let treasury = |db: &rusqlite::Connection| -> i64 {
+        db.query_row("SELECT treasury FROM land_estates", [], |row| row.get(0))
+            .unwrap()
+    };
+    let after_signing = treasury(&estate.db);
+    game.tick_maid_shifts(auth).await;
+    game.maid_end_contract(&pid("Keeper"), estate.contract, auth)
+        .await;
+    assert!(game.maid_contract_row(estate.contract).await.is_none());
+    // The shift under way is paid by what was done (no guests: full), the rest returns.
+    assert_eq!(treasury(&estate.db), after_signing + SHIFT_WAGE);
+}
+
+#[tokio::test]
+async fn a_guest_already_waiting_when_the_shift_starts_is_counted_from_then() {
+    let estate = hired("early").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    // Before the shift: told the maid is away, but not forgotten.
+    game.debug_set_game_seconds(shift_start_minutes(row.first_shift - 1) * 60 + 60);
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(game.maid_waiting(estate.contract).await, 0);
+    game.debug_set_game_seconds(shift_start_minutes(row.first_shift) * 60 + 60);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(game.maid_waiting(estate.contract).await, 1);
+}
+
+#[tokio::test]
+async fn without_a_pot_no_guest_is_put_on_the_maid() {
+    let estate = hired("nopot").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    game.estate_chests.write().await.remove(estate.pot.id);
+    game.tick_maid_shifts(auth).await;
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(game.maid_waiting(estate.contract).await, 0);
+}

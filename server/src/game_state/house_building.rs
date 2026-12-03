@@ -311,6 +311,9 @@ impl GameState {
         estates: &[crate::auth::EstateCleanup],
         deleted_owners: &[i64],
     ) -> Result<(), crate::auth::AuthError> {
+        for estate in estates {
+            self.end_maid_contracts_of_estate(estate.id, auth).await;
+        }
         let plots: HashSet<_> = estates
             .iter()
             .flat_map(|estate| estate.plots.iter().copied())

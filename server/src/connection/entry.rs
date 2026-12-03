@@ -404,6 +404,7 @@ pub(super) async fn enter_game(
     game_state
         .greet_watch_recruit(&id, &player.name, auth_service)
         .await;
+    game_state.resend_maid_duty(&id).await;
     game_state.send_player_titles(&id).await;
     game_state
         .player_entered_family(&id, &player.name, family_id, auth_service)

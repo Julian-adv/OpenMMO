@@ -32,6 +32,7 @@ mod movement;
 mod outcome;
 #[cfg(test)]
 mod player_trade_tests;
+mod posting;
 mod prompt;
 mod unload_catch;
 mod walk;
@@ -638,7 +639,7 @@ pub async fn llm_driver(
         idle_interval,
         activity_window,
         always_active,
-        schedule,
+        schedule: home_schedule,
         sickroom,
         serve_tables,
         salon,
@@ -665,6 +666,9 @@ pub async fn llm_driver(
     }
 
     info!("[{label}] LLM driver: in game, ready.");
+    // A hired official maid works her estate post instead (doc/MAID_HIRE.md).
+    let mut schedule = home_schedule.clone();
+    let mut posted: Option<(i64, Option<i64>)> = None;
     let shelters_from_rain = schedule.iter().any(|e| e.shelter_from_rain);
 
     // Operator announcements — what a web player reads once on the login
@@ -764,6 +768,12 @@ pub async fn llm_driver(
         crate::session::fetch_furniture_around(&world_cache, &route, &api_base_url, &label).await;
     }
 
+    // A hired official maid's post arrives with the login snapshot.
+    if let Some(post) = state.lock().await.maid_posting.clone() {
+        schedule = posting::schedule(&post);
+        posted = Some((post.contract_id, post.pot.as_ref().map(|pot| pot.id)));
+    }
+
     // Execute initial schedule move (go to correct position for current time)
     if !schedule.is_empty() {
         // Wait for first GameTimeSync to arrive (up to 10s)
@@ -857,6 +867,27 @@ pub async fn llm_driver(
     }
 
     loop {
+        {
+            let posting = state.lock().await.maid_posting.clone();
+            let key = posting
+                .as_ref()
+                .map(|post| (post.contract_id, post.pot.as_ref().map(|pot| pot.id)));
+            if key != posted {
+                posted = key;
+                schedule = match &posting {
+                    Some(post) => posting::schedule(post),
+                    None => home_schedule.clone(),
+                };
+                info!(
+                    "[{label}] Maid post {}: {} schedule entries",
+                    posting
+                        .as_ref()
+                        .map_or("ended", |post| post.estate_name.as_str()),
+                    schedule.len()
+                );
+                active_schedule = (None, None);
+            }
+        }
         decline_lapsed_trade(&state, &label).await;
         if shelters_from_rain {
             crate::weather::refresh_sectors(&state, &api_base_url, &label).await;
@@ -956,7 +987,39 @@ pub async fn llm_driver(
         // out at once — the LLM round trip overlaps the walk, so the
         // greeting lands around arrival instead of a full round trip after.
         let mut visit: Option<Visit> = None;
-        if !sickroom.is_empty() && attack_target.is_none() {
+        let posting = state.lock().await.maid_posting.clone();
+        if let Some(post) = posting.as_ref().filter(|_| attack_target.is_none()) {
+            let guests = { state.lock().await.drain_estate_cot_guests() };
+            let woken = if visit_until.is_some() {
+                None
+            } else {
+                guests.into_iter().rev().find_map(|(name, cot_id)| {
+                    post.cots
+                        .iter()
+                        .find(|cot| cot.id == i64::from(cot_id))
+                        .map(|cot| (name, cot_id, cot.clone()))
+                })
+            };
+            if let Some((name, cot_id, cot)) = woken {
+                info!(
+                    "[{label}] {name} is on an aid cot at {} — bringing soup",
+                    post.estate_name
+                );
+                visit = Some(Visit {
+                    event: format!(
+                        "[Estate] {name} just woke on an aid cot at {}, the estate you work \
+                         at — they fell somewhere and are badly hurt. You ladle a bowl of \
+                         hearty soup from the pot and bring it to them; no move action \
+                         needed. Tell them in your own words that something hot is coming.",
+                        post.estate_name
+                    ),
+                    entry: posting::beside(&cot, 1.0, "the aid cot"),
+                    soup: Some((cot_id, name)),
+                    pot: post.pot.as_ref().map(|pot| pot.id),
+                });
+            }
+        }
+        if visit.is_none() && !sickroom.is_empty() && attack_target.is_none() {
             // Drain even while asleep or busy so stale notices don't pile
             // up; the server repeats the call while the soup is still owed.
             let guests = { state.lock().await.drain_sickbed_guests() };
@@ -986,6 +1049,7 @@ pub async fn llm_driver(
                     ),
                     entry: visit_entry(&spot, "the sick-room bedside"),
                     soup: Some((spot.object_id, name)),
+                    pot: None,
                 });
             }
         }
@@ -1057,13 +1121,20 @@ pub async fn llm_driver(
                     event,
                     entry,
                     soup: None,
+                    pot: None,
                 });
             }
         }
         if salon {
             salon_farewells(&mut *state.lock().await);
         }
-        if let Some(Visit { event, entry, soup }) = visit {
+        if let Some(Visit {
+            event,
+            entry,
+            soup,
+            pot,
+        }) = visit
+        {
             // Any routine walk still in flight would fight this one for the body.
             drop(visit_walk.take());
             unload_trip = None;
@@ -1095,14 +1166,25 @@ pub async fn llm_driver(
                 if let Some(kitchen) = kitchen {
                     movement::execute_schedule_move(&walk_state, &kitchen).await;
                 }
+                if let Some(furniture_id) = pot {
+                    let cmd = onlinerpg_shared::ClientMessage::TakeMaidSoup { furniture_id };
+                    if let Err(e) = walk_state.lock().await.send_command(cmd).await {
+                        error!("Failed to ladle soup: {e}");
+                    }
+                }
                 movement::execute_schedule_move(&walk_state, &entry).await;
                 let Some((bed_id, guest)) = soup else {
                     return;
                 };
                 let mut s = walk_state.lock().await;
+                let dish = if pot.is_some() {
+                    onlinerpg_shared::maid::MAID_SOUP
+                } else {
+                    onlinerpg_shared::xp::INN_SOUP
+                };
                 let cmd = onlinerpg_shared::ClientMessage::ServeMeal {
                     seat_object_id: bed_id,
-                    item_def_id: onlinerpg_shared::xp::INN_SOUP.to_string(),
+                    item_def_id: dish.to_string(),
                 };
                 if let Err(e) = s.send_command(cmd).await {
                     error!("Failed to send bedside soup: {e}");
@@ -1861,6 +1943,8 @@ struct Visit {
     event: String,
     entry: ScheduleEntry,
     soup: Option<(u32, String)>,
+    /// A dispatched maid ladles the soup from her estate's pot on the way.
+    pot: Option<i64>,
 }
 /// Kitchen, stairs and bedside: a soup run takes longer than a table.
 const SOUP_DWELL: Duration = Duration::from_secs(120);
@@ -2468,6 +2552,7 @@ mod tests {
             player_id: onlinerpg_shared::PlayerId::from(7),
             name: "Hero".to_string(),
             bed_id: 52,
+            estate_id: None,
         });
 
         // The visit interrupts the maid's serving schedule.

@@ -274,6 +274,7 @@ mod teleport_scroll;
 pub(crate) use skills::skills_from_rows;
 mod cart;
 mod inn_recovery;
+mod maid;
 mod meal;
 mod mining;
 mod stall;
@@ -367,8 +368,8 @@ impl ServerGroundItem {
 /// Lock order for guards held together, outermost first:
 /// `character_session_lock` → `persistence_lock` → `lingering_bodies` → `players` →
 /// `player_characters` → `xp_recovery` → `stalls`/`fences` → `player_gold` → `hunger` →
-/// `field_raid` → `inventories` → `mana`. `families` is a leaf: nothing else
-/// is taken while it is held. tokio's fair `RwLock` turns one inversion into
+/// `field_raid` → `inventories` → `mana`. `families` and `maid_office` are
+/// leaves: nothing else is taken while one is held. tokio's fair `RwLock` turns one inversion into
 /// a server-wide stall.
 #[derive(Clone)]
 pub struct GameState {
@@ -555,6 +556,8 @@ pub struct GameState {
     guard_notices_checked: Arc<std::sync::atomic::AtomicI64>,
     road_snow: Arc<std::sync::Mutex<Vec<road_patrol::ShovelledStretch>>>,
     watch_roll: Arc<tokio::sync::OnceCell<watch_shift::WatchRoll>>,
+    /// Maid contracts under way (doc/MAID_HIRE.md). A leaf lock.
+    maid_office: Arc<tokio::sync::Mutex<maid::MaidOfficeState>>,
     /// Admin → the player they `/follow`. Leaf lock, never held across an await.
     admin_follows: Arc<admin_follow::AdminFollows>,
     /// Price index + meeting bookkeeping (doc/PRICING.md), mirrored in DB.
@@ -919,6 +922,7 @@ impl GameState {
             guard_notices_checked: Arc::default(),
             road_snow: Arc::default(),
             watch_roll: Arc::default(),
+            maid_office: Arc::default(),
             admin_follows: Arc::default(),
             pricing: Arc::new(RwLock::new(Default::default())),
             dungeon_reset: Arc::new(RwLock::new(Default::default())),

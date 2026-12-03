@@ -63,14 +63,25 @@ const MAX_ANGLE = 1.65
 const SWEEP = 0.05
 // Thigh swing (rad/s) at which `follow` applies in full; standing poses hang on clearance alone.
 const ACTIVE_SPEED = 3
-const CLEARANCE = 1.06
+const CLEARANCE = 1.3
+// A flared panel bows toward the body between waist and hem, so each control tests the innermost
+// point of every slice and band it drives, not just the hem.
+const SLICE_DEG = 20
+const BAND_M = 0.15
+// A hem point follows its own control by `own` and the neighbouring control by `shared`.
+interface HemPoint {
+  hem: THREE.Vector3
+  neighbor: number
+  own: number
+  shared: number
+}
 const baseSkeletons = new WeakMap<THREE.SkinnedMesh, THREE.Skeleton>()
 const geometries = new WeakMap<
   THREE.BufferGeometry,
   {
     geometry: THREE.BufferGeometry
     users: number
-    hems: (THREE.Vector3 | null)[]
+    hems: HemPoint[][]
   }
 >()
 const hinges = new WeakMap<THREE.Skeleton, Hinge[]>()
@@ -113,7 +124,10 @@ function sharedGeometry(
   const positions = geometry.getAttribute('position')
   const joints = geometry.getAttribute('skinIndex') as THREE.BufferAttribute
   const weights = geometry.getAttribute('skinWeight') as THREE.BufferAttribute
-  const hems: (THREE.Vector3 | null)[] = CONTROLS.map(() => null)
+  const slices = CONTROLS.map(
+    () => new Map<number, HemPoint & { tilt: number }>()
+  )
+  const frames = CONTROLS.map((_, i) => controlFrame(config, i))
   const blendWidth = config.blend_m ?? 0.06
   const anchors = (config.fixed_vertices ?? []).map((i) =>
     new THREE.Vector3().fromBufferAttribute(positions, i)
@@ -164,12 +178,32 @@ function sharedGeometry(
     const [w0, w1, w2, w3] = strongest.map(([, weight]) => weight / total)
     joints.setXYZW(i, j0, j1, j2, j3)
     weights.setXYZW(i, w0, w1, w2, w3)
-    const dominant = controlIndex(side, blend < 0.5 ? column : column + 1)
-    const lowest = hems[dominant]
-    if (!lowest || point.y < lowest.y + config.waist_height_m)
-      hems[dominant] = point.clone().sub(controlFrame(config, dominant).pivot)
+    if (amount < 1) continue
+    const leading = blend < 0.5
+    const dominant = controlIndex(side, leading ? column : column + 1)
+    const neighbor = controlIndex(side, leading ? column + 1 : column)
+    const { outward, pivot } = frames[dominant]
+    const hem = point.clone().sub(pivot)
+    const tilt = Math.atan2(hem.dot(outward), -hem.y)
+    const slice =
+      side * 1000 +
+      Math.floor(THREE.MathUtils.radToDeg(theta) / SLICE_DEG) * 10 +
+      Math.floor(hem.length() / BAND_M)
+    const inner = slices[dominant].get(slice)
+    const share = leading ? blend : 1 - blend
+    if (!inner || tilt < inner.tilt)
+      slices[dominant].set(slice, {
+        hem,
+        tilt,
+        neighbor,
+        own: 1 - share,
+        shared: share,
+      })
   }
   geometry.computeBoundingSphere()
+  const hems = slices.map((slice) =>
+    [...slice.values()].map(({ tilt: _, ...point }) => point)
+  )
   shared = { geometry, users: 1, hems }
   geometries.set(original, shared)
   return shared
@@ -221,8 +255,10 @@ function createHinge(
       sides,
       rest,
       restAxis,
-      hem: new THREE.Vector3(),
-      limits: [] as number[],
+      hems: [] as (HemPoint & { limits: number[] })[],
+      reach: 0,
+      starts: [] as THREE.Vector3[],
+      near: [] as boolean[],
       angle: 0,
       velocity: 0,
     }
@@ -233,6 +269,8 @@ function createHinge(
       .makeScale(...collider.radii)
       .setPosition(...collider.center),
     toUnit: new THREE.Matrix4(),
+    linear: new THREE.Matrix3(),
+    stretch: 0,
   }))
   if (shields.some((shield) => shield.bone < 0))
     throw new Error('Missing robe collider bone')
@@ -244,6 +282,7 @@ function createHinge(
   const start = new THREE.Vector3()
   const end = new THREE.Vector3()
   const swing = new THREE.Quaternion()
+  const rotated = new THREE.Vector3()
   const skeleton = new THREE.Skeleton(
     [...base.bones, ...controls.map((control) => control.bone)],
     [...base.boneInverses, ...controls.map((control) => control.inverse)]
@@ -269,72 +308,103 @@ function createHinge(
     }
     if (!shields.length) return
     skin(hipSkin, hips)
-    for (const shield of shields)
+    for (const shield of shields) {
       skin(shield.toUnit, shield.bone)
         .multiply(shield.rest)
         .invert()
         .multiply(hipSkin)
-  }
-
-  // Contact already present in the bind pose is accepted so the rest shape stays put.
-  function extend(hems: (THREE.Vector3 | null)[]) {
-    const toUnit = new THREE.Matrix4()
-    for (const [i, control] of controls.entries()) {
-      const hem = hems[i]
-      if (hem && hem.lengthSq() > control.hem.lengthSq()) control.hem.copy(hem)
-      control.limits = shields.map((shield) => {
-        toUnit
-          .multiplyMatrices(bindMatrix, shield.rest)
-          .invert()
-          .multiply(bindMatrix)
-        return Math.min(CLEARANCE, distance(control, 0, toUnit))
-      })
+      shield.linear.setFromMatrix4(shield.toUnit)
+      shield.stretch = Math.hypot(...shield.linear.elements)
     }
+    // A collider farther than the longest hem point can reach is skipped for this tick.
+    for (const control of controls)
+      for (const [i, shield] of shields.entries()) {
+        const start = (control.starts[i] ??= new THREE.Vector3())
+          .copy(control.rest)
+          .applyMatrix4(shield.toUnit)
+        control.near[i] =
+          start.length() - shield.stretch * control.reach < Math.sqrt(CLEARANCE)
+      }
   }
 
-  function distance(
-    control: (typeof controls)[number],
-    angle: number,
-    toUnit: THREE.Matrix4
-  ) {
-    start.copy(control.rest).applyMatrix4(toUnit)
-    end
-      .copy(control.hem)
-      .applyQuaternion(swing.setFromAxisAngle(control.restAxis, angle))
-      .add(control.rest)
-      .applyMatrix4(toUnit)
-      .sub(start)
+  const extended = new WeakSet<HemPoint[][]>()
+  // Contact already present in the bind pose is accepted so the rest shape stays put.
+  function extend(hems: HemPoint[][]) {
+    if (extended.has(hems)) return
+    extended.add(hems)
+    const toUnit = new THREE.Matrix4()
+    const linear = new THREE.Matrix3()
+    for (const [i, control] of controls.entries())
+      for (const point of hems[i]) {
+        control.reach = Math.max(control.reach, point.hem.length())
+        control.hems.push({
+          ...point,
+          limits: shields.map((shield) => {
+            toUnit
+              .multiplyMatrices(bindMatrix, shield.rest)
+              .invert()
+              .multiply(bindMatrix)
+            linear.setFromMatrix4(toUnit)
+            start.copy(control.rest).applyMatrix4(toUnit)
+            end.copy(point.hem).applyMatrix3(linear)
+            return Math.min(CLEARANCE, distance(start, end))
+          }),
+        })
+      }
+  }
+
+  // Squared distance from the unit sphere's centre to the segment start..start+end.
+  function distance(start: THREE.Vector3, end: THREE.Vector3) {
     const t = THREE.MathUtils.clamp(
       -start.dot(end) / Math.max(end.lengthSq(), 1e-12),
       0,
       1
     )
-    return start.addScaledVector(end, t).lengthSq()
+    return point.copy(start).addScaledVector(end, t).lengthSq()
   }
 
-  function clear(control: (typeof controls)[number], angle: number) {
-    for (const [i, shield] of shields.entries())
-      if (distance(control, angle, shield.toUnit) < control.limits[i])
-        return false
+  function clear(
+    control: (typeof controls)[number],
+    { hem, limits }: (typeof controls)[number]['hems'][number],
+    angle: number
+  ) {
+    rotated
+      .copy(hem)
+      .applyQuaternion(swing.setFromAxisAngle(control.restAxis, angle))
+    for (const [i, shield] of shields.entries()) {
+      if (!control.near[i]) continue
+      end.copy(rotated).applyMatrix3(shield.linear)
+      if (distance(control.starts[i], end) < limits[i]) return false
+    }
     return true
   }
 
-  function contact(control: (typeof controls)[number]) {
-    if (clear(control, 0)) return 0
-    let low = 0
-    for (let high = SWEEP; high <= maxAngle; high += SWEEP) {
-      if (!clear(control, high)) {
+  // The highest angle any hem point needs, counting the share its neighbouring control already lifts.
+  function contact(
+    control: (typeof controls)[number],
+    angles: readonly number[] | null
+  ) {
+    let angle = 0
+    for (const point of control.hems) {
+      const own = angles ? point.own : 1
+      const lean = angles ? point.shared * angles[point.neighbor] : 0
+      let low = own * angle + lean
+      if (clear(control, point, low)) continue
+      let high = low + SWEEP
+      while (high < maxAngle && !clear(control, point, high)) {
         low = high
-        continue
+        high += SWEEP
       }
+      if (high >= maxAngle && !clear(control, point, maxAngle)) return maxAngle
+      high = Math.min(high, maxAngle)
       for (let i = 0; i < 4; i++) {
         const middle = (low + high) / 2
-        if (clear(control, middle)) high = middle
+        if (clear(control, point, middle)) high = middle
         else low = middle
       }
-      return high
+      angle = Math.min(maxAngle, Math.max(angle, (high - lean) / own))
     }
-    return maxAngle
+    return angle
   }
 
   function stride(control: (typeof controls)[number]) {
@@ -356,14 +426,26 @@ function createHinge(
     return value
   }
 
-  function minimum(control: (typeof controls)[number]) {
+  function minimum(
+    control: (typeof controls)[number],
+    angles: readonly number[] | null
+  ) {
     const target = shields.length
       ? Math.max(
-          contact(control) * lift,
+          contact(control, angles) * lift,
           stride(control) * follow * activity(control)
         )
       : stride(control) * lift
     return THREE.MathUtils.clamp(target, 0, maxAngle)
+  }
+
+  // Raising a control only helps the points it shares, so a second pass that only raises settles them.
+  function targets() {
+    const even = controls.map((control) => minimum(control, null))
+    if (even.every((angle) => angle === 0)) return even
+    return controls.map((control, i) =>
+      Math.max(even[i], minimum(control, even))
+    )
   }
 
   function draw() {
@@ -379,8 +461,9 @@ function createHinge(
       leg.previous.copy(leg.direction)
       leg.activity = 0
     }
-    for (const control of controls) {
-      control.angle = minimum(control)
+    const values = targets()
+    for (const [i, control] of controls.entries()) {
+      control.angle = values[i]
       control.velocity = 0
     }
     previousAnchor.copy(anchor)
@@ -418,8 +501,9 @@ function createHinge(
       leg.activity +=
         (Math.min(1, speed / ACTIVE_SPEED) - leg.activity) * settle
     }
-    for (const control of controls) {
-      const target = minimum(control)
+    const values = targets()
+    for (const [i, control] of controls.entries()) {
+      const target = values[i]
       control.velocity =
         (control.velocity + (target - control.angle) * 65 * step) *
         Math.exp(-12 * step)

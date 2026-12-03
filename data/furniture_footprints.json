@@ -73,6 +73,18 @@
     "minZ": -0.25,
     "maxZ": 0.25
   },
+  "uniform_wardrobe": {
+    "minX": -0.59,
+    "maxX": 0.59,
+    "minZ": -0.34,
+    "maxZ": 0.34
+  },
+  "soup_pot": {
+    "minX": -0.28,
+    "maxX": 0.28,
+    "minZ": -0.331,
+    "maxZ": 0.331
+  },
   "wooden_fence": {
     "minX": -0.5,
     "maxX": 0.5,

@@ -1,7 +1,12 @@
 <script module lang="ts">
   import * as THREE from 'three'
   import { HOVER_SCALE_IDLE, stickyHoverScale } from '../utils/stickyHover'
-  import { FEMALE_BOOTS_PROPERTY } from '../utils/femaleCharacter'
+  import {
+    FEMALE_BOOTS_PROPERTY,
+    femaleSeatedSkirt,
+    femaleSeatedSkirtClipName,
+    loadFemaleSeatedSkirtClips,
+  } from '../utils/femaleCharacter'
 
   const LOCAL_NAMETAG_RENDER_ORDER = 1000
   const DUNGEON_NAMETAG_RENDER_ORDER = 900
@@ -137,6 +142,7 @@
     getCharacterModelPath,
     getNpcModelPath,
     getWeaponModelPath,
+    isModularFemaleModel,
     isModularModel,
     usesOwnClips,
     YSOLDE_CHARACTER_MODEL_PATH,
@@ -593,6 +599,7 @@
   let rangedClips = new SvelteMap<string, THREE.AnimationClip>()
   let weaponClips = new Map<string, THREE.AnimationClip>()
   let socialClipsByName = new SvelteMap<string, THREE.AnimationClip>()
+  let skirtSeatClips = new Map<string, THREE.AnimationClip>()
   let socialLoadPromise: Promise<void> | null = null
   let lastAnimKey: string | undefined
   let hitAction: THREE.AnimationAction | null = null
@@ -1240,7 +1247,7 @@
   function loadSocialAnimations(): Promise<void> {
     if (socialLoadPromise) return socialLoadPromise
     socialLoadPromise = (async () => {
-      const [socialGltf, fishingGltf] = await Promise.all([
+      const [socialGltf, fishingGltf, skirtSeat] = await Promise.all([
         loadCharacterAnimationPack(
           modelPath,
           CHARACTER_ANIMATION_PACK_PATHS.social
@@ -1249,7 +1256,14 @@
           modelPath,
           CHARACTER_ANIMATION_PACK_PATHS.fishing
         ),
+        isModularFemaleModel(modelPath)
+          ? loadFemaleSeatedSkirtClips().catch((error) => {
+              console.error('Failed to load skirt seated clips', error)
+              return undefined
+            })
+          : undefined,
       ])
+      if (skirtSeat) skirtSeatClips = skirtSeat
       for (const clip of getGltfAnimations(socialGltf)) {
         socialClipsByName.set(clip.name, clip)
       }
@@ -1280,8 +1294,16 @@
   ) =>
     names.map(resolve).filter((c): c is THREE.AnimationClip => c !== undefined)
 
+  /** A lifting skirt swaps in seated clips whose hands rest on top of it. */
+  const skirtSeatClip = (name: string) => {
+    const skirt = modelRoot && femaleSeatedSkirt(modelRoot)
+    return skirt
+      ? skirtSeatClips.get(femaleSeatedSkirtClipName(name, skirt))
+      : undefined
+  }
+
   const resolveSocialClip = (name: string) =>
-    enchantClips.get(name) ?? socialClipsByName.get(name)
+    enchantClips.get(name) ?? skirtSeatClip(name) ?? socialClipsByName.get(name)
 
   /** One clip-name lookup across every loaded pack. */
   const resolveClipByName = (name: string) =>

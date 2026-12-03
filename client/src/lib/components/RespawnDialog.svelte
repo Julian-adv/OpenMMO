@@ -57,12 +57,16 @@
       >
       {#if $respawnOptions?.estate}
         <button class="shelter" onclick={() => onRespawn('Estate')}
-          >{$t('respawn.estate')}</button
+          >{$t('respawn.estate')}{#if $respawnOptions.estate_maid}<span
+              class="maid">{$t('respawn.maidAtWork')}</span
+            >{/if}</button
         >
       {/if}
       {#if $respawnOptions?.family_seat}
         <button class="shelter" onclick={() => onRespawn('FamilySeat')}
-          >{$t('respawn.familySeat')}</button
+          >{$t('respawn.familySeat')}{#if $respawnOptions.family_seat_maid}<span
+              class="maid">{$t('respawn.maidAtWork')}</span
+            >{/if}</button
         >
       {/if}
       {#if $respawnOptions?.nearby}
@@ -73,7 +77,9 @@
           >{$t('respawn.nearby', {
             name: nearby.name,
             distance: Math.round(nearby.distance_m),
-          })}</button
+          })}{#if $respawnOptions.nearby_maid}<span class="maid"
+              >{$t('respawn.maidAtWork')}</span
+            >{/if}</button
         >
       {/if}
       <button class="secondary" onclick={onLater}>{$t('respawn.later')}</button>
@@ -153,5 +159,11 @@
     background: #c9632a;
     color: #fff4e6;
     font-weight: 700;
+  }
+  .maid {
+    display: block;
+    font-size: 11px;
+    font-weight: 400;
+    opacity: 0.85;
   }
 </style>

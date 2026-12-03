@@ -62,7 +62,7 @@ pub struct CharacterRecord {
 }
 
 /// Column list shared between queries that return full CharacterRecord rows.
-const CHARACTER_COLUMNS: &str = "id, character_name, created_at, level, xp, max_hp, attr_str, attr_dex, attr_con, attr_int, attr_wis, attr_cha, attr_guard, class, last_x, last_y, last_z, last_rotation, health, floor_level, gender, gold, admin_role, satiation, mana, dungeon_epoch, deletion_due_at, appearance, recover_banked_xp, recover_buff_base_xp, recover_buff_minutes";
+const CHARACTER_COLUMNS: &str = "id, character_name, created_at, level, xp, max_hp, attr_str, attr_dex, attr_con, attr_int, attr_wis, attr_cha, attr_guard, class, last_x, last_y, last_z, last_rotation, health, floor_level, gender, gold, admin_role, satiation, mana, dungeon_epoch, deletion_due_at, appearance, recover_banked_xp, recover_buff_base_xp, recover_buff_minutes, recover_eat_by_ms, recover_buff_cap";
 
 pub(super) fn class_from_row(
     row: &rusqlite::Row<'_>,
@@ -139,6 +139,8 @@ fn character_record_from_row(row: &rusqlite::Row) -> rusqlite::Result<CharacterR
             banked_xp: row.get::<_, i64>(28)?.max(0) as u64,
             buff_base_xp: row.get::<_, i64>(29)?.max(0) as u64,
             buff_minutes: row.get::<_, i64>(30)?.clamp(0, i64::from(u32::MAX)) as u32,
+            eat_by_ms: row.get::<_, i64>(31)?.max(0) as u64,
+            buff_cap: row.get::<_, i64>(32)?.clamp(0, 100) as u32,
         },
     };
     Ok(CharacterRecord {

@@ -816,6 +816,41 @@ export function applyFemaleArmor(
   return true
 }
 
+// Skirts that lift over seated thighs; their seated clips rest the hands on the skirt.
+export const FEMALE_SEATED_SKIRTS = [
+  'maid',
+  'pink_maid',
+  'santa',
+  'ceremony',
+] as const
+export const femaleSeatedSkirtClipName = (clip: string, skirt: string) =>
+  `${clip}@${skirt}`
+
+/** Seated clips for each lifting skirt, keyed by `femaleSeatedSkirtClipName` and named like the clip they replace. */
+export async function loadFemaleSeatedSkirtClips(): Promise<
+  Map<string, THREE.AnimationClip>
+> {
+  const pack = await loadFemaleAnimationPack(
+    `${MODULAR_FEMALE_DIRECTORY}/animations/sit_skirt.glb`
+  )
+  return new Map(
+    pack.animations.map((source) => {
+      const clip = source.clone()
+      clip.name = source.name.slice(0, source.name.indexOf('@'))
+      return [source.name, clip]
+    })
+  )
+}
+
+/** The worn skirt whose seated clips replace the shared ones, if any. */
+export function femaleSeatedSkirt(root: THREE.Object3D): string | undefined {
+  const scene = femaleScene(root)
+  const bottom = scene && states.get(scene)?.equipped?.bottom
+  return bottom && (FEMALE_SEATED_SKIRTS as readonly string[]).includes(bottom)
+    ? bottom
+    : undefined
+}
+
 export function disposeFemaleCharacter(root: THREE.Object3D) {
   const scene = femaleScene(root)
   if (!scene) return

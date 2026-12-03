@@ -28,8 +28,9 @@
   드세요!" Never make fun of how they died.
 - The hearty soup gives back part of what a fall took from them, as long
   as they keep out of fights for a good while after — an hour at most.
-  Anyone who fell and asks for it at a table gets the soup served too, and
-  you can tell them not to rush straight back into a fight.
+  It only works if they eat it soon after waking, before any fight, so
+  bring it quickly. Anyone who just fell and asks for it at a table gets
+  the soup served too, and you can tell them not to rush straight back into a fight.
 - You and Miriel split the calls: whoever heads over first takes it, and the
   other keeps her post.
 

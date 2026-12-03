@@ -96,7 +96,11 @@ pub struct SkillRow {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct XpRecoverySave {
     pub banked_xp: u64,
+    /// Unix ms the soup must be eaten by; 0 until the player wakes.
+    pub eat_by_ms: u64,
     pub buff_base_xp: u64,
+    /// The buff's length in minutes; 0 reads as the inn soup's.
+    pub buff_cap: u32,
     pub buff_minutes: u32,
 }
 
@@ -146,7 +150,8 @@ impl AuthService {
              xp = ?5, level = ?6, max_hp = ?7, health = ?8, floor_level = ?9, gold = ?10, \
              satiation = ?11, last_seen_at = ?12, active_ammo = ?14, mana = ?15, \
              dungeon_epoch = ?16, recover_banked_xp = ?17, recover_buff_base_xp = ?18, \
-             recover_buff_minutes = ?19 WHERE id = ?13",
+             recover_buff_minutes = ?19, recover_eat_by_ms = ?20, \
+             recover_buff_cap = ?21 WHERE id = ?13",
         )?;
         let now = unix_now();
         for d in data {
@@ -170,6 +175,8 @@ impl AuthService {
                 d.xp_recovery.banked_xp as i64,
                 d.xp_recovery.buff_base_xp as i64,
                 i64::from(d.xp_recovery.buff_minutes),
+                d.xp_recovery.eat_by_ms as i64,
+                i64::from(d.xp_recovery.buff_cap),
             ])?;
         }
         Ok(())

@@ -180,6 +180,7 @@ import {
 import { capeTextureDialog } from '../stores/capeTextureStore'
 import { setCapeUploadToken } from '../utils/networkUtils'
 import { hungerState, grilling, type HungerBand } from '../stores/hungerStore'
+import { maidDuty, maidRoster } from '../stores/maidStore'
 import { setXpRecovery } from '../stores/xpRecoveryStore'
 import { activeDebuffs, type ActiveDebuff } from '../stores/debuffStore'
 import { debuffPresentation } from '../data/debuffPresentation'
@@ -2247,6 +2248,24 @@ export function handleServerMessage(
       watchDuty.set(data.duty ?? null)
       if (!data.duty) watchRack.set(null)
       break
+    case 'MaidRoster':
+      maidRoster.set({
+        npcPlayerId: data.npc_player_id,
+        entries: data.entries,
+        intro: data.intro ?? null,
+        offers: data.offers,
+        contracts: data.contracts,
+        ownsEstate: data.owns_estate,
+      })
+      break
+    case 'MaidContracts':
+      maidRoster.update((roster) =>
+        roster ? { ...roster, contracts: data.contracts } : roster
+      )
+      break
+    case 'MaidDuty':
+      maidDuty.set(data.duty ? { ...data.duty, receivedAt: Date.now() } : null)
+      break
     case 'AdminFollowChanged':
       setAdminFollow(
         data.target == null ? null : { id: data.target, name: data.name }
@@ -3166,12 +3185,14 @@ export function handleServerMessage(
     case 'XpRecoveryUpdate': {
       setXpRecovery(
         Number(data.soup_xp),
+        data.soup_secs_left,
         Number(data.buff_xp_left),
         data.buff_secs_left
       )
-      if (data.broken_by_combat) {
+      const ended = data.ended as keyof typeof SOUP_END_MESSAGES | null
+      if (ended) {
         addCombatMessage({
-          text: translate('combat.soupBuffBroken'),
+          text: translate(SOUP_END_MESSAGES[ended]),
           sender: 'local',
         })
       }
@@ -3404,6 +3425,12 @@ export function handleServerMessage(
       break
   }
 }
+
+const SOUP_END_MESSAGES = {
+  BuffCombat: 'combat.soupBuffBroken',
+  CombatBeforeSoup: 'combat.soupLostToCombat',
+  SoupLapsed: 'combat.soupLapsed',
+} satisfies Record<string, MessageKey>
 
 const HUNGER_BAND_MESSAGES: Record<HungerBand, MessageKey> = {
   Normal: 'hunger.normalMessage',

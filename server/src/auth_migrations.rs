@@ -148,6 +148,7 @@ impl AuthService {
         Self::ensure_mail_schema(conn)?;
         Self::ensure_road_patrol_schema(conn)?;
         Self::ensure_watch_shift_schema(conn)?;
+        Self::ensure_maid_schema(conn)?;
         Self::merge_item_tables(conn)?;
 
         Ok(())
@@ -282,6 +283,8 @@ impl AuthService {
             ("recover_banked_xp", "INTEGER NOT NULL DEFAULT 0".into()),
             ("recover_buff_base_xp", "INTEGER NOT NULL DEFAULT 0".into()),
             ("recover_buff_minutes", "INTEGER NOT NULL DEFAULT 0".into()),
+            ("recover_eat_by_ms", "INTEGER NOT NULL DEFAULT 0".into()),
+            ("recover_buff_cap", "INTEGER NOT NULL DEFAULT 0".into()),
             (
                 "satiation",
                 format!(

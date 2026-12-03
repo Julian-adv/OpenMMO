@@ -599,7 +599,7 @@ impl super::GameState {
                     | ItemEffect::CoversEyes
                     | ItemEffect::Hit(_)
                     | ItemEffect::Telepathy
-                    | ItemEffect::SoupRecovery
+                    | ItemEffect::SoupRecovery(_)
                     | ItemEffect::CriticalChance(_)
                     | ItemEffect::CarryCapacity(_)
                     | ItemEffect::MaxHpPerLevel(_) => {}
@@ -2612,7 +2612,7 @@ impl super::GameState {
             return;
         };
         if let Some(pending) = banked {
-            self.send_xp_recovery(player_id, pending, false).await;
+            self.send_xp_recovery(player_id, pending, None).await;
         }
 
         let player_name = self.player_name_of(player_id).await;

@@ -1363,6 +1363,82 @@ async fn handle_client_message(
                     .await;
             }
         }
+        ClientMessage::OfferMaidDesk { target_player_id } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .offer_maid_desk(id, &target_player_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MaidDeskVisit { npc_player_id } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .maid_desk_visit(id, &npc_player_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MaidApply {
+            npc_player_id,
+            intro,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .maid_apply(id, &npc_player_id, &intro, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MaidWithdraw => {
+            if let Some(id) = &state.player_id {
+                game_state.maid_withdraw(id, auth_service).await;
+            }
+        }
+        ClientMessage::MaidOffer {
+            npc_player_id,
+            maid_character_id,
+            shift,
+            days,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .maid_offer(
+                        id,
+                        &npc_player_id,
+                        maid_character_id,
+                        shift,
+                        days,
+                        auth_service,
+                    )
+                    .await;
+            }
+        }
+        ClientMessage::MaidOfferRespond {
+            npc_player_id,
+            offer_id,
+            accept,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .maid_offer_respond(id, &npc_player_id, offer_id, accept, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MaidEndContract { contract_id } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .maid_end_contract(id, contract_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MaidContractsOpen => {
+            if let Some(id) = &state.player_id {
+                game_state.send_maid_contracts(id, auth_service).await;
+            }
+        }
+        ClientMessage::TakeMaidSoup { furniture_id } => {
+            if let Some(id) = &state.player_id {
+                game_state.take_maid_soup(id, furniture_id).await;
+            }
+        }
         ClientMessage::WatchShiftQuit => {
             if let Some(id) = &state.player_id {
                 game_state.watch_shift_quit(id, auth_service).await;

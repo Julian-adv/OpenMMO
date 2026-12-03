@@ -315,6 +315,10 @@ pub struct SharedState {
     pub patrol_late: Vec<String>,
     /// Sergeant of the watch the guard captain last offered us.
     pub watch_offered: Option<String>,
+    /// Maid offers waiting for us at the office, newest first.
+    pub maid_offers: Vec<i64>,
+    /// The maid contract we work, if any.
+    pub maid_contract: Option<i64>,
     /// The fence the last scout found, and how many scouts were answered.
     pub patrol_target: Option<onlinerpg_shared::Position>,
     pub patrol_scouts: u64,
@@ -419,6 +423,11 @@ pub struct SharedState {
     /// Drained by the driver's soup runs; capped so NPCs without a sick room
     /// never grow it.
     sickbed_guests: VecDeque<(String, u32)>,
+    /// Guests on the aid cots of the estate an official maid is posted to:
+    /// (name, cot id) (doc/MAID_HIRE.md).
+    estate_cot_guests: VecDeque<(String, u32)>,
+    /// The estate post of a hired official maid; replaces her schedule.
+    pub maid_posting: Option<onlinerpg_shared::maid::MaidPosting>,
     /// Players seen sitting down on a chair nearby. Drained by the driver's
     /// table-service visits; capped like respawns. Ids only — unlike a
     /// respawn, a seating only matters while the player is still nearby,
@@ -595,6 +604,8 @@ impl SharedState {
             patrol_rejoined: Vec::new(),
             patrol_late: Vec::new(),
             watch_offered: None,
+            maid_offers: Vec::new(),
+            maid_contract: None,
             patrol_target: None,
             patrol_scouts: 0,
             patrol_shovels: 0,
@@ -640,6 +651,8 @@ impl SharedState {
             latest_monster_moves: HashMap::new(),
             latest_player_moves: HashMap::new(),
             sickbed_guests: VecDeque::new(),
+            estate_cot_guests: VecDeque::new(),
+            maid_posting: None,
             recent_seatings: VecDeque::new(),
             restyled: HashSet::new(),
             recent_risings: VecDeque::new(),

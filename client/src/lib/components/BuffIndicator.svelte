@@ -3,7 +3,11 @@
   import { skillTooltip } from '../actions/skillTooltip'
   import { formatRemaining } from '../data/debuffPresentation'
   import { visibleAbilityBuffs } from '../stores/abilityStore'
-  import { xpRecovery } from '../stores/xpRecoveryStore'
+  import {
+    SOUP_EAT_WINDOW_MS,
+    soupMsLeft,
+    xpRecovery,
+  } from '../stores/xpRecoveryStore'
   import {
     characterPanelTab,
     characterPanelVisible,
@@ -33,13 +37,18 @@
 {#if $xpRecovery}
   {@const active = $xpRecovery.buffSecsLeft > 0}
   {@const name = $t(active ? 'xpRecovery.buffTitle' : 'xpRecovery.title')}
-  {@const time = formatRemaining($xpRecovery.buffSecsLeft * 1000, $locale)}
+  {@const time = formatRemaining(
+    active
+      ? $xpRecovery.buffSecsLeft * 1000
+      : $soupMsLeft || SOUP_EAT_WINDOW_MS,
+    $locale
+  )}
   {@const amount = (
     active ? $xpRecovery.buffXpLeft : $xpRecovery.soupXp
   ).toLocaleString($locale)}
   {@const description = active
     ? $t('xpRecovery.buffDescription', { time, amount })
-    : $t('xpRecovery.soupDescription', { amount })}
+    : $t('xpRecovery.soupDescription', { amount, time })}
   <button
     class="buff-badge recovery"
     class:active
@@ -48,7 +57,7 @@
     onclick={openStatus}
   >
     <span class="soup" aria-hidden="true">🍲</span>
-    <span>{active ? `${name} ${time}` : name}</span>
+    <span>{active || $soupMsLeft > 0 ? `${name} ${time}` : name}</span>
   </button>
 {/if}
 

@@ -295,6 +295,18 @@
     "solid": true
   },
   {
+    "id": "uniform_wardrobe",
+    "name": "Uniform Wardrobe",
+    "model": "objects/uniform_wardrobe.glb",
+    "solid": true
+  },
+  {
+    "id": "soup_pot",
+    "name": "Soup Pot",
+    "model": "objects/soup_pot.glb",
+    "solid": true
+  },
+  {
     "id": "wooden_fence",
     "name": "Wooden Fence",
     "model": "objects/wooden_fence.glb",

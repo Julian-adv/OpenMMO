@@ -30,6 +30,11 @@ impl SharedState {
         self.sickbed_guests.drain(..).collect()
     }
 
+    /// Hand the queued guests on the posted estate's aid cots to the driver.
+    pub fn drain_estate_cot_guests(&mut self) -> Vec<(String, u32)> {
+        self.estate_cot_guests.drain(..).collect()
+    }
+
     /// Hand the queued chair seatings to the driver, emptying the queue.
     pub fn drain_recent_seatings(&mut self) -> Vec<PlayerId> {
         self.recent_seatings.drain(..).collect()
@@ -994,11 +999,115 @@ impl SharedState {
                     .insert(*player_id, now + TRADE_DECLINE_COOLDOWN);
             }
             // Sent to inn staff on any floor (doc/INN_RECOVERY.md).
-            ServerMessage::SickBedGuest { name, bed_id, .. } => push_capped(
+            ServerMessage::SickBedGuest {
+                name,
+                bed_id,
+                estate_id: None,
+                ..
+            } => push_capped(
                 &mut self.sickbed_guests,
                 (name.clone(), *bed_id),
                 MAX_SICKBED_GUESTS,
             ),
+            // A dispatched maid's own estate (doc/MAID_HIRE.md).
+            ServerMessage::SickBedGuest { name, bed_id, .. } => push_capped(
+                &mut self.estate_cot_guests,
+                (name.clone(), *bed_id),
+                MAX_SICKBED_GUESTS,
+            ),
+            ServerMessage::MaidRoster {
+                entries,
+                intro,
+                offers,
+                contracts,
+                ..
+            } => {
+                self.maid_offers = offers.iter().map(|offer| offer.offer_id).collect();
+                let listed = entries
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "{}{} Lv.{} ({} shifts, served {}/{})",
+                            e.name,
+                            if e.official { " [office]" } else { "" },
+                            e.level,
+                            e.record.shifts,
+                            e.record.served,
+                            e.record.guests
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let mut text = format!("[Maid] Roster: {listed}.");
+                text.push_str(match intro {
+                    Some(_) => " You are on the roster.",
+                    None => " You are not on the roster; join with maid_apply.",
+                });
+                for offer in offers {
+                    text.push_str(&format!(
+                        " Offer #{}: {} ({}), {:?} shift, {} days — take it with maid_accept.",
+                        offer.offer_id,
+                        offer.estate_name,
+                        offer.owner_name,
+                        offer.shift,
+                        offer.days
+                    ));
+                }
+                for contract in contracts {
+                    text.push_str(&format!(
+                        " Contract #{} at {}: {:?} shift, {}/{} shifts worked.",
+                        contract.contract_id,
+                        contract.estate_name,
+                        contract.shift,
+                        contract.shifts_done,
+                        contract.days
+                    ));
+                }
+                self.push_agent_event(text);
+            }
+            ServerMessage::MaidDuty { duty } => {
+                self.maid_contract = duty.as_ref().map(|d| d.contract_id).or(self.maid_contract);
+                if let Some(duty) = duty {
+                    let mut text = format!(
+                        "[Maid] On shift at {}: served {} of {} guests.",
+                        duty.estate_name, duty.served, duty.guests
+                    );
+                    if !duty.clocked_in {
+                        text.push_str(" Go to the estate to clock in.");
+                    }
+                    for guest in &duty.waiting {
+                        text.push_str(&format!(
+                            " {} is on an aid cot: take_soup at the pot, then serve_soup within {} s.",
+                            guest.name, guest.secs_left
+                        ));
+                    }
+                    self.push_agent_event(text);
+                }
+            }
+            ServerMessage::MaidPosting { posting } => {
+                if self.maid_posting != *posting {
+                    if let Some(post) = posting {
+                        self.push_agent_event(format!(
+                            "[Maid] You are hired to work at {}, a player's estate, on the {} \
+                             shift. The office brought you there; your post is beside its soup \
+                             pot. When someone wakes on one of its aid cots you bring them soup \
+                             yourself — no move action needed.",
+                            post.estate_name,
+                            match post.shift {
+                                onlinerpg_shared::maid::MaidShift::Day => "day",
+                                onlinerpg_shared::maid::MaidShift::Night => "night",
+                            }
+                        ));
+                    } else if self.maid_posting.is_some() {
+                        self.push_agent_event(
+                            "[Maid] Your contract on the estate is over; you are back at the \
+                             hiring office."
+                                .to_string(),
+                        );
+                    }
+                }
+                self.maid_posting = posting.clone();
+            }
             ServerMessage::PlayerInteractionChanged {
                 player_id,
                 object_type,

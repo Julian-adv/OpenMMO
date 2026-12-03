@@ -332,6 +332,10 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::WatchVerdict { .. } => "WatchVerdict",
         ServerMessage::WatchRackState { .. } => "WatchRackState",
         ServerMessage::WatchDuty { .. } => "WatchDuty",
+        ServerMessage::MaidRoster { .. } => "MaidRoster",
+        ServerMessage::MaidContracts { .. } => "MaidContracts",
+        ServerMessage::MaidDuty { .. } => "MaidDuty",
+        ServerMessage::MaidPosting { .. } => "MaidPosting",
         ServerMessage::FamilyEmblemShown { .. } => "FamilyEmblemShown",
     }
 }

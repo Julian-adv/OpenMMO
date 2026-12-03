@@ -67,6 +67,9 @@ mod shelter;
 pub(crate) use road_patrol::IMPOUND_HOLD_SECONDS;
 pub(crate) use road_patrol::{ImpoundedStack, RoadClearance, RoadSeizure};
 pub use shelter::{OwnShelters, ShelterSite};
+#[path = "auth_maid.rs"]
+mod maid;
+pub(crate) use maid::{MaidContractRow, MaidPay, MaidSettlement};
 #[path = "auth_watch_shift.rs"]
 mod watch_shift;
 pub(crate) use watch_shift::{WatchHire, WatchShiftRow};

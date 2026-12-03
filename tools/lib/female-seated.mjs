@@ -10,7 +10,7 @@ function aim(bone, child, target) {
   bone.updateMatrixWorld(true)
 }
 
-function solveLimb(upper, lower, end, target, pole, endRotation) {
+export function solveLimb(upper, lower, end, target, pole, endRotation) {
   const origin = upper.getWorldPosition(new THREE.Vector3())
   const joint = lower.getWorldPosition(new THREE.Vector3())
   const a = origin.distanceTo(joint), b = joint.distanceTo(end.getWorldPosition(new THREE.Vector3()))

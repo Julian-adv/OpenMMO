@@ -116,6 +116,21 @@ tip followed the handle. Other rigs and offhand props kept their previous placem
   `node tools/prepare-female-knight.mjs --pack dagger_preview`. Clip durations stay 53/24 and 49/24 seconds.
   Animation only: no meshes or textures. Source and license are unchanged; no new generation.
 
+## Skirt Seat (2026-12-03)
+
+- 팩: `client/public/models/characters/modular_female/animations/sit_skirt.glb`. 여성 공용 `social`의 앉기 네 동작
+  (`stand_to_sit`, `sit_idle`, `sit_talk`, `sit_to_stand`)을 치마 네 벌(maid, pink_maid, santa, ceremony)마다 굽은
+  16동작과 부츠 보정 동반 동작이다. 이름은 `sit_idle@maid` 식이다. 새 생성이나 외부 소스는 없다.
+- 이 치마들은 앉으면 허벅지를 피해 들려서 공용 동작의 손이 치마 속에 묻혔다(사용자 지적). 팔(위팔·아래팔·손)만
+  두 마디 IK로 다시 풀어, 허벅지 위 10cm 안에 놓인 손이 그 자리 치마 윗면에 얹히게 한다(손 꼭짓점의 하위 5%가
+  치마 윗면보다 2cm 아래, 손이 천을 누르는 정도). 허벅지 옆으로 내려간 손가락과 머리 위로 뜬 치마 자락은
+  따지지 않는다. 앉아 있을 때 손이 최대 약 8cm 올라간다.
+  손목은 공용 동작의 꺾임을 그대로 두어 손이 올라간 아래팔을 따라 돈다. 손 방향을 고정하면 손목이 꺾여
+  부자연스러웠고, 절반만 남긴 판과 비교해 사용자가 이 판을 골랐다. 처음엔 손을 치마에서 6mm 띄웠고, 윗면에 맞춘 판도 떠 보여서 2cm 더 내렸다(사용자 지적).
+- 런타임: 여성 캐릭터가 이 치마를 입고 있으면 앉기 동작을 이 팩에서 고른다(`femaleSeatedSkirt`). 바지·다른 하의는
+  공용 동작 그대로다. `social` 팩은 동결이라 건드리지 않았다.
+- 재생성: `node tools/bake-female-skirt-seat.mjs`(공용 `social` 또는 치마·몸 GLB가 바뀌면 다시 굽는다).
+
 ## Snow Shovelling (2026-11-18)
 
 - 출처: Adobe [Mixamo](https://www.mixamo.com/) `Digging.fbx`. 사용자가 2026-11-18 내려받아 제공했고 원본은

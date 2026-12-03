@@ -58,6 +58,7 @@ fn options(rx: &mut DirectRx) -> (bool, bool, Option<i64>) {
                 estate,
                 family_seat,
                 nearby,
+                ..
             } => Some((estate, family_seat, nearby.map(|n| n.estate_id))),
             _ => None,
         })
