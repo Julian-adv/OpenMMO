@@ -1502,8 +1502,14 @@ async fn click_from_upstairs(name: &str, [x, y, z]: [f32; 3]) -> (Player, PathTe
     let id = player.id;
     game.add_player(player).await;
     let mut rx = game.register_connection_channel(&id).await;
-    game.request_move_goal_with_entrance(id, 1, [x, z], Some(y), false, false, None)
-        .await;
+    let goal = MoveGoal {
+        request_id: 1,
+        x,
+        z,
+        y: Some(y),
+        ..MoveGoal::default()
+    };
+    game.request_move_goal_to(id, goal, None).await;
     let ServerMessage::PlayerMovePath { termination, .. } = next_path(&mut rx).await else {
         unreachable!()
     };
@@ -1716,8 +1722,14 @@ async fn a_house_click_can_stop_inside_the_entrance_without_truncating_interacti
     let id = player.id;
     game.add_player(player).await;
     let mut rx = game.register_connection_channel(&id).await;
-    game.request_move_goal_with_entrance(id, 1, [16.5, 12.5], None, false, true, None)
-        .await;
+    let goal = MoveGoal {
+        request_id: 1,
+        x: 16.5,
+        z: 12.5,
+        stop_at_entrance: true,
+        ..MoveGoal::default()
+    };
+    game.request_move_goal_to(id, goal, None).await;
     next_path(&mut rx).await;
     advance(&game, id, 5.0).await;
     let entered = game.players.read().await[&id].position;

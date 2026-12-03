@@ -2,6 +2,7 @@ use crate::auth::AuthService;
 use crate::conn_limit::ConnectLimiter;
 use crate::game_state::{
     encode_server_msg, parse_admin_command, parse_notice_command, EstateFurnitureMove, GameState,
+    MoveGoal,
 };
 use crate::item_defs::AuthenticatedUseAction;
 use crate::types::{ClientMessage, PlayerId, ServerMessage};
@@ -657,16 +658,16 @@ async fn handle_client_message(
             client_position,
         } => {
             if let Some(id) = state.player_id {
+                let goal = MoveGoal {
+                    request_id,
+                    x,
+                    z,
+                    y,
+                    sprinting,
+                    stop_at_entrance,
+                };
                 game_state
-                    .request_move_goal_with_entrance(
-                        id,
-                        request_id,
-                        [x, z],
-                        y,
-                        sprinting,
-                        stop_at_entrance,
-                        client_position,
-                    )
+                    .request_move_goal_to(id, goal, client_position)
                     .await;
             }
         }

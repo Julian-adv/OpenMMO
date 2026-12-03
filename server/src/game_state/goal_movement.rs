@@ -14,14 +14,14 @@ use tokio::time::Instant;
 const SEARCH_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_ROUTE_SAMPLES: usize = 1024;
 
-#[derive(Clone, Copy)]
-struct Goal {
-    request_id: u32,
-    x: f32,
-    z: f32,
-    y: Option<f32>,
-    sprinting: bool,
-    stop_at_entrance: bool,
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MoveGoal {
+    pub(crate) request_id: u32,
+    pub(crate) x: f32,
+    pub(crate) z: f32,
+    pub(crate) y: Option<f32>,
+    pub(crate) sprinting: bool,
+    pub(crate) stop_at_entrance: bool,
 }
 
 #[cfg_attr(test, derive(Clone))]
@@ -29,7 +29,7 @@ pub(super) struct GoalMovement {
     last_id: u32,
     generation: u64,
     owned: bool,
-    pending: Option<Goal>,
+    pending: Option<MoveGoal>,
     running: bool,
     next_search: Instant,
     plan: Option<Plan>,
@@ -40,7 +40,7 @@ pub(super) struct GoalMovement {
 
 #[cfg_attr(test, derive(Clone))]
 struct Plan {
-    goal: Goal,
+    goal: MoveGoal,
     waypoints: Vec<MoveWaypoint>,
     next: usize,
     termination: PathTermination,
@@ -153,20 +153,25 @@ impl GameState {
         z: f32,
         sprinting: bool,
     ) {
-        self.request_move_goal_with_entrance(id, request_id, [x, z], None, sprinting, false, None)
-            .await;
+        let goal = MoveGoal {
+            request_id,
+            x,
+            z,
+            sprinting,
+            ..MoveGoal::default()
+        };
+        self.request_move_goal_to(id, goal, None).await;
     }
 
-    pub(crate) async fn request_move_goal_with_entrance(
+    pub(crate) async fn request_move_goal_to(
         &self,
         id: PlayerId,
-        request_id: u32,
-        [x, z]: [f32; 2],
-        y: Option<f32>,
-        sprinting: bool,
-        stop_at_entrance: bool,
+        goal: MoveGoal,
         client_position: Option<[f32; 2]>,
     ) {
+        let MoveGoal {
+            request_id, x, z, ..
+        } = goal;
         if !x.is_finite() || !z.is_finite() {
             self.reject_move_input(id, request_id, "coordinates", None)
                 .await;
@@ -223,13 +228,10 @@ impl GameState {
             return;
         }
         self.bump_action_version(&id).await;
-        state.pending = Some(Goal {
-            request_id,
+        state.pending = Some(MoveGoal {
             x,
-            z,
-            y: y.filter(|y| y.is_finite()),
-            sprinting,
-            stop_at_entrance,
+            y: goal.y.filter(|y| y.is_finite()),
+            ..goal
         });
         self.send_direct_message(
             &id,
@@ -464,7 +466,7 @@ impl GameState {
     async fn find_goal_route(
         &self,
         player: &Player,
-        goal: Goal,
+        goal: MoveGoal,
     ) -> Result<
         (
             Vec<MoveWaypoint>,

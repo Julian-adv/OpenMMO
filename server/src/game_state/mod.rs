@@ -232,6 +232,7 @@ mod family;
 mod friends;
 mod furniture_shop;
 mod goal_movement;
+pub(crate) use goal_movement::MoveGoal;
 pub(crate) mod guard_notices;
 pub(crate) use guard_notices::StandingNotice;
 mod healing_prayer;
