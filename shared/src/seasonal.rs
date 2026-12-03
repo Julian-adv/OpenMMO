@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::furniture::{FurniturePlacement, SEASONAL_PLACEMENT_ID_BASE};
+use crate::weather::winter_depth;
 use crate::world::wrap_world_x;
 
 static SEASONAL_EVENTS_JSON: &str = include_str!("../../data/seasonal_events.json");
@@ -14,6 +15,15 @@ static SEASONAL_PROPS_JSON: &str = include_str!("../../data/seasonal_props.json"
 static CATALOG_JSON: &str = include_str!("../../data/object_catalog.json");
 
 const DAYS_IN_MONTH: [u8; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/// Winter depth from which `gameWinter` props stand: about 90 game days a year.
+const GAME_WINTER_DEPTH: f64 = 0.5;
+
+/// Whether the game calendar at `game_minutes` is deep enough in winter for
+/// `gameWinter` props.
+pub fn is_game_winter(game_minutes: f64) -> bool {
+    winter_depth(game_minutes) >= GAME_WINTER_DEPTH
+}
 
 /// A day of the real-world year, ordered through the year.
 #[derive(
@@ -115,6 +125,7 @@ struct EventRow {
 }
 
 #[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Row {
     id: String,
     event: String,
@@ -123,6 +134,8 @@ struct Row {
     z: f32,
     #[serde(default)]
     rotation: f32,
+    #[serde(default)]
+    game_winter: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -147,6 +160,8 @@ pub struct SeasonalPropDef {
     pub z: f32,
     /// Degrees, the placement yaw convention.
     pub rotation: f32,
+    /// Stands only while the game calendar is in winter, as well as in its run.
+    pub game_winter: bool,
     index: u32,
 }
 
@@ -217,6 +232,7 @@ fn parse(row: Row, index: u32, catalog: &HashSet<String>) -> SeasonalPropDef {
         x: wrap_world_x(row.x),
         z: row.z,
         rotation: row.rotation,
+        game_winter: row.game_winter,
         index,
         id,
     }
@@ -300,6 +316,15 @@ mod tests {
             end: day(3, 1),
         };
         assert_eq!(sent.checked(), None);
+    }
+
+    #[test]
+    fn game_winter_covers_about_ninety_days_around_midwinter() {
+        let noon = |day: i64| ((day * 24 + 12) * 60) as f64;
+        let days = (0..360).filter(|&day| is_game_winter(noon(day))).count();
+        assert!((88..=92).contains(&days), "{days} days");
+        assert!(is_game_winter(noon(44)));
+        assert!(!is_game_winter(noon(224)));
     }
 
     #[test]

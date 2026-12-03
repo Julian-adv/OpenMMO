@@ -15,7 +15,7 @@ fn setup(today: MonthDay) -> (GameState, (i32, i32)) {
         .iter()
         .map(|def| (def, def.placement(GROUND)))
         .collect();
-    game.place_seasonal_props(sites, today);
+    game.place_seasonal_props(sites, today, true);
     let tree = seasonal_prop_defs()
         .iter()
         .find(|def| def.id == "winter_tree_aldermark")
@@ -48,6 +48,34 @@ async fn the_winter_tree_stands_and_blocks_only_in_season() {
     assert_eq!(game.set_seasonal_date(day(1, 6)), vec![(rx, rz)]);
     assert!(game.fixed_placements_in(rx, rz).is_empty());
     assert!(!game.sync_region_furniture(rx, rz, &[]));
+}
+
+#[tokio::test]
+async fn snowmen_wait_for_the_game_winter_and_the_tree_does_not() {
+    let (game, (rx, rz)) = setup(day(12, 24));
+    let snowmen = seasonal_prop_defs()
+        .iter()
+        .filter(|def| def.game_winter && region_of(def.x, def.z) == (rx, rz))
+        .count();
+    assert!(snowmen > 0);
+
+    assert_eq!(game.set_game_winter(false), vec![(rx, rz)]);
+    let standing = game.fixed_placements_in(rx, rz);
+    assert_eq!(standing.len(), plaza_props(rx, rz) - snowmen);
+    assert!(standing.iter().any(|site| site.type_id == "winter_tree"));
+    assert!(standing
+        .iter()
+        .all(|site| !site.type_id.starts_with("snowman")));
+    assert!(game.set_game_winter(false).is_empty());
+
+    assert_eq!(game.set_game_winter(true), vec![(rx, rz)]);
+    assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
+
+    // Outside the event's run the game winter puts nothing up.
+    assert_eq!(game.set_seasonal_date(day(1, 6)), vec![(rx, rz)]);
+    assert!(game.set_game_winter(false).is_empty());
+    assert!(game.set_game_winter(true).is_empty());
+    assert!(game.fixed_placements_in(rx, rz).is_empty());
 }
 
 #[tokio::test]
@@ -214,20 +242,20 @@ async fn the_season_command_lists_sets_and_explains_itself() {
 
     assert_eq!(
         say("/season").await,
-        "Season (KST 11-10): winter 11-24..01-05 (default), down"
+        "Season (KST 11-10, game winter): winter 11-24..01-05 (default), down"
     );
     assert_eq!(
         say("/season winter 11-01 1/5").await,
-        "Season (KST 11-10): winter 11-01..01-05, up"
+        "Season (KST 11-10, game winter): winter 11-01..01-05, up"
     );
     assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
     assert_eq!(
         say("/season winter off").await,
-        "Season (KST 11-10): winter off, down"
+        "Season (KST 11-10, game winter): winter off, down"
     );
     assert_eq!(
         say("/season winter default").await,
-        "Season (KST 11-10): winter 11-24..01-05 (default), down"
+        "Season (KST 11-10, game winter): winter 11-24..01-05 (default), down"
     );
     assert!(say("/season winter 11-31 12-01").await.contains("MM-DD"));
     assert!(say("/season winter").await.starts_with("Season: /season"));

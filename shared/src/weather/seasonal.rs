@@ -14,7 +14,7 @@ fn winter_day(t_min: f64) -> f64 {
 
 /// 1 through the middle two months of winter, easing to 0 half a month into
 /// autumn and spring.
-pub(super) fn winter_depth(t_min: f64) -> f64 {
+pub fn winter_depth(t_min: f64) -> f64 {
     let from_midwinter = (winter_day(t_min) - 45.0).abs();
     let from_midwinter = from_midwinter.min(YEAR_DAYS - from_midwinter);
     1.0 - f64::from(smoothstep(30.0, 60.0, from_midwinter as f32))
