@@ -5,6 +5,8 @@ Run: blender -b --factory-startup -P tools/make_snowmen.py -- <out_dir> [preview
 Three snowmen built from primitives and painted with vertex colours: a tall one in
 a top hat, one in an upturned bucket, and a small one in a knit cap. Each stands
 on a heap of snow so it still reads as built from snow when the ground is bare.
+Each also has a melting version for when the game is out of winter: lower, leaning
+and drooping, in a puddle of its own meltwater.
 The front is -Y, the game's +Z. See doc/assets/props.md.
 """
 
@@ -29,6 +31,10 @@ TWIG = "#5b3c22"
 IVORY = "#f1ebde"
 HOLLY = "#2c6b34"
 BERRY = "#c0222c"
+WET_SNOW = "#d9e0e8"
+WET_SHADE = "#8ba0b6"
+MELT_WATER = "#5d7286"
+MELT_EDGE = "#8293a3"
 
 # Balls from the ground up: (radius, height / width).
 # Arms: (side, up, forward) direction of each, from the middle ball's sides.
@@ -91,7 +97,7 @@ class Figure:
         for face in {f for v in verts for f in v.link_faces}:
             face.smooth = len(face.verts) <= 4
 
-    def lump(self, centre, radius, height, segments=(20, 12), roughness=0.035, shade=True):
+    def lump(self, centre, radius, height, segments=(20, 12), roughness=0.035, shade=True, colors=(SNOW, SNOW_SHADE)):
         """A ball of packed snow."""
         made = bmesh.ops.create_uvsphere(
             self.mesh,
@@ -101,7 +107,7 @@ class Figure:
             matrix=Matrix.Translation(centre) @ Matrix.Diagonal((1, 1, height, 1)),
         )["verts"]
         offset = Vector((self.seed * 7.3, self.seed * 3.1, self.rng.uniform(0, 50)))
-        snow, under = linear(SNOW), linear(SNOW_SHADE)
+        snow, under = linear(colors[0]), linear(colors[1])
         for vert in made:
             normal = (vert.co - centre).normalized()
             bump = noise.noise(vert.co * 4.0 + offset) + 0.35 * noise.noise(vert.co * 11.0 + offset)
@@ -215,14 +221,16 @@ def neck(lower, upper):
     return z, width(z)
 
 
-def heap(fig, radius):
-    """A low drift of snow the snowman stands in."""
-    height = radius * 0.17
-    sides, rings = 30, 5
-    offset = Vector((fig.seed * 2.3, 1.7, 0))
-    reach = [radius * (0.88 + 0.22 * (noise.noise(Vector((math.cos(a), math.sin(a), 0)) * 1.6 + offset) + 1) / 2)
-             for a in (i * math.tau / sides for i in range(sides))]
-    top = fig.mesh.verts.new((0, 0, height))
+def ragged(radius, sides, low, spread, offset, frequency):
+    """Distance to the edge of a ragged round patch, one per side."""
+    return [radius * (low + spread * (noise.noise(Vector((math.cos(a), math.sin(a), 0)) * frequency + offset) + 1) / 2)
+            for a in (i * math.tau / sides for i in range(sides))]
+
+
+def disc(fig, reach, rings, top, rise):
+    """A fan of rings out to `reach`; `rise(point, share)` lifts each ring point."""
+    sides = len(reach)
+    centre = fig.mesh.verts.new((0, 0, top))
     grid = []
     for r in range(1, rings + 1):
         share = r / rings
@@ -230,19 +238,32 @@ def heap(fig, radius):
         for i in range(sides):
             angle = i * math.tau / sides
             distance = reach[i] * share
-            z = height * (1 - share**2) ** 0.7 - 0.03 * share
-            point = Vector((math.cos(angle) * distance, math.sin(angle) * distance, z))
-            point.z += 0.025 * noise.noise(point * 5 + offset) * (1 - share * 0.5)
+            point = Vector((math.cos(angle) * distance, math.sin(angle) * distance, 0))
+            rise(point, share)
             ring.append(fig.mesh.verts.new(point))
         grid.append(ring)
     for i in range(sides):
-        fig.mesh.faces.new((top, grid[0][i], grid[0][(i + 1) % sides])).smooth = True
+        fig.mesh.faces.new((centre, grid[0][i], grid[0][(i + 1) % sides])).smooth = True
     for inner, outer in zip(grid, grid[1:]):
         for i in range(sides):
             j = (i + 1) % sides
             fig.mesh.faces.new((inner[i], outer[i], outer[j], inner[j])).smooth = True
-    made = [top, *[v for ring in grid for v in ring]]
-    snow, under = linear(SNOW), linear(SNOW_SHADE)
+    return [centre, *[v for ring in grid for v in ring]]
+
+
+def heap(fig, radius, colors=(SNOW, SNOW_SHADE)):
+    """A low drift of snow the snowman stands in."""
+    height = radius * 0.17
+    sides, rings = 30, 5
+    offset = Vector((fig.seed * 2.3, 1.7, 0))
+    reach = ragged(radius, sides, 0.88, 0.22, offset, 1.6)
+
+    def rise(point, share):
+        point.z = height * (1 - share**2) ** 0.7 - 0.03 * share
+        point.z += 0.025 * noise.noise(point * 5 + offset) * (1 - share * 0.5)
+
+    made = disc(fig, reach, rings, height, rise)
+    snow, under = linear(colors[0]), linear(colors[1])
     for vert in made:
         edge = math.hypot(vert.co.x, vert.co.y) / radius
         vert[fig.paint] = rgba(snow.lerp(under, 0.25 * edge**3 + 0.05 * (noise.noise(vert.co * 7) + 1)))
@@ -257,7 +278,23 @@ def heap(fig, radius):
             0.85,
             segments=(10, 6),
             roughness=0.08,
+            colors=colors,
         )
+
+
+def puddle(fig, radius):
+    """A thin sheet of meltwater, darkest in the middle."""
+    offset = Vector((fig.seed * 4.1, 2.9, 0))
+    reach = ragged(radius, 30, 0.78, 0.38, offset, 1.9)
+
+    def rise(point, share):
+        point.z = 0.016 - 0.026 * share**2
+
+    made = disc(fig, reach, 4, 0.016, rise)
+    water, edge = linear(MELT_WATER), linear(MELT_EDGE)
+    for vert in made:
+        share = math.hypot(vert.co.x, vert.co.y) / radius
+        vert[fig.paint] = rgba(water.lerp(edge, min(1.0, share**2 + 0.06 * (noise.noise(vert.co * 5) + 1))))
 
 
 def arm(fig, root, direction, length, thickness):
@@ -277,7 +314,7 @@ def arm(fig, root, direction, length, thickness):
         fig.rod(end - direction * 0.01, end + tip * length * 0.16, thickness * 0.5, thickness * 0.3, TWIG, segments=5)
 
 
-def face(fig, centre, radius, height):
+def face(fig, centre, radius, height, droop=0.0):
     scale = radius / 0.25
     for side in (-1, 1):
         point, normal = on_ball(centre, radius, height, side * 0.33, 0.27, 0.97)
@@ -288,7 +325,7 @@ def face(fig, centre, radius, height):
         point, _ = on_ball(centre, radius, height, yaw, pitch, 0.99)
         fig.ball(point, 0.022 * scale, COAL)
     base, normal = on_ball(centre, radius, height, 0.06, 0.07, 0.86)
-    aim = (normal + Vector((0.12, 0, -0.18))).normalized()
+    aim = (normal + Vector((0.12, 0, -0.18 - droop))).normalized()
     nose = fig.rod(base, base + aim * 0.27 * scale, 0.05 * scale, 0.006 * scale, CARROT, segments=10)
     tip, root = linear(CARROT_TIP), linear(CARROT)
     for vert in nose:
@@ -394,30 +431,63 @@ def beanie(fig, centre, radius):
 HATS = {"top": top_hat, "bucket": bucket, "beanie": beanie}
 
 
-def build(name, spec):
+def slumped(spec):
+    """The same snowman half melted: lower balls, a smaller heap and drooping arms."""
+    count = len(spec["balls"])
+    shrink = [(1.06, 0.72)] + [(0.86, 0.85)] * (count - 2) + [(0.82, 0.92)]
+    return {
+        **spec,
+        "balls": tuple((r * s, h * t) for (r, h), (s, t) in zip(spec["balls"], shrink)),
+        "arms": tuple((side, up * 0.25 - 0.45, forward) for side, up, forward in spec["arms"]),
+        "heap": spec["heap"] * 0.72,
+    }
+
+
+def lean(fig, base, offset):
+    """Bend everything above height `base` over, by `offset` at the top."""
+    top = max(vert.co.z for vert in fig.mesh.verts)
+    for vert in fig.mesh.verts:
+        t = max(0.0, (vert.co.z - base) / (top - base))
+        vert.co += offset * t * t
+
+
+def build(name, spec, melting=False):
+    """A snowman; `melting` slumps it, leans it over and stands it in its meltwater."""
     fig = Figure(spec["seed"])
-    heap(fig, spec["heap"])
+    snow = (WET_SNOW, WET_SHADE) if melting else (SNOW, SNOW_SHADE)
+    if melting:
+        spec = slumped(spec)
+        puddle(fig, spec["heap"] * 1.7)
+    heap(fig, spec["heap"], snow)
     balls = []
     z = None
     for radius, height in spec["balls"]:
         half = radius * height
         z = half - SINK if z is None else z + (balls[-1][1] * balls[-1][2] + half) * STACK
         balls.append((Vector((0, 0, z)), radius, height))
-        fig.lump(*balls[-1])
+        fig.lump(*balls[-1], colors=snow)
     head, body = balls[-1], balls[-2]
-    face(fig, *head)
+    face(fig, *head, droop=0.7 if melting else 0.0)
     scarf(fig, body, head, spec["scarf"])
     HATS[spec["hat"]](fig, head[0], head[1])
     centre, radius, height = body
     if len(balls) == 3:
-        for pitch in (0.42, 0.08):
+        # A melting snowman has lost its middle button into the puddle.
+        for pitch in (0.42,) if melting else (0.42, 0.08):
             point, _ = on_ball(centre, radius, height, -0.05, pitch, 0.99)
             fig.ball(point, 0.042, COAL, (1, 0.8, 1))
         point, _ = on_ball(*balls[0], -0.05, 0.62, 0.99)
         fig.ball(point, 0.042, COAL, (1, 0.8, 1))
+        if melting:
+            fig.ball(Vector((0.12, -spec["heap"] * 1.2, 0.025)), 0.042, COAL, (1, 0.85, 0.65))
     for side, up, forward in spec["arms"]:
         root, _ = on_ball(centre, radius, height, side * math.pi / 2, 0.22, 0.8)
         arm(fig, root, Vector((side, -forward, up)), radius * 1.75, radius * 0.07)
+    if melting:
+        bottom = balls[0]
+        side = 1 if spec["seed"] % 2 else -1
+        top = head[0].z + head[1]
+        lean(fig, bottom[0].z + bottom[1] * bottom[2] * 0.5, Vector((0.2 * side, -0.06, -0.04)) * top)
 
     data = bpy.data.meshes.new(name)
     fig.mesh.normal_update()
@@ -441,6 +511,7 @@ paint.layer_name = "Color"
 MATERIAL.node_tree.links.new(paint.outputs["Color"], shader.inputs["Base Color"])
 
 built = {name: build(name, spec) for name, spec in SNOWMEN.items()}
+built.update({f"{name}_melting": build(f"{name}_melting", spec, melting=True) for name, spec in SNOWMEN.items()})
 
 for name, obj in built.items():
     bpy.ops.object.select_all(action="DESELECT")
@@ -466,8 +537,9 @@ if preview:
     scene = bpy.context.scene
     # The game camera: orthographic, from -X/+Z in game axes, 35.26 degrees down.
     right = Vector((1, -1, 0)).normalized()
+    near = Vector((-1, -1, 0)).normalized()
     for i, obj in enumerate(built.values()):
-        obj.location = right * (i - 1) * 1.7
+        obj.location = right * (i % 3 - 1) * 1.7 + near * (i // 3) * 2.2
         obj.rotation_euler = (0, 0, math.radians(-45))
     stand_in = bpy.data.meshes.new("player")
     capsule = bmesh.new()
@@ -481,10 +553,10 @@ if preview:
 
     pitch = math.atan(1 / math.sqrt(2))
     back = Vector((-math.cos(pitch) / math.sqrt(2), -math.cos(pitch) / math.sqrt(2), math.sin(pitch)))
-    aim = right * 0.6 + Vector((0, 0, 0.85))
+    aim = right * 0.6 + near * 1.1 + Vector((0, 0, 0.6))
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
     camera.data.type = "ORTHO"
-    camera.data.ortho_scale = 7.0
+    camera.data.ortho_scale = 8.0
     camera.location = aim + back * 30
     camera.rotation_euler = (-back).to_track_quat("-Z", "Y").to_euler()
     scene.collection.objects.link(camera)

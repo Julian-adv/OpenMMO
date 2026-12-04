@@ -577,6 +577,42 @@
     }
   },
   {
+    "id": "snowman_tophat_melting",
+    "name": "Melting Snowman (Top Hat)",
+    "model": "objects/snowman_tophat_melting.glb",
+    "solid": true,
+    "footprint": {
+      "minX": -0.48,
+      "maxX": 0.48,
+      "minZ": -0.48,
+      "maxZ": 0.48
+    }
+  },
+  {
+    "id": "snowman_bucket_melting",
+    "name": "Melting Snowman (Bucket)",
+    "model": "objects/snowman_bucket_melting.glb",
+    "solid": true,
+    "footprint": {
+      "minX": -0.52,
+      "maxX": 0.52,
+      "minZ": -0.52,
+      "maxZ": 0.52
+    }
+  },
+  {
+    "id": "snowman_small_melting",
+    "name": "Melting Small Snowman",
+    "model": "objects/snowman_small_melting.glb",
+    "solid": true,
+    "footprint": {
+      "minX": -0.32,
+      "maxX": 0.32,
+      "minZ": -0.32,
+      "maxZ": 0.32
+    }
+  },
+  {
     "id": "mannequin",
     "name": "Mannequin",
     "procedural": "mannequin",

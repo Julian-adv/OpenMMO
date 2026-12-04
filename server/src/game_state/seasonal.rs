@@ -56,7 +56,7 @@ impl SeasonalProps {
     }
 
     fn stands(&self, def: &SeasonalPropDef) -> bool {
-        self.runs(&def.event) && (self.game_winter || !def.game_winter)
+        self.runs(&def.event) && def.fits_game_season(self.game_winter)
     }
 
     fn standing(&self) -> impl Iterator<Item = &FurniturePlacement> {
@@ -301,7 +301,9 @@ impl GameState {
                 props: props
                     .sites
                     .iter()
-                    .filter(|(prop, _)| prop.event == def.id)
+                    .filter(|(prop, _)| {
+                        prop.event == def.id && prop.fits_game_season(props.game_winter)
+                    })
                     .count()
                     .try_into()
                     .unwrap_or(u32::MAX),

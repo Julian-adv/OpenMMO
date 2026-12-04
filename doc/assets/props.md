@@ -74,6 +74,13 @@
     가로 폭은 팔 끝, 세로 폭은 눈더미까지다.
   - 통행을 막는 범위는 카탈로그의 맨 아래 공 정사각형이다 (0.9m, 1m, 0.6m).
   - 규칙과 배치: [SEASONAL_PROPS.md](../SEASONAL_PROPS.md).
+- snowman_tophat_melting.glb, snowman_bucket_melting.glb, snowman_small_melting.glb — 게임 겨울이 아닐 때 같은 자리에 서는 녹는 눈사람 (2026-12-04).
+  같은 스크립트가 같은 눈사람을 녹여 만들고 라이선스도 같다 (`build(..., melting=True)`).
+  - 바뀐 점: 공을 낮추고(아래 공은 넓게), 팔을 처지게, 코를 아래로 돌렸다. 아래 공 위쪽을 높이의 제곱에 비례해 옆으로 휘어
+    기울였다. 눈은 젖은 푸른 회색, 눈더미는 72%로 줄이고 그 1.7배 물웅덩이를 깔았다. 셋 공 눈사람은 가운데 단추가 웅덩이에 떨어졌다.
+  - 결과: 실크해트 2.0 × 2.1 × 1.45m, 3,980개, 116,880 bytes. 양동이 2.1 × 2.1 × 1.4m, 3,772개, 114,692 bytes.
+    작은 눈사람 1.8 × 1.5 × 0.7m, 3,460개, 98,812 bytes. 가로·세로 폭은 물웅덩이까지다.
+  - 통행을 막는 범위는 퍼진 아래 공 정사각형이다 (0.96m, 1.04m, 0.64m).
 - stone bridge https://sketchfab.com/3d-models/stone-bridge-a5d380cd08654b508b4b643056038605
 - bridge wood https://sketchfab.com/3d-models/bridge-wood-20c090db0a7345898e20e2621fc2ba4c
 - big bridge https://sketchfab.com/3d-models/bridge-9328bbfc04a84202a6a97bd59408473a

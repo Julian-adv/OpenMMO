@@ -16,11 +16,12 @@ static CATALOG_JSON: &str = include_str!("../../data/object_catalog.json");
 
 const DAYS_IN_MONTH: [u8; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-/// Winter depth from which `gameWinter` props stand: about 90 game days a year.
+/// Winter depth from which the game counts as winter for `gameWinter` props:
+/// about 90 game days a year.
 const GAME_WINTER_DEPTH: f64 = 0.5;
 
 /// Whether the game calendar at `game_minutes` is deep enough in winter for
-/// `gameWinter` props.
+/// `gameWinter: true` props, rather than `gameWinter: false` ones.
 pub fn is_game_winter(game_minutes: f64) -> bool {
     winter_depth(game_minutes) >= GAME_WINTER_DEPTH
 }
@@ -109,6 +110,7 @@ pub struct SeasonalEventState {
     pub id: String,
     pub default_season: Season,
     pub schedule: SeasonSchedule,
+    /// Props that stand in its run for the current game season.
     pub props: u32,
     /// Whether its props stand today.
     pub active: bool,
@@ -135,7 +137,7 @@ struct Row {
     #[serde(default)]
     rotation: f32,
     #[serde(default)]
-    game_winter: bool,
+    game_winter: Option<bool>,
 }
 
 #[derive(serde::Deserialize)]
@@ -160,12 +162,17 @@ pub struct SeasonalPropDef {
     pub z: f32,
     /// Degrees, the placement yaw convention.
     pub rotation: f32,
-    /// Stands only while the game calendar is in winter, as well as in its run.
-    pub game_winter: bool,
+    /// Within its run, `Some(true)` stands only while the game calendar is in
+    /// winter and `Some(false)` only while it is not.
+    pub game_winter: Option<bool>,
     index: u32,
 }
 
 impl SeasonalPropDef {
+    pub fn fits_game_season(&self, game_winter: bool) -> bool {
+        self.game_winter.is_none_or(|winter| winter == game_winter)
+    }
+
     pub fn placement(&self, ground: f32) -> FurniturePlacement {
         FurniturePlacement {
             id: SEASONAL_PLACEMENT_ID_BASE + self.index,
@@ -325,6 +332,20 @@ mod tests {
         assert!((88..=92).contains(&days), "{days} days");
         assert!(is_game_winter(noon(44)));
         assert!(!is_game_winter(noon(224)));
+    }
+
+    #[test]
+    fn every_thawed_prop_takes_the_place_of_a_winter_one() {
+        let defs = seasonal_prop_defs();
+        for thawed in defs.iter().filter(|def| def.game_winter == Some(false)) {
+            assert!(
+                defs.iter().any(|def| def.game_winter == Some(true)
+                    && def.event == thawed.event
+                    && (def.x, def.z) == (thawed.x, thawed.z)),
+                "{}",
+                thawed.id
+            );
+        }
     }
 
     #[test]

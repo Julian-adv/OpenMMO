@@ -30,6 +30,24 @@
     "minZ": -0.3,
     "maxZ": 0.3
   },
+  "snowman_tophat_melting": {
+    "minX": -0.48,
+    "maxX": 0.48,
+    "minZ": -0.48,
+    "maxZ": 0.48
+  },
+  "snowman_bucket_melting": {
+    "minX": -0.52,
+    "maxX": 0.52,
+    "minZ": -0.52,
+    "maxZ": 0.52
+  },
+  "snowman_small_melting": {
+    "minX": -0.32,
+    "maxX": 0.32,
+    "minZ": -0.32,
+    "maxZ": 0.32
+  },
   "mannequin": {
     "minX": -0.42,
     "maxX": 0.42,

@@ -23,12 +23,35 @@ fn setup(today: MonthDay) -> (GameState, (i32, i32)) {
     (game, region_of(tree.x, tree.z))
 }
 
-/// Winter props in the tree's region: the tree and the snowmen around it.
-fn plaza_props(rx: i32, rz: i32) -> usize {
-    seasonal_prop_defs()
+/// Objects the winter event stands in the tree's region in or out of the
+/// game winter, sorted.
+fn plaza_objects(rx: i32, rz: i32, game_winter: bool) -> Vec<String> {
+    let mut objects: Vec<String> = seasonal_prop_defs()
         .iter()
-        .filter(|def| def.event == "winter" && region_of(def.x, def.z) == (rx, rz))
-        .count()
+        .filter(|def| {
+            def.event == "winter"
+                && region_of(def.x, def.z) == (rx, rz)
+                && def.fits_game_season(game_winter)
+        })
+        .map(|def| def.object.clone())
+        .collect();
+    objects.sort();
+    objects
+}
+
+/// How many props the plaza shows in the game winter `setup` starts in.
+fn plaza_props(rx: i32, rz: i32) -> usize {
+    plaza_objects(rx, rz, true).len()
+}
+
+fn standing_objects(game: &GameState, rx: i32, rz: i32) -> Vec<String> {
+    let mut objects: Vec<String> = game
+        .fixed_placements_in(rx, rz)
+        .into_iter()
+        .map(|site| site.type_id)
+        .collect();
+    objects.sort();
+    objects
 }
 
 #[tokio::test]
@@ -51,25 +74,23 @@ async fn the_winter_tree_stands_and_blocks_only_in_season() {
 }
 
 #[tokio::test]
-async fn snowmen_wait_for_the_game_winter_and_the_tree_does_not() {
+async fn snowmen_melt_out_of_the_game_winter_and_the_tree_stays() {
     let (game, (rx, rz)) = setup(day(12, 24));
-    let snowmen = seasonal_prop_defs()
-        .iter()
-        .filter(|def| def.game_winter && region_of(def.x, def.z) == (rx, rz))
-        .count();
-    assert!(snowmen > 0);
+    let winter = plaza_objects(rx, rz, true);
+    let thaw = plaza_objects(rx, rz, false);
+    assert!(winter.contains(&"snowman_tophat".to_string()));
+    assert!(thaw.contains(&"snowman_tophat_melting".to_string()));
+    assert!(!thaw.contains(&"snowman_tophat".to_string()));
+    assert!(winter.contains(&"winter_tree".to_string()));
+    assert!(thaw.contains(&"winter_tree".to_string()));
+    assert_eq!(standing_objects(&game, rx, rz), winter);
 
     assert_eq!(game.set_game_winter(false), vec![(rx, rz)]);
-    let standing = game.fixed_placements_in(rx, rz);
-    assert_eq!(standing.len(), plaza_props(rx, rz) - snowmen);
-    assert!(standing.iter().any(|site| site.type_id == "winter_tree"));
-    assert!(standing
-        .iter()
-        .all(|site| !site.type_id.starts_with("snowman")));
+    assert_eq!(standing_objects(&game, rx, rz), thaw);
     assert!(game.set_game_winter(false).is_empty());
 
     assert_eq!(game.set_game_winter(true), vec![(rx, rz)]);
-    assert_eq!(game.fixed_placements_in(rx, rz).len(), plaza_props(rx, rz));
+    assert_eq!(standing_objects(&game, rx, rz), winter);
 
     // Outside the event's run the game winter puts nothing up.
     assert_eq!(game.set_seasonal_date(day(1, 6)), vec![(rx, rz)]);
@@ -164,7 +185,7 @@ async fn a_set_schedule_is_stored_announced_and_kept_across_a_restart() {
             assert_eq!(events.len(), 1);
             let winter = seasonal_prop_defs()
                 .iter()
-                .filter(|def| def.event == "winter")
+                .filter(|def| def.event == "winter" && def.fits_game_season(true))
                 .count() as u32;
             assert_eq!((events[0].id.as_str(), events[0].props), ("winter", winter));
             assert_eq!(events[0].schedule, run);

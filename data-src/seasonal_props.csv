@@ -1,5 +1,8 @@
 id,event,object,x,z,rotation,gameWinter
 snowman_bucket_aldermark,winter,snowman_bucket,-1463,4755.5,300,true
+snowman_bucket_melting_aldermark,winter,snowman_bucket_melting,-1463,4755.5,300,false
 snowman_small_aldermark,winter,snowman_small,-1470.8,4757,300,true
+snowman_small_melting_aldermark,winter,snowman_small_melting,-1470.8,4757,300,false
 snowman_tophat_aldermark,winter,snowman_tophat,-1472,4756,330,true
+snowman_tophat_melting_aldermark,winter,snowman_tophat_melting,-1472,4756,330,false
 winter_tree_aldermark,winter,winter_tree,-1467,4752,0,
