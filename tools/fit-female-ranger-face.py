@@ -47,6 +47,10 @@ FACES = {
                 'lash_line': {'width': .003, 'fade': .003, 'amount': .85, 'colour': (.13, .08, .07)},
                 'brows': {'y': (.2, .25), 'from': .03, 'to': .2, 'amount': .8, 'colour': (.3, .2, .16),
                           'tail': {'length': .04, 'drop': .006, 'taper': .6, 'half_width': .0032}}},
+    'mature': {'date': '2026-12-04', 'folder': 'tripo_mature_v1', 'scale': 0.291, 'offset': [-0.002, 1.6556, 0.013],
+               'iris': (4600, (640, 400), .1165, {'L': .097, 'R': -.1115}), 'retouched_irises': False,
+               'lashes_on_lids': True, 'ease_seam_weights': True, 'metallic': .04, 'roughness_min': .62,
+               'round_pupil': .34},
 }
 FACE = OUT = SOURCE = SCALE = OFFSET = IRIS = IRIS_SCALE = IRIS_SIZE = IRIS_Y = IRIS_Z = None
 
@@ -726,8 +730,13 @@ def main():
         np.asarray(Image.open(BODY_SKIN / 'body-albedo.png'), dtype=np.float32) / 255,
         np.asarray(Image.open(OUT / 'face-eye-albedo.png'), dtype=np.float32) / 255, 'body-neck-albedo.png')
     head_orm = material_image(source, source_raw, head_maps['pbrMetallicRoughness']['metallicRoughnessTexture'])
-    if 'metallic' in FACES[FACE]:
-        head_orm[:, :, 2] = np.minimum(head_orm[:, :, 2], FACES[FACE]['metallic'])
+    face_cfg = FACES[FACE]
+    orm_adjusted = 'metallic' in face_cfg or 'roughness_min' in face_cfg
+    if orm_adjusted:
+        if 'metallic' in face_cfg:
+            head_orm[:, :, 2] = np.minimum(head_orm[:, :, 2], face_cfg['metallic'])
+        if 'roughness_min' in face_cfg:
+            head_orm[:, :, 1] = np.maximum(head_orm[:, :, 1], face_cfg['roughness_min'])
         Image.fromarray(np.round(head_orm * 255).astype(np.uint8)).save(OUT / 'face-orm.png')
     bake_body_neck(
         body, kept_faces, source_attrs, source_faces,
@@ -743,7 +752,7 @@ def main():
     doc['images'].append({'bufferView': len(doc['bufferViews']) - 1, 'mimeType': 'image/png', 'name': 'Face with retouched irises'})
     doc['textures'].append({'source': len(doc['images']) - 1})
     doc['materials'][face_material]['pbrMetallicRoughness']['baseColorTexture']['index'] = len(doc['textures']) - 1
-    if 'metallic' in FACES[FACE]:
+    if orm_adjusted:
         image_data = (OUT / 'face-orm.png').read_bytes()
         raw.extend(b'\0' * (-len(raw) % 4))
         doc['bufferViews'].append({'buffer': 0, 'byteOffset': len(raw), 'byteLength': len(image_data)})

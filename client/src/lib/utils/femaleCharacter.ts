@@ -44,6 +44,7 @@ type Style =
   | 'maid'
   | 'pink_maid'
   | 'navy_maid'
+  | 'manager'
   | 'santa'
 const prefixes: Record<Style, string> = {
   plate: '',
@@ -60,15 +61,24 @@ const prefixes: Record<Style, string> = {
   maid: 'maid_',
   pink_maid: 'pink_maid_',
   navy_maid: 'navy_maid_',
+  manager: 'manager_',
   santa: 'santa_',
 }
 const styles = Object.keys(prefixes) as Style[]
-type Helmet =
-  | Exclude<
-      Style,
-      'rogue' | 'caveman' | 'ranger' | 'shopkeeper' | 'pink_maid' | 'navy_maid'
-    >
-  | ItemHelmet
+const NO_HELMET_STYLES = [
+  'rogue',
+  'caveman',
+  'ranger',
+  'shopkeeper',
+  'pink_maid',
+  'navy_maid',
+  'manager',
+] as const
+type NoHelmetStyle = (typeof NO_HELMET_STYLES)[number]
+const NO_HELMET_STYLE_SET = new Set<string>(NO_HELMET_STYLES)
+const isNoHelmetStyle = (style: Style): style is NoHelmetStyle =>
+  NO_HELMET_STYLE_SET.has(style)
+type Helmet = Exclude<Style, NoHelmetStyle> | ItemHelmet
 // Single-item helmets, loaded on first equip.
 const ITEM_HELMETS = {
   brilliance: 'brilliance_helmet',
@@ -124,6 +134,7 @@ const LAZY_STYLES: Partial<Record<Style, readonly Slot[]>> = {
   maid: slots,
   pink_maid: slots.filter((slot) => slot !== 'helmet'),
   navy_maid: ['top', 'bottom', 'boots'],
+  manager: ['top', 'bottom', 'boots'],
   santa: slots.filter((slot) => slot !== 'gloves'),
 }
 const partName = (style: Style, slot: Slot | 'hair') =>
@@ -161,10 +172,16 @@ const pairedBaseClips = new WeakMap<GLTF, THREE.AnimationClip[]>()
 // The close-up face parts and the assembled scenes holding their own copies of their geometry.
 const closeupFaceParts = new Map<string, GLTF>()
 const closeupScenes: THREE.Object3D[] = []
-export type FemaleFace = 'ranger' | 'chic' | 'elegant'
-/** A saved `custom` shows the chic face, `elegant` its own, and every other value the ranger face. */
-export const femaleFace = (face?: string): FemaleFace =>
-  face === 'custom' ? 'chic' : face === 'elegant' ? 'elegant' : 'ranger'
+export const FEMALE_FACES = ['ranger', 'chic', 'elegant', 'mature'] as const
+export type FemaleFace = (typeof FEMALE_FACES)[number]
+export const isFemaleFace = (face?: string | null): face is FemaleFace =>
+  !!face && (FEMALE_FACES as readonly string[]).includes(face)
+/** A saved `custom` shows the chic face, `elegant` and `mature` their own, and every other value the ranger face. */
+export const femaleFace = (face?: string): FemaleFace => {
+  if (face === 'custom') return 'chic'
+  if (face === 'elegant' || face === 'mature') return face
+  return 'ranger'
+}
 // Body triangles the face part replaces, and the body triangle each neck strip triangle stands in for.
 interface FacePart {
   body_triangles: number
@@ -504,14 +521,18 @@ const ROGUE_LEATHER_MODELS = new Set([
   'armor/leather_boots.glb',
 ])
 
+const LAZY_STYLE_PREFIXES = (Object.keys(LAZY_STYLES) as Style[]).map(
+  (style) => [style, `armor/${prefixes[style]}`] as const
+)
+
 const femaleStyle = (itemId: string | null | undefined): Style | null => {
   if (!itemId) return null
   const item = getItemDef(itemId)
   const model = item?.worldModel ?? ''
   if (model === 'armor/chain_mail.glb') return 'guard'
-  const outfit = (Object.keys(LAZY_STYLES) as Style[]).find((style) =>
-    model.startsWith(`armor/${prefixes[style]}`)
-  )
+  const outfit = LAZY_STYLE_PREFIXES.find(([, prefix]) =>
+    model.startsWith(prefix)
+  )?.[0]
   if (outfit) return outfit
   if (model.startsWith('armor/rogue_') || ROGUE_LEATHER_MODELS.has(model))
     return 'rogue'
@@ -524,14 +545,7 @@ const femaleHelmet = (itemId: string | null | undefined): Helmet | null => {
   const modular = modularOutfitForArmor({ head: itemId }).helmet
   if (isItemHelmet(modular)) return modular
   const style = femaleStyle(itemId)
-  return style === 'rogue' ||
-    style === 'caveman' ||
-    style === 'ranger' ||
-    style === 'shopkeeper' ||
-    style === 'pink_maid' ||
-    style === 'navy_maid'
-    ? 'barbarian'
-    : style
+  return style && isNoHelmetStyle(style) ? 'barbarian' : style
 }
 
 function bindLazyFemalePart(

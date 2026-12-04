@@ -17,7 +17,7 @@ osric,Osric,guard,,,,,,guard_spear;guard_helmet;guard_top;guard_pants;guard_glov
 halda,Halda,guard,,,,,,guard_spear;guard_helmet;guard_top;guard_pants;guard_gloves;guard_boots;guard_tabard,할다,true,50,700,24,,true,true,,,aldermark,guard,true,,,female,,,,
 clothier,Linnea,merchant,,,,,,worn_ranger_top;worn_priest_pants;worn_priest_boots,리네아,,,,,,,,,,,,,bob,#1a1614,,,,,
 hairdresser,Odette,merchant,,,,,,worn_bard_top;worn_bard_pants;worn_bard_boots,오데트,,,,,,,,,,,,,long_wavy,#7b3f2a,female,elegant,,,
-maid_manager,Hortensia,maid,,,,,,shopkeeper_top;shopkeeper_pants;shopkeeper_boots,호르텐시아,,,,,,,,,,,,,long,#8a8580,female,elegant,,,manager
+maid_manager,Hortensia,maid,,,,,,manager_top;manager_pants;manager_boots,호르텐시아,,,,,,,,,,,,,long,#8a8580,female,mature,,,manager
 tessaly,Tessaly,maid,,,,,,maid_helmet;maid_top;maid_pants;maid_gloves;maid_boots,테살리,,,,,,,,,,,,,bob,#3b2a20,female,,,,maid
 briony,Briony,maid,,,,,,maid_helmet;pink_maid_top;pink_maid_pants;pink_maid_gloves;pink_maid_boots,브라이오니,,,,,,,,,,,,,long_wavy,#c98f4a,female,,,,maid
 fenna,Fenna,maid,,,,,,maid_helmet;navy_maid_top;navy_maid_pants;navy_maid_boots,펜나,,,,,,,,,,,,,ponytail,#1a1614,female,,,,maid

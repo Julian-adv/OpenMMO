@@ -35,14 +35,6 @@ OUTFITS = {
     },
     # Only the gloves are new; the other bard items keep their male models.
     "bard": {"gloves": "female_bard_outfit/gloves/fitted_v1/gloves_female_bard.glb"},
-    # Female fits whose items all use them; the skirt is the pants item.
-    **{
-        outfit: {
-            "pants" if part == "bottom" else part: f"female_{outfit}_outfit/{part}/fitted_v1/{part}_female_{outfit}.glb"
-            for part in FEMALE_OUTFITS[outfit]
-        }
-        for outfit in ("ceremony", "shopkeeper", "maid", "pink_maid", "navy_maid", "santa")
-    },
     "tuxedo": {
         part: f"../modular_human_male_01/tuxedo/tripo_v1/{part}_tuxedo.glb" for part in ("top", "pants", "gloves", "boots")
     },
@@ -51,6 +43,13 @@ OUTFITS = {
         for part in ("helmet", "top", "pants", "gloves", "boots", "tabard")
     },
 }
+# Female fits whose items all use them; the skirt is the pants item.
+for outfit, parts in FEMALE_OUTFITS.items():
+    if outfit not in OUTFITS:
+        OUTFITS[outfit] = {
+            "pants" if part == "bottom" else part: f"female_{outfit}_outfit/{part}/fitted_v1/{part}_female_{outfit}.glb"
+            for part in parts
+        }
 parser = argparse.ArgumentParser()
 parser.add_argument("--outfit", choices=OUTFITS, default="valkyrie")
 parser.add_argument("--icons-only", action="store_true")

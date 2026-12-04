@@ -1066,8 +1066,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         names: &["maid_desk"],
         aliases: &[],
-        doc: r#"- Open the maid roster on a nearby player's screen when they want
-  to hire a maid, see who is on the roster, or sign up as a maid:
+        doc: r#"- Open the maid roster on a nearby player's screen ONLY when they
+  explicitly ask in chat on this turn to hire a maid, see the roster, or sign up
+  as a maid (never just on [PlayerJoined], [PlayerNearby], or past memory):
   {"type": "maid_desk", "target": "darkcocoa"}"#,
     },
     ActionSpec {

@@ -758,10 +758,11 @@ impl GameState {
                 let contract = office.contracts.values().find(|contract| {
                     contract.row.estate_id == guest.estate_id && contract.on_shift(now_shift)
                 });
-                let hired = office
-                    .contracts
-                    .values()
-                    .any(|contract| contract.row.estate_id == guest.estate_id);
+                let hired = contract.is_some()
+                    || office
+                        .contracts
+                        .values()
+                        .any(|contract| contract.row.estate_id == guest.estate_id);
                 let known = contract.is_some_and(|contract| {
                     contract
                         .waiting
@@ -788,22 +789,48 @@ impl GameState {
                 self.maid_office.lock().await.refused.insert(key);
                 continue;
             }
+            if told && on_shift.is_none() {
+                continue;
+            }
             let has_pot = self.estate_has_soup_pot(guest.estate_id).await;
-            let notice = match (on_shift, has_pot) {
-                (Some(_), true) => None,
-                (_, false) => Some(localized(
-                    "server.maidNoPot",
-                    "This estate has no soup pot, so its maid has no soup to bring. Eat the inn's soup within ten minutes of waking to win back your loss.",
-                )),
-                (None, true) => Some(localized(
-                    "server.maidOffShift",
-                    "This estate's maid is not on shift now. Eat the inn's soup within ten minutes of waking to win back your loss.",
-                )),
-            };
-            if let Some(message) = notice {
+            if on_shift.is_none() || !has_pot {
                 if !told {
-                    self.maid_office.lock().await.told.insert(key);
+                    let message = if !has_pot {
+                        localized(
+                            "server.maidNoPot",
+                            "This estate has no soup pot, so its maid has no soup to bring. Eat the inn's soup within ten minutes of waking to win back your loss.",
+                        )
+                    } else {
+                        localized(
+                            "server.maidOffShift",
+                            "This estate's maid is not on shift now. Eat the inn's soup within ten minutes of waking to win back your loss.",
+                        )
+                    };
+                    let official_maid = {
+                        let mut office = self.maid_office.lock().await;
+                        office.told.insert(key);
+                        if !has_pot {
+                            on_shift
+                                .and_then(|cid| office.contracts.get(&cid))
+                                .filter(|c| c.row.official)
+                                .map(|c| PlayerId::of_character(c.row.maid_character_id))
+                        } else {
+                            None
+                        }
+                    };
                     self.send_system_message(&guest.player_id, message).await;
+                    if let Some(maid) = official_maid {
+                        self.send_direct_message(
+                            &maid,
+                            ServerMessage::SickBedGuest {
+                                player_id: guest.player_id,
+                                name: guest.name.clone(),
+                                bed_id: guest.cot_id as u32,
+                                estate_id: Some(guest.estate_id),
+                            },
+                        )
+                        .await;
+                    }
                 }
                 continue;
             }

@@ -235,5 +235,79 @@
       "rotate-y": 0,
       "rotate-z": 0
     }
+  },
+  "mature": {
+    "bob": {
+      "move-x": 0,
+      "move-y": 0,
+      "move-z": 2,
+      "scale": 99.5,
+      "scale-x": 100,
+      "scale-y": 100,
+      "scale-z": 101,
+      "rotate-x": 0,
+      "rotate-y": 0,
+      "rotate-z": 0
+    },
+    "long": {
+      "move-x": -0.15,
+      "move-y": 0.6,
+      "move-z": 2.2,
+      "scale": 100,
+      "scale-x": 97.5,
+      "scale-y": 101,
+      "scale-z": 101,
+      "rotate-x": 0,
+      "rotate-y": 0,
+      "rotate-z": 0
+    },
+    "ponytail": {
+      "move-x": 0,
+      "move-y": -0.3,
+      "move-z": 2,
+      "scale": 99.5,
+      "scale-x": 100,
+      "scale-y": 100,
+      "scale-z": 101,
+      "rotate-x": 0,
+      "rotate-y": 0,
+      "rotate-z": 0
+    },
+    "long_bangs": {
+      "move-x": -0.25,
+      "move-y": 0.05,
+      "move-z": 2.1,
+      "scale": 97.5,
+      "scale-x": 91.5,
+      "scale-y": 111.5,
+      "scale-z": 98.5,
+      "rotate-x": 0,
+      "rotate-y": 0,
+      "rotate-z": 0
+    },
+    "long_wavy": {
+      "move-x": -0.15,
+      "move-y": 0.6,
+      "move-z": 2.2,
+      "scale": 100,
+      "scale-x": 97.5,
+      "scale-y": 101,
+      "scale-z": 101,
+      "rotate-x": 0,
+      "rotate-y": 0,
+      "rotate-z": 0
+    },
+    "twintail": {
+      "move-x": 0,
+      "move-y": 0.8,
+      "move-z": 2.1,
+      "scale": 100,
+      "scale-x": 100,
+      "scale-y": 100,
+      "scale-z": 101,
+      "rotate-x": 0,
+      "rotate-y": 0,
+      "rotate-z": 0
+    }
   }
 }

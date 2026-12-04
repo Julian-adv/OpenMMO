@@ -8,9 +8,9 @@ import { prune } from '@gltf-transform/functions'
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer'
 
 const directory = 'client/public/models/characters/modular_female'
-// `--face ranger|chic|elegant` builds a bald-head face part; the default is the older custom face.
+// `--face ranger|chic|elegant|mature` builds a bald-head face part; the default is the older custom face.
 const face = process.argv.includes('--face') ? process.argv[process.argv.indexOf('--face') + 1] : 'custom'
-const dates = { custom: '2026-11-08', ranger: '2026-11-10', chic: '2026-11-11', elegant: '2026-11-19' }
+const dates = { custom: '2026-11-08', ranger: '2026-11-10', chic: '2026-11-11', elegant: '2026-11-19', mature: '2026-12-04' }
 assert.ok(Object.hasOwn(dates, face))
 const bald = face !== 'custom'
 const folders = { chic: 'tripo_chic_v2', elegant: 'tripo_bust_v1' }

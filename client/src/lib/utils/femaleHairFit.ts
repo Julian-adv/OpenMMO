@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import saved from '../data/femaleHairFits.json'
+import type { FemaleFace } from './femaleCharacter'
 
 export const HAIR_FIT_DEFAULT = {
   'move-x': 0,
@@ -14,7 +15,7 @@ export const HAIR_FIT_DEFAULT = {
   'rotate-z': 0,
 }
 export type HairFit = typeof HAIR_FIT_DEFAULT
-export type HairFitFace = 'default' | 'custom' | 'ranger' | 'chic' | 'elegant'
+export type HairFitFace = 'default' | 'custom' | FemaleFace
 export type HairFitStyle =
   | 'bob'
   | 'long'

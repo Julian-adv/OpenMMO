@@ -59,7 +59,7 @@ const ARMOR_STYLES = {
 
 /** Female-only clothes show the default outfit on the male body. */
 const FEMALE_ONLY_MODEL =
-  /^armor\/(ceremony|shopkeeper|maid|pink_maid|navy_maid|santa)_/
+  /^armor\/(ceremony|shopkeeper|maid|pink_maid|navy_maid|manager|santa)_/
 
 const MATERIAL_STYLES = { metal: 'plate', leather: 'rogue' } as const
 const HELMET_MATERIAL_STYLES = { metal: 'plate', leather: 'plate' } as const

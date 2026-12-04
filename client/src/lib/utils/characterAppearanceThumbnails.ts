@@ -13,8 +13,9 @@ import femaleTwintail from '../../assets/character-appearance/female-hair-twinta
 import femaleDefaultFace from '../../assets/character-appearance/female-face-default.png'
 import femaleCustomFace from '../../assets/character-appearance/female-face-custom.png'
 import femaleElegantFace from '../../assets/character-appearance/female-face-elegant.png'
+import femaleMatureFace from '../../assets/character-appearance/female-face-mature.png'
 
-// `default` is the ranger face, `custom` the chic face and `elegant` its own (femaleFace in femaleCharacter.ts).
+// `default` is the ranger face, `custom` the chic face, `elegant` and `mature` their own (femaleFace in femaleCharacter.ts).
 export const FEMALE_FACE_OPTIONS = [
   {
     value: 'default',
@@ -30,6 +31,11 @@ export const FEMALE_FACE_OPTIONS = [
     value: 'elegant',
     label: 'characterCreate.faceElegant',
     thumbnail: femaleElegantFace,
+  },
+  {
+    value: 'mature',
+    label: 'characterCreate.faceMature',
+    thumbnail: femaleMatureFace,
   },
 ] as const
 

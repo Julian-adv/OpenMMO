@@ -29,11 +29,12 @@ pub enum FaceStyle {
     Ranger,
     Custom,
     Elegant,
+    Mature,
 }
 
 impl FaceStyle {
     fn is_female(self) -> bool {
-        matches!(self, Self::Custom | Self::Elegant)
+        matches!(self, Self::Custom | Self::Elegant | Self::Mature)
     }
 }
 
@@ -390,27 +391,32 @@ mod appearance_tests {
     }
 
     #[test]
-    fn elegant_face_is_kept_for_females_only() {
-        let appearance: CharacterAppearance =
-            serde_json::from_str(r#"{"face":"elegant","hair":"bob"}"#).unwrap();
-        assert_eq!(appearance.face, FaceStyle::Elegant);
-        let bytes = rmp_serde::to_vec(&appearance).unwrap();
-        assert_eq!(
-            rmp_serde::from_slice::<CharacterAppearance>(&bytes).unwrap(),
-            appearance
-        );
-        assert_eq!(
-            appearance
-                .for_character(&CharacterClass::Knight, Gender::Female)
-                .face,
-            FaceStyle::Elegant
-        );
-        assert_eq!(
-            appearance
-                .for_character(&CharacterClass::Knight, Gender::Male)
-                .face,
-            FaceStyle::Default
-        );
+    fn female_only_faces_are_kept_for_females_only() {
+        for (face, hair, expected) in [
+            ("elegant", "bob", FaceStyle::Elegant),
+            ("mature", "long", FaceStyle::Mature),
+        ] {
+            let appearance: CharacterAppearance =
+                serde_json::from_str(&format!(r#"{{"face":"{face}","hair":"{hair}"}}"#)).unwrap();
+            assert_eq!(appearance.face, expected);
+            let bytes = rmp_serde::to_vec(&appearance).unwrap();
+            assert_eq!(
+                rmp_serde::from_slice::<CharacterAppearance>(&bytes).unwrap(),
+                appearance
+            );
+            assert_eq!(
+                appearance
+                    .for_character(&CharacterClass::Knight, Gender::Female)
+                    .face,
+                expected
+            );
+            assert_eq!(
+                appearance
+                    .for_character(&CharacterClass::Knight, Gender::Male)
+                    .face,
+                FaceStyle::Default
+            );
+        }
     }
 }
 

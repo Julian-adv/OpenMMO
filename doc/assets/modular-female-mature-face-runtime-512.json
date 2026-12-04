@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-04",
+  "source": "assets/modular_human_female_01/faces/tripo_mature_v1/base_mature.glb",
+  "output": "client/public/models/characters/modular_female/face_mature_512.glb",
+  "inputs": {
+    "client/public/models/characters/modular_female/base.glb": "21127d9b271f2594f773408d3dd2852fdc98c306e19160f1b25b57cae037615c",
+    "assets/modular_human_female_01/faces/tripo_mature_v1/base_mature.glb": "e71a3c50138772d1a0285b4b055e29e3214b6b8b3c8283f314ff4aa37b21b2c0"
+  },
+  "output_sha256": "86a5f14bfd8c1926817cf6f3e638ad5e143cf58807d9ab6d0c10a88127852b6b",
+  "output_bytes": 717448,
+  "base_body_triangles": 20799,
+  "hidden_base_triangles": 5730,
+  "neck_strip_triangles": 652,
+  "neck_strip_vertices": 646,
+  "head_and_eyelash_geometry_and_textures_preserved": false,
+  "head_textures": "512 WebP q92",
+  "neck_strip": "Custom body triangles at or above 1.502 m with their fitted positions; the neck-matched color and base.glb normal and ORM, with untouched texels flattened. Seam vertices below 1.502 m match base.glb in position, UV and weights.",
+  "outfit_masks": "base.glb body masks apply unchanged; strip triangles follow the base triangle each one replaces",
+  "inverse_bind_matrices_match_canonical_body": true,
+  "thumbnails": {
+    "generator": "Blender 5.2 EEVEE; tools/blender-scripts/render_female_hair_thumbnail.py; 512px render downsampled to 128px",
+    "files": {}
+  },
+  "animations": "Reuse canonical female base clips, boots companions and animation packs",
+  "runtime": "Bound onto base.glb as a part; base head, neck and default eyelashes hidden",
+  "appearance": "Accepted fitted body, head and eyelash geometry and compressed PBR textures preserved"
+}

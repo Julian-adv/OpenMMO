@@ -2248,7 +2248,8 @@ export function handleServerMessage(
       watchDuty.set(data.duty ?? null)
       if (!data.duty) watchRack.set(null)
       break
-    case 'MaidRoster':
+    case 'MaidRoster': {
+      const opening = !get(maidRoster)
       maidRoster.set({
         npcPlayerId: data.npc_player_id,
         entries: data.entries,
@@ -2257,7 +2258,13 @@ export function handleServerMessage(
         contracts: data.contracts,
         ownsEstate: data.owns_estate,
       })
+      if (opening && !get(gameStore).chatBubbles.has(data.npc_player_id)) {
+        const line = translate('maid.greeting')
+        logSpokenLine(data.npc_player_id, line)
+        addChatBubble(data.npc_player_id, line)
+      }
       break
+    }
     case 'MaidContracts':
       maidRoster.update((roster) =>
         roster ? { ...roster, contracts: data.contracts } : roster

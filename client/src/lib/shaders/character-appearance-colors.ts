@@ -75,34 +75,36 @@ const FEMALE_EYE: Eye = {
   front: 0.05,
   detailCut: [0.12, 0.2],
 }
-// Iris centres and radius from the ranger face fit (fitting.json `irises`).
-const RANGER_FEMALE_EYE: Eye = {
-  x: [0.0319, 0.031],
-  y: 1.6842,
-  radius: [0.0068, 0.0068],
-  front: 0.03,
-  eyeballUv: true,
-}
-// Iris centres and radius from the chic face fit (fitting.json `irises`); its narrow lids hide the rest.
-const CHIC_FEMALE_EYE: Eye = {
-  x: [0.0295, 0.0297],
-  y: 1.6848,
-  radius: [0.0054, 0.0054],
-  front: 0.03,
-  eyeballUv: true,
-}
-// Iris centres and radius from the elegant face fit (fitting.json `irises`).
-const ELEGANT_FEMALE_EYE: Eye = {
-  x: [0.0335, 0.0331],
-  y: 1.6865,
-  radius: [0.0075, 0.0074],
-  front: 0.03,
-  eyeballUv: true,
-}
+// Iris centres and radius from each face fit (fitting.json `irises`).
 const FEMALE_FACE_EYES: Record<string, Eye> = {
-  face_ranger: RANGER_FEMALE_EYE,
-  face_chic: CHIC_FEMALE_EYE,
-  face_elegant: ELEGANT_FEMALE_EYE,
+  face_ranger: {
+    x: [0.0319, 0.031],
+    y: 1.6842,
+    radius: [0.0068, 0.0068],
+    front: 0.03,
+    eyeballUv: true,
+  },
+  face_chic: {
+    x: [0.0295, 0.0297],
+    y: 1.6848,
+    radius: [0.0054, 0.0054],
+    front: 0.03,
+    eyeballUv: true,
+  },
+  face_elegant: {
+    x: [0.0335, 0.0331],
+    y: 1.6865,
+    radius: [0.0075, 0.0074],
+    front: 0.03,
+    eyeballUv: true,
+  },
+  face_mature: {
+    x: [0.0315, 0.0318],
+    y: 1.6899,
+    radius: [0.0061, 0.0047],
+    front: 0.03,
+    eyeballUv: true,
+  },
 }
 // Mean linear luminance of each female hair texture, so the chosen color is the mean albedo.
 const linearLuminance = (hex: string) => {
@@ -213,7 +215,8 @@ function applyTints(
           const faceEye =
             appearance?.face === 'ranger' ? RANGER_EYE : DEFAULT_EYE
           const eye = customFace
-            ? (FEMALE_FACE_EYES[mesh.userData.female_part] ?? RANGER_FEMALE_EYE)
+            ? (FEMALE_FACE_EYES[mesh.userData.female_part] ??
+              FEMALE_FACE_EYES.face_ranger)
             : female
               ? FEMALE_EYE
               : faceEye

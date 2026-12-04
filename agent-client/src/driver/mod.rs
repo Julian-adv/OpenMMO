@@ -987,37 +987,66 @@ pub async fn llm_driver(
         // out at once — the LLM round trip overlaps the walk, so the
         // greeting lands around arrival instead of a full round trip after.
         let mut visit: Option<Visit> = None;
-        let posting = state.lock().await.maid_posting.clone();
-        if let Some(post) = posting.as_ref().filter(|_| attack_target.is_none()) {
-            let guests = { state.lock().await.drain_estate_cot_guests() };
-            let woken = if visit_until.is_some() {
-                None
+        let estate_woken = if attack_target.is_none() {
+            let mut s = state.lock().await;
+            if s.maid_posting.is_some() {
+                let guests = s.drain_estate_cot_guests();
+                if visit_until.is_some() {
+                    None
+                } else {
+                    s.maid_posting.as_ref().and_then(|post| {
+                        guests.into_iter().rev().find_map(|(name, cot_id)| {
+                            post.cots
+                                .iter()
+                                .find(|cot| cot.id == i64::from(cot_id))
+                                .map(|cot| {
+                                    (
+                                        name,
+                                        cot_id,
+                                        cot.clone(),
+                                        post.estate_name.clone(),
+                                        post.pot.as_ref().map(|pot| pot.id),
+                                    )
+                                })
+                        })
+                    })
+                }
             } else {
-                guests.into_iter().rev().find_map(|(name, cot_id)| {
-                    post.cots
-                        .iter()
-                        .find(|cot| cot.id == i64::from(cot_id))
-                        .map(|cot| (name, cot_id, cot.clone()))
-                })
-            };
-            if let Some((name, cot_id, cot)) = woken {
-                info!(
-                    "[{label}] {name} is on an aid cot at {} — bringing soup",
-                    post.estate_name
-                );
-                visit = Some(Visit {
-                    event: format!(
-                        "[Estate] {name} just woke on an aid cot at {}, the estate you work \
-                         at — they fell somewhere and are badly hurt. You ladle a bowl of \
-                         hearty soup from the pot and bring it to them; no move action \
-                         needed. Tell them in your own words that something hot is coming.",
-                        post.estate_name
-                    ),
-                    entry: posting::beside(&cot, 1.0, "the aid cot"),
-                    soup: Some((cot_id, name)),
-                    pot: post.pot.as_ref().map(|pot| pot.id),
-                });
+                None
             }
+        } else {
+            None
+        };
+        if let Some((name, cot_id, cot, estate_name, pot_id)) = estate_woken {
+            let (status, tail, soup) = if pot_id.is_some() {
+                (
+                    "bringing soup",
+                    "they fell somewhere and are badly hurt. You ladle a bowl of \
+                     hearty soup from the pot and bring it to them; no move action \
+                     needed. Tell them in your own words that something hot is coming.",
+                    Some((cot_id, name.clone())),
+                )
+            } else {
+                (
+                    "no soup pot placed",
+                    "they fell and need warm soup soon to recover, but there is no \
+                     soup pot on this estate so you have nothing to cook or serve. You \
+                     step up to their bedside; no move action needed. Fret warmly in your \
+                     own words about having no soup pot when they need something to eat to \
+                     recover, and gently suggest the inn's soup or having the owner place \
+                     a soup pot.",
+                    None,
+                )
+            };
+            info!("[{label}] {name} is on an aid cot at {estate_name} — {status}");
+            visit = Some(Visit {
+                event: format!(
+                    "[Estate] {name} just woke on an aid cot at {estate_name}, the estate you work at — {tail}"
+                ),
+                entry: posting::beside(&cot, 1.0, "the aid cot"),
+                soup,
+                pot: pot_id,
+            });
         }
         if visit.is_none() && !sickroom.is_empty() && attack_target.is_none() {
             // Drain even while asleep or busy so stale notices don't pile

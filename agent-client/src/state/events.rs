@@ -1087,11 +1087,16 @@ impl SharedState {
             ServerMessage::MaidPosting { posting } => {
                 if self.maid_posting != *posting {
                     if let Some(post) = posting {
+                        let spot_note = if post.pot.is_some() {
+                            "your post is beside its soup pot. When someone wakes on one of its \
+                             aid cots you bring them soup yourself — no move action needed."
+                        } else {
+                            "there is no soup pot placed yet, so you wait by the aid cots and \
+                             cannot cook soup until the owner places one from ORKEA."
+                        };
                         self.push_agent_event(format!(
                             "[Maid] You are hired to work at {}, a player's estate, on the {} \
-                             shift. The office brought you there; your post is beside its soup \
-                             pot. When someone wakes on one of its aid cots you bring them soup \
-                             yourself — no move action needed.",
+                             shift. The office brought you there; {spot_note}",
                             post.estate_name,
                             match post.shift {
                                 onlinerpg_shared::maid::MaidShift::Day => "day",

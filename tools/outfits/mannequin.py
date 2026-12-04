@@ -1,5 +1,8 @@
 """Shared steps for cutting an outfit off the blue mannequin it was generated on."""
+import hashlib
 import io as bytes_io
+import json
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -197,3 +200,74 @@ class Source:
             low, high = self.extent(triangles)
             report[name] = {'triangles': len(triangles), 'min': low.round(3).tolist(), 'max': high.round(3).tolist()}
         return report
+
+
+def split_part(directory, kind, head_limit, target, lift, *, tool, body, root,
+               blue_below=-50, min_piece=200, dark_blue_max=130, green=False):
+    """Cut one outfit piece off the sky-blue mannequin, align it to `target`, and write `segmented.glb` + `split.json`."""
+    directory = Path(directory)
+    source_path = directory / 'model_url.glb'
+    source = Source(source_path)
+    if green:
+        source.warmth[source.colour[:, :, 1] > source.colour[:, :, 2]] = 0
+    source.warmth[source.colour[:, :, 2] < dark_blue_max] = 0
+    faces = source.faces
+    blue = source.mannequin_faces(blue_below, min_piece, cloth_stays=True)
+
+    mannequin = np.unique(faces[blue])
+    scale = target[:, 1].max() / np.ptp(source.points[:, 1])
+    offset = np.array([0, target[:, 1].max() - scale * source.points[mannequin][:, 1].max(), 0])
+    fit = source.align(mannequin, target, scale, offset, upright=True)
+    fit['heel_lift_m'] = lift
+
+    keep = faces[~blue]
+    labels = source.components(keep)
+    unique_labels, counts = np.unique(labels, return_counts=True)
+    components = []
+    kept = []
+    for label in unique_labels[np.argsort(-counts)]:
+        triangles = keep[labels == label]
+        low, high = source.extent(triangles)
+        components.append({
+            'triangles': len(triangles),
+            'min': low.round(3).tolist(),
+            'max': high.round(3).tolist(),
+        })
+        if len(triangles) >= 20 and low[1] < head_limit:
+            kept.append(triangles)
+
+    if kind == 'boots':
+        sides = [sum(source.extent(piece))[0] > 0 for piece in kept]
+        parts = {
+            name: np.vstack([piece for piece, left in zip(kept, sides) if left == (name == 'left_boots')])
+            for name in ('left_boots', 'right_boots')
+        }
+    else:
+        parts = {kind: np.vstack(kept)}
+
+    output = directory / 'segmented.glb'
+    source.write(output, parts)
+    report = {
+        'tool': tool,
+        'source': str(source_path.relative_to(root)),
+        'source_sha256': hashlib.sha256(source_path.read_bytes()).hexdigest(),
+        'body': str(Path(body).relative_to(root)),
+        'alignment': fit,
+        'source_triangles': len(faces),
+        'mannequin_triangles': int(blue.sum()),
+        'sole_height_m': float(source.points[:, 1].min()),
+        'components': components[:24],
+        'parts': source.part_report(parts),
+        'output': str(output.relative_to(root)),
+        'output_sha256': hashlib.sha256(output.read_bytes()).hexdigest(),
+    }
+    (directory / 'split.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(f'=== {directory.name} ({kind}) ===')
+    print(json.dumps({
+        'alignment': {k: round(v, 4) if isinstance(v, float) else v for k, v in fit.items() if k != 'rotation'},
+        'mannequin_triangles': report['mannequin_triangles'],
+        'sole_height_m': round(report['sole_height_m'], 4),
+        'components': report['components'][:12],
+        'parts': report['parts'],
+        'output_sha256': report['output_sha256'],
+    }, indent=2))

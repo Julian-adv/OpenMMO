@@ -302,6 +302,30 @@ OUTFITS['navy_maid'] = dict(MAID, source='tripo_top_v1/segmented.glb',
                   model=dict(source='tripo_boots_v1/segmented.glb',
                              sha256='7db770a5f47d72bfee47f0f10b3e1801094c611ef6cd575a5bc2b7bdfba382bc', scale=1)),
 })
+# Hiring office manager outfit (Hortensia): Spencer jacket, tailored long A-line skirt, matte lace-up ankle boots.
+OUTFITS['manager'] = dict(
+    source='tripo_top_v1/segmented.glb',
+    sha256='7d82569cb12dd224d80e4d2c49debc500e289928b5d9a3de62e9ba049a90ed16',
+    scale=1, on_heels=True, snug_cover=True,
+    parts={
+        'top': dict(nodes=['top'], version='fitted_v1', hide_bones=ARMS, hide_underwear=(1.08, 1.7),
+                    clip_hem=dict(keep='below', within=.25), clip_sleeve=dict(inset=.01), align_sleeves=True,
+                    rigid_collar=1.535,
+                    hide_neck=dict(above=1.47, collar=1.545, level=.55, within=.1),
+                    model=dict(source='tripo_top_v1/segmented.glb',
+                               sha256='7d82569cb12dd224d80e4d2c49debc500e289928b5d9a3de62e9ba049a90ed16', scale=1)),
+        'bottom': dict(nodes=['skirt'], version='fitted_v1', hide_underwear=(.8, 1.25),
+                       hide_bones=('LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg'),
+                       clip_hem=dict(keep='above', within=.25, shift=.01),
+                       long_skirt=dict(hip=(.86, 1.04), knee=(.48, .68), side=.14),
+                       model=dict(source='tripo_skirt_v1/segmented.glb',
+                                  sha256='8b24670d8a9d2e973378aa718979fb73f307e88b0dfa5ba0f9bcc7976c01696d',
+                                  scale=1, offset_y=.02)),
+        'boots': dict(nodes=['left_boots', 'right_boots'], version='fitted_v1', hide_bones=FEET, rigid_post=.075,
+                      clip_hem=dict(keep='above', within=.4),
+                      model=dict(source='tripo_boots_v1/segmented.glb',
+                                 sha256='4abdeca57964522386a0674be4b8aefc3d168462e03b8b7cbce4fb70c1825045', scale=1)),
+    })
 # The preview, the runtime pack and the item export list the outfits' parts from this file.
 assert {outfit: sorted(config['parts']) for outfit, config in OUTFITS.items()} == {
     outfit: sorted(parts) for outfit, parts in json.loads((ROOT / 'tools/lib/female-outfits.json').read_text()).items()
@@ -632,9 +656,30 @@ def skin_weights(points):
         ring = weights[neck & (np.abs(points[:, 2] - base) < COLLAR_RING)].mean(0)
         blend = smoothstep((points[:, 2] - base) / COLLAR_RING) * neck
         weights = weights * (1 - blend[:, None]) + ring * blend[:, None]
-    for side, sign in (('Left', -1), ('Right', 1)):
-        opposite = [j for j, n in enumerate(names) if n.startswith(side)]
-        weights[np.ix_(points[:, 0] * sign > .02, opposite)] = 0
+    if 'long_skirt' in SPEC:
+        # Ankle-length skirt bends across hips -> thighs -> knees -> shins with smooth left/right center blend.
+        cfg = SPEC['long_skirt']
+        z, x = points[:, 2], points[:, 0]
+        hip_lo, hip_hi = cfg['hip']
+        knee_lo, knee_hi = cfg['knee']
+        side_w = cfg['side']
+        t_leg = 1 - smoothstep((z - hip_lo) / (hip_hi - hip_lo))
+        t_shin = 1 - smoothstep((z - knee_lo) / (knee_hi - knee_lo))
+        w_left = smoothstep((x + side_w) / (2 * side_w))
+        w_right = 1 - w_left
+        bi = {n: idx for idx, n in enumerate(names)}
+        skirt_w = np.zeros_like(weights)
+        skirt_w[:, bi['Hips']] = 1 - t_leg
+        skirt_w[:, bi['LeftUpLeg']] = t_leg * (1 - t_shin) * w_left
+        skirt_w[:, bi['RightUpLeg']] = t_leg * (1 - t_shin) * w_right
+        skirt_w[:, bi['LeftLeg']] = t_leg * t_shin * w_left
+        skirt_w[:, bi['RightLeg']] = t_leg * t_shin * w_right
+        below = 1 - smoothstep((z - hip_hi) / .04)
+        weights = weights * (1 - below[:, None]) + skirt_w * below[:, None]
+    else:
+        for side, sign in (('Left', -1), ('Right', 1)):
+            opposite = [j for j, n in enumerate(names) if n.startswith(side)]
+            weights[np.ix_(points[:, 0] * sign > .02, opposite)] = 0
     order = np.argsort(weights, axis=1)[:, -4:][:, ::-1]
     values = np.take_along_axis(weights, order, axis=1)
     values[values < .01] = 0

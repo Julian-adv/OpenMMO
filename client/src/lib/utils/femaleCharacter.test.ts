@@ -86,10 +86,15 @@ describe.skipIf(!hasAssets)('female face selection', () => {
       face: 'elegant',
     })
     expect(elegant).not.toBe(chic)
+    const mature = await loadCharacterModel(MODULAR_FEMALE_MODEL_PATH, {
+      face: 'mature',
+    })
+    expect(mature).not.toBe(elegant)
     for (const [model, face] of [
       [original, 'ranger'],
       [chic, 'chic'],
       [elegant, 'elegant'],
+      [mature, 'mature'],
     ] as const) {
       expect(model.scene.userData.modular_face).toBe(face)
       const head = skinnedParts(model.scene).find(
@@ -145,6 +150,7 @@ describe.skipIf(!hasAssets)('female face selection', () => {
     ['default', 'face_ranger'],
     ['custom', 'face_chic'],
     ['elegant', 'face_elegant'],
+    ['mature', 'face_mature'],
   ] as const)(
     'releases the close-up %s face part and loads it again on the next close-up',
     async (face, part) => {
@@ -506,11 +512,13 @@ describe('female modular starter outfits', () => {
           ['leather_armor', 'leather_gloves', 'leather_boots'].includes(id)
         const pinkMaid = item.worldModel?.startsWith('armor/pink_maid_')
         const navyMaid = item.worldModel?.startsWith('armor/navy_maid_')
+        const manager = item.worldModel?.startsWith('armor/manager_')
         const santa = item.worldModel?.startsWith('armor/santa_')
         // First match wins: the part shown and one that must stay hidden.
         const [shown, hidden] = (
           [
             [santa, `santa_${part}`, part],
+            [manager, `manager_${part}`, part],
             [navyMaid, `navy_maid_${part}`, part],
             [pinkMaid, `pink_maid_${part}`, part],
             [maid, `maid_${part}`, part],

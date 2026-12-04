@@ -17,6 +17,7 @@ import {
   bindFemaleFacePart,
   femaleFacePartPath,
   femaleSeatedSkirtClipName,
+  isFemaleFace,
   MAID_GARTERS,
   markFemaleBase,
   neckSlot,
@@ -95,6 +96,7 @@ export async function showFemaleBase(
         <option value="ranger">기본 얼굴</option>
         <option value="chic">새 얼굴 (custom)</option>
         <option value="elegant">우아한 얼굴 (elegant)</option>
+        <option value="mature">성숙한 얼굴 (mature)</option>
       </select>
       <label for="female-hair">헤어</label>
       <select id="female-hair">
@@ -170,6 +172,7 @@ export async function showFemaleBase(
         <option value="maid">메이드 상의 (피팅 검수 중)</option>
         <option value="pink_maid">분홍 메이드 상의 (피팅 검수 중)</option>
         <option value="navy_maid">남색 메이드 상의 (피팅 검수 중)</option>
+        <option value="manager">인력 사무소 매니저 재킷 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 블라우스와 코르셋 (피팅 검수 중)</option>
         <option value="santa">산타 벨벳 코르셋 (피팅 검수 중)</option>
         <option value="rogue">로그 가죽 코르셋</option>
@@ -189,6 +192,7 @@ export async function showFemaleBase(
         <option value="maid">메이드 앞치마 치마 (피팅 검수 중)</option>
         <option value="pink_maid">분홍 메이드 앞치마 치마 (피팅 검수 중)</option>
         <option value="navy_maid">남색 메이드 앞치마 치마 (피팅 검수 중)</option>
+        <option value="manager">인력 사무소 매니저 롱스커트 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앞치마 치마 (피팅 검수 중)</option>
         <option value="santa">산타 프릴 미니스커트 (피팅 검수 중)</option>
         <option value="rogue">로그 벨트 미니스커트</option>
@@ -206,6 +210,7 @@ export async function showFemaleBase(
         <option value="maid">메이드 스타킹과 구두 (피팅 검수 중)</option>
         <option value="pink_maid">메이드 흰 스타킹과 구두 (피팅 검수 중)</option>
         <option value="navy_maid">남색 메이드 스타킹과 발목끈 구두 (피팅 검수 중)</option>
+        <option value="manager">인력 사무소 매니저 앵클부츠 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앵클부츠 (피팅 검수 중)</option>
         <option value="santa">산타 레이스업 부츠 (피팅 검수 중)</option>
         <option value="rogue">로그 빨간 밑창 가죽 부츠</option>
@@ -419,10 +424,9 @@ export async function showFemaleBase(
   )
   const faceSelect = document.getElementById('female-face') as HTMLSelectElement
   const requestedFace = new URLSearchParams(location.search).get('face')
-  const face: FemaleFace =
-    requestedFace === 'chic' || requestedFace === 'elegant'
-      ? requestedFace
-      : 'ranger'
+  const face: FemaleFace = isFemaleFace(requestedFace)
+    ? requestedFace
+    : 'ranger'
   faceSelect.value = face
   const hairSelect = document.getElementById('female-hair') as HTMLSelectElement
   const requestedHair = new URLSearchParams(location.search).get('hair')
@@ -1426,6 +1430,7 @@ export async function showFemaleBase(
     maid: '메이드',
     pink_maid: '분홍 메이드',
     navy_maid: '남색 메이드',
+    manager: '매니저',
     shopkeeper: '잡화점',
   }
   const fitSlotNames: Record<string, string> = {
