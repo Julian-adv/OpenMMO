@@ -69,8 +69,7 @@ const sources = {
   caveman_gloves: 'assets/items/female_caveman_bracers/tripo_v1/fitted_v1/gloves_female_caveman.glb',
   ...Object.fromEntries(Object.entries(femaleOutfits).flatMap(([outfit, parts]) =>
     parts.map(part => [`${outfit}_${part}`, fittedPart(outfit, part)]))),
-  maid_garters: 'assets/items/female_maid_outfit/garters/fitted_v1/garters_female_maid.glb',
-  pink_maid_garters: 'assets/items/female_pink_maid_outfit/garters/fitted_v1/garters_female_pink_maid.glb',
+  ...Object.fromEntries(['maid', 'pink_maid', 'navy_maid'].map(outfit => [`${outfit}_garters`, fittedPart(outfit, 'garters')])),
   guard_tabard: 'assets/items/female_guard_outfit/tabard/fitted_v1/tabard_female_guard.glb',
   valkyrie_hair: 'assets/modular_human_female_01/hair/tripo_long_side_v3/fitted_v1/hair_female_long_side.glb',
   long_bangs_hair: 'assets/modular_human_female_01/hair/tripo_long_bangs_v2/fitted_v1/hair_female_long_bangs.glb',
@@ -168,7 +167,7 @@ for (const [name, source] of Object.entries(sources)) {
   const doc = await io.read(source)
   const scene = doc.getRoot().listScenes()[0]
   const metadata = { ...scene.getExtras(), female_part: name }
-  if (!/^(base|((barbarian|valkyrie|long_bangs|long_wavy|twintail)_)?hair|valkyrie_wings|rogue_garters|maid_garters|pink_maid_garters|guard_tabard)$/.test(name)) {
+  if (!/^(base|((barbarian|valkyrie|long_bangs|long_wavy|twintail)_)?hair|valkyrie_wings|[a-z_]+_garters|guard_tabard)$/.test(name)) {
     const path = name === 'valkyrie_top' ? source.replace('fitted_v11/top_female_valkyrie.glb', 'fitted_v8/body-occlusion.json') : source.replace(/[^/]+$/, 'body-occlusion.json')
     record(path)
     metadata.body_mask = JSON.parse(readFileSync(path))

@@ -505,11 +505,13 @@ describe('female modular starter outfits', () => {
           item.worldModel?.startsWith('armor/rogue_') ||
           ['leather_armor', 'leather_gloves', 'leather_boots'].includes(id)
         const pinkMaid = item.worldModel?.startsWith('armor/pink_maid_')
+        const navyMaid = item.worldModel?.startsWith('armor/navy_maid_')
         const santa = item.worldModel?.startsWith('armor/santa_')
         // First match wins: the part shown and one that must stay hidden.
         const [shown, hidden] = (
           [
             [santa, `santa_${part}`, part],
+            [navyMaid, `navy_maid_${part}`, part],
             [pinkMaid, `pink_maid_${part}`, part],
             [maid, `maid_${part}`, part],
             [guard, `guard_${part}`, part],
@@ -698,6 +700,12 @@ describe('female modular starter outfits', () => {
       })
       expect(count(modelRoot, 'maid_garters')).toBe(448)
       expect(count(modelRoot, 'pink_maid_garters')).toBe(0)
+      await applyCharacterArmor(modelRoot, {
+        pants: 'navy_maid_pants',
+        boots: 'navy_maid_boots',
+      })
+      expect(count(modelRoot, 'navy_maid_garters')).toBe(448)
+      expect(count(modelRoot, 'maid_garters')).toBe(0)
       disposeCharacterSkeletons(modelRoot)
     }
   )

@@ -43,6 +43,7 @@ type Style =
   | 'guard'
   | 'maid'
   | 'pink_maid'
+  | 'navy_maid'
   | 'santa'
 const prefixes: Record<Style, string> = {
   plate: '',
@@ -58,11 +59,15 @@ const prefixes: Record<Style, string> = {
   guard: 'guard_',
   maid: 'maid_',
   pink_maid: 'pink_maid_',
+  navy_maid: 'navy_maid_',
   santa: 'santa_',
 }
 const styles = Object.keys(prefixes) as Style[]
 type Helmet =
-  | Exclude<Style, 'rogue' | 'caveman' | 'ranger' | 'shopkeeper' | 'pink_maid'>
+  | Exclude<
+      Style,
+      'rogue' | 'caveman' | 'ranger' | 'shopkeeper' | 'pink_maid' | 'navy_maid'
+    >
   | ItemHelmet
 // Single-item helmets, loaded on first equip.
 const ITEM_HELMETS = {
@@ -118,6 +123,7 @@ const LAZY_STYLES: Partial<Record<Style, readonly Slot[]>> = {
   guard: slots,
   maid: slots,
   pink_maid: slots.filter((slot) => slot !== 'helmet'),
+  navy_maid: ['top', 'bottom', 'boots'],
   santa: slots.filter((slot) => slot !== 'gloves'),
 }
 const partName = (style: Style, slot: Slot | 'hair') =>
@@ -522,7 +528,8 @@ const femaleHelmet = (itemId: string | null | undefined): Helmet | null => {
     style === 'caveman' ||
     style === 'ranger' ||
     style === 'shopkeeper' ||
-    style === 'pink_maid'
+    style === 'pink_maid' ||
+    style === 'navy_maid'
     ? 'barbarian'
     : style
 }
@@ -571,11 +578,16 @@ function registerLazyPart(
 export const neckSlot = (name: string) => `${name}:neck`
 
 const FEMALE_TABARD = 'guard_tabard'
-// Straps between a maid skirt and maid stockings, loaded when both are worn; their colour follows the stockings.
-const MAID_GARTERS = { maid: 'maid_garters', pink_maid: 'pink_maid_garters' }
+export const MAID_GARTERS = {
+  maid: 'maid_garters',
+  pink_maid: 'pink_maid_garters',
+  navy_maid: 'navy_maid_garters',
+} as const
+const isMaidGarterStyle = (
+  style: Style | null
+): style is keyof typeof MAID_GARTERS => !!style && style in MAID_GARTERS
 const maidGarters = (outfit: Outfit) =>
-  (outfit.bottom === 'maid' || outfit.bottom === 'pink_maid') &&
-  (outfit.boots === 'maid' || outfit.boots === 'pink_maid')
+  isMaidGarterStyle(outfit.bottom) && isMaidGarterStyle(outfit.boots)
     ? MAID_GARTERS[outfit.boots]
     : null
 
@@ -816,17 +828,20 @@ export function applyFemaleArmor(
   return true
 }
 
-// Skirts that lift over seated thighs; their seated clips rest the hands on the skirt.
 export const FEMALE_SEATED_SKIRTS = [
   'maid',
   'pink_maid',
+  'navy_maid',
   'santa',
   'ceremony',
 ] as const
+// Skirts that also ship standing idle arm overrides in sit_skirt.glb.
+export const FEMALE_STANDING_IDLE_SKIRTS = ['navy_maid'] as const
 export const femaleSeatedSkirtClipName = (clip: string, skirt: string) =>
   `${clip}@${skirt}`
 
 let seatedSkirtClips: Promise<Map<string, THREE.AnimationClip>> | undefined
+let loadedSkirtClips: Map<string, THREE.AnimationClip> | undefined
 
 /** Seated leg-cross clips shared by all `modular_female` characters. */
 export const loadFemaleSeatedCrossClips = () =>
@@ -834,23 +849,24 @@ export const loadFemaleSeatedCrossClips = () =>
     `${MODULAR_FEMALE_DIRECTORY}/animations/sit_cross.glb`
   ).then((pack) => pack.animations)
 
-/** Seated clips for each lifting skirt, keyed by `femaleSeatedSkirtClipName` and named like the clip they replace. */
+/** Skirt-specific seated and standing idle clips, keyed by `femaleSeatedSkirtClipName`. */
 export function loadFemaleSeatedSkirtClips(): Promise<
   Map<string, THREE.AnimationClip>
 > {
   seatedSkirtClips ??= loadFemaleAnimationPack(
     `${MODULAR_FEMALE_DIRECTORY}/animations/sit_skirt.glb`
   )
-    .then(
-      (pack) =>
-        new Map(
-          pack.animations.map((source) => {
-            const clip = source.clone()
-            clip.name = source.name.slice(0, source.name.indexOf('@'))
-            return [source.name, clip]
-          })
-        )
-    )
+    .then((pack) => {
+      const clips = new Map(
+        pack.animations.map((source) => {
+          const clip = source.clone()
+          clip.name = source.name.slice(0, source.name.indexOf('@'))
+          return [source.name, clip]
+        })
+      )
+      loadedSkirtClips = clips
+      return clips
+    })
     .catch((error) => {
       seatedSkirtClips = undefined
       throw error
@@ -858,12 +874,45 @@ export function loadFemaleSeatedSkirtClips(): Promise<
   return seatedSkirtClips
 }
 
+export async function ensureFemaleSeatedSkirtClips(): Promise<boolean> {
+  if (loadedSkirtClips) return true
+  try {
+    await loadFemaleSeatedSkirtClips()
+    return true
+  } catch (error) {
+    console.error('Failed to load skirt clips', error)
+    return false
+  }
+}
+
+export const hasFemaleSeatedSkirtClips = () => !!loadedSkirtClips
+
 /** The worn skirt whose seated clips replace the shared ones, if any. */
 export function femaleSeatedSkirt(root: THREE.Object3D): string | undefined {
   const scene = femaleScene(root)
   const bottom = scene && states.get(scene)?.equipped?.bottom
   return bottom && (FEMALE_SEATED_SKIRTS as readonly string[]).includes(bottom)
     ? bottom
+    : undefined
+}
+
+/** The worn skirt that ships standing idle overrides in `sit_skirt.glb`, if any. */
+export function femaleIdleSkirt(root: THREE.Object3D): string | undefined {
+  const skirt = femaleSeatedSkirt(root)
+  return skirt &&
+    (FEMALE_STANDING_IDLE_SKIRTS as readonly string[]).includes(skirt)
+    ? skirt
+    : undefined
+}
+
+export function femaleSeatedSkirtClip(
+  root: THREE.Object3D | null | undefined,
+  name: string,
+  fallbackSkirt?: string
+): THREE.AnimationClip | undefined {
+  const skirt = (root && femaleSeatedSkirt(root)) ?? fallbackSkirt
+  return skirt
+    ? loadedSkirtClips?.get(femaleSeatedSkirtClipName(name, skirt))
     : undefined
 }
 

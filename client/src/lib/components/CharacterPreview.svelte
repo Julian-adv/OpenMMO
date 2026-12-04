@@ -31,10 +31,17 @@
     disposeCharacterSkeletons,
     loadCharacterModel,
     applyCharacterArmor,
+    armorAppearanceKey,
     applyCharacterTabard,
     loadCharacterAnimationPack,
     modularSwordAttachment,
   } from '../utils/characterModel'
+  import {
+    ensureFemaleSeatedSkirtClips,
+    femaleIdleSkirt,
+    femaleSeatedSkirtClip,
+    hasFemaleSeatedSkirtClips,
+  } from '../utils/femaleCharacter'
   import { capeColorOf, getItemDef } from '../data/itemDefs'
   import { capeTextureUrl } from '../utils/networkUtils'
   import { wornTabard } from '../utils/tabard'
@@ -140,6 +147,8 @@
   let clonedScene: THREE.Object3D | null = null
   let footBones: THREE.Bone[] = []
   let validAnimations = $state<THREE.AnimationClip[]>([])
+  let appliedArmor: { root: THREE.Object3D; key: string } | undefined
+  let appliedIdleSkirt: string | undefined
   let setupDone = $state(false)
   let setupGeneration = 0
   let weaponIdle: THREE.AnimationClip | undefined
@@ -174,7 +183,7 @@
     !!characterGltfData && !!locomotionGltfData && !!combatMeleeGltfData
   )
 
-  function playIdleAnimation() {
+  function playIdleAnimation(targetRoot = modelRoot) {
     if (!mixer || validAnimations.length === 0) return
 
     const idleIndices = [
@@ -186,7 +195,10 @@
     ]
     const idleIndex =
       idleIndices[Math.floor(Math.random() * idleIndices.length)]
-    const clip = weaponIdle ?? validAnimations[idleIndex]
+    const base = validAnimations[idleIndex]
+    const skirtIdle =
+      base && femaleSeatedSkirtClip(targetRoot, base.name, appliedIdleSkirt)
+    const clip = weaponIdle ?? skirtIdle ?? base
     if (!clip) return
 
     const newAction = mixer.clipAction(clip)
@@ -362,9 +374,30 @@
   })
 
   $effect(() => {
-    if (modelRoot) {
-      grayscale.restore(modelRoot)
-      applyCharacterArmor(modelRoot, equipment?.armor, appearance)
+    const root = modelRoot
+    if (!root) return
+    const key = armorAppearanceKey(equipment?.armor, appearance)
+    if (appliedArmor?.root === root && appliedArmor.key === key) return
+    appliedArmor = { root, key }
+    grayscale.restore(root)
+    let cancelled = false
+    void applyCharacterArmor(root, equipment?.armor, appearance).then(
+      async () => {
+        if (cancelled || modelRoot !== root) return
+        const skirt = femaleIdleSkirt(root)
+        if (
+          skirt === appliedIdleSkirt &&
+          (!skirt || hasFemaleSeatedSkirtClips())
+        )
+          return
+        if (skirt && !(await ensureFemaleSeatedSkirtClips())) return
+        if (cancelled || modelRoot !== root) return
+        appliedIdleSkirt = skirt
+        playIdleAnimation(root)
+      }
+    )
+    return () => {
+      cancelled = true
     }
   })
 
@@ -391,11 +424,16 @@
     const sourceScene = characterGltfData.scene
     const { clonedScene: newClonedScene, modelRoot: newModelRoot } =
       createCharacterModelRoot(sourceScene)
+    const initialArmorKey = armorAppearanceKey(equipment?.armor, appearance)
     const armored = applyCharacterArmor(
       newModelRoot,
       equipment?.armor,
       appearance
-    )
+    ).then(async () => {
+      const skirt = femaleIdleSkirt(newModelRoot)
+      const loaded = skirt ? await ensureFemaleSeatedSkirtClips() : true
+      return { skirt, loaded }
+    })
     const generation = ++setupGeneration
 
     const orderedAnims = selectOrderedCharacterAnimations(
@@ -411,17 +449,19 @@
           locomotion: locomotionGltfData.scene,
           combatMelee: combatMeleeGltfData.scene,
         })
-    Promise.all([animations, armored]).then(([clips]) => {
+    Promise.all([animations, armored]).then(([clips, { skirt, loaded }]) => {
       if (generation !== setupGeneration) {
         disposeCharacterSkeletons(newModelRoot)
         return
       }
+      appliedArmor = { root: newModelRoot, key: initialArmorKey }
+      if (loaded) appliedIdleSkirt = skirt
       validAnimations = clips
 
       if (validAnimations.length > 0) {
         try {
           mixer = new THREE.AnimationMixer(newModelRoot)
-          playIdleAnimation()
+          playIdleAnimation(newModelRoot)
           mixer.update(0)
         } catch (error) {
           console.warn('Failed to start preview animation clips', error)
@@ -532,6 +572,8 @@
     footBones = []
     if (modelRoot) disposeCharacterSkeletons(modelRoot)
     modelRoot = null
+    appliedArmor = undefined
+    appliedIdleSkirt = undefined
     validAnimations = []
     setupDone = false
   }

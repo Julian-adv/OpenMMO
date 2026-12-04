@@ -17,6 +17,7 @@ import {
   bindFemaleFacePart,
   femaleFacePartPath,
   femaleSeatedSkirtClipName,
+  MAID_GARTERS,
   markFemaleBase,
   neckSlot,
   neckStripMask,
@@ -168,6 +169,7 @@ export async function showFemaleBase(
         <option value="guard">경비대 사슬 갑옷</option>
         <option value="maid">메이드 상의 (피팅 검수 중)</option>
         <option value="pink_maid">분홍 메이드 상의 (피팅 검수 중)</option>
+        <option value="navy_maid">남색 메이드 상의 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 블라우스와 코르셋 (피팅 검수 중)</option>
         <option value="santa">산타 벨벳 코르셋 (피팅 검수 중)</option>
         <option value="rogue">로그 가죽 코르셋</option>
@@ -186,6 +188,7 @@ export async function showFemaleBase(
         <option value="guard">경비대 가죽 띠 치마</option>
         <option value="maid">메이드 앞치마 치마 (피팅 검수 중)</option>
         <option value="pink_maid">분홍 메이드 앞치마 치마 (피팅 검수 중)</option>
+        <option value="navy_maid">남색 메이드 앞치마 치마 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앞치마 치마 (피팅 검수 중)</option>
         <option value="santa">산타 프릴 미니스커트 (피팅 검수 중)</option>
         <option value="rogue">로그 벨트 미니스커트</option>
@@ -202,6 +205,7 @@ export async function showFemaleBase(
         <option value="guard">경비대 허벅지 장화</option>
         <option value="maid">메이드 스타킹과 구두 (피팅 검수 중)</option>
         <option value="pink_maid">메이드 흰 스타킹과 구두 (피팅 검수 중)</option>
+        <option value="navy_maid">남색 메이드 스타킹과 발목끈 구두 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앵클부츠 (피팅 검수 중)</option>
         <option value="santa">산타 레이스업 부츠 (피팅 검수 중)</option>
         <option value="rogue">로그 빨간 밑창 가죽 부츠</option>
@@ -938,9 +942,10 @@ export async function showFemaleBase(
     const bottomStyle = (
       document.getElementById('female-bottom') as HTMLSelectElement
     ).value
-    const skirtClip = seatedMotions.has(clipName)
-      ? skirtSeatClips.get(femaleSeatedSkirtClipName(clipName, bottomStyle))
-      : undefined
+    const skirtClip =
+      seatedMotions.has(clipName) || equipment.value === 'unarmed'
+        ? skirtSeatClips.get(femaleSeatedSkirtClipName(clipName, bottomStyle))
+        : undefined
     const clip =
       skirtClip ?? animations.find((entry) => entry.name === clipName)
     action = clip ? mixer.clipAction(clip).reset().play() : undefined
@@ -1048,19 +1053,17 @@ export async function showFemaleBase(
   collectMaterials(model)
   // Straps shown while a skirt and its boots are both worn. Boots with a second material for the
   // sole are named _1 and _2 by three.js.
+  const maidStyles = Object.keys(MAID_GARTERS)
+  const maidBottoms = maidStyles.map((style) => `bottom_female_${style}`)
   const garterSets = [
     {
       url: '/__modular-character/parts/female_rogue_garters.glb',
-      worn: ['bottom_female_rogue', 'boots_female_rogue_right'],
+      worn: [['bottom_female_rogue'], ['boots_female_rogue_right']],
     },
-    {
-      url: '/__modular-character/parts/female_maid_garters.glb',
-      worn: ['bottom_female_maid', 'boots_female_maid_1'],
-    },
-    {
-      url: '/__modular-character/parts/female_pink_maid_garters.glb',
-      worn: ['bottom_female_pink_maid', 'boots_female_pink_maid_1'],
-    },
+    ...maidStyles.map((style) => ({
+      url: `/__modular-character/parts/female_${style}_garters.glb`,
+      worn: [maidBottoms, [`boots_female_${style}_1`]],
+    })),
   ].map((set) => ({
     ...set,
     meshes: [] as THREE.SkinnedMesh[],
@@ -1070,9 +1073,12 @@ export async function showFemaleBase(
     let shown = false
     for (const set of garterSets) {
       const equipped = () =>
-        set.worn.every((name) => model.getObjectByName(name)?.visible)
-      for (const mesh of set.meshes) mesh.visible = equipped()
-      if (!equipped()) continue
+        set.worn.every((group) =>
+          group.some((name) => model.getObjectByName(name)?.visible)
+        )
+      const isEquipped = equipped()
+      for (const mesh of set.meshes) mesh.visible = isEquipped
+      if (!isEquipped) continue
       shown = true
       set.pending ??= loader
         .loadAsync(set.url)
@@ -1093,7 +1099,8 @@ export async function showFemaleBase(
         })
       await set.pending
       if (disposed()) return
-      for (const mesh of set.meshes) mesh.visible = equipped()
+      const stillEquipped = equipped()
+      for (const mesh of set.meshes) mesh.visible = stillEquipped
     }
     if (shown) updateModularPoseCorrectives(model, motion.value)
   }
@@ -1418,6 +1425,7 @@ export async function showFemaleBase(
     guard: '경비대',
     maid: '메이드',
     pink_maid: '분홍 메이드',
+    navy_maid: '남색 메이드',
     shopkeeper: '잡화점',
   }
   const fitSlotNames: Record<string, string> = {
@@ -2426,7 +2434,7 @@ export async function showFemaleBase(
         await updateGarters()
         if (disposed() || select.value !== requested) return
         updateModularPoseCorrectives(model, motion.value)
-        if (slot === 'bottom' && seatedMotions.has(motion.value)) replay()
+        if (slot === 'bottom' && motion.value !== 'rest') replay()
         updateGround()
         updateStats()
         updateStatus()

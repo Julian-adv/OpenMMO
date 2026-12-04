@@ -1,4 +1,5 @@
 <script lang="ts">
+  import './hudDialog.css'
   import { t } from '../i18n'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
@@ -71,17 +72,33 @@
 </script>
 
 {#if roster}
-  <div class="maid-backdrop">
-    <div class="maid-dialog" role="dialog" aria-labelledby="maid-title">
-      <h2 id="maid-title">{$t('maid.title')}</h2>
+  <div class="hud-dialog-layer">
+    <div
+      class="hud-dialog maid-dialog"
+      role="dialog"
+      aria-labelledby="maid-title"
+    >
+      <div class="panel-header">
+        <h2 class="panel-title" id="maid-title">{$t('maid.title')}</h2>
+        <button
+          type="button"
+          class="close-btn"
+          onclick={close}
+          title={$t('common.close')}
+          aria-label={$t('common.close')}>&times;</button
+        >
+      </div>
+
       <div class="tabs" role="tablist">
         <button
+          type="button"
           role="tab"
           class:active={tab === 'hire'}
           aria-selected={tab === 'hire'}
           onclick={() => (tab = 'hire')}>{$t('maid.tabHire')}</button
         >
         <button
+          type="button"
           role="tab"
           class:active={tab === 'work'}
           aria-selected={tab === 'work'}
@@ -101,7 +118,7 @@
             {#each roster.entries as entry (entry.character_id)}
               <li class:picked={picked === entry.character_id}>
                 <div class="who">
-                  <strong>{entry.name}</strong>
+                  <strong class="name">{entry.name}</strong>
                   {#if entry.official}<span class="badge"
                       >{$t('maid.official')}</span
                     >{/if}
@@ -121,7 +138,9 @@
                   </p>
                 {:else if roster.ownsEstate}
                   <button
-                    class="small"
+                    type="button"
+                    class="btn primary choose-btn"
+                    class:active={picked === entry.character_id}
                     onclick={() =>
                       (picked =
                         picked === entry.character_id
@@ -135,45 +154,52 @@
         {/if}
         {#if pickedEntry}
           <div class="terms">
-            <label>
-              {$t('maid.shiftLabel')}
-              <select bind:value={shift}>
-                <option value="Day">{$t('maid.shift.Day')}</option>
-                <option value="Night">{$t('maid.shift.Night')}</option>
-              </select>
-            </label>
-            <label>
-              {$t('maid.daysLabel', { max: maxDays })}
-              <input type="number" min="1" max={maxDays} bind:value={days} />
-            </label>
+            <div class="terms-grid">
+              <label class="field">
+                {$t('maid.shiftLabel')}
+                <select bind:value={shift}>
+                  <option value="Day">{$t('maid.shift.Day')}</option>
+                  <option value="Night">{$t('maid.shift.Night')}</option>
+                </select>
+              </label>
+              <label class="field">
+                {$t('maid.daysLabel', { max: maxDays })}
+                <input type="number" min="1" max={maxDays} bind:value={days} />
+              </label>
+            </div>
             <p class="meta">
               {$t(cost.fee ? 'maid.costWithFee' : 'maid.cost', {
                 escrow: formatGold(cost.escrow),
                 fee: formatGold(cost.fee),
               })}
             </p>
-            <button onclick={hire}
-              >{$t(
-                pickedEntry.official ? 'maid.hireNow' : 'maid.sendOffer'
-              )}</button
-            >
+            <div class="actions">
+              <button type="button" class="btn primary large" onclick={hire}
+                >{$t(
+                  pickedEntry.official ? 'maid.hireNow' : 'maid.sendOffer'
+                )}</button
+              >
+            </div>
           </div>
         {/if}
       {:else}
         <p class="hint">{$t('maid.workIntro')}</p>
-        <label class="intro-field">
+        <label class="field">
           {$t('maid.introLabel')}
           <input maxlength="80" bind:value={intro} />
         </label>
         <div class="row">
           <button
+            type="button"
+            class="btn primary large"
             onclick={() =>
               networkManager.sendMaidApply(roster.npcPlayerId, intro)}
             >{$t(roster.intro === null ? 'maid.apply' : 'maid.update')}</button
           >
           {#if roster.intro !== null}
             <button
-              class="secondary"
+              type="button"
+              class="btn large"
               onclick={() => {
                 networkManager.sendMaidWithdraw()
                 maidRoster.set({ ...roster, intro: null, offers: [] })
@@ -182,7 +208,7 @@
           {/if}
         </div>
         {#if roster.offers.length > 0}
-          <h3>{$t('maid.offers')}</h3>
+          <h3 class="section-title">{$t('maid.offers')}</h3>
           <ul class="entries">
             {#each roster.offers as offer (offer.offer_id)}
               <li>
@@ -196,7 +222,8 @@
                 </p>
                 <div class="row">
                   <button
-                    class="small"
+                    type="button"
+                    class="btn primary"
                     onclick={() =>
                       networkManager.sendMaidOfferRespond(
                         roster.npcPlayerId,
@@ -205,7 +232,8 @@
                       )}>{$t('maid.accept')}</button
                   >
                   <button
-                    class="small secondary"
+                    type="button"
+                    class="btn"
                     onclick={() =>
                       networkManager.sendMaidOfferRespond(
                         roster.npcPlayerId,
@@ -221,7 +249,7 @@
       {/if}
 
       {#if roster.contracts.length > 0}
-        <h3>{$t('maid.contracts')}</h3>
+        <h3 class="section-title">{$t('maid.contracts')}</h3>
         <ul class="entries">
           {#each roster.contracts as contract (contract.contract_id)}
             <li>
@@ -243,20 +271,23 @@
                     )}</span
                   >
                   <button
-                    class="small danger"
+                    type="button"
+                    class="btn danger"
                     onclick={() => {
                       ending = null
                       networkManager.sendMaidEndContract(contract.contract_id)
                     }}>{$t('maid.yes')}</button
                   >
                   <button
-                    class="small secondary"
+                    type="button"
+                    class="btn"
                     onclick={() => (ending = null)}>{$t('maid.no')}</button
                   >
                 </div>
               {:else}
                 <button
-                  class="small secondary"
+                  type="button"
+                  class="btn choose-btn"
                   onclick={() => (ending = contract.contract_id)}
                   >{$t(contract.as_owner ? 'maid.end' : 'maid.quit')}</button
                 >
@@ -265,65 +296,33 @@
           {/each}
         </ul>
       {/if}
-
-      <div class="actions">
-        <button class="secondary" onclick={close}>{$t('common.close')}</button>
-      </div>
     </div>
   </div>
 {/if}
 
 <style>
-  .maid-backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: 45;
-    display: grid;
-    place-items: center;
-    padding: 16px;
-    box-sizing: border-box;
-    background: rgba(8, 5, 4, 0.58);
-    backdrop-filter: blur(2px);
-  }
   .maid-dialog {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    width: min(460px, calc(100vw - 32px));
+    width: 420px;
     max-height: calc(100vh - 32px);
     overflow-y: auto;
-    box-sizing: border-box;
-    padding: 22px;
-    border: 1px solid rgba(200, 184, 138, 0.7);
-    border-radius: 12px;
-    background: #18160f;
-    color: #f3e8d2;
-    box-shadow: 0 22px 55px rgba(0, 0, 0, 0.55);
-    font:
-      12px/1.5 'Noto Sans KR',
-      sans-serif;
+    line-height: 1.5;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(113, 128, 150, 0.5) transparent;
   }
-  h2 {
-    margin: 0;
-    color: #fff4df;
-    font-size: 18px;
-  }
-  h3 {
-    margin: 6px 0 0;
-    color: #fff4df;
-    font-size: 14px;
-  }
-  p {
-    margin: 0;
-  }
-  .hint {
-    color: #a99f8c;
+  .section-title {
+    margin: 2px 0 0;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.15);
+    color: #f0c040;
+    font-size: 12px;
+    font-weight: 700;
   }
   .meta {
-    color: #a99f8c;
+    color: #9fb2c3;
+    font-size: 11px;
   }
   .intro {
-    color: #dbc98f;
+    color: #d5e5f6;
   }
   .tabs {
     display: flex;
@@ -331,12 +330,23 @@
   }
   .tabs button {
     flex: 1;
-    background: #2b251f;
-    border-color: #675b4e;
+    padding: 5px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    background: none;
+    color: #9fb2c3;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .tabs button:hover:not(.active) {
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.4);
   }
   .tabs button.active {
-    background: #6b5a2e;
-    border-color: #c8b88a;
+    border-color: rgba(240, 192, 64, 0.65);
+    background: rgba(240, 192, 64, 0.12);
+    color: #f0c040;
   }
   .entries {
     margin: 0;
@@ -345,84 +355,110 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 36vh;
+    max-height: 38vh;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(113, 128, 150, 0.5) transparent;
   }
   .entries li {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     padding: 8px;
-    border: 1px solid #3b342b;
-    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.03);
   }
   .entries li.picked {
-    border-color: #c8b88a;
+    border-color: rgba(240, 192, 64, 0.65);
+    background: rgba(240, 192, 64, 0.08);
   }
   .who {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
     flex-wrap: wrap;
   }
+  .name {
+    color: #f5f9fc;
+    font-size: 13px;
+  }
   .badge {
-    padding: 0 6px;
-    border-radius: 4px;
-    background: #4a3f22;
-    color: #ffe3a3;
+    padding: 1px 6px;
+    border: 1px solid rgba(240, 192, 64, 0.45);
+    border-radius: 999px;
+    background: rgba(240, 192, 64, 0.1);
+    color: #f0c040;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
   }
-  .terms,
-  .intro-field {
+  .choose-btn {
+    align-self: flex-start;
+    margin-top: 2px;
+    padding: 3px 10px;
+  }
+  .terms {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.15);
   }
-  label {
+  .terms-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+  }
+  .field {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    color: #dbc98f;
+    gap: 4px;
+    min-width: 0;
+    color: #9fb2c3;
+    font-size: 11px;
   }
   input,
   select {
-    padding: 6px 8px;
-    border: 1px solid #675b4e;
-    border-radius: 6px;
-    background: #2b251f;
-    color: #f3e8d2;
+    min-width: 0;
+    padding: 5px 7px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.35);
+    color: #e6edf3;
     font: inherit;
+    font-size: 12px;
+    color-scheme: dark;
+  }
+  input:focus-visible,
+  select:focus-visible {
+    border-color: #f0c040;
+    outline: none;
+  }
+  option {
+    background: #0e141a;
+    color: #e6edf3;
   }
   .row {
     display: flex;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
     flex-wrap: wrap;
   }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
+  .btn.primary:hover:not(:disabled),
+  .btn.primary.active {
+    border-color: #f0c040;
+    background: rgba(240, 192, 64, 0.14);
+    color: #ffe07a;
   }
-  button {
-    padding: 8px 12px;
-    border: 1px solid #c8b88a;
-    border-radius: 7px;
-    background: #6b5a2e;
-    color: #fff4df;
-    font: inherit;
-    font-weight: 700;
-    cursor: pointer;
+  .btn.danger {
+    border-color: rgba(255, 143, 143, 0.55);
+    color: #ff8f8f;
   }
-  button.small {
-    padding: 4px 10px;
-    align-self: flex-start;
-  }
-  button.secondary {
-    border-color: #675b4e;
-    background: #2b251f;
-  }
-  button.danger {
-    border-color: rgba(240, 160, 140, 0.55);
-    background: rgba(240, 160, 140, 0.15);
-    color: #f0b8a8;
+  .btn.danger:hover:not(:disabled) {
+    border-color: rgba(255, 143, 143, 0.85);
+    background: rgba(255, 143, 143, 0.12);
+    color: #ffb3b3;
   }
 </style>

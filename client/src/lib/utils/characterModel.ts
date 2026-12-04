@@ -260,6 +260,24 @@ function showTabard(
   if (state.tabard) skinTabard(meshes, state.tabard.skin, state.tabard.undyed)
 }
 
+export const armorAppearanceKey = (
+  armor?: ArmorEquipment,
+  appearance?: CharacterAppearance
+) =>
+  [
+    armor?.head,
+    armor?.chest,
+    armor?.pants,
+    armor?.boots,
+    armor?.hands,
+    appearance?.face,
+    appearance?.hair,
+    appearance?.hair_color,
+    appearance?.hair_color_original,
+    appearance?.eye_color,
+    appearance?.eye_color_original,
+  ].join('|')
+
 /** Keep the current outfit until the latest selection loads. */
 export async function applyCharacterArmor(
   root: THREE.Object3D,

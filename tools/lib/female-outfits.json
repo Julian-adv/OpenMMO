@@ -7,5 +7,6 @@
   "guard": ["top", "bottom", "gloves", "boots", "helmet"],
   "maid": ["top", "bottom", "gloves", "boots", "helmet"],
   "pink_maid": ["top", "bottom", "gloves", "boots"],
+  "navy_maid": ["top", "bottom", "boots"],
   "santa": ["top", "bottom", "boots", "helmet"]
 }

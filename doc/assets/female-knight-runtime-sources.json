@@ -1,7 +1,7 @@
 {
   "date": "2026-11-03",
   "inputs": {
-    "tools/prepare-female-knight.mjs": "d5aa152cc5782182048c1861031cc93897404bf7bb79f9c5682628c221aace58",
+    "tools/prepare-female-knight.mjs": "2cf904d87340420688a30c0638cddc253234a30cef8a725358878e057b543bd4",
     "client/src/lib/utils/female-clip-bake.ts": "00df7475c6433db61a83af9740c5b14f38f322adb36a5c45c1c8f580b0392021",
     "client/src/lib/utils/female-boot-ground.ts": "0cd0b888f399c689ce821ec416660ca2805b12fa3f4c8d780cdc4ad28b61dc80",
     "assets/modular_human_female_01/rig_v1/female-base.glb": "6a989e403f70072501d5226fdfa9e6f512974c26905e7ccdc9f1350eca157099",
@@ -63,7 +63,7 @@
     "assets/items/valkyrie_boots/fitted_v1/body-occlusion.json": "e5fd12be641d3917f5f152681d25f310bfd7351989605636d6e0530cb75d664c",
     "assets/items/valkyrie_gloves/fitted_v3/body-occlusion.json": "2e67e4b201465d13889f5b6ea64aecfde8e63a2c347074e172c1c4c944a22448",
     "assets/items/valkyrie_helmet/fitted_v2/body-occlusion.json": "319a3f4848040f2cef370435ca95acbbdfa968c8d9544710391860dee620a7a2",
-    "client/src/lib/utils/femaleCharacter.ts": "065dcb0e065a378e460f08d7551c761bb2c578191f4db72708fa64d8446883fc",
+    "client/src/lib/utils/femaleCharacter.ts": "77fe4bc585ae6c1e22a58db364438b99329ce26c997964a54d808faedafe0e85",
     "assets/items/female_caveman_top/tripo_v1/fitted_v7/top_female_caveman.glb": "e447242db6e34cb2ab8b0f67cbb621f4dee14ad036dfee7f193be4f80a78f23f",
     "assets/items/female_caveman_top/tripo_v1/fitted_v7/body-occlusion.json": "95494be44e0f651739bf853c24e783172338fab0dcf2cd79c7a3361195c7dd9f",
     "assets/items/female_caveman_bottom/tripo_v1/fitted_v9/bottom_female_caveman.glb": "ce641e30dcebe965a0c4aac09a5e233c5887d0aa81be2218875bf3866819b6f9",
@@ -177,7 +177,14 @@
     "assets/items/female_santa_outfit/helmet/fitted_v1/helmet_female_santa.glb": "2f8b2165514487d6f123161274a0d081c35ab8d114288bc546bde8686ff3b8b6",
     "assets/items/female_santa_outfit/bottom/fitted_v1/body-occlusion.json": "8c9910a99ae087e3dd5270e1a5bec2775ef809436643648c0aa60b9afd345f01",
     "assets/items/female_santa_outfit/boots/fitted_v1/body-occlusion.json": "b9e3c6675f2d8f5f9a353a2e594c525fbd82bc90c7c0a3beaca36e3c40b15176",
-    "assets/items/female_santa_outfit/helmet/fitted_v1/body-occlusion.json": "fc7dd312d28ce35a755aed3c41dc1ead69a48400ef23c6fb7ddc6319f50c650b"
+    "assets/items/female_santa_outfit/helmet/fitted_v1/body-occlusion.json": "fc7dd312d28ce35a755aed3c41dc1ead69a48400ef23c6fb7ddc6319f50c650b",
+    "assets/items/female_navy_maid_outfit/top/fitted_v1/top_female_navy_maid.glb": "a0e65d107a85b504f9331fe9b6c20acd2e1ac6f3dc83f472df4d10de61c8eeb4",
+    "assets/items/female_navy_maid_outfit/top/fitted_v1/body-occlusion.json": "f789b8e1c0553e9f1c209aa3e5f46d3098df0e2a0a7a6e6f91e0ee6e80b60fa4",
+    "assets/items/female_navy_maid_outfit/bottom/fitted_v1/bottom_female_navy_maid.glb": "a2315fd132010cb703d8d280a8cc8cbacd0af597a175dfbbb4c8c00504f66c2d",
+    "assets/items/female_navy_maid_outfit/boots/fitted_v1/boots_female_navy_maid.glb": "81657220bde10502b9da3b4fc7fcc24db330444f3deceb187b4832e0047644f8",
+    "assets/items/female_navy_maid_outfit/garters/fitted_v1/garters_female_navy_maid.glb": "8f0a433c74a1158ff2eabd0f7eec02e932cd4da47affcdb594d1585f96fe4aee",
+    "assets/items/female_navy_maid_outfit/bottom/fitted_v1/body-occlusion.json": "169120e3cde08931839936a01b7567cbfc5ce1ddab995238b5d68377b24563fa",
+    "assets/items/female_navy_maid_outfit/boots/fitted_v1/body-occlusion.json": "7df17a4af5412e87ee898308a62a210d43358e377de00c28734e53234a36015f"
   },
   "outputs": {
     "client/public/models/characters/modular_female/base.glb": "21127d9b271f2594f773408d3dd2852fdc98c306e19160f1b25b57cae037615c",
@@ -271,7 +278,11 @@
     "client/public/models/characters/modular_female/animations/spear.glb": "38956ffeb62b1f85d24f9a99e6e024a64d16fd871b73ca91bf49f0e9c228f26d",
     "client/public/models/characters/modular_female/animations/cart_push.glb": "f4f7c04a738c1b8d6e95f1490f16042043ca326377b8bde50bd1074eef038c00",
     "client/public/models/characters/modular_female/animations/snow_dig.glb": "1cb33f3ba71827618c4da649db7bef5ee95257478626fa6806a9e0290a3d880e",
-    "client/public/models/characters/modular_female/animations/war_horn.glb": "61a81bf3f6fef2cd1bd62bd1fc8c4c19b8d72701a379a7cd5ff4872dd0e48e3d"
+    "client/public/models/characters/modular_female/animations/war_horn.glb": "61a81bf3f6fef2cd1bd62bd1fc8c4c19b8d72701a379a7cd5ff4872dd0e48e3d",
+    "client/public/models/characters/modular_female/navy_maid_top.glb": "9bbe2cf184a6a26fcbf60d717fdbc27d2e5e7babccd05c0d744990951e97c22c",
+    "client/public/models/characters/modular_female/navy_maid_bottom.glb": "b6b5fcd82b1282abde520685c4c2f1b96925c2d3522662a2d5a6de78f0d37bfb",
+    "client/public/models/characters/modular_female/navy_maid_boots.glb": "ec691ba7197b9b209fe1c0179783d0faa4a275db27c3c8a0494c6421ba336a90",
+    "client/public/models/characters/modular_female/navy_maid_garters.glb": "be93941a3a532ae95dfdb364934085b5b31efed246b710be549fde947bdcd6bd"
   },
   "underwear_weight_patch": {
     "date": "2026-10-15",

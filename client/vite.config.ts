@@ -269,13 +269,11 @@ function modularCharacterPreview(): Plugin {
       '../assets/items/female_rogue_garters/fitted_v1/garters_female_rogue.glb',
       import.meta.url
     ),
-    female_maid_garters: new URL(
-      '../assets/items/female_maid_outfit/garters/fitted_v1/garters_female_maid.glb',
-      import.meta.url
-    ),
-    female_pink_maid_garters: new URL(
-      '../assets/items/female_pink_maid_outfit/garters/fitted_v1/garters_female_pink_maid.glb',
-      import.meta.url
+    ...Object.fromEntries(
+      ['maid', 'pink_maid', 'navy_maid'].map((outfit) => [
+        `female_${outfit}_garters`,
+        new URL(`../${fittedPart(outfit, 'garters')}`, import.meta.url),
+      ])
     ),
     female_rogue_gloves: new URL(
       '../assets/items/female_rogue_gloves/tripo_v1/fitted_v1/gloves_female_rogue.glb',

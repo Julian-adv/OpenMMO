@@ -282,6 +282,26 @@ OUTFITS['pink_maid'] = dict(MAID, source='../female_maid_outfit/' + MAID['source
                    model=dict(source='tripo_skirt_v1/segmented.glb',
                               sha256='bfc2f9e585606d62ccdd9d46372ad76b41be9d199d029f00a7fbcc1c7d123f38', scale=1)),
 })
+# Long-sleeve dark-navy maid outfit with ankle-strap red-soled heels; shares maid_helmet.
+OUTFITS['navy_maid'] = dict(MAID, source='tripo_top_v1/segmented.glb',
+                            sha256='f8e2fa40c43bd8b175b62f67c7e6032a0b66bce47c83d010e92066cff5fda281', parts={
+    'top': dict(nodes=['top'], version='fitted_v1', hide_bones=ARMS, hide_underwear=(1.15, 1.7),
+                clip_hem=dict(keep='below', within=.25), clip_sleeve=dict(inset=.01), align_sleeves=True,
+                rigid_collar=1.535,
+                hide_neck=dict(above=1.47, collar=1.545, level=.38, within=.1),
+                taper_waist=dict(top=1.29, within=.2, clearance=.003),
+                model=dict(source='tripo_top_v1/segmented.glb',
+                           sha256='f8e2fa40c43bd8b175b62f67c7e6032a0b66bce47c83d010e92066cff5fda281', scale=1)),
+    'bottom': dict(MAID['parts']['bottom'],
+                   drop_lining=dict(MAID['parts']['bottom']['drop_lining'], near=.06, below=1.12, layer=250),
+                   shape_skirt=dict(top=1.15, length=.60, waist_r=.13, front_flare=.45, side=.82, center_y=.01),
+                   robe=dict(MAID['parts']['bottom']['robe'], hem_height_m=.85),
+                   model=dict(source='tripo_skirt_v1/segmented.glb',
+                              sha256='2bf305a5201a528d5f790be84c610e9ac06f5559d88201ce72f9c747d6f9c076', scale=1)),
+    'boots': dict(MAID['parts']['boots'], lower_shoe=.0188,
+                  model=dict(source='tripo_boots_v1/segmented.glb',
+                             sha256='7db770a5f47d72bfee47f0f10b3e1801094c611ef6cd575a5bc2b7bdfba382bc', scale=1)),
+})
 # The preview, the runtime pack and the item export list the outfits' parts from this file.
 assert {outfit: sorted(config['parts']) for outfit, config in OUTFITS.items()} == {
     outfit: sorted(parts) for outfit, parts in json.loads((ROOT / 'tools/lib/female-outfits.json').read_text()).items()
@@ -859,6 +879,25 @@ def taper_waist(points, faces, spec):
             'shift_mm': ((skin_centre - cloth_centre) * 1000).round(1).tolist()}
 
 
+def shape_skirt(points, spec):
+    """Shorten and pull front flare into a straight A-line below the waistband (Blender -Y front, +Z up)."""
+    top = spec['top']
+    below = points[:, 2] < top
+    drop = top - points[below, 2]
+    t = np.clip(drop / float(drop.max()), 0, 1)
+    cy = spec.get('center_y', 0.)
+    dy = points[below, 1] - cy
+    fade = smoothstep(drop / .04)
+    excess = np.maximum(0., -dy - spec['waist_r'])
+    r_xy = np.maximum(np.hypot(points[below, 0], dy), 1e-6)
+    front_w = np.maximum(0., -dy / r_xy) ** 1.5
+    points[below, 1] += excess * (1 - spec['front_flare']) * front_w * fade
+    points[below, 0] *= 1 + (spec['side'] - 1) * t
+    points[below, 2] = top - drop * spec['length']
+    return {'top_m': top, 'length': spec['length'], 'front_flare': spec['front_flare'],
+            'side': spec['side'], 'hem_m': float(points[:, 2].min())}
+
+
 def taper_stockings(points, faces, spec):
     """Scale each stocking across the leg so its opening and its ankle are as wide as the base leg.
 
@@ -1267,6 +1306,7 @@ arms = {sign: (bones[side + 'ForeArm'] @ TO_GLTF.T, bones[side + 'Hand'] @ TO_GL
 heel_extension = {}
 levelled_tops = {}
 waist_taper = {}
+skirt_shape = {}
 stocking_taper = {}
 glove_align = {}
 sleeve_shift = {}
@@ -1302,6 +1342,8 @@ else:
         sleeve_shift = align_sleeves_rigid(points)
     if 'taper_waist' in SPEC:
         waist_taper = taper_waist(points, faces, SPEC['taper_waist'])
+    if 'shape_skirt' in SPEC:
+        skirt_shape = shape_skirt(points, SPEC['shape_skirt'])
     if SPEC.get('align_ends'):
         glove_align = align_glove_ends(points)
     points, preview_fits = bake(PREVIEW_FIT, PART, points, paired, keep_pending=keep_pending, arms=arms)
@@ -1837,6 +1879,7 @@ report = {'date': date.today().isoformat(), 'outfit': OUTFIT, 'part': PART, 'sou
           **({'sleeve_axis_shift': sleeve_shift} if sleeve_shift else {}),
           **({'glove_align': glove_align} if glove_align else {}), **({'stocking_taper': stocking_taper} if stocking_taper else {}),
           **({'waist_taper': waist_taper} if waist_taper else {}),
+          **({'skirt_shape': skirt_shape} if skirt_shape else {}),
           **({'sleeve_end_offsets_cm': sleeve_ends} if RIGID_SLEEVES else {}),
           **({'sleeve_cut': sleeve_cut} if sleeve_cut else {}),
           **({'hem_cut': hem_cut} if hem_cut else {}),

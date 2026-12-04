@@ -41,7 +41,7 @@ OUTFITS = {
             "pants" if part == "bottom" else part: f"female_{outfit}_outfit/{part}/fitted_v1/{part}_female_{outfit}.glb"
             for part in FEMALE_OUTFITS[outfit]
         }
-        for outfit in ("ceremony", "shopkeeper", "maid", "pink_maid", "santa")
+        for outfit in ("ceremony", "shopkeeper", "maid", "pink_maid", "navy_maid", "santa")
     },
     "tuxedo": {
         part: f"../modular_human_male_01/tuxedo/tripo_v1/{part}_tuxedo.glb" for part in ("top", "pants", "gloves", "boots")

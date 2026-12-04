@@ -2,9 +2,11 @@
   import * as THREE from 'three'
   import { HOVER_SCALE_IDLE, stickyHoverScale } from '../utils/stickyHover'
   import {
+    ensureFemaleSeatedSkirtClips,
     FEMALE_BOOTS_PROPERTY,
-    femaleSeatedSkirt,
-    femaleSeatedSkirtClipName,
+    femaleIdleSkirt,
+    femaleSeatedSkirtClip,
+    hasFemaleSeatedSkirtClips,
     loadFemaleSeatedCrossClips,
     loadFemaleSeatedSkirtClips,
   } from '../utils/femaleCharacter'
@@ -153,6 +155,7 @@
     disposeCharacterSkeletons,
     loadCharacterModel,
     applyCharacterArmor,
+    armorAppearanceKey,
     applyCharacterTabard,
     loadCharacterAnimationPack,
     modularSwordAttachment,
@@ -600,7 +603,6 @@
   let rangedClips = new SvelteMap<string, THREE.AnimationClip>()
   let weaponClips = new Map<string, THREE.AnimationClip>()
   let socialClipsByName = new SvelteMap<string, THREE.AnimationClip>()
-  let skirtSeatClips = new Map<string, THREE.AnimationClip>()
   let socialLoadPromise: Promise<void> | null = null
   let lastAnimKey: string | undefined
   let hitAction: THREE.AnimationAction | null = null
@@ -767,12 +769,28 @@
   const visibleArmor = $derived(isCurrentPlayer ? $equippedArmor : gear?.armor)
   // Player updates while moving hand in equal but new armor/appearance objects.
   let appliedArmor: { root: THREE.Object3D; key: string } | undefined
+  let appliedIdleSkirt: string | undefined
   $effect(() => {
-    if (!modelRoot) return
-    const key = JSON.stringify([visibleArmor, appearance])
-    if (appliedArmor?.root === modelRoot && appliedArmor.key === key) return
-    appliedArmor = { root: modelRoot, key }
-    applyCharacterArmor(modelRoot, visibleArmor, appearance)
+    const root = modelRoot
+    if (!root) return
+    const key = armorAppearanceKey(visibleArmor, appearance)
+    if (appliedArmor?.root === root && appliedArmor.key === key) return
+    appliedArmor = { root, key }
+    let cancelled = false
+    void applyCharacterArmor(root, visibleArmor, appearance).then(async () => {
+      if (cancelled || destroyed || modelRoot !== root) return
+      const skirt = femaleIdleSkirt(root)
+      if (skirt === appliedIdleSkirt && (!skirt || hasFemaleSeatedSkirtClips()))
+        return
+      if (skirt && !(await ensureFemaleSeatedSkirtClips())) return
+      if (cancelled || destroyed || modelRoot !== root) return
+      appliedIdleSkirt = skirt
+      classIdleClipsResolved = false
+      if (mixer && playerState === 'idle') playAnimationForState()
+    })
+    return () => {
+      cancelled = true
+    }
   })
 
   const wornMainHandItemId = $derived(
@@ -1255,6 +1273,7 @@
           })
         : undefined
     socialLoadPromise = (async () => {
+      const hadSkirtClips = hasFemaleSeatedSkirtClips()
       const [socialGltf, fishingGltf, skirtSeat, crossSeat] = await Promise.all(
         [
           loadCharacterAnimationPack(
@@ -1269,7 +1288,7 @@
           femaleOnly(loadFemaleSeatedCrossClips, 'crossed'),
         ]
       )
-      if (skirtSeat) skirtSeatClips = skirtSeat
+      if (skirtSeat && !hadSkirtClips) classIdleClipsResolved = false
       for (const clip of getGltfAnimations(socialGltf)) {
         socialClipsByName.set(clip.name, clip)
       }
@@ -1294,7 +1313,16 @@
         for (const clip of getGltfAnimations(excavation))
           socialClipsByName.set(clip.name, clip)
       }
-      if (mixer && playerState === 'interact') playAnimationForState()
+      if (
+        mixer &&
+        (playerState === 'interact' ||
+          (!hadSkirtClips &&
+            skirtSeat &&
+            playerState === 'idle' &&
+            modelRoot &&
+            femaleIdleSkirt(modelRoot)))
+      )
+        playAnimationForState()
     })()
     return socialLoadPromise
   }
@@ -1305,13 +1333,8 @@
   ) =>
     names.map(resolve).filter((c): c is THREE.AnimationClip => c !== undefined)
 
-  /** A lifting skirt swaps in seated clips whose hands rest on top of it. */
-  const skirtSeatClip = (name: string) => {
-    const skirt = modelRoot && femaleSeatedSkirt(modelRoot)
-    return skirt
-      ? skirtSeatClips.get(femaleSeatedSkirtClipName(name, skirt))
-      : undefined
-  }
+  const skirtSeatClip = (name: string) =>
+    femaleSeatedSkirtClip(modelRoot, name, appliedIdleSkirt)
 
   const resolveSocialClip = (name: string) =>
     enchantClips.get(name) ?? skirtSeatClip(name) ?? socialClipsByName.get(name)
@@ -1533,7 +1556,10 @@
           ? validAnimations[AnimationIndex.IDLE1]
           : undefined) ??
         pickClassIdleClip() ??
-        pickRandom(DEFAULT_IDLE_INDICES.map((i) => validAnimations[i]))
+        (() => {
+          const base = validAnimations[pickRandom(DEFAULT_IDLE_INDICES)!]
+          return (base && skirtSeatClip(base.name)) ?? base
+        })()
       if (armorEnchant && !enchantClip && clip) clip = getArmorEnchantHold(clip)
     } else if (playerState === 'moving') {
       const torchMoveClip = movementMode === 'run' ? torchRun : torchWalk
@@ -1744,11 +1770,17 @@
       const { clonedScene: cloned, modelRoot: newModelRoot } =
         createCharacterModelRoot(activeGltf.scene)
 
+      const initialArmorKey = armorAppearanceKey(visibleArmor, appearance)
       await applyCharacterArmor(newModelRoot, visibleArmor, appearance)
       if (destroyed) {
         disposeCharacterSkeletons(newModelRoot)
         return
       }
+      appliedArmor = { root: newModelRoot, key: initialArmorKey }
+      const initialIdleSkirt = femaleIdleSkirt(newModelRoot)
+      const skirtClipsReady = initialIdleSkirt
+        ? ensureFemaleSeatedSkirtClips()
+        : Promise.resolve(true)
 
       // Modular models take their footwear offset from applyCharacterArmor.
       if (!cloned.userData.modular_character)
@@ -1799,11 +1831,16 @@
             }
           )
 
-      const [clips] = await Promise.all([animations, warmed])
+      const [clips, , skirtLoaded] = await Promise.all([
+        animations,
+        warmed,
+        skirtClipsReady,
+      ])
       if (destroyed) {
         disposeCharacterSkeletons(newModelRoot)
         return
       }
+      if (skirtLoaded) appliedIdleSkirt = initialIdleSkirt
       validAnimations = clips
 
       for (const selection of orderedSelections) {

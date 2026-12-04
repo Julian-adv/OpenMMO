@@ -37,9 +37,13 @@ OVERLAP = .02
 LIFT = .003
 # The clasp on the lace band: width, height, depth (m).
 CLASP = (.017, .02, .004)
-COLOUR = {'maid': ('black', [.012, .012, .012, 1]), 'pink_maid': ('white', [.9, .9, .9, 1])}[OUTFIT]
-# The white straps end in gold clasps.
-GOLD_CLASPS = OUTFIT == 'pink_maid'
+COLOUR = {
+    'maid': ('black', [.012, .012, .012, 1]),
+    'pink_maid': ('white', [.9, .9, .9, 1]),
+    'navy_maid': ('white', [.9, .9, .9, 1]),
+}[OUTFIT]
+# The white straps end in metallic clasps.
+GOLD_CLASPS = OUTFIT in ('pink_maid', 'navy_maid')
 GOLD = [.83, .62, .22, 1]
 
 
