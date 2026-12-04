@@ -62,7 +62,7 @@
     나무 크기를 바꾸면 `data/object_catalog.json`과 `data/furniture_footprints.json`의 범위도 같은 비율로 고친다.
     치마 천 가장자리는 밟고 지나간다.
   - 규칙과 기간: [SEASONAL_PROPS.md](../SEASONAL_PROPS.md).
-- snowman_tophat.glb, snowman_bucket.glb, snowman_small.glb — 겨울 나무 둘레의 눈사람 셋 (2026-12-04).
+- snowman_tophat.glb, snowman_bucket.glb, snowman_small.glb — 앨더마크 광장의 눈사람 셋 (2026-12-04).
   `tools/make_snowmen.py` (Blender 5.2)가 도형으로 만든다. 외부 원본과 AI 생성이 없어 프로젝트와 같은 라이선스다.
   - 구성: 울퉁불퉁하게 다진 눈 공(실크해트·양동이 셋, 작은 눈사람 둘), 숯 눈·입·단추, 당근 코, 나뭇가지 팔,
     줄무늬 목도리와 늘어진 두 끝, 모자(호랑가시를 꽂은 실크해트, 엎은 양동이, 방울 털모자),
