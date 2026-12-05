@@ -569,6 +569,10 @@
   <BlessDialog />
 {/if}
 
+{#if $bookmarkDialog}
+  <BookmarkDialog />
+{/if}
+
 <WatchOfferDialog />
 <MaidRosterWindow />
 
@@ -601,10 +605,6 @@
       }}
       onCancel={() => capeDyeDialog.set(null)}
     />
-  {/if}
-
-  {#if $bookmarkDialog}
-    <BookmarkDialog />
   {/if}
 
   {#if $summonPicker !== null}

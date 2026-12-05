@@ -3,6 +3,7 @@ import { translate } from '../i18n'
 import { npcNameById } from '../data/traderDefs'
 import { addChatMessage } from './gameStore'
 import { bagItemCount } from './inventoryStore'
+import { watchMode } from './watchStore'
 
 /** The registry NPC `BLESSER` on the server. */
 export const BLESSER = npcNameById('maelis')
@@ -30,23 +31,42 @@ export type BookmarkError =
 
 export const bookmarks = writable<Bookmark[]>([])
 
-/** Open bookmark dialog; `scroll` is the teleport scroll being aimed, if any. */
+let watchBookmarksLoaded = false
+
 export const bookmarkDialog = writable<{
   scroll: number | null
   error: BookmarkError | null
 } | null>(null)
 
+function showBookmarkDialog(
+  scroll: number | null = null,
+  error: BookmarkError | null = null
+) {
+  bookmarkDialog.set({ scroll, error })
+}
+
 export function openBookmarks(scroll: number | null = null) {
-  bookmarkDialog.set({ scroll, error: null })
+  showBookmarkDialog(scroll)
 }
 
 export function applyBookmarks(list: Bookmark[]) {
   bookmarks.set(list)
+  if (watchMode) {
+    if (!watchBookmarksLoaded) {
+      watchBookmarksLoaded = true
+      return
+    }
+    showBookmarkDialog()
+    return
+  }
   bookmarkDialog.update((dialog) => dialog && { ...dialog, error: null })
 }
 
-/** A refusal shows in the open dialog, or in chat once it has closed. */
 export function refuseBookmark(error: BookmarkError) {
+  if (watchMode) {
+    showBookmarkDialog(null, error)
+    return
+  }
   if (get(bookmarkDialog)) {
     bookmarkDialog.update((dialog) => dialog && { ...dialog, error })
   } else {
@@ -104,6 +124,7 @@ export function applyBlessResult(data: {
 }
 
 export function resetBookmarks() {
+  watchBookmarksLoaded = false
   bookmarks.set([])
   bookmarkDialog.set(null)
   blessSession.set(null)

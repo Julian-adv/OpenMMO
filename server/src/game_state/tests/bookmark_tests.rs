@@ -5,6 +5,11 @@ use onlinerpg_shared::bookmark::{
 use onlinerpg_shared::pathfinding::{RuntimeFloorGrid, RuntimePassability};
 
 const CAMP: (f32, f32) = (800.0, 800.0);
+const AWAY: Position = Position {
+    x: 3_000.0,
+    y: 5.0,
+    z: 800.0,
+};
 
 async fn setup(tag: &str, gold: i64) -> (GameState, crate::auth::AuthService, i64, DirectRx) {
     let game = make_flat_world_game_state(tag);
@@ -16,6 +21,25 @@ async fn setup(tag: &str, gold: i64) -> (GameState, crate::auth::AuthService, i6
         .await;
     let rx = game.register_direct_channel(&pid("Marker")).await;
     (game, auth, character.id, rx)
+}
+
+async fn setup_away_from_camp(
+    tag: &str,
+    bag: Vec<onlinerpg_shared::inventory::ItemInstance>,
+) -> (GameState, crate::auth::AuthService, Bookmark, DirectRx) {
+    let (game, auth, _, mut rx) = setup(tag, 0).await;
+    let id = pid("Marker");
+    game.save_bookmark(&id, "Camp".into(), &auth).await;
+    let camp = bookmarks(&mut rx).remove(0);
+    game.teleport_player(&id, AWAY, 0.0, 0).await;
+    game.inventories.write().await.insert(
+        id,
+        PlayerInventory {
+            bag,
+            ..Default::default()
+        },
+    );
+    (game, auth, camp, rx)
 }
 
 fn bookmarks(rx: &mut DirectRx) -> Vec<Bookmark> {
@@ -71,23 +95,12 @@ async fn a_bookmark_is_saved_where_the_character_stands_on_the_surface() {
 
 #[tokio::test]
 async fn only_a_blessed_scroll_read_out_of_combat_reaches_the_bookmark() {
-    let (game, auth, _, mut rx) = setup("bookmark_teleport", 0).await;
+    let (game, auth, camp, mut rx) = setup_away_from_camp(
+        "bookmark_teleport",
+        vec![bag_item(100, SCROLL, 1), bag_item(101, BLESSED_SCROLL, 2)],
+    )
+    .await;
     let id = pid("Marker");
-    game.save_bookmark(&id, "Camp".into(), &auth).await;
-    let camp = bookmarks(&mut rx).remove(0);
-    let away = Position {
-        x: 3_000.0,
-        y: 5.0,
-        z: 800.0,
-    };
-    game.teleport_player(&id, away, 0.0, 0).await;
-    game.inventories.write().await.insert(
-        id,
-        PlayerInventory {
-            bag: vec![bag_item(100, SCROLL, 1), bag_item(101, BLESSED_SCROLL, 2)],
-            ..Default::default()
-        },
-    );
 
     game.teleport_to_bookmark(&id, 100, camp.id, &auth).await;
     assert_eq!(refusal(&mut rx), BookmarkError::NoControl);
@@ -103,7 +116,7 @@ async fn only_a_blessed_scroll_read_out_of_combat_reaches_the_bookmark() {
     game.teleport_to_bookmark(&id, 101, camp.id + 1, &auth)
         .await;
     assert_eq!(refusal(&mut rx), BookmarkError::Unknown);
-    assert_eq!(game.players.read().await[&id].position.x, away.x);
+    assert_eq!(game.players.read().await[&id].position.x, AWAY.x);
     assert_eq!(
         (
             bag_count(&game, &id, SCROLL).await,
@@ -116,30 +129,26 @@ async fn only_a_blessed_scroll_read_out_of_combat_reaches_the_bookmark() {
     let position = game.players.read().await[&id].position;
     assert_eq!((position.x, position.z), CAMP);
     assert_eq!(bag_count(&game, &id, BLESSED_SCROLL).await, 1);
+    let direct = drain(&mut rx);
+    assert!(
+        !direct
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Bookmarks { .. })),
+        "unwatched teleport skips redundant Bookmarks refresh"
+    );
 }
 
 #[tokio::test]
 async fn wearing_the_ring_of_teleport_control_aims_a_plain_scroll() {
-    let (game, auth, _, mut rx) = setup("bookmark_ring", 0).await;
+    let (game, auth, camp, mut rx) = setup_away_from_camp(
+        "bookmark_ring",
+        vec![
+            bag_item(100, SCROLL, 2),
+            bag_item(101, "ring_of_teleport_control", 1),
+        ],
+    )
+    .await;
     let id = pid("Marker");
-    game.save_bookmark(&id, "Camp".into(), &auth).await;
-    let camp = bookmarks(&mut rx).remove(0);
-    let away = Position {
-        x: 3_000.0,
-        y: 5.0,
-        z: 800.0,
-    };
-    game.teleport_player(&id, away, 0.0, 0).await;
-    game.inventories.write().await.insert(
-        id,
-        PlayerInventory {
-            bag: vec![
-                bag_item(100, SCROLL, 2),
-                bag_item(101, "ring_of_teleport_control", 1),
-            ],
-            ..Default::default()
-        },
-    );
     game.teleport_to_bookmark(&id, 100, camp.id, &auth).await;
     assert_eq!(refusal(&mut rx), BookmarkError::NoControl);
 
@@ -275,4 +284,47 @@ async fn a_spot_under_a_furniture_hull_can_be_bookmarked_but_a_room_cannot() {
     game.players.write().await.get_mut(&id).unwrap().position.x = CAMP.0 + 6.0;
     game.save_bookmark(&id, "Parlour".into(), &auth).await;
     assert_eq!(refusal(&mut rx), BookmarkError::NoLanding);
+}
+
+#[tokio::test]
+async fn teleporting_to_a_bookmark_announces_destination_and_refreshes_bookmarks_when_watched() {
+    let (game, auth, camp, mut rx) =
+        setup_away_from_camp("bookmark_watch_tp", vec![bag_item(101, BLESSED_SCROLL, 1)]).await;
+    let id = pid("Marker");
+
+    let watch = game.account_watch("watcher-account");
+    let _watch_rx = watch.attach().unwrap();
+    game.watch_player(id, &watch);
+
+    game.teleport_to_bookmark(&id, 101, camp.id, &auth).await;
+
+    let direct = drain(&mut rx);
+    let notice_pos = direct
+        .iter()
+        .position(|msg| {
+            matches!(
+                msg,
+                ServerMessage::SystemMessage {
+                    localization: Some(loc),
+                    message,
+                } if loc.code == "bookmark.teleported"
+                    && loc.params.get("name").map(String::as_str) == Some("Camp")
+                    && message == "Teleported to Camp."
+            )
+        })
+        .expect("localized bookmark.teleported system message");
+    let bookmarks_pos = direct
+        .iter()
+        .position(|msg| {
+            matches!(
+                msg,
+                ServerMessage::Bookmarks { bookmarks }
+                    if bookmarks.len() == 1 && bookmarks[0].name == "Camp"
+            )
+        })
+        .expect("Bookmarks queued on direct stream when watched");
+    assert!(
+        bookmarks_pos > notice_pos,
+        "Bookmarks must follow PlayerTeleported and SystemMessage in FIFO order: {direct:?}"
+    );
 }

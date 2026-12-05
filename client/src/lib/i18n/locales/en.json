@@ -127,6 +127,7 @@
   "bookmark.go": "Go",
   "bookmark.random": "Teleport at random",
   "bookmark.hint": "Saves the spot where you stand on the surface. A blessed Scroll of Teleportation can take you back here.",
+  "bookmark.teleported": "Teleported to {{name}}.",
   "bookmark.error.name": "Give it a name of 1 to 24 characters.",
   "bookmark.error.duplicate": "You already have a bookmark with that name.",
   "bookmark.error.full": "You cannot save any more bookmarks.",

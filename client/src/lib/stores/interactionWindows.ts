@@ -1,4 +1,4 @@
-import { blessSession } from './bookmarkStore'
+import { blessSession, bookmarkDialog } from './bookmarkStore'
 import { openEstateChest } from './estateStorageStore'
 import { shownTrophy } from './estateTrophyStore'
 import { mergerPledgeOpen } from './familyStore'
@@ -26,6 +26,7 @@ export function closeInteractionWindows() {
   impoundSession.set(null)
   shownTrophy.set(null)
   blessSession.set(null)
+  bookmarkDialog.set(null)
   salonSession.set(null)
   landClaimDialog.set(null)
   mergerPledgeOpen.set(false)

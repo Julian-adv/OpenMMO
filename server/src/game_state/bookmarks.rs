@@ -133,10 +133,22 @@ impl GameState {
     ) -> Result<(), BookmarkError> {
         self.may_aim_teleport(player_id, instance_id).await?;
         let character_id = self.bookmark_owner(player_id).await?;
+        let watched = self.is_watched(player_id);
         let db = auth.clone();
-        let bookmark = bookmark_db(move || db.bookmark(character_id, bookmark_id))
-            .await?
-            .ok_or(BookmarkError::Unknown)?;
+        let (bookmark, watched_bookmarks) = if watched {
+            let bookmarks = bookmark_db(move || db.bookmarks(character_id)).await?;
+            let bookmark = bookmarks
+                .iter()
+                .find(|b| b.id == bookmark_id)
+                .cloned()
+                .ok_or(BookmarkError::Unknown)?;
+            (bookmark, Some(bookmarks))
+        } else {
+            let bookmark = bookmark_db(move || db.bookmark(character_id, bookmark_id))
+                .await?
+                .ok_or(BookmarkError::Unknown)?;
+            (bookmark, None)
+        };
         let landing = self
             .bookmark_landing(character_id, bookmark.x, bookmark.z, auth)
             .await?;
@@ -144,6 +156,19 @@ impl GameState {
             .read_teleport_scroll(player_id, instance_id, landing, 0)
             .await
         {
+            self.send_system_message(
+                player_id,
+                super::localization::localized(
+                    "bookmark.teleported",
+                    format!("Teleported to {}.", bookmark.name),
+                )
+                .with_param("name", bookmark.name),
+            )
+            .await;
+            if let Some(bookmarks) = watched_bookmarks {
+                self.send_direct_message(player_id, ServerMessage::Bookmarks { bookmarks })
+                    .await;
+            }
             Ok(())
         } else {
             Err(BookmarkError::Failed)

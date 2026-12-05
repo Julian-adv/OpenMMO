@@ -637,17 +637,22 @@ impl Game {
                 )
                 .await;
         }
-        if let Some(target) = strip_command(&message, "/goto") {
-            anyhow::ensure!(!target.is_empty(), "Usage: /goto <character name>");
-            return self
-                .admin_command(
-                    "/goto",
-                    ClientMessage::ChatMessage {
-                        message: format!("/goto {target}"),
-                    },
-                    &format!("Teleporting to {target}."),
-                )
-                .await;
+        for (command, usage, verb) in [
+            ("/goto", "<character name>", "Teleporting to"),
+            ("/give", "<item_id> [count]", "Gave"),
+        ] {
+            if let Some(args) = strip_command(&message, command) {
+                anyhow::ensure!(!args.is_empty(), "Usage: {command} {usage}");
+                return self
+                    .admin_command(
+                        command,
+                        ClientMessage::ChatMessage {
+                            message: format!("{command} {args}"),
+                        },
+                        &format!("{verb} {args}."),
+                    )
+                    .await;
+            }
         }
         if let Some(name) = strip_command(&message, "/debug") {
             let outcome = if name.is_empty() {

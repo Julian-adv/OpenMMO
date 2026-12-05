@@ -127,6 +127,7 @@
   "bookmark.go": "이동",
   "bookmark.random": "무작위로 이동",
   "bookmark.hint": "지상에서 서 있는 자리를 저장합니다. 축복받은 순간이동 주문서를 읽으면 이곳으로 돌아올 수 있습니다.",
+  "bookmark.teleported": "{{name}}(으)로 순간이동했습니다.",
   "bookmark.error.name": "이름은 1~24자로 적어 주세요.",
   "bookmark.error.duplicate": "같은 이름의 북마크가 이미 있습니다.",
   "bookmark.error.full": "북마크를 더 저장할 수 없습니다.",

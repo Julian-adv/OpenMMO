@@ -3,7 +3,9 @@
   import { t } from '../i18n'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
   import { gameStore } from '../stores/gameStore'
+  import { closeOnLeaveOrigin } from '../utils/closeOnLeave'
   import { travelDistance } from '../utils/autoTravel'
   import { formatDistance } from '../utils/formatDistance'
   import {
@@ -30,6 +32,10 @@
   const close = () => bookmarkDialog.set(null)
 
   $effect(() => mountOverlay('bookmarks', close))
+  $effect(() => {
+    if (!watchMode || !$bookmarkDialog) return
+    return closeOnLeaveOrigin(3.5, close)
+  })
 
   function distance(bookmark: Bookmark) {
     return here ? travelDistance(here, bookmark) : 0
@@ -37,26 +43,26 @@
 
   function save(event: SubmitEvent) {
     event.preventDefault()
-    if (!newName.trim()) return
+    if (watchMode || !newName.trim()) return
     networkManager.sendSaveBookmark(newName)
     newName = ''
   }
 
   function rename(event: SubmitEvent) {
     event.preventDefault()
-    if (!renaming) return
+    if (watchMode || !renaming) return
     networkManager.sendRenameBookmark(renaming.id, renaming.name)
     renaming = null
   }
 
   function go(bookmark: Bookmark) {
-    if (scroll === null) return
+    if (watchMode || scroll === null) return
     networkManager.sendTeleportToBookmark(scroll, bookmark.id)
     close()
   }
 
   function goRandom() {
-    if (scroll === null) return
+    if (watchMode || scroll === null) return
     networkManager.sendTeleportScroll(scroll)
     close()
   }
@@ -111,33 +117,36 @@
             {:else}
               <span class="name">{bookmark.name}</span>
               <span class="distance">{formatDistance(distance(bookmark))}</span>
-              {#if scroll === null}
-                <button
-                  type="button"
-                  class="btn"
-                  onclick={() =>
-                    (renaming = { id: bookmark.id, name: bookmark.name })}
-                  >{$t('bookmark.rename')}</button
-                >
-                <button
-                  type="button"
-                  class="btn"
-                  onclick={() => networkManager.sendDeleteBookmark(bookmark.id)}
-                  >{$t('bookmark.delete')}</button
-                >
-              {:else}
-                <button
-                  type="button"
-                  class="btn primary"
-                  onclick={() => go(bookmark)}>{$t('bookmark.go')}</button
-                >
+              {#if !watchMode}
+                {#if scroll === null}
+                  <button
+                    type="button"
+                    class="btn"
+                    onclick={() =>
+                      (renaming = { id: bookmark.id, name: bookmark.name })}
+                    >{$t('bookmark.rename')}</button
+                  >
+                  <button
+                    type="button"
+                    class="btn"
+                    onclick={() =>
+                      networkManager.sendDeleteBookmark(bookmark.id)}
+                    >{$t('bookmark.delete')}</button
+                  >
+                {:else}
+                  <button
+                    type="button"
+                    class="btn primary"
+                    onclick={() => go(bookmark)}>{$t('bookmark.go')}</button
+                  >
+                {/if}
               {/if}
             {/if}
           </li>
         {/each}
       </ul>
     {/if}
-    {#if scroll === null}
+    {#if scroll === null && !watchMode}
       <form class="row" onsubmit={save}>
         <input
           bind:value={newName}
@@ -157,7 +166,7 @@
         {$t(`bookmark.error.${$bookmarkDialog.error}`)}
       </p>
     {/if}
-    {#if scroll !== null}
+    {#if scroll !== null && !watchMode}
       <div class="actions">
         <button type="button" class="btn" onclick={goRandom}
           >{$t('bookmark.random')}</button

@@ -256,6 +256,7 @@ import {
   applyBookmarks,
   openBlessing,
   refuseBookmark,
+  resetBookmarks,
 } from '../stores/bookmarkStore'
 import {
   applyFamilyState,
@@ -951,6 +952,7 @@ export function handleServerMessage(
     case 'WatchWaiting': {
       watchWaiting.set(true)
       closeInteractionWindows()
+      resetBookmarks()
       resetTeleportEffects()
       worldView.synchronized = false
       // The last place stays on screen until the next character joins.
@@ -967,6 +969,7 @@ export function handleServerMessage(
     case 'JoinSuccess': {
       if (watchMode) {
         closeInteractionWindows()
+        resetBookmarks()
         clearWorldEntities()
         watchedPlayerId.set(data.player.id)
       }
@@ -1221,16 +1224,35 @@ export function handleServerMessage(
         data.position.z,
         null
       )
+      const tpPosition =
+        tpDeckY !== null ? { ...data.position, y: tpDeckY } : data.position
       remotePlayerManager.teleportPlayer(
         data.player_id,
-        tpDeckY !== null ? { ...data.position, y: tpDeckY } : data.position,
+        tpPosition,
         data.rotation
       )
-      gameStore.update((state) => {
-        const player = state.otherPlayers.get(data.player_id)
-        if (player) player.floorLevel = data.floor_level
-        return state
-      })
+      const remote = state.otherPlayers.get(data.player_id)
+      const floorChanged =
+        remote !== undefined && remote.floorLevel !== data.floor_level
+      const isWatched =
+        watchMode &&
+        data.player_id === get(watchedPlayerId) &&
+        Boolean(state.currentPlayer)
+      if (floorChanged || isWatched) {
+        gameStore.update((s) => {
+          const player = s.otherPlayers.get(data.player_id)
+          if (player) player.floorLevel = data.floor_level
+          if (isWatched && s.currentPlayer) {
+            s.currentPlayer.position.set(
+              tpPosition.x,
+              tpPosition.y,
+              tpPosition.z
+            )
+            s.currentPlayer.rotation = data.rotation
+          }
+          return s
+        })
+      }
       break
     }
 

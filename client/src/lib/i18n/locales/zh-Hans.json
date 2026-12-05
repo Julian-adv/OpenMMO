@@ -127,6 +127,7 @@
   "bookmark.go": "前往",
   "bookmark.random": "随机传送",
   "bookmark.hint": "保存你在地面上所站的位置。阅读受祝福的传送卷轴即可回到这里。",
+  "bookmark.teleported": "已传送至{{name}}。",
   "bookmark.error.name": "名称请输入1到24个字符。",
   "bookmark.error.duplicate": "已有同名的标记。",
   "bookmark.error.full": "无法再保存更多标记。",

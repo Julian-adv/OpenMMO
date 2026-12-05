@@ -127,6 +127,7 @@
   "bookmark.go": "移動",
   "bookmark.random": "ランダムに転移",
   "bookmark.hint": "地上で立っている場所を保存します。祝福された転移の巻物を読むと、ここへ戻れます。",
+  "bookmark.teleported": "{{name}}に転移しました。",
   "bookmark.error.name": "名前は1～24文字で入力してください。",
   "bookmark.error.duplicate": "同じ名前のブックマークがすでにあります。",
   "bookmark.error.full": "これ以上ブックマークを保存できません。",
