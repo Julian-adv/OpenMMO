@@ -489,7 +489,7 @@ pub struct SharedState {
     /// entrances), keyed by a typed id. Entry fires a [Sighted] event so the
     /// LLM reacts mid-walk instead of at the next scheduled turn.
     sighted_pois: HashSet<String>,
-    combat_monsters: HashMap<String, tokio::time::Instant>,
+    combat_monsters: HashMap<String, (tokio::time::Instant, bool)>,
     /// Synthetic agent-side events (e.g. "player appeared nearby")
     agent_events: Vec<String>,
     /// Quote what other players and NPCs wrote (see `player_words`).

@@ -927,7 +927,7 @@ impl SharedState {
                 ..
             } => {
                 self.set_player_health(player_id, *current_health);
-                self.record_combat(monster_id, player_id);
+                self.record_combat(monster_id, player_id, true);
                 if self.self_player_id == Some(*player_id) {
                     self.combat_notify.notify_one();
                 }
@@ -937,13 +937,10 @@ impl SharedState {
                 victims,
                 ..
             } => {
-                let mut hit_self = false;
                 for v in victims {
                     self.set_player_health(&v.player_id, v.current_health);
-                    self.record_combat(monster_id, &v.player_id);
-                    hit_self |= self.self_player_id == Some(v.player_id);
                 }
-                if hit_self {
+                if self.record_combat_victims(monster_id, victims.iter().map(|v| &v.player_id)) {
                     self.combat_notify.notify_one();
                 }
             }
@@ -952,7 +949,7 @@ impl SharedState {
                 monster_id,
                 ..
             } => {
-                self.record_combat(monster_id, player_id);
+                self.record_combat(monster_id, player_id, false);
                 if self.self_player_id == Some(*player_id) {
                     self.last_player_attack_at = Some(tokio::time::Instant::now());
                     self.last_attack_rejected = None;

@@ -485,18 +485,20 @@ impl Game {
         Ok(out)
     }
 
-    /// Returns when the monster is gone, health runs low, or the turn runs out.
+    /// Returns when the fight ends, health runs low, or the turn runs out.
     async fn fight(
         state: &Arc<Mutex<SharedState>>,
         monster_id: &str,
         sprint: Option<bool>,
         retreat_hp_percent: Option<u32>,
-    ) -> &'static str {
+        continue_attackers: bool,
+    ) -> String {
         let retreat = retreat_hp_percent
             .unwrap_or(DEFAULT_RETREAT_HP_PERCENT)
             .min(100);
         let started = tokio::time::Instant::now();
         let combat_notify = state.lock().await.combat_notify.clone();
+        let mut target = monster_id.to_string();
         loop {
             {
                 let mut s = state.lock().await;
@@ -513,15 +515,25 @@ impl Game {
                 };
                 if let Some(reason) = stop_reason {
                     let _ = s.stop_auto_attack().await;
-                    return reason;
+                    return reason.to_string();
                 }
             }
-            if !tick_combat(state, monster_id, sprint).await {
-                return "The fight is over.";
+            if !tick_combat(state, &target, sprint).await {
+                let mut s = state.lock().await;
+                if s.monster_alive(&target) {
+                    s.forget_combat(&target);
+                } else if continue_attackers {
+                    if let Some(next_id) = s.next_attacker() {
+                        drop(s);
+                        target = next_id;
+                        continue;
+                    }
+                }
+                return "The fight is over.".to_string();
             }
             let remaining = ATTACK_TURN.saturating_sub(started.elapsed());
             if remaining.is_zero() {
-                return "Still fighting; call attack again to continue.";
+                return format!("Still fighting {target}; call attack again to continue.");
             }
             tokio::select! {
                 _ = combat_notify.notified() => {},
@@ -542,20 +554,30 @@ impl Game {
         &self,
         monster_id: &str,
         retreat_hp_percent: Option<u32>,
+        continue_attackers: Option<bool>,
     ) -> anyhow::Result<String> {
         let state = self.state().await?;
-        let outcome = Self::fight(&state, monster_id, None, retreat_hp_percent).await;
-        Ok(Self::report(&state, outcome).await)
+        let outcome = Self::fight(
+            &state,
+            monster_id,
+            None,
+            retreat_hp_percent,
+            continue_attackers.unwrap_or(true),
+        )
+        .await;
+        Ok(Self::report(&state, &outcome).await)
     }
 
     /// A final attack is fought like `attack`.
     pub async fn act(&self, actions: &[serde_json::Value]) -> anyhow::Result<String> {
         let state = self.state().await?;
         let outcome = match run_actions(&state, actions, may_say).await {
-            Some((monster_id, sprint)) => Self::fight(&state, &monster_id, sprint, None).await,
-            None => "",
+            Some((monster_id, sprint)) => {
+                Self::fight(&state, &monster_id, sprint, None, true).await
+            }
+            None => String::new(),
         };
-        Ok(Self::report(&state, outcome).await)
+        Ok(Self::report(&state, &outcome).await)
     }
 
     /// One line per action, or the full text of those mentioning `about`.
@@ -858,16 +880,28 @@ mod tests {
         }
     }
 
+    fn drain_commands(
+        rx: &mut tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+    ) -> Vec<onlinerpg_shared::ClientMessage> {
+        let mut cmds = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            cmds.push(msg);
+        }
+        cmds
+    }
+
     fn stopped_attacks(
         rx: &mut tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
     ) -> Vec<u32> {
-        let mut stopped = Vec::new();
-        while let Ok(msg) = rx.try_recv() {
-            if let onlinerpg_shared::ClientMessage::StopPlayerAttack { request_id } = msg {
-                stopped.push(request_id);
-            }
-        }
-        stopped
+        drain_commands(rx)
+            .into_iter()
+            .filter_map(|msg| match msg {
+                onlinerpg_shared::ClientMessage::StopPlayerAttack { request_id } => {
+                    Some(request_id)
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     #[tokio::test]
@@ -902,11 +936,76 @@ mod tests {
         assert!(initial_state_ready(&s));
     }
 
+    fn test_monster(id: &str, x: f32) -> onlinerpg_shared::Monster {
+        onlinerpg_shared::Monster {
+            id: id.into(),
+            monster_type: "slime".into(),
+            position: onlinerpg_shared::Position { x, y: 0.0, z: 0.0 },
+            rotation: 0.0,
+            health: 100,
+            max_health: 100,
+            state: onlinerpg_shared::MonsterState::Idle,
+            floor_level: 0,
+            level_override: None,
+            aggressive: false,
+            dormant: false,
+            scale: None,
+            lifecycle: Default::default(),
+            last_attack_at: 0,
+            siege: None,
+        }
+    }
+
+    fn started_attacks(
+        rx: &mut tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+    ) -> Vec<String> {
+        drain_commands(rx)
+            .into_iter()
+            .filter_map(|msg| match msg {
+                onlinerpg_shared::ClientMessage::StartPlayerAttack { monster_id, .. } => {
+                    Some(monster_id)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn monster_attack(monster_id: &str, current_health: u32) -> onlinerpg_shared::ServerMessage {
+        onlinerpg_shared::ServerMessage::MonsterAttackedPlayer {
+            monster_id: monster_id.into(),
+            player_id: 1.into(),
+            hit: current_health < 100,
+            roll: 14,
+            damage: 100u32.saturating_sub(current_health),
+            current_health,
+            ranged: false,
+        }
+    }
+
+    fn spawn_kills(
+        state: &std::sync::Arc<tokio::sync::Mutex<agent_client::state::SharedState>>,
+        monster_ids: &'static [&'static str],
+    ) {
+        let state = std::sync::Arc::clone(state);
+        tokio::spawn(async move {
+            for &id in monster_ids {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                state
+                    .lock()
+                    .await
+                    .push_event(onlinerpg_shared::ServerMessage::MonsterDead {
+                        monster_id: id.into(),
+                        dropped_weapon_item_def_id: None,
+                    });
+            }
+        });
+    }
+
     fn fight_test_state() -> (
         std::sync::Arc<tokio::sync::Mutex<agent_client::state::SharedState>>,
         tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
     ) {
-        use onlinerpg_shared::{Monster, MonsterState, Position, ServerMessage};
+        use onlinerpg_shared::ServerMessage;
         use std::sync::Arc;
         use tokio::sync::Mutex;
 
@@ -915,30 +1014,8 @@ mod tests {
             player: test_player(100),
             is_admin: false,
         });
-        s.nearby_monsters.insert(
-            "m1".into(),
-            Monster {
-                id: "m1".into(),
-                monster_type: "slime".into(),
-                position: Position {
-                    x: 1.0,
-                    y: 0.0,
-                    z: 0.0,
-                },
-                rotation: 0.0,
-                health: 100,
-                max_health: 100,
-                state: MonsterState::Idle,
-                floor_level: 0,
-                level_override: None,
-                aggressive: false,
-                dormant: false,
-                scale: None,
-                lifecycle: Default::default(),
-                last_attack_at: 0,
-                siege: None,
-            },
-        );
+        s.nearby_monsters
+            .insert("m1".into(), test_monster("m1", 1.0));
         (Arc::new(Mutex::new(s)), rx)
     }
 
@@ -948,20 +1025,18 @@ mod tests {
         use onlinerpg_shared::ClientMessage;
 
         let (state, mut rx) = fight_test_state();
-        let outcome = Game::fight(&state, "m1", None, None).await;
-        assert_eq!(outcome, "Still fighting; call attack again to continue.");
+        let outcome = Game::fight(&state, "m1", None, None, true).await;
+        assert_eq!(outcome, "Still fighting m1; call attack again to continue.");
 
-        let mut starts = 0;
-        let mut stops = 0;
-        while let Ok(msg) = rx.try_recv() {
-            match msg {
-                ClientMessage::StartPlayerAttack { monster_id, .. } if monster_id == "m1" => {
-                    starts += 1;
-                }
-                ClientMessage::StopPlayerAttack { .. } => stops += 1,
-                _ => {}
-            }
-        }
+        let cmds = drain_commands(&mut rx);
+        let starts = cmds
+            .iter()
+            .filter(|m| matches!(m, ClientMessage::StartPlayerAttack { monster_id, .. } if monster_id == "m1"))
+            .count();
+        let stops = cmds
+            .iter()
+            .filter(|m| matches!(m, ClientMessage::StopPlayerAttack { .. }))
+            .count();
         assert_eq!(starts, 1);
         assert_eq!(stops, 0);
         assert!(state.lock().await.is_auto_attacking("m1"));
@@ -970,7 +1045,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn fight_stops_auto_attack_on_retreat_hp() {
         use super::Game;
-        use onlinerpg_shared::ServerMessage;
         use std::sync::Arc;
         use std::time::Duration;
 
@@ -978,21 +1052,10 @@ mod tests {
         let hit_state = Arc::clone(&state);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            hit_state
-                .lock()
-                .await
-                .push_event(ServerMessage::MonsterAttackedPlayer {
-                    monster_id: "m1".into(),
-                    player_id: 1.into(),
-                    hit: true,
-                    roll: 18,
-                    damage: 80,
-                    current_health: 20,
-                    ranged: false,
-                });
+            hit_state.lock().await.push_event(monster_attack("m1", 20));
         });
 
-        let outcome = Game::fight(&state, "m1", None, Some(30)).await;
+        let outcome = Game::fight(&state, "m1", None, Some(30), true).await;
         assert_eq!(
             outcome,
             "Your health is below the retreat threshold; the attack stopped."
@@ -1004,27 +1067,84 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn fight_ends_immediately_when_monster_dies() {
         use super::Game;
-        use onlinerpg_shared::ServerMessage;
-        use std::sync::Arc;
         use std::time::Duration;
 
         let (state, mut rx) = fight_test_state();
         let started = tokio::time::Instant::now();
-        let kill_state = Arc::clone(&state);
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            kill_state
-                .lock()
-                .await
-                .push_event(ServerMessage::MonsterDead {
-                    monster_id: "m1".into(),
-                    dropped_weapon_item_def_id: None,
-                });
-        });
+        spawn_kills(&state, &["m1"]);
 
-        let outcome = Game::fight(&state, "m1", None, None).await;
+        let outcome = Game::fight(&state, "m1", None, None, true).await;
         assert_eq!(outcome, "The fight is over.");
         assert!(started.elapsed() < Duration::from_millis(500));
         assert_eq!(stopped_attacks(&mut rx), [1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_chains_nearby_attackers_and_ignores_passive_monsters() {
+        use super::Game;
+        use onlinerpg_shared::ServerMessage;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("m2".into(), test_monster("m2", 1.2));
+            s.nearby_monsters
+                .insert("m3".into(), test_monster("m3", 1.1));
+            s.push_event(monster_attack("m2", 100));
+            s.push_event(ServerMessage::PlayerAttacked {
+                player_id: 1.into(),
+                monster_id: "m3".into(),
+                hit: true,
+                roll: 12,
+                damage: 3,
+                critical: false,
+                ammo_item_def_id: None,
+                dagger_strike: None,
+                charge: false,
+            });
+        }
+        spawn_kills(&state, &["m1", "m2"]);
+
+        let outcome = Game::fight(&state, "m1", None, None, true).await;
+        assert_eq!(outcome, "The fight is over.");
+        assert_eq!(started_attacks(&mut rx), ["m1", "m2"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_can_opt_out_of_chaining_attackers() {
+        use super::Game;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("m2".into(), test_monster("m2", 1.2));
+            s.push_event(monster_attack("m2", 95));
+        }
+        spawn_kills(&state, &["m1"]);
+
+        let outcome = Game::fight(&state, "m1", None, None, false).await;
+        assert_eq!(outcome, "The fight is over.");
+        assert_eq!(started_attacks(&mut rx), ["m1"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_reports_switched_target_on_turn_timeout() {
+        use super::Game;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("m2".into(), test_monster("m2", 1.2));
+            s.push_event(monster_attack("m2", 100));
+        }
+        spawn_kills(&state, &["m1"]);
+
+        let outcome = Game::fight(&state, "m1", None, None, true).await;
+        assert_eq!(outcome, "Still fighting m2; call attack again to continue.");
+        assert_eq!(started_attacks(&mut rx), ["m1", "m2"]);
+        assert!(state.lock().await.is_auto_attacking("m2"));
     }
 }

@@ -2,6 +2,7 @@ use super::*;
 
 const COMBAT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const ASSIST_RANGE_M: f32 = 20.0;
+const RETALIATE_RANGE_M: f32 = 10.0;
 
 impl SharedState {
     pub(crate) fn dialogue_only(&self) -> bool {
@@ -34,11 +35,29 @@ impl SharedState {
             )
     }
 
-    fn record_self_combat(&mut self, monster_id: &str) {
+    pub(super) fn record_self_combat(&mut self, monster_id: &str, attacked_self: bool) {
+        let now = tokio::time::Instant::now();
         self.combat_monsters
-            .retain(|_, at| at.elapsed() < COMBAT_IDLE_TIMEOUT);
-        self.combat_monsters
-            .insert(monster_id.into(), tokio::time::Instant::now());
+            .retain(|_, (at, _)| now.saturating_duration_since(*at) < COMBAT_IDLE_TIMEOUT);
+        if let Some((at, struck)) = self.combat_monsters.get_mut(monster_id) {
+            *at = now;
+            *struck |= attacked_self;
+        } else {
+            self.combat_monsters
+                .insert(monster_id.into(), (now, attacked_self));
+        }
+    }
+
+    /// Nearest live monster on our floor that recently attacked us.
+    pub fn next_attacker(&self) -> Option<String> {
+        if self.player_trade_in_progress() || self.missing_ammo().is_some() {
+            return None;
+        }
+        let player = self
+            .self_player
+            .as_ref()
+            .filter(|p| p.health > 0 && !p.petrified)?;
+        self.nearest_recent_combat(player, self.attack_reach().max(RETALIATE_RANGE_M), true)
     }
 
     /// The nearest live monster that recently struck a self-defending
@@ -48,7 +67,7 @@ impl SharedState {
             .live_official_npc()
             .filter(|p| crate::shop_info::self_defense(&p.name))?;
         let reach = self.attack_reach();
-        self.nearest_recent_combat(player, reach)
+        self.nearest_recent_combat(player, reach, false)
     }
 
     /// Whether we join the fights of those around us.
@@ -67,7 +86,7 @@ impl SharedState {
     /// The nearest monster in a recent fight a protector should run to.
     pub(crate) fn assist_target(&self) -> Option<String> {
         let player = self.live_official_npc().filter(|_| self.protects())?;
-        self.nearest_recent_combat(player, ASSIST_RANGE_M)
+        self.nearest_recent_combat(player, ASSIST_RANGE_M, false)
     }
 
     fn live_official_npc(&self) -> Option<&Player> {
@@ -76,20 +95,72 @@ impl SharedState {
             .filter(|p| p.is_official_npc && p.health > 0)
     }
 
-    fn nearest_recent_combat(&self, player: &Player, range: f32) -> Option<String> {
-        self.recent_combat_monsters()
-            .filter_map(|(id, monster)| {
-                let monster = monster.filter(|m| live_on_floor(m, player.floor_level))?;
+    fn nearest_recent_combat(
+        &self,
+        player: &Player,
+        range: f32,
+        attacked_self_only: bool,
+    ) -> Option<String> {
+        let now = tokio::time::Instant::now();
+        let range_sq = range * range;
+        self.combat_monsters
+            .iter()
+            .filter(|(_, (at, struck))| {
+                (!attacked_self_only || *struck)
+                    && now.saturating_duration_since(*at) < COMBAT_IDLE_TIMEOUT
+            })
+            .filter_map(|(id, _)| {
+                let monster = self
+                    .nearby_monsters
+                    .get(id)
+                    .filter(|m| live_on_floor(m, player.floor_level))?;
                 let dist_sq = player.position.dist_xz_sq(&monster.position);
-                (dist_sq <= range.powi(2)).then_some((dist_sq, id))
+                (dist_sq <= range_sq).then_some((dist_sq, id))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id.clone())
     }
 
+    pub(super) fn record_combat_victims<'a>(
+        &mut self,
+        monster_id: &str,
+        victims: impl IntoIterator<Item = &'a PlayerId>,
+    ) -> bool {
+        let mut hit_self = false;
+        let mut assist = false;
+        let protector = self
+            .live_official_npc()
+            .filter(|p| crate::shop_info::protects(&p.name))
+            .map(|p| (p.floor_level, p.position));
+        for player_id in victims {
+            if self.self_player_id.as_ref() == Some(player_id) {
+                hit_self = true;
+            } else if !hit_self && !assist {
+                if let (Some((floor, pos)), Some(other)) =
+                    (protector, self.nearby_players.get(player_id))
+                {
+                    if other.floor_level == floor
+                        && other.position.dist_xz_sq(&pos) <= ASSIST_RANGE_M * ASSIST_RANGE_M
+                    {
+                        assist = true;
+                    }
+                }
+            }
+        }
+        if hit_self || assist {
+            self.record_self_combat(monster_id, hit_self);
+        }
+        hit_self
+    }
+
     /// A blow traded with `player_id`: ours always counts, and a protector
     /// takes up the fight of anyone within `ASSIST_RANGE_M`.
-    pub(super) fn record_combat(&mut self, monster_id: &str, player_id: &PlayerId) {
+    pub(super) fn record_combat(
+        &mut self,
+        monster_id: &str,
+        player_id: &PlayerId,
+        monster_attacked: bool,
+    ) {
         let mine = self.self_player_id.as_ref() == Some(player_id);
         let near = || {
             let me = self.live_official_npc()?;
@@ -99,13 +170,15 @@ impl SharedState {
                     && other.position.dist_xz_sq(&me.position) <= ASSIST_RANGE_M.powi(2),
             )
         };
-        if mine || (self.protects() && near() == Some(true)) {
-            self.record_self_combat(monster_id);
+        if mine {
+            self.record_self_combat(monster_id, monster_attacked);
+        } else if self.protects() && near() == Some(true) {
+            self.record_self_combat(monster_id, false);
         }
     }
 
     /// A chase that failed leaves the monster alone until it strikes again.
-    pub(crate) fn forget_combat(&mut self, monster_id: &str) {
+    pub fn forget_combat(&mut self, monster_id: &str) {
         self.combat_monsters.remove(monster_id);
     }
 
@@ -137,17 +210,14 @@ impl SharedState {
         let Some(player) = self.live_official_npc() else {
             return false;
         };
-        self.recent_combat_monsters()
-            .any(|(_, monster)| monster.is_none_or(|m| live_on_floor(m, player.floor_level)))
-    }
-
-    /// Monsters in a fight with us within the idle timeout, with their
-    /// current state when still in sight.
-    fn recent_combat_monsters(&self) -> impl Iterator<Item = (&String, Option<&Monster>)> {
-        self.combat_monsters
-            .iter()
-            .filter(|(_, at)| at.elapsed() < COMBAT_IDLE_TIMEOUT)
-            .map(|(id, _)| (id, self.nearby_monsters.get(id)))
+        let now = tokio::time::Instant::now();
+        self.combat_monsters.iter().any(|(id, (at, _))| {
+            now.saturating_duration_since(*at) < COMBAT_IDLE_TIMEOUT
+                && self
+                    .nearby_monsters
+                    .get(id)
+                    .is_none_or(|m| live_on_floor(m, player.floor_level))
+        })
     }
 
     /// How much farther than us a living named player in sight stands from `(x, z)`.
