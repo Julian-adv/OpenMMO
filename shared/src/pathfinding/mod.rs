@@ -34,8 +34,8 @@ pub use query::{
     get_floor_y_base, goal_floor_at, in_stairwell_span, is_cardinal_move_blocked, is_cell_sealed,
     is_cell_under_furniture, is_circle_blocked_by_passability, is_circle_blocked_on_floor,
     is_doorway, is_movement_blocked, is_movement_blocked_for_mover, is_on_building_floor,
-    leg_touches_stairwell, ranged_attack_line_blocked, snap_goal_into_floor, start_floor_at,
-    storey_ground_y, supporting_floor_y, BlockInfo,
+    leg_touches_stairwell, ranged_attack_line_blocked, snap_goal_into_floor, stairwell_exit_along,
+    start_floor_at, storey_ground_y, supporting_floor_y, BlockInfo,
 };
 pub use smooth::{
     find_and_smooth_path, find_and_smooth_path_avoiding, find_and_smooth_path_avoiding_with_budget,

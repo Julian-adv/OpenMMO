@@ -1170,16 +1170,30 @@ pub(super) fn storey_goal_floor_at(cache: &PassabilityCache, x: f32, z: f32, y: 
     start_floor_among(cache, x, z, y, |rp| rp.is_ground)
 }
 
-fn start_floor_among(
+pub fn stairwell_exit_along(
     cache: &PassabilityCache,
     x: f32,
     z: f32,
     y: f32,
+    waypoints: &[super::PathWaypoint],
+) -> Option<(f32, f32)> {
+    let (ox, oz, stair) = mid_stairwell_at(cache, x, z, y, |_| true)?;
+    waypoints.iter().find_map(|wp| {
+        let (step, n) = stair_step(stair, wp.x.floor() as i32 - ox, wp.z.floor() as i32 - oz)?;
+        (step == 0 || step == n - 1).then_some((wp.x, wp.z))
+    })
+}
+
+fn mid_stairwell_at<'a>(
+    cache: &'a PassabilityCache,
+    x: f32,
+    z: f32,
+    y: f32,
     keep: impl Fn(&RuntimePassability) -> bool,
-) -> u8 {
+) -> Option<(i32, i32, &'a super::StairwellInfo)> {
     let cx = x.floor() as i32;
     let cz = z.floor() as i32;
-    let mut best: Option<(f32, u8)> = None;
+    let mut best: Option<(f32, i32, i32, &'a super::StairwellInfo)> = None;
 
     for rp in cache.values().filter(|rp| keep(rp)) {
         if x < rp.min_x || x > rp.max_x || z < rp.min_z || z > rp.max_z {
@@ -1199,14 +1213,24 @@ fn start_floor_among(
             };
             let f = step as f32 / (n - 1) as f32;
             let dist = (y - (lower_y + (upper_y - lower_y) * f)).abs();
-            if best.is_none_or(|(best_dist, _)| dist < best_dist) {
-                best = Some((dist, stair.lower_floor));
+            if best.is_none_or(|(best_dist, _, _, _)| dist < best_dist) {
+                best = Some((dist, ox, oz, stair));
             }
         }
     }
 
-    match best {
-        Some((_, floor)) => floor,
+    best.map(|(_, ox, oz, stair)| (ox, oz, stair))
+}
+
+fn start_floor_among(
+    cache: &PassabilityCache,
+    x: f32,
+    z: f32,
+    y: f32,
+    keep: impl Fn(&RuntimePassability) -> bool,
+) -> u8 {
+    match mid_stairwell_at(cache, x, z, y, &keep) {
+        Some((_, _, stair)) => stair.lower_floor,
         None => nearest_floor_among(cache.values().filter(|rp| keep(rp)), x, z, y),
     }
 }

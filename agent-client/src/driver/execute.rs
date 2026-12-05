@@ -2595,6 +2595,30 @@ async fn move_to_dungeon_floor(
 
     // Leg 1: get onto the dungeon's own grid on the surface.
     if outside || depth.is_none_or(|d| d == 0) {
+        if !outside && floor_level < 0 {
+            let mut cur = floor_level.unsigned_abs();
+            while cur > 1 {
+                cur -= 1;
+                let Some(pos) = dungeon.ascent_position(cur) else {
+                    break;
+                };
+                match execute_move(state, pos.x, pos.z, dungeon.passability_floor(cur), sprint)
+                    .await
+                {
+                    MoveResult::Blocked(_) => {
+                        warn!("Could not reach the {} entrance", dungeon.name);
+                        let mut s = state.lock().await;
+                        s.push_agent_event(format!(
+                            "[MoveFailed] You could not reach the entrance of {}.",
+                            dungeon.name
+                        ));
+                        return;
+                    }
+                    MoveResult::Died => return,
+                    MoveResult::Arrived | MoveResult::Error => {}
+                }
+            }
+        }
         let entrance = dungeon.entrance;
         match execute_move(state, entrance.x, entrance.z, 0, sprint).await {
             MoveResult::Blocked(_) => {
@@ -2634,14 +2658,55 @@ async fn move_to_dungeon_floor(
     }
     let depth = depth.unwrap_or(1);
 
-    // Leg 2: descend. The shared A* walks the stair shafts on its own; the
-    // mover opens whatever doors stand in the way.
-    let Some(landing) = dungeon.arrival_position(depth) else {
-        return;
+    let mut cur_depth = {
+        let s = state.lock().await;
+        if s.self_floor_level < 0 {
+            s.self_floor_level.unsigned_abs()
+        } else {
+            0
+        }
     };
-    let (gx, gz) = goal_xz.unwrap_or((landing.x, landing.z));
-    let floor = dungeon.passability_floor(depth);
-    match execute_move(state, gx, gz, floor, sprint).await {
+    let mut final_result = MoveResult::Arrived;
+    while cur_depth != depth {
+        let next = if depth > cur_depth {
+            cur_depth + 1
+        } else {
+            cur_depth - 1
+        };
+        let step_pos = if depth > cur_depth {
+            dungeon.arrival_position(next)
+        } else {
+            dungeon.ascent_position(next)
+        };
+        let Some(pos) = step_pos else {
+            return;
+        };
+        final_result =
+            execute_move(state, pos.x, pos.z, dungeon.passability_floor(next), sprint).await;
+        match final_result {
+            MoveResult::Arrived => cur_depth = next,
+            _ => break,
+        }
+    }
+    if matches!(final_result, MoveResult::Arrived) {
+        if let Some((gx, gz)) = goal_xz {
+            let floor = dungeon.passability_floor(depth);
+            final_result = execute_move(state, gx, gz, floor, sprint).await;
+        } else if floor_level < 0 && floor_level.unsigned_abs() == depth {
+            let Some(landing) = dungeon.arrival_position(depth) else {
+                return;
+            };
+            final_result = execute_move(
+                state,
+                landing.x,
+                landing.z,
+                dungeon.passability_floor(depth),
+                sprint,
+            )
+            .await;
+        }
+    }
+    match final_result {
         MoveResult::Arrived => {
             info!("Agent reached {} floor {depth}", dungeon.name);
             let mut s = state.lock().await;

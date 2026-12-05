@@ -577,6 +577,62 @@ async fn xz_stair_goals_infer_height_and_floor_in_both_directions() {
 }
 
 #[tokio::test]
+async fn off_center_stair_landing_ascends_every_crypt_floor() {
+    for dungeon_id in ["old_crypt", "skeleton_crypt"] {
+        let game = make_test_game_state(&format!("off_center_stairs_{dungeon_id}"));
+        game.ensure_dungeon_runtime(dungeon_id).await;
+        let entrance = game.dungeon_defs.get(dungeon_id).unwrap().position();
+        let layouts = game.dungeons.read().await[dungeon_id].layouts.clone();
+        game.passability_write().insert(
+            dungeon::dungeon_cache_key(dungeon_id),
+            dungeon::dungeon_passability(&entrance, &layouts),
+        );
+        let player = make_player("climber", entrance.x, entrance.z);
+        let id = player.id;
+        game.add_player(player).await;
+        let mut rx = game.register_connection_channel(&id).await;
+        let mut req_id = 1u32;
+
+        for depth in 2..=(layouts.len() as u8) {
+            let layout = &layouts[depth as usize - 1];
+            let exit = dungeon::cell_center(&entrance, depth, layout.up_shaft.exit_cell());
+            let entry = dungeon::cell_center(&entrance, depth - 1, layout.up_shaft.entry_cell());
+            let (ox, oz) = if layout.up_shaft.along_z {
+                (-0.4, 0.0)
+            } else {
+                (0.0, -0.4)
+            };
+            let start = Position {
+                x: exit.x + ox,
+                y: dungeon::floor_height_at(&entrance, &layouts, depth, exit.x + ox, exit.z + oz)
+                    .unwrap(),
+                z: exit.z + oz,
+            };
+            {
+                let mut players = game.players.write().await;
+                let p = players.get_mut(&id).unwrap();
+                p.position = start;
+                p.floor_level = -(depth as i8);
+            }
+            while rx.try_recv().is_ok() {}
+            game.request_move_goal(id, req_id, entry.x, entry.z, false)
+                .await;
+            req_id += 1;
+            next_path(&mut rx).await;
+            advance(&game, id, 10.0).await;
+            let after = game.players.read().await[&id].clone();
+            assert_eq!(
+                after.floor_level,
+                -((depth - 1) as i8),
+                "{dungeon_id} floor {depth}->{} stuck at {:?}",
+                depth - 1,
+                after.position
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn map_edits_and_teleports_discard_search_results() {
     let (game, id, mut rx) = walker("goal_stale", false).await;
     let workers = game.path_search.reserve_workers().await;

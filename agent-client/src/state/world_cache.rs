@@ -715,6 +715,36 @@ impl WorldCache {
         self.furniture_placements.insert((rx, rz), placements);
     }
 
+    pub fn is_door_open(&self, door: &DoorId) -> bool {
+        match door {
+            DoorId::House {
+                house_id,
+                room_index,
+                wall_dir,
+                segment_index,
+            } => self
+                .houses
+                .get(house_id)
+                .and_then(|h| h.rooms.get(*room_index as usize))
+                .and_then(|r| r.wall(*wall_dir).get(*segment_index as usize))
+                .is_some_and(|w| w.is_open),
+            DoorId::Dungeon {
+                entrance_id,
+                depth,
+                door_id,
+            } => self
+                .dungeon_doors
+                .get(&(entrance_id.clone(), *depth))
+                .is_some_and(|set| set.contains(door_id)),
+            DoorId::Object {
+                rx,
+                rz,
+                object_id,
+                door,
+            } => self.object_doors.contains(&(*rx, *rz, *object_id, *door)),
+        }
+    }
+
     /// Apply a `DoorState`; a door that left view counts as shut.
     pub fn set_door(&mut self, door: &str, is_open: Option<bool>) {
         let is_open = is_open.unwrap_or(false);

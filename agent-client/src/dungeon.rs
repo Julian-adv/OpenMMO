@@ -131,6 +131,21 @@ impl Dungeon {
         ))
     }
 
+    /// Top landing of the shaft arriving from `depth + 1` (or the surface exit
+    /// at `depth == 0`), falling back to [`Self::arrival_position`].
+    pub fn ascent_position(&self, depth: u8) -> Option<Position> {
+        if depth == 0 {
+            let first = self.layouts.first()?;
+            return Some(cell_center(&self.entrance, 0, first.up_shaft.entry_cell()));
+        }
+        let layout = self.layout_at(depth)?;
+        let cell = layout
+            .down_shaft
+            .as_ref()
+            .map_or_else(|| layout.up_shaft.exit_cell(), |s| s.entry_cell());
+        Some(cell_center(&self.entrance, depth, cell))
+    }
+
     /// Every chest someone at `pos` on `depth` can see: the ones sharing their
     /// room, nearest first. Empty from a corridor or a stair landing outside
     /// every room, and empty from the next room over however close the chest

@@ -326,6 +326,10 @@ async fn walk_inner(
         };
         let delta = PlanarDelta::between(&me.position, &target);
         let target_floor = to.floor(&s);
+        let server_floor =
+            onlinerpg_shared::dungeon::passability_floor_for_level(s.self_floor_level);
+        let current_floor = s.passability_floor();
+        let on_target_floor = current_floor == target_floor && server_floor == target_floor;
         let already_stopped = request_id.is_none()
             && !matches!(
                 s.move_status,
@@ -333,7 +337,7 @@ async fn walk_inner(
             );
         if (!schedule || already_stopped)
             && delta.dist <= tuning.arrive_range
-            && s.passability_floor() == target_floor
+            && on_target_floor
             && !(tuning.needs_clear_line && s.attack_line_blocked(target.x, target.z))
         {
             return Walked::Arrived;
@@ -353,7 +357,7 @@ async fn walk_inner(
         if schedule
             && terminal
             && delta.dist <= SCHEDULE_ARRIVAL_RADIUS
-            && s.passability_floor() == target_floor
+            && on_target_floor
             && !house_wall_between(&s, &me.position, &target)
             && matches!(
                 status,
@@ -382,7 +386,6 @@ async fn walk_inner(
                 PlanarDelta::to_xz(&me.position, x, z).dist <= REROUTE_THRESHOLD
             });
         let schedule_failed = schedule && terminal && (request_is_final || stuck);
-        let current_floor = s.passability_floor();
         let target_moved = moving
             && sent_at.elapsed() >= Duration::from_millis(200)
             && (last_floor != Some(current_floor)
@@ -395,32 +398,89 @@ async fn walk_inner(
             last_floor = Some(current_floor);
             let mut goal = (target.x, target.z);
             let mut final_goal = true;
-            if !schedule_failed && current_floor != target_floor {
-                let route = s.find_path_to(target.x, target.z, target_floor);
-                if let Some(point) = route.waypoints.iter().find(|p| p.floor != current_floor) {
-                    goal = (point.x, point.z);
-                    final_goal = false;
+            let mut cross_floor_blocked = false;
+            let mut same_floor_leg_target = None;
+            let step_dest = (server_floor != target_floor)
+                .then(|| dungeon_step_dest(&s, target_floor))
+                .flatten();
+            if !schedule_failed && server_floor != target_floor {
+                let (plan_x, plan_z, plan_floor) =
+                    step_dest.unwrap_or((target.x, target.z, target_floor));
+                if current_floor != server_floor {
+                    let world = s.world_cache.read().unwrap();
+                    let cache = world.passability_cache();
+                    let route = pathfinding::find_path(
+                        me.position.x,
+                        me.position.z,
+                        current_floor,
+                        plan_x,
+                        plan_z,
+                        plan_floor,
+                        cache,
+                        onlinerpg_shared::dungeon::path_max_nodes(current_floor, plan_floor),
+                    );
+                    if let Some(landing) = pathfinding::stairwell_exit_along(
+                        cache,
+                        me.position.x,
+                        me.position.z,
+                        me.position.y,
+                        &route.waypoints,
+                    ) {
+                        goal = landing;
+                        final_goal = false;
+                    } else {
+                        cross_floor_blocked = step_dest.is_some();
+                    }
+                } else {
+                    let route = s.find_path_to(plan_x, plan_z, plan_floor);
+                    if let Some(idx) = route
+                        .waypoints
+                        .iter()
+                        .position(|p| p.floor != current_floor)
+                    {
+                        let point = &route.waypoints[idx];
+                        goal = (point.x, point.z);
+                        final_goal = false;
+                        if idx > 0 {
+                            let prev = &route.waypoints[idx - 1];
+                            same_floor_leg_target = Some((prev.x, prev.z));
+                        }
+                    } else {
+                        cross_floor_blocked = step_dest.is_some();
+                    }
                 }
             }
-            let stalled = terminal && status != Some(MoveStatus::Arrived);
-            if let Some(leg) = last_goal.filter(|_| stalled && request_is_planned) {
+            let leg_failed = terminal && status != Some(MoveStatus::Arrived);
+            if let Some(leg) = last_goal.filter(|_| leg_failed && request_is_planned) {
                 long_route.leg_failed(s.world_cache.read().unwrap().passability_cache(), leg);
             }
             let here = (me.position.x, me.position.z);
             let mut planned = None;
-            if PlanarDelta::to_xz(&me.position, goal.0, goal.1).dist > MAX_LEG {
+            if !cross_floor_blocked
+                && PlanarDelta::to_xz(&me.position, goal.0, goal.1).dist > MAX_LEG
+            {
                 if fixed && target_floor == 0 && current_floor == 0 {
                     let world = s.world_cache.read().unwrap();
                     planned = long_route.leg(world.passability_cache(), here, goal);
+                    goal = planned.unwrap_or_else(|| toward(here, goal));
+                } else if current_floor != 0 {
+                    let leg_to = same_floor_leg_target.unwrap_or(goal);
+                    let world = s.world_cache.read().unwrap();
+                    goal = next_leg_to(world.passability_cache(), here, leg_to, current_floor);
+                } else {
+                    goal = toward(here, goal);
                 }
-                goal = planned.unwrap_or_else(|| toward(here, goal));
                 final_goal = false;
             }
             let changed = last_goal.is_none_or(|(x, z)| {
                 PlanarDelta::xz(x, z, goal.0, goal.1).dist > REROUTE_THRESHOLD
             });
-            if schedule_failed || (stalled && !changed) {
-                let door_dest = if current_floor != target_floor || s.self_floor_level < 0 {
+            let stalled =
+                terminal && (status != Some(MoveStatus::Arrived) || (request_is_final && !changed));
+            if schedule_failed || cross_floor_blocked || (stalled && !changed) {
+                let door_dest = if let Some(dest) = step_dest {
+                    dest
+                } else if server_floor != target_floor || s.self_floor_level < 0 {
                     (target.x, target.z, target_floor)
                 } else {
                     (goal.0, goal.1, current_floor)
@@ -473,6 +533,33 @@ async fn walk_inner(
         }
         drop(s);
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Immediate next-floor stair landing when crossing dungeon floors, avoiding
+/// unknown closed doors on intermediate floors.
+fn dungeon_step_dest(s: &SharedState, target_floor: u8) -> Option<(f32, f32, u8)> {
+    if s.self_floor_level >= 0 {
+        return None;
+    }
+    let current_depth = s.self_floor_level.unsigned_abs();
+    let target_level = onlinerpg_shared::dungeon::floor_level_for_passability(target_floor);
+    let dungeon = s.dungeon_here()?;
+    if target_level > s.self_floor_level {
+        let next = current_depth - 1;
+        let pos = dungeon.ascent_position(next)?;
+        let floor = if next == 0 {
+            0
+        } else {
+            dungeon.passability_floor(next)
+        };
+        Some((pos.x, pos.z, floor))
+    } else if target_level < s.self_floor_level {
+        let next = current_depth + 1;
+        let pos = dungeon.arrival_position(next)?;
+        Some((pos.x, pos.z, dungeon.passability_floor(next)))
+    } else {
+        None
     }
 }
 
@@ -849,6 +936,9 @@ async fn approach_and_toggle(
                 let mut s = state.lock().await;
                 if s.move_request_id != id {
                     return Probe::Aborted;
+                }
+                if s.world_cache.read().unwrap().is_door_open(&door.door) {
+                    return Probe::Toggled;
                 }
                 match s.move_status {
                     Some(MoveStatus::Arrived) => {
@@ -1402,6 +1492,203 @@ mod tests {
 
         assert_eq!(
             walk(&state, &WalkTo::GroundItem(42), false, None).await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mid_shaft_ascent_targets_stair_landing_before_upper_floor() {
+        let (mut s, dungeon, mut rx) = dungeon_state();
+        let depth = 3u8;
+        let layout = &dungeon.layouts()[depth as usize - 1];
+        let step = onlinerpg_shared::dungeon::cell_center(
+            &dungeon.entrance,
+            depth,
+            layout
+                .up_shaft
+                .step_cell(onlinerpg_shared::dungeon::SHAFT_LEN - 2, 0),
+        );
+        let step_y = onlinerpg_shared::dungeon::floor_height_at(
+            &dungeon.entrance,
+            dungeon.layouts(),
+            depth,
+            step.x,
+            step.z,
+        )
+        .unwrap();
+        let entry = onlinerpg_shared::dungeon::cell_center(
+            &dungeon.entrance,
+            depth - 1,
+            layout.up_shaft.entry_cell(),
+        );
+        let dest = dungeon.arrival_position(depth - 1).unwrap();
+        let target_floor = dungeon.passability_floor(depth - 1);
+
+        let mut player = test_player(step.x, step.z);
+        player.position.y = step_y;
+        player.floor_level = -(depth as i8);
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        s.self_floor_level = -(depth as i8);
+        assert_eq!(s.passability_floor(), target_floor);
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal {
+                request_id, x, z, ..
+            }) = rx.recv().await
+            else {
+                panic!("expected landing PlayerMoveGoal");
+            };
+            assert!(
+                PlanarDelta::xz(x, z, entry.x, entry.z).dist < 1.1,
+                "mid-shaft ascent must target upper landing ({:.1},{:.1}), got ({x:.1},{z:.1})",
+                entry.x,
+                entry.z
+            );
+            driver
+                .lock()
+                .await
+                .push_event(ServerMessage::PlayerMoveProgress {
+                    request_id,
+                    position: entry,
+                    rotation: 0.0,
+                    floor_level: -((depth - 1) as i8),
+                    server_time_ms: 0,
+                    next_waypoint: 0,
+                    speed: 5.0,
+                    status: MoveStatus::Arrived,
+                });
+            let Some(ClientMessage::PlayerMoveGoal {
+                request_id, x, z, ..
+            }) = rx.recv().await
+            else {
+                panic!("expected destination PlayerMoveGoal");
+            };
+            assert!(PlanarDelta::xz(x, z, dest.x, dest.z).dist < 1.1);
+            driver
+                .lock()
+                .await
+                .push_event(ServerMessage::PlayerMoveProgress {
+                    request_id,
+                    position: dest,
+                    rotation: 0.0,
+                    floor_level: -((depth - 1) as i8),
+                    server_time_ms: 0,
+                    next_waypoint: 0,
+                    speed: 5.0,
+                    status: MoveStatus::Arrived,
+                });
+        });
+
+        assert_eq!(
+            walk(
+                &state,
+                &WalkTo::Place {
+                    x: dest.x,
+                    z: dest.z,
+                    floor: target_floor,
+                },
+                false,
+                None,
+            )
+            .await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cross_floor_move_with_closed_door_approaches_door_and_skips_toggle_if_already_open() {
+        let (mut s, dungeon, mut rx) = dungeon_state();
+        let start = dungeon.arrival_position(1).unwrap();
+        let dest = dungeon.arrival_position(3).unwrap();
+        let target_floor = dungeon.passability_floor(3);
+        let mut player = test_player(start.x, start.z);
+        player.position.y = start.y;
+        player.floor_level = -1;
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        s.self_floor_level = -1;
+        let candidates = closed_doors_on_our_floor(&s);
+        let step_dest = dungeon_step_dest(&s, target_floor).unwrap();
+        assert!(
+            find_blocking_door(
+                &s.world_cache,
+                (start.x, start.z),
+                dungeon.passability_floor(1),
+                step_dest,
+                &candidates,
+            )
+            .is_some(),
+            "old_crypt floor 1 has a blocking door to floor 2"
+        );
+        let all_floor1_doors: Vec<String> = candidates.iter().map(|c| c.door.to_string()).collect();
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal {
+                request_id, x, z, ..
+            }) = rx.recv().await
+            else {
+                panic!("expected approach PlayerMoveGoal to blocking door");
+            };
+            assert!(
+                PlanarDelta::xz(x, z, dest.x, dest.z).dist > 2.0,
+                "must not send floor 3 coordinates ({:.1},{:.1}) on floor 1",
+                dest.x,
+                dest.z
+            );
+            // Doors become known open mid-approach (entering interest radius).
+            {
+                let s = driver.lock().await;
+                let mut world = s.world_cache.write().unwrap();
+                for door_id in &all_floor1_doors {
+                    world.set_door(door_id, Some(true));
+                }
+            }
+            // Next message must be a move to the stairs (not ToggleDoor!).
+            let Some(next) = rx.recv().await else {
+                panic!("expected next move after doors opened");
+            };
+            let ClientMessage::PlayerMoveGoal {
+                request_id: next_id,
+                ..
+            } = next
+            else {
+                panic!("must not toggle an already-open door, got {next:?}");
+            };
+            assert_ne!(next_id, request_id);
+            driver
+                .lock()
+                .await
+                .push_event(ServerMessage::PlayerMoveProgress {
+                    request_id: next_id,
+                    position: dest,
+                    rotation: 0.0,
+                    floor_level: -3,
+                    server_time_ms: 0,
+                    next_waypoint: 0,
+                    speed: 5.0,
+                    status: MoveStatus::Arrived,
+                });
+        });
+
+        assert_eq!(
+            walk(
+                &state,
+                &WalkTo::Place {
+                    x: dest.x,
+                    z: dest.z,
+                    floor: target_floor,
+                },
+                false,
+                None,
+            )
+            .await,
             Walked::Arrived
         );
         task.await.unwrap();
