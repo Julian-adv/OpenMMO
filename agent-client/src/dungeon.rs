@@ -146,6 +146,23 @@ impl Dungeon {
         Some(cell_center(&self.entrance, depth, cell))
     }
 
+    /// Next adjacent floor toward `target_depth`: `(next_depth, landing, passability_floor)`.
+    pub fn step_towards(&self, current_depth: u8, target_depth: u8) -> Option<(u8, Position, u8)> {
+        let (next, pos) = match target_depth.cmp(&current_depth) {
+            std::cmp::Ordering::Greater => {
+                let next = current_depth + 1;
+                (next, self.arrival_position(next)?)
+            }
+            std::cmp::Ordering::Less => {
+                let next = current_depth - 1;
+                (next, self.ascent_position(next)?)
+            }
+            std::cmp::Ordering::Equal => return None,
+        };
+        let floor = onlinerpg_shared::dungeon::passability_floor_for_level(-(next as i8));
+        Some((next, pos, floor))
+    }
+
     /// Every chest someone at `pos` on `depth` can see: the ones sharing their
     /// room, nearest first. Empty from a corridor or a stair landing outside
     /// every room, and empty from the next room over however close the chest

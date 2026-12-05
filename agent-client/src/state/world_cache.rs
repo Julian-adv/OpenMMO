@@ -734,8 +734,9 @@ impl WorldCache {
                 door_id,
             } => self
                 .dungeon_doors
-                .get(&(entrance_id.clone(), *depth))
-                .is_some_and(|set| set.contains(door_id)),
+                .iter()
+                .find(|((id, d), _)| id == entrance_id && d == depth)
+                .is_some_and(|(_, set)| set.contains(door_id)),
             DoorId::Object {
                 rx,
                 rz,

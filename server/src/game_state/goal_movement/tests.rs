@@ -519,10 +519,11 @@ fn client_coordinates_and_floor_reports_are_not_in_the_protocol() {
     }
 }
 
-#[tokio::test]
-async fn xz_stair_goals_infer_height_and_floor_in_both_directions() {
-    let game = make_test_game_state("goal_stairs");
-    let dungeon_id = "skeleton_crypt";
+async fn dungeon_game(
+    name: &str,
+    dungeon_id: &str,
+) -> (GameState, Position, Vec<dungeon::FloorLayout>) {
+    let game = make_test_game_state(name);
     game.ensure_dungeon_runtime(dungeon_id).await;
     let entrance = game.dungeon_defs.get(dungeon_id).unwrap().position();
     let layouts = game.dungeons.read().await[dungeon_id].layouts.clone();
@@ -530,6 +531,12 @@ async fn xz_stair_goals_infer_height_and_floor_in_both_directions() {
         dungeon::dungeon_cache_key(dungeon_id),
         dungeon::dungeon_passability(&entrance, &layouts),
     );
+    (game, entrance, layouts)
+}
+
+#[tokio::test]
+async fn xz_stair_goals_infer_height_and_floor_in_both_directions() {
+    let (game, entrance, layouts) = dungeon_game("goal_stairs", "skeleton_crypt").await;
     let shaft = layouts[0].down_shaft.as_ref().unwrap();
     let (ox, oz) = dungeon::dungeon_origin(entrance.x, entrance.z);
     let on_shaft = |run: f32| {
@@ -579,14 +586,8 @@ async fn xz_stair_goals_infer_height_and_floor_in_both_directions() {
 #[tokio::test]
 async fn off_center_stair_landing_ascends_every_crypt_floor() {
     for dungeon_id in ["old_crypt", "skeleton_crypt"] {
-        let game = make_test_game_state(&format!("off_center_stairs_{dungeon_id}"));
-        game.ensure_dungeon_runtime(dungeon_id).await;
-        let entrance = game.dungeon_defs.get(dungeon_id).unwrap().position();
-        let layouts = game.dungeons.read().await[dungeon_id].layouts.clone();
-        game.passability_write().insert(
-            dungeon::dungeon_cache_key(dungeon_id),
-            dungeon::dungeon_passability(&entrance, &layouts),
-        );
+        let (game, entrance, layouts) =
+            dungeon_game(&format!("off_center_stairs_{dungeon_id}"), dungeon_id).await;
         let player = make_player("climber", entrance.x, entrance.z);
         let id = player.id;
         game.add_player(player).await;

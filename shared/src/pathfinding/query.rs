@@ -1196,7 +1196,8 @@ fn mid_stairwell_at<'a>(
     let mut best: Option<(f32, i32, i32, &'a super::StairwellInfo)> = None;
 
     for rp in cache.values().filter(|rp| keep(rp)) {
-        if x < rp.min_x || x > rp.max_x || z < rp.min_z || z > rp.max_z {
+        if rp.stairwells.is_empty() || x < rp.min_x || x > rp.max_x || z < rp.min_z || z > rp.max_z
+        {
             continue;
         }
         let ox = rp.house_origin_x.floor() as i32;

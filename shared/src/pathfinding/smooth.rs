@@ -390,21 +390,21 @@ fn search_and_smooth(
     full_path.push(start.clone());
     let needs_center = if first.floor == start_floor {
         !line_passable_avoiding(&start, first, cache, blocked)
-            && line_passable_avoiding(&center, first, cache, blocked)
     } else {
-        let dx = first.x - center.x;
-        let dz = first.z - center.z;
-        let len = dx.hypot(dz);
-        let lateral = if len > 1e-3 {
-            ((start.x - center.x) * dz - (start.z - center.z) * dx).abs() / len
+        let (dx, dz) = (first.x - center.x, first.z - center.z);
+        let (sx, sz) = (start.x - center.x, start.z - center.z);
+        let len_sq = dx * dx + dz * dz;
+        if len_sq > 1e-6 {
+            let cross = sx * dz - sz * dx;
+            cross * cross > 0.0025 * len_sq
         } else {
-            (start.x - center.x).hypot(start.z - center.z)
-        };
-        lateral > 0.05
+            sx * sx + sz * sz > 0.0025
+        }
     };
     if needs_center
         && !is_circle_blocked_on_floor(cache, center.x, center.z, PLAYER_RADIUS, start_floor, None)
         && line_passable_avoiding(&start, &center, cache, blocked)
+        && (first.floor != start_floor || line_passable_avoiding(&center, first, cache, blocked))
     {
         full_path.push(center);
     }
