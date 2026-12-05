@@ -975,6 +975,16 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             };
             Some(format!("[BlessFailed] {why}."))
         }
+        ServerMessage::FurniturePurchaseResult { error: None } => {
+            Some("[Furniture] Purchase complete.".to_string())
+        }
+        ServerMessage::EstateChestEditResult { error: None } => {
+            Some("[Furniture] Estate furniture updated.".to_string())
+        }
+        ServerMessage::FurniturePurchaseResult { error: Some(err) }
+        | ServerMessage::EstateChestEditResult { error: Some(err) } => {
+            Some(format!("[FurnitureFailed] {err}"))
+        }
         ServerMessage::WatchOffered {
             sergeant,
             departs_minute,

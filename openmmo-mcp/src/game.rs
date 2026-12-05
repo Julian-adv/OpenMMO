@@ -582,18 +582,47 @@ impl Game {
         })
     }
 
+    async fn admin_command(
+        &self,
+        name: &str,
+        cmd: ClientMessage,
+        outcome: &str,
+    ) -> anyhow::Result<String> {
+        let state = self.state().await?;
+        {
+            let mut s = state.lock().await;
+            anyhow::ensure!(s.self_is_admin, "only admin characters may use {name}");
+            s.send_command(cmd).await?;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        Ok(Self::report(&state, outcome).await)
+    }
+
     pub async fn say(&self, message: String) -> anyhow::Result<String> {
         if let Some(parsed) = parse_time_command(&message) {
             let (hour, minute) = parsed.map_err(|usage| anyhow::anyhow!("{usage}"))?;
-            let state = self.state().await?;
-            {
-                let mut s = state.lock().await;
-                anyhow::ensure!(s.self_is_admin, "only admin characters may use /time");
-                s.send_command(ClientMessage::DebugSetTime { hour, minute })
-                    .await?;
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            return Ok(Self::report(&state, &format!("Time set to {hour:02}:{minute:02}.")).await);
+            return self
+                .admin_command(
+                    "/time",
+                    ClientMessage::DebugSetTime { hour, minute },
+                    &format!("Time set to {hour:02}:{minute:02}."),
+                )
+                .await;
+        }
+        if let Some(rest) = strip_command(&message, "/god") {
+            anyhow::ensure!(
+                rest.is_empty(),
+                "Usage: /god (toggles god mode; takes no arguments)"
+            );
+            return self
+                .admin_command(
+                    "/god",
+                    ClientMessage::ChatMessage {
+                        message: "/god".to_string(),
+                    },
+                    "Toggled god mode.",
+                )
+                .await;
         }
         anyhow::ensure!(
             may_say(&message),

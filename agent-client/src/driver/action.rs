@@ -27,7 +27,7 @@ pub(super) enum AgentAbility {
     BattleHymn,
 }
 
-fn default_maid_days() -> u32 {
+fn default_one() -> u32 {
     1
 }
 
@@ -198,7 +198,7 @@ pub(super) enum AgentAction {
         target: String,
         #[serde(default)]
         shift: String,
-        #[serde(default = "default_maid_days")]
+        #[serde(default = "default_one")]
         days: u32,
     },
     /// Take an estate owner's offer, at the office manager.
@@ -218,6 +218,26 @@ pub(super) enum AgentAction {
     ServeSoup {
         #[serde(alias = "target", alias = "player_name", alias = "target_player")]
         player: String,
+    },
+    #[serde(rename = "buy_furniture")]
+    BuyFurniture {
+        #[serde(alias = "target", alias = "furniture", alias = "name")]
+        item: String,
+        #[serde(default = "default_one")]
+        quantity: u32,
+    },
+    #[serde(rename = "place_furniture")]
+    PlaceFurniture {
+        #[serde(alias = "target", alias = "furniture", alias = "name")]
+        item: String,
+        x: f32,
+        z: f32,
+        #[serde(default)]
+        y: Option<f32>,
+        #[serde(default)]
+        rotation: f32,
+        #[serde(default)]
+        floor: Option<i8>,
     },
     /// Ask the guard captain for a day's watch work, or for the pay.
     #[serde(rename = "watch_work")]
@@ -741,7 +761,9 @@ impl Roles {
             "open_impound" | "watch_shift" => Some(self.guard_captain),
             "maid_desk" => Some(self.maid_manager),
             "maid_office" | "maid_apply" | "maid_hire" | "maid_accept" | "maid_quit"
-            | "take_soup" | "serve_soup" => Some(self.adventurer),
+            | "take_soup" | "serve_soup" | "buy_furniture" | "place_furniture" => {
+                Some(self.adventurer)
+            }
             "watch_work" | "watch_accept" | "watch_rack" | "clear_road" | "shovel_snow"
             | "bookmark" | "delete_bookmark" | "bless_scrolls" | "sit" | "stand" | "eat_meal" => {
                 Some(self.adventurer)
@@ -1115,6 +1137,13 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "take_soup"}
   {"type": "serve_soup", "target": "darkcocoa"}
   Leave a contract: {"type": "maid_quit"}"#,
+    },
+    ActionSpec {
+        names: &["buy_furniture", "place_furniture"],
+        aliases: &[],
+        doc: r#"- Buy estate furniture from Grida at ORKEA (ground floor) and place it on your estate:
+  {"type": "buy_furniture", "item": "furniture_nightstand", "quantity": 1}
+  {"type": "place_furniture", "item": "furniture_nightstand", "x": -1065.4, "z": 3956.9, "rotation": 0}"#,
     },
     ActionSpec {
         names: &["watch_work", "watch_accept", "watch_rack"],
@@ -1542,6 +1571,8 @@ impl AgentAction {
             | Self::MaidQuit
             | Self::TakeSoup
             | Self::ServeSoup { .. }
+            | Self::BuyFurniture { .. }
+            | Self::PlaceFurniture { .. }
             | Self::WatchWork
             | Self::WatchAccept
             | Self::WatchRack
@@ -1678,6 +1709,8 @@ impl AgentAction {
                     | Self::Drop { .. }
                     // Tipping is gated on standing within 5m of the hat.
                     | Self::TipHat { .. }
+                    | Self::BuyFurniture { .. }
+                    | Self::PlaceFurniture { .. }
             )
     }
 
@@ -1740,6 +1773,8 @@ impl AgentAction {
             | Self::MaidQuit
             | Self::TakeSoup
             | Self::ServeSoup { .. }
+            | Self::BuyFurniture { .. }
+            | Self::PlaceFurniture { .. }
             | Self::WatchWork
             | Self::WatchAccept
             | Self::WatchRack
@@ -1811,6 +1846,8 @@ impl AgentAction {
             Self::MaidQuit => "maid_quit",
             Self::TakeSoup => "take_soup",
             Self::ServeSoup { .. } => "serve_soup",
+            Self::BuyFurniture { .. } => "buy_furniture",
+            Self::PlaceFurniture { .. } => "place_furniture",
             Self::WatchWork => "watch_work",
             Self::WatchAccept => "watch_accept",
             Self::WatchRack => "watch_rack",
@@ -2479,7 +2516,9 @@ pub(super) fn action_to_command(
         | AgentAction::MaidAccept { .. }
         | AgentAction::MaidQuit
         | AgentAction::TakeSoup
-        | AgentAction::ServeSoup { .. } => None,
+        | AgentAction::ServeSoup { .. }
+        | AgentAction::BuyFurniture { .. }
+        | AgentAction::PlaceFurniture { .. } => None,
         AgentAction::WatchShift { .. }
         | AgentAction::WatchWork
         | AgentAction::WatchAccept

@@ -226,6 +226,8 @@ impl SharedState {
             // Feedback on our own request.
             | ServerMessage::BookmarkRefused { .. }
             | ServerMessage::BlessResult { .. }
+            | ServerMessage::FurniturePurchaseResult { .. }
+            | ServerMessage::EstateChestEditResult { .. }
             | ServerMessage::RespawnOptions { .. } => EventUrgency::Routine,
 
             // Being relocated invalidates our walk targets and floor

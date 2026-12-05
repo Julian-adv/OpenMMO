@@ -729,15 +729,29 @@ pub(super) async fn run_turn(
             continue;
         }
 
-        if let Some(cmd) = maid_command(state, action).await {
+        let direct = match maid_command(state, action).await {
+            Some(res) => Some(("[Maid]", res)),
+            None => furniture_command(state, action, &spent_units)
+                .await
+                .map(|res| ("[FurnitureFailed]", res)),
+        };
+        if let Some((tag, cmd)) = direct {
             let mut s = state.lock().await;
             match cmd {
                 Ok(cmd) => {
+                    let placed_id = match &cmd {
+                        onlinerpg_shared::ClientMessage::PlaceEstateChest {
+                            instance_id, ..
+                        } => Some(*instance_id),
+                        _ => None,
+                    };
                     if let Err(e) = s.send_command(cmd).await {
                         error!("Failed to send {}: {e}", action.label());
+                    } else if let Some(id) = placed_id {
+                        *spent_units.entry(id).or_default() += 1;
                     }
                 }
-                Err(reason) => s.push_agent_event(format!("[Maid] {reason}")),
+                Err(reason) => s.push_agent_event(format!("{tag} {reason}")),
             }
             continue;
         }
@@ -3820,6 +3834,163 @@ mod family_chest_command_tests {
             rx.try_recv(),
             Ok(ClientMessage::EatMeal { meal_id: 77 })
         ));
+    }
+
+    #[tokio::test]
+    async fn buy_and_place_furniture_send_checkout_and_place_commands() {
+        use onlinerpg_shared::furniture_shop::FurnitureOrderLine;
+
+        let (mut s, mut rx) = test_state();
+        let me = test_player(-1065.0, 3957.0);
+        s.self_player_id = Some(me.id);
+        s.self_player = Some(me);
+        s.self_gold = Some(5000);
+        s.self_bag
+            .push(bag_item(88, onlinerpg_shared::meal::ESTATE_NIGHTSTAND, 1));
+        let state = Arc::new(Mutex::new(s));
+
+        let buy = serde_json::json!({
+            "actions": [{"type": "buy_furniture", "item": "nightstand", "quantity": 1}]
+        })
+        .to_string();
+        handle_response(&state, &buy, &None, &None, false).await;
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::CheckoutFurniture {
+                items,
+                expected_gold: 5000,
+                expected_total: 1200,
+            }) if matches!(
+                items.as_slice(),
+                [FurnitureOrderLine {
+                    display_id: 179,
+                    quantity: 1
+                }]
+            )
+        ));
+
+        let place = serde_json::json!({
+            "actions": [{"type": "place_furniture", "item": "furniture_nightstand", "x": -1065.4, "y": 1.1, "z": 3956.9, "rotation": 90}]
+        })
+        .to_string();
+        handle_response(&state, &place, &None, &None, false).await;
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::PlaceEstateChest {
+                instance_id: 88,
+                rotation_deg,
+                floor_level: 0,
+                ..
+            }) if (rotation_deg - 90.0).abs() < 1e-4
+        ));
+    }
+}
+
+async fn furniture_command(
+    state: &Arc<Mutex<SharedState>>,
+    action: &AgentAction,
+    spent_units: &HashMap<u64, u32>,
+) -> Option<Result<onlinerpg_shared::ClientMessage, String>> {
+    use onlinerpg_shared::estate_storage::estate_storage_def;
+    use onlinerpg_shared::furniture_shop::{FurnitureOrderLine, SHOP};
+    use onlinerpg_shared::ClientMessage as Msg;
+
+    match action {
+        AgentAction::BuyFurniture { item, quantity } => {
+            if *quantity == 0 || *quantity > 64 {
+                return Some(Err("Invalid furniture quantity.".to_string()));
+            }
+            let needle = item.trim();
+            let Some(product) = SHOP.products.iter().find(|p| {
+                p.item_def_id.eq_ignore_ascii_case(needle)
+                    || p.object_type.eq_ignore_ascii_case(needle)
+            }) else {
+                return Some(Err(format!("ORKEA does not sell '{needle}'.")));
+            };
+            let Some(&display_id) = product.display_ids.first() else {
+                return Some(Err(format!("No showroom display for '{needle}'.")));
+            };
+            let expected_total = product.price * i64::from(*quantity);
+            let Some(expected_gold) = state.lock().await.self_gold else {
+                return Some(Err("Gold state is not ready yet.".to_string()));
+            };
+            Some(Ok(Msg::CheckoutFurniture {
+                items: vec![FurnitureOrderLine {
+                    display_id,
+                    quantity: *quantity,
+                }],
+                expected_gold,
+                expected_total,
+            }))
+        }
+        AgentAction::PlaceFurniture {
+            item,
+            x,
+            z,
+            y,
+            rotation,
+            floor,
+        } => {
+            if !x.is_finite()
+                || !z.is_finite()
+                || !rotation.is_finite()
+                || y.is_some_and(|y| !y.is_finite())
+            {
+                return Some(Err(
+                    "Coordinates and rotation must be finite numbers.".to_string()
+                ));
+            }
+            let needle = item.trim();
+            let parsed_id = needle.parse::<u64>().ok();
+            let (instance_id, floor_level, sampler, fallback_y) = {
+                let s = state.lock().await;
+                let available = |i: &onlinerpg_shared::inventory::ItemInstance| {
+                    i.quantity > spent_units.get(&i.instance_id).copied().unwrap_or(0)
+                };
+                let matches_furniture = |i: &onlinerpg_shared::inventory::ItemInstance| {
+                    estate_storage_def(&i.item_def_id).is_some_and(|def| {
+                        i.item_def_id.eq_ignore_ascii_case(needle)
+                            || def.model_id.eq_ignore_ascii_case(needle)
+                    })
+                };
+                let instance_id = parsed_id
+                    .and_then(|id| {
+                        s.self_bag.iter().find(|i| {
+                            i.instance_id == id
+                                && available(i)
+                                && estate_storage_def(&i.item_def_id).is_some()
+                        })
+                    })
+                    .or_else(|| {
+                        s.self_bag
+                            .iter()
+                            .find(|i| available(i) && matches_furniture(i))
+                    })
+                    .map(|i| i.instance_id);
+                let Some(instance_id) = instance_id else {
+                    return Some(Err(format!(
+                        "You have no placeable '{needle}' in your bag."
+                    )));
+                };
+                let floor_level = floor.unwrap_or(s.self_floor_level);
+                let fallback_y = s.self_player.as_ref().map_or(0.0, |p| p.position.y);
+                let sampler =
+                    (y.is_none() && floor_level == 0).then(|| Arc::clone(&s.height_sampler));
+                (instance_id, floor_level, sampler, fallback_y)
+            };
+            let y = match (y, sampler) {
+                (Some(y), _) => *y,
+                (None, Some(sampler)) => sampler.sample_height(*x, *z).await.unwrap_or(fallback_y),
+                (None, None) => fallback_y,
+            };
+            Some(Ok(Msg::PlaceEstateChest {
+                instance_id,
+                position: onlinerpg_shared::Position { x: *x, y, z: *z },
+                rotation_deg: *rotation,
+                floor_level,
+            }))
+        }
+        _ => None,
     }
 }
 
