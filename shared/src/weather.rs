@@ -3,6 +3,7 @@
 mod seasonal;
 mod snow;
 
+pub use seasonal::winter_depth;
 pub use snow::snow_cover_at;
 
 use serde::{Deserialize, Serialize};

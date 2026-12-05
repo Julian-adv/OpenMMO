@@ -1,12 +1,12 @@
 //! Seasonal props and NPC outfits of the events running today, in Korean
-//! days (doc/SEASONAL_PROPS.md).
+//! days, and props that also wait for the game's winter (doc/SEASONAL_PROPS.md).
 
 use std::collections::HashMap;
 
 use onlinerpg_shared::furniture::FurniturePlacement;
 use onlinerpg_shared::seasonal::{
-    seasonal_event_def, seasonal_event_defs, seasonal_prop_defs, MonthDay, Season, SeasonSchedule,
-    SeasonalEventState, SeasonalPropDef,
+    is_game_winter, seasonal_event_def, seasonal_event_defs, seasonal_prop_defs, MonthDay, Season,
+    SeasonSchedule, SeasonalEventState, SeasonalPropDef,
 };
 use onlinerpg_shared::{PlayerId, ServerMessage};
 use tracing::{error, info, warn};
@@ -20,11 +20,12 @@ pub(crate) type SeasonalSite = (&'static SeasonalPropDef, FurniturePlacement);
 const SEASON_USAGE: &str = "Season: /season, /season <event> <MM-DD> <MM-DD>, \
      /season <event> off, /season <event> default";
 
-/// Every seasonal prop on sampled ground, with the day and the operator
-/// schedules that decide which stand.
+/// Every seasonal prop on sampled ground, with the day, the game season and
+/// the operator schedules that decide which stand.
 pub(crate) struct SeasonalProps {
     sites: Vec<SeasonalSite>,
     today: MonthDay,
+    game_winter: bool,
     /// By event id. An event without one runs on its table dates.
     schedules: HashMap<String, SeasonSchedule>,
 }
@@ -34,6 +35,7 @@ impl Default for SeasonalProps {
         Self {
             sites: Vec::new(),
             today: today_kst(),
+            game_winter: false,
             schedules: HashMap::new(),
         }
     }
@@ -53,10 +55,14 @@ impl SeasonalProps {
             .is_some_and(|season| season.contains(self.today))
     }
 
+    fn stands(&self, def: &SeasonalPropDef) -> bool {
+        self.runs(&def.event) && def.fits_game_season(self.game_winter)
+    }
+
     fn standing(&self) -> impl Iterator<Item = &FurniturePlacement> {
         self.sites
             .iter()
-            .filter(|(def, _)| self.runs(&def.event))
+            .filter(|(def, _)| self.stands(def))
             .map(|(_, placement)| placement)
     }
 }
@@ -83,13 +89,20 @@ impl GameState {
                 Err(e) => warn!("Seasonal prop {}: no ground to stand on: {e}", def.id),
             }
         }
-        self.place_seasonal_props(sites, today_kst());
+        let winter = is_game_winter(self.game_minutes_now());
+        self.place_seasonal_props(sites, today_kst(), winter);
     }
 
-    pub(super) fn place_seasonal_props(&self, sites: Vec<SeasonalSite>, today: MonthDay) {
+    pub(super) fn place_seasonal_props(
+        &self,
+        sites: Vec<SeasonalSite>,
+        today: MonthDay,
+        game_winter: bool,
+    ) {
         let mut props = self.seasonal_props_write();
         props.sites = sites;
         props.today = today;
+        props.game_winter = game_winter;
     }
 
     /// Operator schedules an earlier run stored. Boot only, before the
@@ -154,7 +167,7 @@ impl GameState {
         let stood: Vec<bool> = props
             .sites
             .iter()
-            .map(|(def, _)| props.runs(&def.event))
+            .map(|(def, _)| props.stands(def))
             .collect();
         edit(&mut props);
         sorted_regions(
@@ -162,7 +175,7 @@ impl GameState {
                 .sites
                 .iter()
                 .zip(stood)
-                .filter(|((def, _), stood)| props.runs(&def.event) != *stood)
+                .filter(|((def, _), stood)| props.stands(def) != *stood)
                 .map(|((_, p), _)| region_of(p.x, p.z))
                 .collect(),
         )
@@ -171,6 +184,11 @@ impl GameState {
     /// Move the calendar to `today`.
     pub(super) fn set_seasonal_date(&self, today: MonthDay) -> Vec<(i32, i32)> {
         self.change_seasonal(|props| props.today = today)
+    }
+
+    /// Move the game calendar into or out of winter.
+    pub(super) fn set_game_winter(&self, winter: bool) -> Vec<(i32, i32)> {
+        self.change_seasonal(|props| props.game_winter = winter)
     }
 
     /// Put `event` on `schedule`, in memory only.
@@ -215,11 +233,12 @@ impl GameState {
     }
 
     /// Put props up and take them down as the real-world date crosses the
-    /// edge of a run.
+    /// edge of a run, or the game calendar the edge of winter.
     pub async fn refresh_seasonal_props(&self) {
         let running = self.running_events();
-        let regions = self.set_seasonal_date(today_kst());
-        self.resync_seasonal_regions(regions).await;
+        let mut regions = self.set_seasonal_date(today_kst());
+        regions.extend(self.set_game_winter(is_game_winter(self.game_minutes_now())));
+        self.resync_seasonal_regions(sorted_regions(regions)).await;
         if self.running_events() != running {
             self.redress_seasonal_npcs().await;
         }
@@ -267,6 +286,10 @@ impl GameState {
         Ok(())
     }
 
+    fn seasonal_game_winter(&self) -> bool {
+        self.seasonal_props_read().game_winter
+    }
+
     fn seasonal_event_states(&self) -> (MonthDay, Vec<SeasonalEventState>) {
         let props = self.seasonal_props_read();
         let events = seasonal_event_defs()
@@ -278,7 +301,9 @@ impl GameState {
                 props: props
                     .sites
                     .iter()
-                    .filter(|(prop, _)| prop.event == def.id)
+                    .filter(|(prop, _)| {
+                        prop.event == def.id && prop.fits_game_season(props.game_winter)
+                    })
                     .count()
                     .try_into()
                     .unwrap_or(u32::MAX),
@@ -311,7 +336,12 @@ impl GameState {
                 format!("{} {run}, {state}", event.id)
             })
             .collect();
-        format!("Season (KST {today}): {}", lines.join("; "))
+        let game = if self.seasonal_game_winter() {
+            "winter"
+        } else {
+            "not winter"
+        };
+        format!("Season (KST {today}, game {game}): {}", lines.join("; "))
     }
 
     pub(super) async fn season_command(
