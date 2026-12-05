@@ -275,14 +275,32 @@ async fn reentry_resumes_a_body_left_mid_fight() {
             .unwrap()
     };
 
+    auth.save_bookmark(fighter, "Camp", 120.5, -45.0)
+        .unwrap()
+        .unwrap();
+
+    let has_camp = |msgs: &[ServerMessage]| {
+        msgs.iter().any(|msg| {
+            matches!(
+                msg,
+                ServerMessage::Bookmarks { bookmarks }
+                    if bookmarks.len() == 1 && bookmarks[0].name == "Camp"
+            )
+        })
+    };
+
     let mut first = connect(&game).await;
-    send(
+    let first_responses = send(
         &mut first,
         ClientMessage::EnterGame {
             character_id: fighter,
         },
     )
     .await;
+    assert!(
+        has_camp(&first_responses),
+        "initial entry responses must include bookmarks: {first_responses:?}"
+    );
     let id = first.player_id.unwrap();
     crate::game_state::tests::put_in_combat(&game, &id).await;
     game.end_account_session(&account, first.account_session_id.unwrap(), &auth)
@@ -318,6 +336,10 @@ async fn reentry_resumes_a_body_left_mid_fight() {
     assert!(responses
         .iter()
         .any(|msg| matches!(msg, ServerMessage::GoldUpdate { .. })));
+    assert!(
+        has_camp(&responses),
+        "resumed entry responses must include bookmarks: {responses:?}"
+    );
     assert_eq!(second.player_id, Some(id));
     assert!(
         !game.mark_world_ready(&id).await,

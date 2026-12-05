@@ -528,18 +528,19 @@ pub(super) enum AgentAction {
             alias = "target"
         )]
         item: String,
-        /// Aim a teleport scroll at one of our bookmarks, by name.
-        #[serde(default, alias = "destination")]
-        bookmark: Option<String>,
+        #[serde(default, alias = "destination", alias = "bookmark_id")]
+        bookmark: Option<BookmarkRef>,
         /// The party member a summoning scroll calls, by name.
         #[serde(default, alias = "call", alias = "summon")]
         member: Option<String>,
     },
-    /// Bookmark the spot we stand on as a teleport destination.
     #[serde(rename = "bookmark", alias = "save_bookmark")]
     Bookmark { name: String },
     #[serde(rename = "delete_bookmark", alias = "remove_bookmark")]
-    DeleteBookmark { name: String },
+    DeleteBookmark {
+        #[serde(alias = "bookmark", alias = "id", alias = "target")]
+        name: BookmarkRef,
+    },
     /// Pay the blesser beside us to bless plain teleport scrolls.
     #[serde(rename = "bless_scrolls", alias = "bless")]
     BlessScrolls {
@@ -980,6 +981,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "use", "target": "torch"}
   A party summoning scroll calls one member; name them when you have more than one:
   {"type": "use", "target": "scroll_of_party_summon", "member": "darkcocoa"}
+  To teleport to a saved bookmark, read a blessed scroll (or a plain scroll while
+  wearing a Ring of Teleport Control) with the bookmark's number or name:
+  {"type": "use", "target": "blessed_scroll_of_teleportation", "bookmark": 1}
   Teleport scrolls wait for completion and discard the remaining position-dependent
   actions in this reply. Plan your next move from the refreshed world state."#,
     },
@@ -987,11 +991,12 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         names: &["bookmark", "delete_bookmark"],
         aliases: &["save_bookmark", "remove_bookmark"],
         doc: r#"- Bookmark the surface spot you stand on as a teleport destination. Not
-  indoors, in dungeons or on another's estate:
+  indoors, in dungeons or on another's estate. Delete by number or name:
   {"type": "bookmark", "name": "mine entrance"}
-  {"type": "delete_bookmark", "name": "mine entrance"}
+  {"type": "delete_bookmark", "bookmark": 1}
   A plain Scroll of Teleportation lands at random. To go to a bookmark, use a
-  blessed one and add "bookmark": "mine entrance". Not while fighting."#,
+  blessed one (or a plain one while wearing a Ring of Teleport Control) with
+  "bookmark": 1 (or the bookmark's name). Not while fighting."#,
     },
     ActionSpec {
         names: &["bless_scrolls"],
@@ -1994,6 +1999,22 @@ impl std::fmt::Display for PickupRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Id(id) => write!(f, "id {id}"),
+            Self::Name(name) => f.write_str(name),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub(super) enum BookmarkRef {
+    Number(usize),
+    Name(String),
+}
+
+impl std::fmt::Display for BookmarkRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Number(n) => write!(f, "#{n}"),
             Self::Name(name) => f.write_str(name),
         }
     }
@@ -3184,9 +3205,24 @@ mod tests {
             panic!("expected Use");
         };
         assert_eq!(
-            (item.as_str(), bookmark.as_deref()),
-            ("blessed_scroll_of_teleportation", Some("mine"))
+            (item.as_str(), bookmark),
+            (
+                "blessed_scroll_of_teleportation",
+                Some(BookmarkRef::Name("mine".into()))
+            )
         );
+        let AgentAction::Use { bookmark, .. } = parse_single_action(
+            r#"{"actions": [{"type": "use", "target": "blessed_scroll_of_teleportation", "bookmark": 2}]}"#,
+        ) else {
+            panic!("expected Use");
+        };
+        assert_eq!(bookmark, Some(BookmarkRef::Number(2)));
+        let AgentAction::DeleteBookmark { name } =
+            parse_single_action(r#"{"actions": [{"type": "delete_bookmark", "bookmark": 1}]}"#)
+        else {
+            panic!("expected DeleteBookmark");
+        };
+        assert_eq!(name, BookmarkRef::Number(1));
         let AgentAction::Use { member, .. } = parse_single_action(
             r#"{"actions": [{"type": "use", "target": "scroll_of_party_summon", "member": "bob"}]}"#,
         ) else {

@@ -25,6 +25,7 @@ const CLIENT: ClientIdentity = ClientIdentity {
     version: env!("CARGO_PKG_VERSION"),
 };
 const ENTRY_TIMEOUT: Duration = Duration::from_secs(10);
+const INITIAL_SYNC_GRACE: Duration = Duration::from_millis(500);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const ATTACK_TURN: Duration = Duration::from_secs(20);
 const DEFAULT_RETREAT_HP_PERCENT: u32 = 30;
@@ -150,6 +151,13 @@ fn parse_time_command(message: &str) -> Option<Result<(u8, u8), &'static str>> {
 
 fn lines_of(view: &str) -> HashSet<String> {
     view.lines().map(str::to_string).collect()
+}
+
+fn initial_state_ready(s: &SharedState) -> bool {
+    let Some(player) = s.self_player.as_ref() else {
+        return false;
+    };
+    s.self_gold.is_some() && (player.is_official_npc || s.bookmarks_synced)
 }
 
 fn position_line(s: &SharedState) -> String {
@@ -395,23 +403,28 @@ impl Game {
         drop(slot);
 
         let deadline = Instant::now() + ENTRY_TIMEOUT;
+        let mut joined_at: Option<Instant> = None;
         loop {
+            let now = Instant::now();
             {
                 let s = state.lock().await;
                 if s.self_player.is_some() {
-                    let view = s.format_world_state();
-                    *self.shown.lock().await = lines_of(&view);
-                    return Ok(format!(
-                        "Entered in {} ms.\n{view}",
-                        started.elapsed().as_millis()
-                    ));
+                    let since = *joined_at.get_or_insert(now);
+                    if initial_state_ready(&s)
+                        || now.saturating_duration_since(since) >= INITIAL_SYNC_GRACE
+                        || now >= deadline
+                    {
+                        let view = s.format_world_state();
+                        *self.shown.lock().await = lines_of(&view);
+                        return Ok(format!(
+                            "Entered in {} ms.\n{view}",
+                            started.elapsed().as_millis()
+                        ));
+                    }
                 }
             }
-            anyhow::ensure!(
-                Instant::now() < deadline,
-                "entered, but no player state arrived"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            anyhow::ensure!(now < deadline, "entered, but no player state arrived");
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 
@@ -767,5 +780,88 @@ mod tests {
         assert_eq!(parse_time_command("/time 25:99"), Some(Ok((23, 59))));
         assert!(matches!(parse_time_command("/time nope"), Some(Err(_))));
         assert!(matches!(parse_time_command("/time"), Some(Err(_))));
+    }
+
+    #[tokio::test]
+    async fn initial_state_waits_for_gold_and_bookmarks_for_humans() {
+        use super::initial_state_ready;
+        use agent_client::session::World;
+        use agent_client::state::SharedState;
+        use onlinerpg_shared::{Player, Position, ServerMessage};
+        use std::sync::Arc;
+        use tokio::sync::mpsc;
+
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let world = World::open(&dir, &dir, "http://127.0.0.1:1".into());
+        let (tx, _rx) = mpsc::channel(4);
+        let mut s = SharedState::new(
+            Vec::new(),
+            tx,
+            Arc::clone(&world.height_sampler),
+            Arc::clone(&world.splat_sampler),
+            Arc::clone(&world.world_cache),
+            None,
+        );
+        let mut player = Player {
+            id: 1.into(),
+            name: "Hero".into(),
+            position: Position {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: 0.0,
+            level: 1,
+            health: 10,
+            max_health: 10,
+            class: onlinerpg_shared::CharacterClass::Knight,
+            gender: Default::default(),
+            appearance: Default::default(),
+            is_official_npc: false,
+            radiance_on: false,
+            raging: false,
+            floor_level: 0,
+            object_type: None,
+            gear: Default::default(),
+            object_id: None,
+            last_combat_at: 0,
+            drank_at: 0,
+            client_kind: Default::default(),
+            mount: None,
+            ready_at: 0,
+            invulnerable: false,
+            invisible: false,
+            max_health_bonus: 0,
+            max_health_per_level: 0,
+            temp_health: 0,
+            wet: false,
+            petrified: false,
+            title: None,
+            family: None,
+            rank: None,
+        };
+        assert!(!initial_state_ready(&s));
+
+        s.push_event(ServerMessage::JoinSuccess {
+            player: player.clone(),
+            is_admin: false,
+        });
+        assert!(!initial_state_ready(&s));
+
+        s.push_event(ServerMessage::GoldUpdate { gold: 100 });
+        assert!(!initial_state_ready(&s));
+
+        s.push_event(ServerMessage::Bookmarks { bookmarks: vec![] });
+        assert!(initial_state_ready(&s));
+
+        player.is_official_npc = true;
+        s.self_gold = None;
+        s.push_event(ServerMessage::JoinSuccess {
+            player,
+            is_admin: false,
+        });
+        assert!(!initial_state_ready(&s));
+        s.push_event(ServerMessage::GoldUpdate { gold: 100 });
+        assert!(initial_state_ready(&s));
     }
 }

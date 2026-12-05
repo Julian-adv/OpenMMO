@@ -19,7 +19,7 @@ use onlinerpg_shared::notice_board::NoticeBoardRef;
 
 use super::action::{
     action_to_command, asks_for_great_chest, parse_turn_tolerant, resolve_move_goal, AgentAbility,
-    AgentAction, GoalError, ParsedTurn, PickupRef, Qty,
+    AgentAction, BookmarkRef, GoalError, ParsedTurn, PickupRef, Qty,
 };
 use super::combat::{
     approach_player, chase_monster, chest_arrive_range, follow_player, no_ammo_note,
@@ -1351,11 +1351,12 @@ pub(super) async fn run_turn(
 
         if let AgentAction::DeleteBookmark { name } = action {
             let mut s = state.lock().await;
-            let Some(id) = s.bookmark_id(name) else {
-                s.push_agent_event(format!(
-                    "[BookmarkFailed] You have no bookmark called '{name}'."
-                ));
-                continue;
+            let id = match resolve_bookmark_ref(&s, name) {
+                Ok(id) => id,
+                Err(reason) => {
+                    s.push_agent_event(format!("[BookmarkFailed] {reason}."));
+                    continue;
+                }
             };
             let cmd = onlinerpg_shared::ClientMessage::DeleteBookmark { id };
             if let Err(e) = s.send_command(cmd).await {
@@ -1410,12 +1411,15 @@ pub(super) async fn run_turn(
                     let def = crate::item_defs::get(&def_id);
                     if def.is_some_and(|d| d.equip_slot.is_some()) {
                         onlinerpg_shared::ClientMessage::EquipItem { instance_id }
-                    } else if let Some(name) = bookmark {
-                        let Some(bookmark_id) = s.bookmark_id(name) else {
-                            s.push_agent_event(format!(
-                                "[UseFailed] You have no bookmark called '{name}'; {def_id} was not read."
-                            ));
-                            continue;
+                    } else if let Some(target) = bookmark {
+                        let bookmark_id = match resolve_bookmark_ref(&s, target) {
+                            Ok(id) => id,
+                            Err(reason) => {
+                                s.push_agent_event(format!(
+                                    "[UseFailed] {reason}; {def_id} was not read."
+                                ));
+                                continue;
+                            }
                         };
                         onlinerpg_shared::ClientMessage::TeleportToBookmark {
                             instance_id,
@@ -2682,12 +2686,111 @@ fn resolve_ground_item(s: &SharedState, r: &PickupRef) -> Option<(u64, String)> 
     }
 }
 
+fn resolve_bookmark_ref(s: &SharedState, target: &BookmarkRef) -> Result<i64, String> {
+    let found = match target {
+        BookmarkRef::Number(n) => s
+            .bookmark_by_number(*n)
+            .or_else(|| s.bookmark_id(&n.to_string())),
+        BookmarkRef::Name(name) => s.bookmark_id(name),
+    };
+    found.ok_or_else(|| {
+        if s.bookmarks.is_empty() {
+            "You have no saved bookmarks".to_string()
+        } else {
+            format!(
+                "You have no bookmark '{target}' (bookmarks: {})",
+                s.format_bookmarks()
+            )
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::tests::{ground_item, test_player, test_state};
     use crate::state::EVENT_DELIVERY_RADIUS;
     use onlinerpg_shared::inventory::GroundItem;
+
+    #[tokio::test(start_paused = true)]
+    async fn bookmark_actions_accept_numbers_and_list_bookmarks_on_miss() {
+        use crate::state::tests::{p, teleport_state};
+        use onlinerpg_shared::bookmark::{Bookmark, BLESSED_SCROLL};
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        let (mut s, mut rx) = teleport_state(BLESSED_SCROLL);
+        s.push_event(ServerMessage::Bookmarks {
+            bookmarks: vec![
+                Bookmark {
+                    id: 10,
+                    name: "집".into(),
+                    x: 100.0,
+                    z: 200.0,
+                },
+                Bookmark {
+                    id: 20,
+                    name: "광산".into(),
+                    x: -50.5,
+                    z: 75.0,
+                },
+            ],
+        });
+        let state = Arc::new(Mutex::new(s));
+
+        let runner_state = state.clone();
+        let use_by_num = serde_json::json!({"actions": [
+            {"type": "use", "target": BLESSED_SCROLL, "bookmark": 2}
+        ]})
+        .to_string();
+        let runner = tokio::spawn(async move {
+            handle_response(&runner_state, &use_by_num, &None, &None, false).await
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::PlayerMoveStop { .. })
+        ));
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::TeleportToBookmark {
+                instance_id: 100,
+                bookmark_id: 20,
+            })
+        ));
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::PlayerTeleported {
+                player_id: 1.into(),
+                position: p(-50.5, 0.0, 75.0),
+                rotation: 0.0,
+                floor_level: 0,
+            });
+        runner.await.unwrap();
+
+        let delete_by_num =
+            serde_json::json!({"actions": [{"type": "delete_bookmark", "bookmark": 1}]})
+                .to_string();
+        handle_response(&state, &delete_by_num, &None, &None, false).await;
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::DeleteBookmark { id: 10 })
+        ));
+
+        let bad_use = serde_json::json!({"actions": [
+            {"type": "use", "target": BLESSED_SCROLL, "bookmark": "없는곳"}
+        ]})
+        .to_string();
+        handle_response(&state, &bad_use, &None, &None, false).await;
+        let events = state.lock().await.drain_agent_events();
+        assert!(
+            events.iter().any(|e| {
+                e.contains("[UseFailed]")
+                    && e.contains(r#"1. "집" (100.0, 200.0)"#)
+                    && e.contains(r#"2. "광산" (-50.5, 75.0)"#)
+            }),
+            "{events:?}"
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn teleport_scrolls_wait_for_ack_and_discard_the_previous_move() {

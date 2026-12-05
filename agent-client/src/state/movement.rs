@@ -350,13 +350,70 @@ impl SharedState {
         self.relocations = self.relocations.wrapping_add(1);
     }
 
-    /// A bookmark's id by its name, matched as the server stores names.
-    pub fn bookmark_id(&self, name: &str) -> Option<i64> {
-        let name = onlinerpg_shared::bookmark::clean_name(name)?;
-        self.bookmarks
-            .iter()
-            .find(|bookmark| bookmark.name.eq_ignore_ascii_case(&name))
+    pub fn bookmark_by_number(&self, number: usize) -> Option<i64> {
+        number
+            .checked_sub(1)
+            .and_then(|index| self.bookmarks.get(index))
             .map(|bookmark| bookmark.id)
+    }
+
+    pub fn bookmark_id(&self, name: &str) -> Option<i64> {
+        let stripped = name.trim();
+        let unquoted = stripped
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| {
+                stripped
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+            })
+            .unwrap_or(stripped)
+            .trim();
+        if let Some(clean) = onlinerpg_shared::bookmark::clean_name(unquoted) {
+            if let Some(bookmark) = self
+                .bookmarks
+                .iter()
+                .find(|bookmark| bookmark.name.eq_ignore_ascii_case(&clean))
+            {
+                return Some(bookmark.id);
+            }
+        }
+        if let Ok(number) = unquoted
+            .strip_prefix('#')
+            .unwrap_or(unquoted)
+            .parse::<usize>()
+        {
+            if let Some(id) = self.bookmark_by_number(number) {
+                return Some(id);
+            }
+        }
+        fn compact_chars(s: &str) -> impl Iterator<Item = char> + '_ {
+            s.chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| c.to_ascii_lowercase())
+        }
+        if compact_chars(unquoted).next().is_some() {
+            let mut matches = self
+                .bookmarks
+                .iter()
+                .filter(|bookmark| compact_chars(&bookmark.name).eq(compact_chars(unquoted)));
+            if let (Some(only), None) = (matches.next(), matches.next()) {
+                return Some(only.id);
+            }
+        }
+        None
+    }
+
+    pub fn format_bookmarks(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::with_capacity(self.bookmarks.len() * 32);
+        for (i, b) in self.bookmarks.iter().enumerate() {
+            if i > 0 {
+                out.push_str("; ");
+            }
+            let _ = write!(out, "{}. \"{}\" ({:.1}, {:.1})", i + 1, b.name, b.x, b.z);
+        }
+        out
     }
 
     pub fn teleport_pending(&self) -> bool {

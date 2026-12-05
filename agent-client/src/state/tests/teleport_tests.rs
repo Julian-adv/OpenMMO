@@ -117,3 +117,47 @@ fn a_worn_ring_of_teleport_control_says_plain_scrolls_can_aim() {
     );
     assert!(s.format_world_state().contains(hint));
 }
+
+#[test]
+fn bookmarks_are_numbered_with_coordinates_and_matched_by_number_or_name() {
+    use onlinerpg_shared::bookmark::Bookmark;
+
+    let (mut s, _rx) = teleport_state(onlinerpg_shared::bookmark::BLESSED_SCROLL);
+    assert!(!s.bookmarks_synced);
+    s.push_event(ServerMessage::Bookmarks {
+        bookmarks: vec![
+            Bookmark {
+                id: 42,
+                name: "mine entrance".into(),
+                x: 120.5,
+                z: -45.0,
+            },
+            Bookmark {
+                id: 99,
+                name: "집".into(),
+                x: 800.0,
+                z: 800.0,
+            },
+        ],
+    });
+    assert!(s.bookmarks_synced);
+
+    let view = s.format_world_state();
+    assert!(
+        view.contains(
+            r#"Your teleport bookmarks: 1. "mine entrance" (120.5, -45.0); 2. "집" (800.0, 800.0)"#
+        ),
+        "{view}"
+    );
+    assert_eq!(s.bookmark_by_number(1), Some(42));
+    assert_eq!(s.bookmark_by_number(2), Some(99));
+    assert_eq!(s.bookmark_by_number(0), None);
+    assert_eq!(s.bookmark_by_number(3), None);
+    assert_eq!(s.bookmark_id("1"), Some(42));
+    assert_eq!(s.bookmark_id("\" 1 \""), Some(42));
+    assert_eq!(s.bookmark_id("#2"), Some(99));
+    assert_eq!(s.bookmark_id("MINE ENTRANCE"), Some(42));
+    assert_eq!(s.bookmark_id("\"집\""), Some(99));
+    assert_eq!(s.bookmark_id("mineentrance"), Some(42));
+    assert_eq!(s.bookmark_id("unknown"), None);
+}

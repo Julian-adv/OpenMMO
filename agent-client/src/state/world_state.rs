@@ -590,8 +590,10 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             ));
         }
         if !self.bookmarks.is_empty() {
-            let names: Vec<&str> = self.bookmarks.iter().map(|b| b.name.as_str()).collect();
-            lines.push(format!("Your teleport bookmarks: {}", names.join("; ")));
+            lines.push(format!(
+                "Your teleport bookmarks: {}",
+                self.format_bookmarks()
+            ));
         }
         if let Some(def) = self.worn_teleport_control() {
             lines.push(format!(

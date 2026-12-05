@@ -296,11 +296,21 @@ async fn start_watching(
         .await
         .into_iter()
         .collect();
+    let is_official_npc = player.is_official_npc;
     responses.push(ServerMessage::JoinSuccess {
         player,
         is_admin: false,
     });
     responses.extend(game_state.owner_state_messages(&id).await);
+    if !is_official_npc {
+        if let Some(character_id) = game_state.character_id_of(&id).await {
+            responses.extend(
+                game_state
+                    .bookmarks_message(character_id, auth_service)
+                    .await,
+            );
+        }
+    }
     // The snapshot reaches the watcher through the player's own stream.
     game_state.reset_world_view(&id).await;
     responses

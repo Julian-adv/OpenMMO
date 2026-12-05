@@ -188,7 +188,6 @@ pub(super) async fn enter_game(
             is_admin: state.is_admin,
         }];
         responses.extend(game_state.owner_state_messages(&id).await);
-        responses.extend(entry_notices(game_state, state, auth_service, character_id).await);
         drop(player_persistence);
         state.direct_rx = Some(game_state.register_connection_channel(&id).await);
         game_state.send_resumed_state(&id).await;
@@ -202,6 +201,14 @@ pub(super) async fn enter_game(
         )
         .await;
         drop(character_sessions);
+        if !state.is_official_npc {
+            responses.extend(
+                game_state
+                    .bookmarks_message(character_id, auth_service)
+                    .await,
+            );
+        }
+        responses.extend(entry_notices(game_state, state, auth_service, character_id).await);
         info!(
             ip = %state.client_ip, account = authed_account_name, character = selected_character.name,
             player_id = %id, character_id,
@@ -375,7 +382,7 @@ pub(super) async fn enter_game(
     }
     let auth = Arc::clone(auth_service);
     let human = !state.is_official_npc;
-    match crate::game_state::auth_db(move || {
+    let initial_bookmarks = match crate::game_state::auth_db(move || {
         Ok((
             auth.load_blocked_names(character_id)?,
             auth.load_friends(character_id)?,
@@ -385,19 +392,18 @@ pub(super) async fn enter_game(
     .await
     {
         Ok((blocked, friends, bookmarks)) => {
-            if let Some(bookmarks) = bookmarks {
-                game_state
-                    .send_direct_message(&id, ServerMessage::Bookmarks { bookmarks })
-                    .await;
-            }
             game_state.set_player_blocks(&id, blocked).await;
             game_state.set_player_friends(&id, friends).await;
+            bookmarks
         }
-        Err(err) => warn!(
-            "Failed to load block/friend lists for character {}: {}",
-            character_id, err
-        ),
-    }
+        Err(err) => {
+            warn!(
+                "Failed to load block/friend lists for character {}: {}",
+                character_id, err
+            );
+            None
+        }
+    };
 
     game_state.set_chest_opens(character_id, chest_opens).await;
     game_state.set_player_titles(&id, titles.0).await;
@@ -462,6 +468,9 @@ pub(super) async fn enter_game(
         });
     }
     responses.extend(game_state.owner_state_messages(&id).await);
+    if let Some(bookmarks) = initial_bookmarks {
+        responses.push(ServerMessage::Bookmarks { bookmarks });
+    }
     responses.extend(entry_notices(game_state, state, auth_service, character_id).await);
 
     let rejoin_floor = player.floor_level;

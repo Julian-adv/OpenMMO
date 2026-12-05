@@ -8,17 +8,27 @@ use onlinerpg_shared::bookmark::{clean_name, BookmarkError};
 use onlinerpg_terrain::land::plot_addr;
 
 impl GameState {
+    pub async fn bookmarks_message(
+        &self,
+        character_id: i64,
+        auth: &AuthService,
+    ) -> Option<ServerMessage> {
+        let db = auth.clone();
+        match auth_db(move || db.bookmarks(character_id)).await {
+            Ok(bookmarks) => Some(ServerMessage::Bookmarks { bookmarks }),
+            Err(error) => {
+                tracing::warn!(character_id, %error, "Failed to load bookmarks");
+                None
+            }
+        }
+    }
+
     pub async fn send_bookmarks(&self, player_id: &PlayerId, auth: &AuthService) {
         let Some(character_id) = self.character_id_of(player_id).await else {
             return;
         };
-        let db = auth.clone();
-        match auth_db(move || db.bookmarks(character_id)).await {
-            Ok(bookmarks) => {
-                self.send_direct_message(player_id, ServerMessage::Bookmarks { bookmarks })
-                    .await
-            }
-            Err(error) => tracing::warn!(%error, "Failed to load bookmarks"),
+        if let Some(message) = self.bookmarks_message(character_id, auth).await {
+            self.send_direct_message(player_id, message).await;
         }
     }
 

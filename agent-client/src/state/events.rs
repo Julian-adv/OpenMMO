@@ -599,6 +599,8 @@ impl SharedState {
                 self.self_player = Some(player.clone());
                 self.self_is_admin = *is_admin;
                 self.self_mana = None;
+                self.bookmarks.clear();
+                self.bookmarks_synced = false;
                 self.respawn_options = None;
                 self.respawn_options_requested = false;
                 self.ability_ready_at.clear();
@@ -1005,7 +1007,10 @@ impl SharedState {
                     me.family = family.clone();
                 }
             }
-            ServerMessage::Bookmarks { bookmarks } => self.bookmarks = bookmarks.clone(),
+            ServerMessage::Bookmarks { bookmarks } => {
+                self.bookmarks = bookmarks.clone();
+                self.bookmarks_synced = true;
+            }
             ServerMessage::PlayerTitles { titles, active } => {
                 self.self_titles = titles.clone();
                 if let Some(me) = self.self_player.as_mut() {
