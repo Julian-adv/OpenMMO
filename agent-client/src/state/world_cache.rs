@@ -425,34 +425,45 @@ impl WorldCache {
         !pathfinding::is_cell_sealed(self.passability_cache(), x, z, floor, None)
     }
 
-    /// Recompute one dungeon floor's cells from the live door/prop state
-    /// (shared `dungeon::floor_cells`).
-    fn rebuild_dungeon_floor(&mut self, id: &str, depth: u8) {
-        self.collision_revision = self.collision_revision.wrapping_add(1);
-        let Some(dungeon) = self.dungeon_by_id(id) else {
-            return;
-        };
-        let open = self.open_dungeon_doors(id, depth);
+    fn compute_dungeon_floor_cells(&self, id: &str, depth: u8) -> Option<Vec<u8>> {
+        let dungeon = self.dungeon_by_id(id)?;
+        let key = (id.to_string(), depth);
+        let empty_doors = HashSet::new();
+        let open = self.dungeon_doors.get(&key).unwrap_or(&empty_doors);
         let broken = self
             .dungeon_broken_props
-            .get(&(id.to_string(), depth))
-            .cloned()
-            .unwrap_or_default();
+            .get(&key)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         let carts: Vec<(u32, i32)> = self
             .dungeon_cart_offsets
-            .get(&(id.to_string(), depth))
+            .get(&key)
             .map(|m| m.iter().map(|(&id, &o)| (id, o)).collect())
             .unwrap_or_default();
-        let Some(cells) = onlinerpg_shared::pathfinding::dungeon_floor_cells(
+        onlinerpg_shared::pathfinding::dungeon_floor_cells(
             dungeon.layouts(),
             depth,
-            &broken,
-            Some(&open),
+            broken,
+            Some(open),
             &carts,
-        ) else {
-            return;
-        };
-        set_floor_cells(&mut self.passability_cache, id, depth, cells);
+        )
+    }
+
+    fn swap_dungeon_floor_cells(&mut self, id: &str, depth: u8, cells: Vec<u8>) -> Option<Vec<u8>> {
+        let floor_level = onlinerpg_shared::dungeon::passability_floor_for_depth(depth);
+        let rp = self.passability_cache.get_mut(&dungeon_cache_key(id))?;
+        let floor = rp
+            .floors
+            .iter_mut()
+            .find(|f| f.floor_level == floor_level)?;
+        Some(std::mem::replace(&mut floor.cells, cells))
+    }
+
+    fn rebuild_dungeon_floor(&mut self, id: &str, depth: u8) {
+        self.collision_revision = self.collision_revision.wrapping_add(1);
+        if let Some(cells) = self.compute_dungeon_floor_cells(id, depth) {
+            set_floor_cells(&mut self.passability_cache, id, depth, cells);
+        }
     }
 
     pub fn passability_cache(&self) -> &PassabilityCache {
@@ -713,13 +724,15 @@ impl WorldCache {
                 room_index,
                 wall_dir,
                 segment_index,
-            }) => self.set_house_door(
-                &house_id,
-                room_index,
-                wall_dir,
-                segment_index as usize,
-                is_open,
-            ),
+            }) => {
+                self.set_house_door(
+                    &house_id,
+                    room_index,
+                    wall_dir,
+                    segment_index as usize,
+                    is_open,
+                );
+            }
             Some(DoorId::Dungeon {
                 entrance_id,
                 depth,
@@ -738,13 +751,137 @@ impl WorldCache {
     /// Run `f` on the passability a shut door would leave if it stood open.
     pub fn with_door_open<R>(
         &mut self,
-        door: &str,
+        door: &DoorId,
         f: impl FnOnce(&pathfinding::PassabilityCache) -> R,
     ) -> R {
-        self.set_door(door, Some(true));
-        let result = f(&self.passability_cache);
-        self.set_door(door, Some(false));
-        result
+        self.with_doors_open(&[door], f)
+    }
+
+    /// Run `f` with every listed shut door temporarily open, restoring prior
+    /// passability and revision on return or unwind.
+    pub fn with_doors_open<R>(
+        &mut self,
+        doors: &[&DoorId],
+        f: impl FnOnce(&pathfinding::PassabilityCache) -> R,
+    ) -> R {
+        struct RestoreGuard<'a> {
+            world: &'a mut WorldCache,
+            saved_rev: u64,
+            opened_house: Vec<(String, u32, WallDirection, usize)>,
+            opened_dungeon: Vec<(String, u8, u32)>,
+            saved_dungeon_cells: Vec<(String, u8, Vec<u8>)>,
+            opened_object: Vec<(i32, i32, u32, u8)>,
+            dirty_furniture_regions: HashSet<(i32, i32)>,
+        }
+
+        impl Drop for RestoreGuard<'_> {
+            fn drop(&mut self) {
+                for (house_id, room_index, wall_dir, seg) in self.opened_house.drain(..) {
+                    self.world
+                        .set_house_door(&house_id, room_index, wall_dir, seg, false);
+                }
+                for (id, depth, door_id) in self.opened_dungeon.drain(..) {
+                    if let Some(set) = self.world.dungeon_doors.get_mut(&(id, depth)) {
+                        set.remove(&door_id);
+                    }
+                }
+                for (id, depth, cells) in self.saved_dungeon_cells.drain(..) {
+                    set_floor_cells(&mut self.world.passability_cache, &id, depth, cells);
+                }
+                for key in self.opened_object.drain(..) {
+                    self.world.object_doors.remove(&key);
+                }
+                for (rx, rz) in self.dirty_furniture_regions.drain() {
+                    self.world.rebuild_furniture_region(rx, rz);
+                }
+                self.world.collision_revision = self.saved_rev;
+            }
+        }
+
+        let saved_rev = self.collision_revision;
+        let mut guard = RestoreGuard {
+            world: self,
+            saved_rev,
+            opened_house: Vec::new(),
+            opened_dungeon: Vec::new(),
+            saved_dungeon_cells: Vec::new(),
+            opened_object: Vec::new(),
+            dirty_furniture_regions: HashSet::new(),
+        };
+        let mut dirty_dungeon_floors = HashSet::new();
+
+        for door in doors {
+            match door {
+                DoorId::House {
+                    house_id,
+                    room_index,
+                    wall_dir,
+                    segment_index,
+                } => {
+                    let seg = *segment_index as usize;
+                    if guard
+                        .world
+                        .set_house_door(house_id, *room_index, *wall_dir, seg, true)
+                    {
+                        guard
+                            .opened_house
+                            .push((house_id.clone(), *room_index, *wall_dir, seg));
+                    }
+                }
+                DoorId::Dungeon {
+                    entrance_id,
+                    depth,
+                    door_id,
+                } => {
+                    let key = (entrance_id.clone(), *depth);
+                    if guard
+                        .world
+                        .dungeon_doors
+                        .entry(key.clone())
+                        .or_default()
+                        .insert(*door_id)
+                    {
+                        guard
+                            .opened_dungeon
+                            .push((entrance_id.clone(), *depth, *door_id));
+                        dirty_dungeon_floors.insert(key);
+                    }
+                }
+                DoorId::Object {
+                    rx,
+                    rz,
+                    object_id,
+                    door,
+                } => {
+                    let key = (*rx, *rz, *object_id, *door);
+                    if guard.world.object_doors.insert(key) {
+                        guard.opened_object.push(key);
+                        guard.dirty_furniture_regions.insert((*rx, *rz));
+                    }
+                }
+            }
+        }
+
+        for (id, depth) in dirty_dungeon_floors {
+            if let Some(cells) = guard.world.compute_dungeon_floor_cells(&id, depth) {
+                if let Some(prev) = guard.world.swap_dungeon_floor_cells(&id, depth, cells) {
+                    guard.saved_dungeon_cells.push((id, depth, prev));
+                }
+            }
+        }
+        for &(rx, rz) in &guard.dirty_furniture_regions {
+            guard.world.rebuild_furniture_region(rx, rz);
+        }
+
+        f(&guard.world.passability_cache)
+    }
+
+    fn rebuild_furniture_region(&mut self, rx: i32, rz: i32) -> bool {
+        let Some(placements) = self.furniture_placements.remove(&(rx, rz)) else {
+            return false;
+        };
+        self.sync_furniture(rx, rz, placements);
+        true
     }
 
     fn set_object_door(&mut self, key @ (rx, rz, ..): (i32, i32, u32, u8), is_open: bool) {
@@ -753,11 +890,7 @@ impl WorldCache {
         } else {
             self.object_doors.remove(&key)
         };
-        if !changed {
-            return;
-        }
-        if let Some(placements) = self.furniture_placements.remove(&(rx, rz)) {
-            self.sync_furniture(rx, rz, placements);
+        if changed && self.rebuild_furniture_region(rx, rz) {
             self.collision_revision = self.collision_revision.wrapping_add(1);
         }
     }
@@ -958,27 +1091,33 @@ impl WorldCache {
         wall_dir: WallDirection,
         segment_index: usize,
         is_open: bool,
-    ) {
-        if let Some(house) = self.houses.get_mut(house_id) {
-            if let Some(room) = house.rooms.get_mut(room_index as usize) {
-                // The wall is the source of truth (door hunting reads
-                // `is_open` off it); the edge is derived from it.
-                if let Some(wall) = room.wall_mut(wall_dir).get_mut(segment_index) {
-                    if wall.is_open != is_open {
-                        self.collision_revision = self.collision_revision.wrapping_add(1);
-                    }
-                    wall.is_open = is_open;
-                    pathfinding::update_door_edge(
-                        &mut self.passability_cache,
-                        house_id,
-                        room,
-                        wall_dir,
-                        segment_index,
-                        is_open,
-                    );
-                }
-            }
+    ) -> bool {
+        let Some(house) = self.houses.get_mut(house_id) else {
+            return false;
+        };
+        let Some(room) = house.rooms.get_mut(room_index as usize) else {
+            return false;
+        };
+        let Some(wall) = room.wall_mut(wall_dir).get_mut(segment_index) else {
+            return false;
+        };
+        if !wall.variant.is_door() {
+            return false;
         }
+        let changed = wall.is_open != is_open;
+        if changed {
+            self.collision_revision = self.collision_revision.wrapping_add(1);
+        }
+        wall.is_open = is_open;
+        pathfinding::update_door_edge(
+            &mut self.passability_cache,
+            house_id,
+            room,
+            wall_dir,
+            segment_index,
+            is_open,
+        );
+        changed
     }
 }
 

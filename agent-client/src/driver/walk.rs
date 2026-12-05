@@ -15,7 +15,7 @@ use tokio::time::Instant;
 use super::long_route::{toward, LongRoute, MAX_LEG};
 use crate::dungeon::{DoorApproach, Dungeon};
 use crate::geom::PlanarDelta;
-use crate::state::SharedState;
+use crate::state::{SharedState, WorldCache};
 
 const APPROACH_RANGE: f32 = 1.0;
 
@@ -44,7 +44,11 @@ const DOOR_TOGGLE_WAIT: Duration = Duration::from_millis(400);
 
 const MAX_DOOR_PROBES: usize = 6;
 
-const MAX_DOOR_SEARCH_DIST: f32 = 40.0;
+const MAX_DOOR_APPROACH_WAIT: Duration = Duration::from_secs(60);
+
+const SURFACE_DOOR_MARGIN: f32 = 20.0;
+
+const DOOR_EDGE_MATCH_RADIUS: f32 = 3.0;
 
 /// A shut door is opened as a shortcut when the walk through it is this
 /// fraction of the open route or less, and shorter by `SHORTCUT_MIN_SAVING`.
@@ -416,9 +420,22 @@ async fn walk_inner(
                 PlanarDelta::xz(x, z, goal.0, goal.1).dist > REROUTE_THRESHOLD
             });
             if schedule_failed || (stalled && !changed) {
+                let door_dest = if current_floor != target_floor || s.self_floor_level < 0 {
+                    (target.x, target.z, target_floor)
+                } else {
+                    (goal.0, goal.1, current_floor)
+                };
                 drop(s);
                 if doors_opened < tuning.max_doors
-                    && open_blocking_door(state, background, sprint, owned_request, deadline).await
+                    && open_blocking_door(
+                        state,
+                        door_dest,
+                        background,
+                        sprint,
+                        owned_request,
+                        deadline,
+                    )
+                    .await
                 {
                     doors_opened += 1;
                     shortcut_checked = false;
@@ -483,12 +500,177 @@ fn house_wall_between(s: &SharedState, from: &Position, to: &Position) -> bool {
 }
 
 struct DoorCandidate {
-    toggle: ClientMessage,
+    door: DoorId,
     sides: [(f32, f32); 2],
+}
+
+impl DoorCandidate {
+    fn midpoint(&self) -> (f32, f32) {
+        let [a, b] = self.sides;
+        ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)
+    }
+}
+
+fn route_progress(
+    from: (f32, f32),
+    start_floor: u8,
+    dest: (f32, f32, u8),
+    route: &pathfinding::PathResult,
+) -> (bool, u32, f32) {
+    let end = route
+        .waypoints
+        .last()
+        .map(|p| (p.x, p.z, p.floor))
+        .unwrap_or((from.0, from.1, start_floor));
+    let floor_gap = (i32::from(onlinerpg_shared::dungeon::floor_level_for_passability(
+        end.2,
+    )) - i32::from(onlinerpg_shared::dungeon::floor_level_for_passability(
+        dest.2,
+    )))
+    .unsigned_abs();
+    let dist = PlanarDelta::xz(end.0, end.1, dest.0, dest.1).dist;
+    (route.found, floor_gap, dist)
+}
+
+fn first_cardinal_step(
+    from: (f32, f32),
+    start_floor: u8,
+    route: &pathfinding::PathResult,
+) -> Option<(i32, i32, i32, i32)> {
+    let first = route.waypoints.first()?;
+    if first.floor != start_floor {
+        return None;
+    }
+    let (sx, sz) = (from.0.floor() as i32, from.1.floor() as i32);
+    let (dx, dz) = (first.x.floor() as i32 - sx, first.z.floor() as i32 - sz);
+    (dx.abs() + dz.abs() == 1).then_some((sx, sz, dx, dz))
+}
+
+/// First shut door in `candidates` that a path to `dest` actually needs opened,
+/// plus the near-side cell center facing that door.
+fn find_blocking_door(
+    world_cache: &std::sync::RwLock<WorldCache>,
+    from: (f32, f32),
+    start_floor: u8,
+    dest: (f32, f32, u8),
+    candidates: &[DoorCandidate],
+) -> Option<(usize, (f32, f32))> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let max_nodes = onlinerpg_shared::dungeon::path_max_nodes(start_floor, dest.2);
+    let plan = |cache: &pathfinding::PassabilityCache| {
+        pathfinding::find_path(
+            from.0,
+            from.1,
+            start_floor,
+            dest.0,
+            dest.1,
+            dest.2,
+            cache,
+            max_nodes,
+        )
+    };
+    let closed = {
+        let world = world_cache.read().unwrap();
+        let route = plan(world.passability_cache());
+        if route.found {
+            return None;
+        }
+        route_progress(from, start_floor, dest, &route)
+    };
+    let door_ids: Vec<&DoorId> = candidates.iter().map(|c| &c.door).collect();
+    let (open_route, skip_first) = {
+        let mut world = world_cache.write().unwrap();
+        world.with_doors_open(&door_ids, |cache| {
+            let route = plan(cache);
+            let open = route_progress(from, start_floor, dest, &route);
+            let improves =
+                open.0 || open.1 < closed.1 || (open.1 == closed.1 && open.2 + 0.5 < closed.2);
+            if !improves {
+                return None;
+            }
+            let skip_first =
+                first_cardinal_step(from, start_floor, &route).is_some_and(|(cx, cz, dx, dz)| {
+                    pathfinding::is_cardinal_move_blocked(cache, cx, cz, dx, dz, start_floor)
+                });
+            Some((route, skip_first))
+        })?
+    };
+    let (cx, cz, dx, dz) = {
+        let world = world_cache.read().unwrap();
+        let cache = world.passability_cache();
+        let mut prev = (from.0.floor() as i32, from.1.floor() as i32, start_floor);
+        let mut blocked = None;
+        for (i, wp) in open_route.waypoints.iter().enumerate() {
+            let cur = (wp.x.floor() as i32, wp.z.floor() as i32, wp.floor);
+            if !(i == 0 && skip_first) && prev.2 == start_floor && cur.2 == start_floor {
+                let (dx, dz) = (cur.0 - prev.0, cur.1 - prev.1);
+                if dx.abs() + dz.abs() == 1
+                    && pathfinding::is_cardinal_move_blocked(
+                        cache,
+                        prev.0,
+                        prev.1,
+                        dx,
+                        dz,
+                        start_floor,
+                    )
+                {
+                    blocked = Some((prev.0, prev.1, dx, dz));
+                    break;
+                }
+            }
+            prev = cur;
+        }
+        blocked?
+    };
+    let (mx, mz) = (
+        cx as f32 + 0.5 + dx as f32 * 0.5,
+        cz as f32 + 0.5 + dz as f32 * 0.5,
+    );
+    let hint = (cx as f32 + 0.5, cz as f32 + 0.5);
+    let mut by_dist: Vec<(f32, usize)> = candidates
+        .iter()
+        .enumerate()
+        .map(|(idx, door)| {
+            let mid = door.midpoint();
+            (PlanarDelta::xz(mid.0, mid.1, mx, mz).dist, idx)
+        })
+        .collect();
+    by_dist.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let near_count = by_dist
+        .iter()
+        .take_while(|(d, _)| *d <= DOOR_EDGE_MATCH_RADIUS)
+        .count();
+    if near_count == 1 {
+        return Some((by_dist[0].1, hint));
+    }
+    let check_len = if near_count > 1 {
+        near_count
+    } else {
+        by_dist.len()
+    };
+    let mut world = world_cache.write().unwrap();
+    by_dist.into_iter().take(check_len).find_map(|(_, idx)| {
+        world
+            .with_door_open(&candidates[idx].door, |cache| {
+                !pathfinding::is_cardinal_move_blocked(cache, cx, cz, dx, dz, start_floor)
+            })
+            .then_some((idx, hint))
+    })
+}
+
+fn in_surface_corridor(from: (f32, f32), dest: (f32, f32), point: (f32, f32)) -> bool {
+    let min_x = from.0.min(dest.0) - SURFACE_DOOR_MARGIN;
+    let max_x = from.0.max(dest.0) + SURFACE_DOOR_MARGIN;
+    let min_z = from.1.min(dest.1) - SURFACE_DOOR_MARGIN;
+    let max_z = from.1.max(dest.1) + SURFACE_DOOR_MARGIN;
+    point.0 >= min_x && point.0 <= max_x && point.1 >= min_z && point.1 <= max_z
 }
 
 async fn open_blocking_door(
     state: &Arc<Mutex<SharedState>>,
+    dest: (f32, f32, u8),
     background: bool,
     sprint: Option<bool>,
     owned_request: &mut Option<u32>,
@@ -502,29 +684,42 @@ async fn open_blocking_door(
         let Some(player) = s.self_player.as_ref() else {
             return false;
         };
-        let mut doors: Vec<_> = closed_doors_on_our_floor(&s)
-            .into_iter()
-            .map(|door| {
-                let distance = door
-                    .sides
-                    .iter()
-                    .map(|side| PlanarDelta::to_xz(&player.position, side.0, side.1).dist)
-                    .fold(f32::INFINITY, f32::min);
-                (distance, door)
-            })
-            .filter(|(distance, _)| *distance <= MAX_DOOR_SEARCH_DIST)
-            .collect();
-        doors.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let from = (player.position.x, player.position.z);
+        let underground = s.self_floor_level < 0;
+        let mut doors = closed_doors_on_our_floor(&s);
+        if !underground {
+            doors.retain(|door| in_surface_corridor(from, (dest.0, dest.1), door.midpoint()));
+        }
         doors
     };
+    if candidates.is_empty() {
+        return false;
+    }
     let mut tried = Vec::new();
-    for (_, door) in candidates.drain(..).take(MAX_DOOR_PROBES) {
+    for _ in 0..MAX_DOOR_PROBES {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return false;
         }
+        let (world_cache, from, floor) = {
+            let s = state.lock().await;
+            let Some(player) = s.self_player.as_ref() else {
+                return false;
+            };
+            (
+                Arc::clone(&s.world_cache),
+                (player.position.x, player.position.z),
+                s.passability_floor(),
+            )
+        };
+        let Some((idx, hint)) = find_blocking_door(&world_cache, from, floor, dest, &candidates)
+        else {
+            break;
+        };
+        let door = candidates.remove(idx);
         match approach_and_toggle(
             state,
             door,
+            Some(hint),
             background,
             sprint,
             owned_request,
@@ -555,83 +750,141 @@ enum Probe {
     Aborted,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn approach_and_toggle(
     state: &Arc<Mutex<SharedState>>,
     door: DoorCandidate,
+    side_hint: Option<(f32, f32)>,
     background: bool,
     sprint: Option<bool>,
     owned_request: &mut Option<u32>,
     deadline: Option<Instant>,
     tried: &mut Vec<String>,
 ) -> Probe {
-    let ClientMessage::ToggleDoor { door: door_id } = &door.toggle else {
-        return Probe::Unreached;
-    };
-    let door_id = door_id.clone();
-    // The straight-line nearer side may lie beyond the wall the door is in.
-    let sides = {
-        let s = state.lock().await;
-        let Some(player) = s.self_player.as_ref() else {
-            return Probe::Aborted;
-        };
-        let floor = s.passability_floor();
-        let from = (player.position.x, player.position.z);
-        let world = s.world_cache.read().unwrap();
-        let mut sides = door.sides.map(|side| {
-            let (length, gap) = route_length(world.passability_cache(), from, side, floor);
-            (gap > 0.5, length, side)
-        });
-        sides.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        sides
-    };
-    for (_, _, side) in sides {
-        if deadline.is_some_and(|d| Instant::now() >= d) {
-            return Probe::Aborted;
+    let door_id = door.door.to_string();
+    let sides = match side_hint {
+        Some(hint) => {
+            let mut sides = door.sides;
+            sides.sort_by(|a, b| {
+                PlanarDelta::xz(hint.0, hint.1, a.0, a.1)
+                    .dist
+                    .total_cmp(&PlanarDelta::xz(hint.0, hint.1, b.0, b.1).dist)
+            });
+            sides
         }
-        let id = {
-            let mut s = state.lock().await;
-            let Ok(id) = s.request_move(side.0, side.1, background, sprint).await else {
-                return Probe::Aborted;
+        None => {
+            // The straight-line nearer side may lie beyond the wall the door is in.
+            let (world_cache, from, floor) = {
+                let s = state.lock().await;
+                let Some(player) = s.self_player.as_ref() else {
+                    return Probe::Aborted;
+                };
+                (
+                    Arc::clone(&s.world_cache),
+                    (player.position.x, player.position.z),
+                    s.passability_floor(),
+                )
             };
-            *owned_request = Some(id);
-            id
+            let world = world_cache.read().unwrap();
+            let mut ranked = door.sides.map(|side| {
+                let (length, gap) = route_length(world.passability_cache(), from, side, floor);
+                (gap > 0.5, length, side)
+            });
+            ranked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            ranked.map(|(_, _, side)| side)
+        }
+    };
+    for side in sides {
+        let approach_deadline = {
+            let max_wait = Instant::now() + MAX_DOOR_APPROACH_WAIT;
+            match deadline {
+                Some(d) => d.min(max_wait),
+                None => max_wait,
+            }
         };
         let mut outcome = None;
-        for _ in 0..300 {
-            if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Probe::Aborted;
+        for _ in 0..4 {
+            let now = Instant::now();
+            if now >= approach_deadline {
+                if deadline.is_some_and(|d| now >= d) {
+                    return Probe::Aborted;
+                }
+                outcome = None;
+                break;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let mut s = state.lock().await;
-            if s.move_request_id != id {
-                return Probe::Aborted;
-            }
-            match s.move_status {
-                Some(MoveStatus::Arrived) => {
-                    if s.send_flagged_command(door.toggle, background)
-                        .await
-                        .is_err()
-                    {
+            let (world_cache, from, floor) = {
+                let s = state.lock().await;
+                let Some(player) = s.self_player.as_ref() else {
+                    return Probe::Aborted;
+                };
+                (
+                    Arc::clone(&s.world_cache),
+                    (player.position.x, player.position.z),
+                    s.passability_floor(),
+                )
+            };
+            let leg = {
+                let world = world_cache.read().unwrap();
+                next_leg_to(world.passability_cache(), from, side, floor)
+            };
+            let is_final = PlanarDelta::xz(leg.0, leg.1, side.0, side.1).dist <= 0.1;
+            let id = {
+                let mut s = state.lock().await;
+                let Ok(id) = s.request_move(leg.0, leg.1, background, sprint).await else {
+                    return Probe::Aborted;
+                };
+                *owned_request = Some(id);
+                id
+            };
+            outcome = None;
+            loop {
+                let now = Instant::now();
+                if now >= approach_deadline {
+                    if deadline.is_some_and(|d| now >= d) {
                         return Probe::Aborted;
                     }
-                    tracing::info!(
-                        npc = s.self_player.as_ref().map(|p| p.name.as_str()),
-                        door = door_id,
-                        x = side.0,
-                        z = side.1,
-                        failed = ?tried,
-                        "Toggled a door in the way"
-                    );
-                    drop(s);
-                    tokio::time::sleep(DOOR_TOGGLE_WAIT).await;
-                    return Probe::Toggled;
-                }
-                Some(MoveStatus::Moving | MoveStatus::Searching) | None => {}
-                status => {
-                    outcome = status;
                     break;
                 }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let mut s = state.lock().await;
+                if s.move_request_id != id {
+                    return Probe::Aborted;
+                }
+                match s.move_status {
+                    Some(MoveStatus::Arrived) => {
+                        if !is_final {
+                            outcome = Some(MoveStatus::Arrived);
+                            break;
+                        }
+                        if s.send_flagged_command(door.door.toggle(), background)
+                            .await
+                            .is_err()
+                        {
+                            return Probe::Aborted;
+                        }
+                        tracing::info!(
+                            npc = s.self_player.as_ref().map(|p| p.name.as_str()),
+                            door = door_id,
+                            x = side.0,
+                            z = side.1,
+                            failed = ?tried,
+                            "Toggled a door in the way"
+                        );
+                        drop(s);
+                        tokio::time::sleep(DOOR_TOGGLE_WAIT).await;
+                        return Probe::Toggled;
+                    }
+                    Some(MoveStatus::Moving | MoveStatus::Searching) | None => {}
+                    status => {
+                        outcome = status;
+                        break;
+                    }
+                }
             }
+            if outcome != Some(MoveStatus::Arrived) {
+                break;
+            }
+            outcome = None;
         }
         tried.push(format!(
             "{door_id}@({:.1},{:.1}):{outcome:?}",
@@ -639,6 +892,34 @@ async fn approach_and_toggle(
         ));
     }
     Probe::Unreached
+}
+
+fn next_leg_to(
+    cache: &pathfinding::PassabilityCache,
+    from: (f32, f32),
+    to: (f32, f32),
+    floor: u8,
+) -> (f32, f32) {
+    if PlanarDelta::xz(from.0, from.1, to.0, to.1).dist <= MAX_LEG {
+        return to;
+    }
+    let route = pathfinding::find_path(
+        from.0,
+        from.1,
+        floor,
+        to.0,
+        to.1,
+        floor,
+        cache,
+        onlinerpg_shared::dungeon::path_max_nodes(floor, floor),
+    );
+    route
+        .waypoints
+        .iter()
+        .rev()
+        .find(|p| PlanarDelta::xz(from.0, from.1, p.x, p.z).dist <= MAX_LEG)
+        .map(|p| (p.x, p.z))
+        .unwrap_or_else(|| toward(from, to))
 }
 
 /// Walked length of the local route and how far short of `to` it ends.
@@ -699,8 +980,7 @@ async fn open_shortcut_door(
         let mut doors: Vec<_> = closed_doors_on_our_floor(&s)
             .into_iter()
             .filter_map(|door| {
-                let [a, b] = door.sides;
-                let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                let mid = door.midpoint();
                 let via = PlanarDelta::to_xz(&me, mid.0, mid.1).dist
                     + PlanarDelta::xz(mid.0, mid.1, target.0, target.1).dist;
                 (via < length * SHORTCUT_RATIO).then_some((via, door))
@@ -712,11 +992,8 @@ async fn open_shortcut_door(
             .into_iter()
             .take(MAX_SHORTCUT_DOORS)
             .filter_map(|(_, door)| {
-                let ClientMessage::ToggleDoor { door: id } = &door.toggle else {
-                    return None;
-                };
-                let (through, short) =
-                    world.with_door_open(id, |cache| route_length(cache, from, target, floor));
+                let (through, short) = world
+                    .with_door_open(&door.door, |cache| route_length(cache, from, target, floor));
                 (short <= gap + 1.0
                     && through < length * SHORTCUT_RATIO
                     && through + SHORTCUT_MIN_SAVING < length)
@@ -733,6 +1010,7 @@ async fn open_shortcut_door(
         approach_and_toggle(
             state,
             door,
+            None,
             background,
             sprint,
             owned_request,
@@ -780,7 +1058,7 @@ fn closed_doors_on_our_floor(s: &SharedState) -> Vec<DoorCandidate> {
             .into_iter()
             .filter(|d| !d.locked || has_key)
             .map(|d| DoorCandidate {
-                toggle: DoorId::dungeon(&dungeon.id, depth, d.door_id).toggle(),
+                door: DoorId::dungeon(&dungeon.id, depth, d.door_id),
                 sides: d.sides,
             })
             .collect();
@@ -815,8 +1093,7 @@ fn closed_doors_on_our_floor(s: &SharedState) -> Vec<DoorCandidate> {
                     let ((dx, dz, _), (adx, adz, _)) = pathfinding::door_cells(room, dir, seg);
                     let (rx, rz) = (ox + room.local_x, oz + room.local_z);
                     out.push(DoorCandidate {
-                        toggle: DoorId::house(&house.id, room_index as u32, dir, seg as u32)
-                            .toggle(),
+                        door: DoorId::house(&house.id, room_index as u32, dir, seg as u32),
                         sides: [
                             ((rx + dx) as f32 + 0.5, (rz + dz) as f32 + 0.5),
                             ((rx + adx) as f32 + 0.5, (rz + adz) as f32 + 0.5),
@@ -831,7 +1108,7 @@ fn closed_doors_on_our_floor(s: &SharedState) -> Vec<DoorCandidate> {
         let len = (bx - ax).hypot(bz - az).max(1e-3);
         let (nx, nz) = ((bz - az) / len * 0.8, (ax - bx) / len * 0.8);
         out.push(DoorCandidate {
-            toggle: door.toggle(),
+            door,
             sides: [(mx + nx, mz + nz), (mx - nx, mz - nz)],
         });
     }
@@ -841,7 +1118,11 @@ fn closed_doors_on_our_floor(s: &SharedState) -> Vec<DoorCandidate> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{ground_item, monster, p, test_player, test_state};
+    use crate::state::tests::{
+        add_house_to_view, dungeon_state, ground_item, house, monster, p, room, sealed_box,
+        test_player, test_state,
+    };
+    use onlinerpg_shared::housing::{PassabilityGrid, RoomData, RoomType, WallConfig, WallVariant};
     use onlinerpg_shared::ServerMessage;
 
     fn move_progress(request_id: u32, x: f32, status: MoveStatus) -> ServerMessage {
@@ -854,6 +1135,206 @@ mod tests {
             next_waypoint: 0,
             speed: 5.0,
             status,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn blocking_door_ignores_closer_unrelated_door_behind_player() {
+        let (mut s, mut rx) = test_state();
+        let player = test_player(0.5, 0.5);
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        add_house_to_view(
+            &s,
+            sealed_box("behind", -2.0, 0.0, Some(WallDirection::East)),
+        );
+        add_house_to_view(&s, sealed_box("sealed_target", 6.0, 0.0, None));
+        let mut target = monster("sealed");
+        target.position = p(6.5, 0.0, 0.5);
+        s.nearby_monsters.insert("sealed".into(), target);
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, x, .. }) = rx.recv().await else {
+                panic!("expected initial PlayerMoveGoal");
+            };
+            assert!((x - 6.5).abs() < 0.01);
+            driver
+                .lock()
+                .await
+                .push_event(move_progress(request_id, 5.5, MoveStatus::Partial));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let extra = rx.try_recv().ok();
+            assert!(
+                !matches!(extra, Some(ClientMessage::PlayerMoveGoal { .. })),
+                "must not walk backward to an unrelated closed door, got {extra:?}"
+            );
+        });
+
+        assert_eq!(
+            walk(&state, &WalkTo::Monster("sealed"), false, None).await,
+            Walked::Lost(LostReason::NoPath)
+        );
+        task.await.unwrap();
+    }
+
+    #[test]
+    fn blocking_door_picks_farther_door_on_route_over_closer_opposite_door() {
+        let (mut s, _rx) = test_state();
+        let player = test_player(0.5, 0.5);
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        add_house_to_view(
+            &s,
+            sealed_box("behind", -3.0, 0.0, Some(WallDirection::East)),
+        );
+        add_house_to_view(&s, sealed_box("ahead", 8.0, 0.0, Some(WallDirection::West)));
+        let candidates = closed_doors_on_our_floor(&s);
+        let (picked, _) =
+            find_blocking_door(&s.world_cache, (0.5, 0.5), 0, (8.5, 0.5, 0), &candidates)
+                .expect("must pick the door blocking the target");
+        assert_eq!(candidates[picked].door.to_string(), "house:ahead:0:west:0");
+    }
+
+    #[test]
+    fn blocking_door_picks_first_door_in_two_door_chain() {
+        let (mut s, _rx) = test_state();
+        let player = test_player(0.5, 0.5);
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        add_house_to_view(
+            &s,
+            sealed_box("behind", -2.0, 0.0, Some(WallDirection::East)),
+        );
+        let wall = |variant| WallConfig {
+            variant,
+            texture: 0,
+            is_open: false,
+        };
+        let room_a = RoomData {
+            local_x: 0,
+            local_z: 0,
+            size_x: 1,
+            size_z: 1,
+            wall_north: vec![wall(WallVariant::Solid)],
+            wall_south: vec![wall(WallVariant::Solid)],
+            wall_east: vec![wall(WallVariant::WithDoor)],
+            wall_west: vec![wall(WallVariant::WithDoor)],
+            ..room(0, 0, RoomType::default())
+        };
+        let room_b = RoomData {
+            local_x: 1,
+            local_z: 0,
+            size_x: 1,
+            size_z: 1,
+            wall_north: vec![wall(WallVariant::Solid)],
+            wall_south: vec![wall(WallVariant::Solid)],
+            wall_east: vec![wall(WallVariant::Solid)],
+            wall_west: vec![wall(WallVariant::WithDoor)],
+            ..room(1, 0, RoomType::default())
+        };
+        let mut chain = house("chain", p(5.0, 0.0, 0.0), vec![room_a, room_b]);
+        chain.passability = vec![PassabilityGrid {
+            floor_level: 0,
+            origin_x: 0,
+            origin_z: 0,
+            width: 2,
+            depth: 1,
+            cells: vec![1 | 2 | 4 | 8, 1 | 2 | 4 | 8],
+        }];
+        add_house_to_view(&s, chain);
+
+        let candidates = closed_doors_on_our_floor(&s);
+        let (picked, _) =
+            find_blocking_door(&s.world_cache, (0.5, 0.5), 0, (6.5, 0.5, 0), &candidates)
+                .expect("must pick the first door of the chain");
+        assert_eq!(candidates[picked].door.to_string(), "house:chain:0:west:0");
+    }
+
+    #[test]
+    fn blocking_door_picks_dungeon_door_and_restores_passability() {
+        let (mut s, dungeon, _rx) = dungeon_state();
+        let (depth, door) = (1..=dungeon.max_depth())
+            .find_map(|d| {
+                dungeon
+                    .closed_doors(d, &std::collections::HashSet::new())
+                    .into_iter()
+                    .find(|door| !door.locked)
+                    .map(|door| (d, door))
+            })
+            .expect("old_crypt has an unlocked interior door");
+        let floor = dungeon.passability_floor(depth);
+        let mut player = test_player(door.sides[0].0, door.sides[0].1);
+        player.floor_level = -(depth as i8);
+        s.self_player = Some(player);
+        s.self_floor_level = -(depth as i8);
+
+        let candidates = closed_doors_on_our_floor(&s);
+        let expected = DoorId::dungeon(&dungeon.id, depth, door.door_id);
+        let (picked, _) = find_blocking_door(
+            &s.world_cache,
+            door.sides[0],
+            floor,
+            (door.sides[1].0, door.sides[1].1, floor),
+            &candidates,
+        )
+        .expect("must pick the dungeon door separating the two sides");
+        assert_eq!(candidates[picked].door, expected);
+        assert!(
+            s.world_cache
+                .read()
+                .unwrap()
+                .open_dungeon_doors(&dungeon.id, depth)
+                .is_empty(),
+            "temporary door opening must restore dungeon door state"
+        );
+    }
+
+    #[test]
+    fn blocking_door_finds_path_to_stairs_across_entire_dungeon_floor() {
+        let (mut s, dungeon, _rx) = dungeon_state();
+        for depth in 1..dungeon.max_depth() {
+            let start = dungeon.arrival_position(depth).unwrap();
+            let below = dungeon.arrival_position(depth + 1).unwrap();
+            let start_floor = dungeon.passability_floor(depth);
+            let below_floor = dungeon.passability_floor(depth + 1);
+            let mut player = test_player(start.x, start.z);
+            player.floor_level = -(depth as i8);
+            s.self_player = Some(player);
+            s.self_floor_level = -(depth as i8);
+
+            let closed = pathfinding::find_path(
+                start.x,
+                start.z,
+                start_floor,
+                below.x,
+                below.z,
+                below_floor,
+                s.world_cache.read().unwrap().passability_cache(),
+                onlinerpg_shared::dungeon::path_max_nodes(start_floor, below_floor),
+            );
+            if closed.found {
+                continue;
+            }
+            let candidates = closed_doors_on_our_floor(&s);
+            let picked = find_blocking_door(
+                &s.world_cache,
+                (start.x, start.z),
+                start_floor,
+                (below.x, below.z, below_floor),
+                &candidates,
+            );
+            assert!(
+                picked.is_some(),
+                "depth {depth}->{}: must find a blocking door from ({:.1},{:.1}) to ({:.1},{:.1}) among {} candidates",
+                depth + 1,
+                start.x,
+                start.z,
+                below.x,
+                below.z,
+                candidates.len()
+            );
         }
     }
 

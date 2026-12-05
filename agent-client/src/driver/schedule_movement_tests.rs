@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::tests::{house, p, room, test_player, test_state};
+use crate::state::tests::{add_house_to_view, house, p, room, test_player, test_state};
 use onlinerpg_shared::door::DoorId;
 use onlinerpg_shared::furniture::FurniturePlacement;
 use onlinerpg_shared::housing::{WallConfig, WallDirection, WallVariant};
@@ -252,27 +252,34 @@ fn progress_on_floor(request_id: u32, x: f32, floor: i8, status: MoveStatus) -> 
 }
 
 async fn add_closed_door(state: &Arc<Mutex<SharedState>>) {
+    use onlinerpg_shared::housing::PassabilityGrid;
+
     let s = state.lock().await;
-    let mut room = room(1, s.self_floor_level as u8, Default::default());
-    room.size_x = 1;
+    let floor = s.self_floor_level as u8;
+    let mut room = room(0, floor, Default::default());
+    room.size_x = 2;
     room.size_z = 1;
     room.wall_east = vec![WallConfig {
         variant: WallVariant::WithDoor,
         texture: 0,
         is_open: false,
     }];
-    s.world_cache.write().unwrap().apply_house_event(
-        s.self_player_id.unwrap(),
-        "test",
-        &WorldEvent {
-            subject: "house:door-house".into(),
-            revision: 1,
-            change: InterestChange::Enter,
-            messages: vec![ServerMessage::HouseUpdated {
-                house: house("door-house", p(0.0, 0.0, 0.0), vec![room]),
-            }],
-        },
-    );
+    let mut h = house("door-house", p(0.0, 0.0, 0.0), vec![room]);
+    h.passability = vec![PassabilityGrid {
+        floor_level: floor,
+        origin_x: 0,
+        origin_z: 0,
+        width: 3,
+        depth: 1,
+        // Room spans x=0..2 with a shut east door; x=2 is outside so opening it
+        // advances toward +X on both ground and upper floors.
+        cells: vec![
+            1 | 4 | 8,
+            1 | 2 | 4,
+            if floor > 0 { 1 | 2 | 4 | 8 } else { 8 },
+        ],
+    }];
+    add_house_to_view(&s, h);
 }
 
 async fn next_door_toggle(rx: &mut mpsc::Receiver<ClientMessage>) {

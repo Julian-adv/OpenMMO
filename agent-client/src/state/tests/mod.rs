@@ -156,7 +156,7 @@ pub(crate) fn test_player(x: f32, z: f32) -> Player {
     }
 }
 
-fn dungeon_state() -> (
+pub(crate) fn dungeon_state() -> (
     SharedState,
     Arc<crate::dungeon::Dungeon>,
     mpsc::Receiver<ClientMessage>,
@@ -195,10 +195,12 @@ fn dungeon_state_at(
         world,
         None,
     );
-    state.self_player = Some(Player {
+    let player = Player {
         position: dungeon.entrance,
         ..test_player(0.0, 0.0)
-    });
+    };
+    state.self_player_id = Some(player.id);
+    state.self_player = Some(player);
     for entrance in onlinerpg_shared::dungeon::entrances() {
         for layout in onlinerpg_shared::dungeon::generate_dungeon_for(&entrance.id) {
             for index in 0..layout.props.len() {
@@ -280,4 +282,51 @@ pub(crate) fn house(id: &str, origin: Position, rooms: Vec<RoomData>) -> HouseDa
         rooms,
         passability: Vec::new(),
     }
+}
+
+pub(crate) fn add_house_to_view(s: &SharedState, h: HouseData) {
+    use onlinerpg_shared::interest::{InterestChange, WorldEvent};
+    let id = h.id.clone();
+    s.world_cache.write().unwrap().apply_house_event(
+        s.self_player_id.unwrap(),
+        "test",
+        &WorldEvent {
+            subject: format!("house:{id}"),
+            revision: 1,
+            change: InterestChange::Enter,
+            messages: vec![ServerMessage::HouseUpdated { house: h }],
+        },
+    );
+}
+
+pub(crate) fn sealed_box(id: &str, x: f32, z: f32, door: Option<WallDirection>) -> HouseData {
+    use onlinerpg_shared::housing::{PassabilityGrid, RoomType, WallConfig, WallVariant};
+    let wall = |dir| WallConfig {
+        variant: if door == Some(dir) {
+            WallVariant::WithDoor
+        } else {
+            WallVariant::Solid
+        },
+        texture: 0,
+        is_open: false,
+    };
+    let r = RoomData {
+        size_x: 1,
+        size_z: 1,
+        wall_north: vec![wall(WallDirection::North)],
+        wall_south: vec![wall(WallDirection::South)],
+        wall_east: vec![wall(WallDirection::East)],
+        wall_west: vec![wall(WallDirection::West)],
+        ..room(0, 0, RoomType::default())
+    };
+    let mut h = house(id, p(x, 0.0, z), vec![r]);
+    h.passability = vec![PassabilityGrid {
+        floor_level: 0,
+        origin_x: 0,
+        origin_z: 0,
+        width: 1,
+        depth: 1,
+        cells: vec![1 | 2 | 4 | 8],
+    }];
+    h
 }

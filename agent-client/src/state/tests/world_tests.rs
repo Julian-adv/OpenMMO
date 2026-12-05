@@ -255,35 +255,8 @@ fn world_state_caps_the_ground_item_list() {
 /// that was already open and the agent toggled it shut again.
 #[test]
 fn door_toggle_keeps_house_walls_in_step_with_the_edges() {
-    use onlinerpg_shared::housing::{PassabilityGrid, RoomType, WallConfig, WallVariant};
-
-    let wall = |variant| WallConfig {
-        variant,
-        texture: 0,
-        is_open: false,
-    };
-    let room = RoomData {
-        size_x: 1,
-        size_z: 1,
-        wall_north: vec![wall(WallVariant::WithDoor)],
-        wall_south: vec![wall(WallVariant::Solid)],
-        wall_east: vec![wall(WallVariant::Solid)],
-        wall_west: vec![wall(WallVariant::Solid)],
-        ..room(0, 0, RoomType::default())
-    };
-    let mut house = house("h", p(10.0, 0.0, 10.0), vec![room]);
-    house.passability = vec![PassabilityGrid {
-        floor_level: 0,
-        origin_x: 0,
-        origin_z: 0,
-        width: 1,
-        depth: 1,
-        // All four edges walled (N=1, E=2, S=4, W=8), door shut.
-        cells: vec![1 | 2 | 4 | 8],
-    }];
-
     let mut world = WorldCache::new();
-    world.add_house(house);
+    world.add_house(sealed_box("h", 10.0, 10.0, Some(WallDirection::North)));
 
     let door_blocked = |world: &WorldCache| {
         pathfinding::is_movement_blocked(world.passability_cache(), 10.5, 10.5, 10.5, 9.5, 0, None)
