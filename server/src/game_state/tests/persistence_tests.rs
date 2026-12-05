@@ -78,6 +78,7 @@ async fn dirty_save_is_retried_after_failure() {
         saved,
         vec![crate::auth::ItemRow {
             locked: false,
+            lent: false,
             item_def_id: "torch".to_string(),
             quantity: 1,
             equip_slot: None,
@@ -108,6 +109,7 @@ async fn kick_flushes_dropped_inventory_before_replacement_load() {
             char_id,
             vec![crate::auth::ItemRow {
                 locked: false,
+                lent: false,
                 item_def_id: "worn_iron_sword".to_string(),
                 quantity: 1,
                 equip_slot: None,
@@ -328,6 +330,7 @@ fn item_row(
 ) -> crate::auth::ItemRow {
     crate::auth::ItemRow {
         locked: false,
+        lent: false,
         item_def_id: item_def_id.to_string(),
         quantity,
         equip_slot: equip_slot.map(|s| s.to_string()),
@@ -371,6 +374,7 @@ async fn a_dyed_cape_loads_back_dyed() {
         "dyed_cape_reload",
         vec![crate::auth::ItemRow {
             locked: false,
+            lent: false,
             item_def_id: "wool_cape".to_string(),
             quantity: 1,
             equip_slot: Some("back".to_string()),

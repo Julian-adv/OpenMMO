@@ -2,6 +2,9 @@
   import './containerPanel.css'
   import { locale, t } from '../i18n'
   import { activeDebuffs } from '../stores/debuffStore'
+  import { inventoryVisible } from '../stores/debugStore'
+  import { closeWatchAutoPanel, watchMode } from '../stores/watchStore'
+  import { closeOnLeaveChest } from '../utils/closeOnLeave'
   import {
     carriedItemWeight,
     carryLimit,
@@ -48,6 +51,7 @@
   let pendingWithdraw = $state<PendingEstateDeposit | null>(null)
 
   const chest = $derived($openEstateChest)
+  const chestId = $derived(chest?.chest_id)
   const isOpen = $derived(chest !== null)
   const stored = $derived(sortBag(chest?.items ?? []))
   const slots = $derived(
@@ -88,12 +92,15 @@
   function close() {
     estateChestError.set(null)
     openEstateChest.set(null)
+    closeWatchAutoPanel(inventoryVisible)
   }
 
   $effect(() => {
     if (isOpen) return mountOverlay('estateStorage', close)
     cancelQuantity()
   })
+
+  $effect(() => closeOnLeaveChest(chestId, close))
 
   function maxWithdrawQty(item: ItemInstance): number {
     if (!chest?.can_withdraw) return 0
@@ -105,7 +112,7 @@
   }
 
   function requestWithdraw(item: ItemInstance) {
-    if (!chest || $estateChestPending) return
+    if (watchMode || !chest || $estateChestPending) return
     if (!chest.can_withdraw) {
       estateChestError.set($t('estateStorage.familyWithdrawBlocked'))
       return
@@ -132,7 +139,7 @@
   }
 
   function onPointerDown(e: PointerEvent, item: ItemInstance) {
-    if (e.button !== 0 || $estateChestPending) return
+    if (watchMode || e.button !== 0 || $estateChestPending) return
     e.preventDefault()
     const def = getItemDef(item.item_def_id)
     startDrag(

@@ -3,6 +3,7 @@
   import { itemDisplayName } from '../data/itemDefs'
   import { networkManager } from '../network/socket'
   import type { ItemInstance } from '../stores/inventoryStore'
+  import { watchMode } from '../stores/watchStore'
   import ItemUnlockDialog from './ItemUnlockDialog.svelte'
 
   let {
@@ -28,6 +29,7 @@
   })
 
   function toggle() {
+    if (watchMode) return
     const targets = getInstanceIds?.() ?? [item.instance_id]
     if (item.locked) {
       unlockTarget = { item: { ...item }, instanceIds: [...targets] }
@@ -39,6 +41,7 @@
   }
 
   function confirmUnlock() {
+    if (watchMode) return
     const target = unlockTarget
     unlockTarget = null
     if (!target || !item.locked || item.instance_id !== target.item.instance_id)

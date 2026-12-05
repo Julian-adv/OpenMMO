@@ -453,6 +453,7 @@ async fn entering_with_a_stethoscope_on_shows_other_players_hp() {
     let mut rows = auth.load_inventory(character.id).unwrap();
     rows.push(crate::auth::ItemRow {
         locked: false,
+        lent: false,
         item_def_id: "stethoscope".into(),
         quantity: 1,
         equip_slot: Some("neck".into()),

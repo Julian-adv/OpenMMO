@@ -325,6 +325,8 @@ impl AuthService {
                                 locked: stack.locked,
                                 charged: stack.charged,
                                 item_id: stack.item_id,
+                                lent_contract_id: None,
+                                lent_wardrobe_id: None,
                             },
                         )?;
                     }

@@ -3,6 +3,28 @@ import { bagItemCount } from './inventoryStore'
 
 /** Mirrors `onlinerpg_shared::maid` (doc/MAID_HIRE.md). */
 export type MaidShift = 'Day' | 'Night'
+export type MaidUniformState =
+  | 'none'
+  | 'need_draw'
+  | 'need_wear'
+  | 'worn'
+  | 'need_return'
+
+export interface UniformWardrobeItem {
+  item_id: number
+  item_def_id: string
+  enchant: number
+  cape_color?: string | null
+  cape_texture?: string | null
+}
+
+export interface UniformWardrobeView {
+  wardrobe_id: number
+  estate_name: string
+  available: UniformWardrobeItem[]
+  borrowed: UniformWardrobeItem[]
+  returnable: boolean
+}
 
 export const MAID_SOUP = 'maid_soup'
 export const MAID_RETURN_SCROLL = 'scroll_of_maid_return'
@@ -69,6 +91,7 @@ export interface MaidDuty {
   on_shift: boolean
   on_estate: boolean
   clocked_in: boolean
+  uniform: MaidUniformState
   guests: number
   served: number
   waiting: MaidWaitingGuest[]
@@ -90,6 +113,7 @@ export const maidRoster = writable<MaidRoster | null>(null)
 /** The maid's contract status; null without an active contract. */
 export const maidDuty = writable<MaidDuty | null>(null)
 export const maidSoupCount = bagItemCount(MAID_SOUP)
+export const uniformWardrobe = writable<UniformWardrobeView | null>(null)
 
 export function contractEscrow(days: number, official: boolean) {
   const escrow = days * SHIFT_WAGE

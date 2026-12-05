@@ -654,6 +654,7 @@ fn a_protector_takes_up_nearby_fights_and_draws_only_to_fight() {
 
     let blade = ItemInstance {
         locked: false,
+        lent: false,
         instance_id: 7,
         item_def_id: "rune_blade".into(),
         quantity: 1,

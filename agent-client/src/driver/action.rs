@@ -219,6 +219,15 @@ pub(super) enum AgentAction {
         #[serde(alias = "target", alias = "player_name", alias = "target_player")]
         player: String,
     },
+    /// Draw and wear the uniform from a nearby wardrobe on shift, or return it after the shift.
+    #[serde(rename = "uniform")]
+    Uniform,
+    /// Store a piece of clothing from your bag into a nearby uniform wardrobe (owner).
+    #[serde(rename = "wardrobe_store")]
+    WardrobeStore {
+        #[serde(alias = "target", alias = "name")]
+        item: String,
+    },
     #[serde(rename = "buy_furniture")]
     BuyFurniture {
         #[serde(alias = "target", alias = "furniture", alias = "name")]
@@ -761,9 +770,8 @@ impl Roles {
             "open_impound" | "watch_shift" => Some(self.guard_captain),
             "maid_desk" => Some(self.maid_manager),
             "maid_office" | "maid_apply" | "maid_hire" | "maid_accept" | "maid_quit"
-            | "take_soup" | "serve_soup" | "buy_furniture" | "place_furniture" => {
-                Some(self.adventurer)
-            }
+            | "take_soup" | "serve_soup" | "uniform" | "wardrobe_store" | "buy_furniture"
+            | "place_furniture" => Some(self.adventurer),
             "watch_work" | "watch_accept" | "watch_rack" | "clear_road" | "shovel_snow"
             | "bookmark" | "delete_bookmark" | "bless_scrolls" | "sit" | "stand" | "eat_meal" => {
                 Some(self.adventurer)
@@ -1122,6 +1130,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
             "maid_quit",
             "take_soup",
             "serve_soup",
+            "uniform",
+            "wardrobe_store",
         ],
         aliases: &[],
         doc: r#"- Hire a maid for your estate or work as a maid (doc: hiring office). Beside
@@ -1132,8 +1142,13 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "maid_apply", "intro": "Quiet and quick with soup"}
   Take an owner's offer, there too ([Maid] lists them):
   {"type": "maid_accept", "offer": 12}
-  On your shift go to that estate; when a guest lies on its aid cot, stand by
-  its soup pot and ladle a bowl, then stand beside the cot and set it down:
+  On your shift go to that estate; if a uniform wardrobe holds clothes, stand
+  by it to borrow and wear them (and again after your shift to return them):
+  {"type": "uniform"}
+  An estate owner can store clothing in a nearby uniform wardrobe:
+  {"type": "wardrobe_store", "item": "maid_top"}
+  When a guest lies on its aid cot, stand by its soup pot and ladle a bowl,
+  then stand beside the cot and set it down:
   {"type": "take_soup"}
   {"type": "serve_soup", "target": "darkcocoa"}
   Leave a contract: {"type": "maid_quit"}"#,
@@ -1571,6 +1586,8 @@ impl AgentAction {
             | Self::MaidQuit
             | Self::TakeSoup
             | Self::ServeSoup { .. }
+            | Self::Uniform
+            | Self::WardrobeStore { .. }
             | Self::BuyFurniture { .. }
             | Self::PlaceFurniture { .. }
             | Self::WatchWork
@@ -1773,6 +1790,8 @@ impl AgentAction {
             | Self::MaidQuit
             | Self::TakeSoup
             | Self::ServeSoup { .. }
+            | Self::Uniform
+            | Self::WardrobeStore { .. }
             | Self::BuyFurniture { .. }
             | Self::PlaceFurniture { .. }
             | Self::WatchWork
@@ -1846,6 +1865,8 @@ impl AgentAction {
             Self::MaidQuit => "maid_quit",
             Self::TakeSoup => "take_soup",
             Self::ServeSoup { .. } => "serve_soup",
+            Self::Uniform => "uniform",
+            Self::WardrobeStore { .. } => "wardrobe_store",
             Self::BuyFurniture { .. } => "buy_furniture",
             Self::PlaceFurniture { .. } => "place_furniture",
             Self::WatchWork => "watch_work",
@@ -2517,6 +2538,8 @@ pub(super) fn action_to_command(
         | AgentAction::MaidQuit
         | AgentAction::TakeSoup
         | AgentAction::ServeSoup { .. }
+        | AgentAction::Uniform
+        | AgentAction::WardrobeStore { .. }
         | AgentAction::BuyFurniture { .. }
         | AgentAction::PlaceFurniture { .. } => None,
         AgentAction::WatchShift { .. }

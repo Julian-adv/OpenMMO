@@ -54,6 +54,7 @@
   import { itemTooltip } from '../actions/itemTooltip'
   import { draggablePanel } from '../actions/draggablePanel'
   import { networkManager } from '../network/socket'
+  import { watchMode } from '../stores/watchStore'
   import QuantityPopup from './QuantityPopup.svelte'
   import {
     groupBagForSelection,
@@ -99,7 +100,7 @@
     landAccountError.set(null)
     landTransferPending.set(false)
     transfer = null
-    if (merchantId === undefined) return
+    if (watchMode || merchantId === undefined) return
     networkManager.sendLandAccount(merchantId)
     const timer = setInterval(() => {
       if (!get(landTransferPending)) networkManager.sendLandAccount(merchantId)
@@ -108,7 +109,7 @@
   })
 
   function confirmTransfer(amount: number) {
-    if (!session || !transfer || $landTransferPending) return
+    if (watchMode || !session || !transfer || $landTransferPending) return
     landTransferPending.set(true)
     landAccountError.set(null)
     networkManager.sendLandTransfer(
@@ -197,7 +198,7 @@
       return []
     const wishlist = session.wishlist
     return groupBagForSelection(
-      $inventoryStore.bag.filter((item) => !item.locked)
+      $inventoryStore.bag.filter((item) => !item.locked && !item.lent)
     ).filter((group) => {
       const basePrice = getItemDef(group.itemDefId)?.basePrice ?? 0
       return (
@@ -301,6 +302,7 @@
   }
 
   function addBuy(itemDefId: string, def: ItemDefinition, stockMax?: number) {
+    if (watchMode) return
     if (isFurnitureShop) {
       addFurnitureItemToBasket(itemDefId)
       return
@@ -351,6 +353,7 @@
   }
 
   function addSell(group: SelectableGroup, def: ItemDefinition) {
+    if (watchMode) return
     const pct = dealPct(group.itemDefId, 'sell')
     const hasDealEntry = cart.some(
       (e) => e.kind === 'sell' && e.itemDefId === group.itemDefId && e.dealPct
@@ -422,6 +425,7 @@
   }
 
   function addBuyback(entry: BuybackEntry) {
+    if (watchMode) return
     if (inCartBuyback(entry.entryId)) return
     cart.push({
       kind: 'buyback',
@@ -466,7 +470,7 @@
   }
 
   function onConfirm() {
-    if (!session || !canConfirm) return
+    if (watchMode || !session || !canConfirm) return
     pendingAdd = null
     const allocator = createGroupAllocator()
     const sellItems = dealsFirst(cart.filter((e) => e.kind === 'sell'))

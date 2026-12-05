@@ -1210,6 +1210,7 @@ mod tests {
             cape_color: None,
             cape_texture: None,
             locked: false,
+            lent: false,
             item_id: None,
         };
         for id in 1..=20 {
@@ -1414,6 +1415,7 @@ mod tests {
             cape_color: None,
             cape_texture: None,
             locked: false,
+            lent: false,
             item_id: None,
         };
         for id in 1..=14 {

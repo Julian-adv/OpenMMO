@@ -269,16 +269,14 @@ impl super::GameState {
     /// the NPC-pushed `open_trade` passes `false` because the player only sees
     /// an offer toast and may never accept — freezing the NPC on an ignored
     /// offer would strand it.
-    pub async fn open_shop(&self, player_id: &PlayerId, npc_player_id: &PlayerId, register: bool) {
-        let def = match self.validate_trader(player_id, npc_player_id).await {
-            Ok(def) => def,
-            Err(reason) => return self.send_trade_error(player_id, reason).await,
-        };
-        if register {
-            self.register_shop_open(npc_player_id, player_id).await;
-        }
+    async fn build_shop_state(
+        &self,
+        player_id: &PlayerId,
+        npc_player_id: &PlayerId,
+        def: &TraderDef,
+    ) -> ServerMessage {
         let active_deals = self.active_deals_for(player_id, def.npc_name()).await;
-        let state = match def {
+        match def {
             TraderDef::Merchant(def) => ServerMessage::ShopState {
                 merchant_player_id: *npc_player_id,
                 merchant_name: def.npc_name.clone(),
@@ -290,8 +288,6 @@ impl super::GameState {
                 buyback: self.buyback_list(player_id, &def.npc_name).await,
                 price_index_percent: self.price_index_percent().await,
             },
-            // `stock` is written first: it borrows `active_deals`, which the
-            // literal then moves.
             TraderDef::Resident(def) => ServerMessage::ShopState {
                 stock: self.resident_stock(npc_player_id, def, &active_deals).await,
                 merchant_player_id: *npc_player_id,
@@ -303,7 +299,31 @@ impl super::GameState {
                 buyback: Vec::new(),
                 price_index_percent: 100,
             },
+        }
+    }
+
+    async fn tee_shop_state_to_watchers(
+        &self,
+        player_id: &PlayerId,
+        npc_player_id: &PlayerId,
+        def: &TraderDef,
+    ) {
+        if !self.is_watched(player_id) {
+            return;
+        }
+        let state = self.build_shop_state(player_id, npc_player_id, def).await;
+        self.tee_to_watchers(player_id, &state);
+    }
+
+    pub async fn open_shop(&self, player_id: &PlayerId, npc_player_id: &PlayerId, register: bool) {
+        let def = match self.validate_trader(player_id, npc_player_id).await {
+            Ok(def) => def,
+            Err(reason) => return self.send_trade_error(player_id, reason).await,
         };
+        if register {
+            self.register_shop_open(npc_player_id, player_id).await;
+        }
+        let state = self.build_shop_state(player_id, npc_player_id, &def).await;
         self.send_direct_message(player_id, state).await;
         self.send_gold_update(player_id).await;
     }
@@ -497,7 +517,7 @@ impl super::GameState {
         };
         let mut stock: Vec<StockEntry> = Vec::new();
         for item in &inv.bag {
-            if item.locked || def.refuses_to_sell(&item.item_def_id) {
+            if item.locked || item.lent || def.refuses_to_sell(&item.item_def_id) {
                 continue;
             }
             if def.keeps(&item.item_def_id) && !offered(&item.item_def_id) {
@@ -942,6 +962,8 @@ impl super::GameState {
         )
         .await;
         self.send_gold_update(player_id).await;
+        self.tee_shop_state_to_watchers(player_id, npc_player_id, &def)
+            .await;
 
         if let Some(npc_snapshot) = npc_snapshot {
             self.mark_dirty(npc_player_id).await;
@@ -1234,6 +1256,7 @@ impl super::GameState {
                     &mut inv.bag,
                     BagInsert {
                         locked: false,
+                        lent: false,
                         stackable,
                         item_def_id: purchase.item_def_id,
                         enchant: purchase.enchant,
@@ -1303,6 +1326,8 @@ impl super::GameState {
         )
         .await;
         self.send_gold_update(player_id).await;
+        self.tee_shop_state_to_watchers(player_id, npc_player_id, &def)
+            .await;
 
         if let Some(npc_snapshot) = npc_snapshot {
             self.mark_dirty(npc_player_id).await;
@@ -1381,6 +1406,12 @@ impl super::GameState {
                     )
                     .await;
             };
+            if item.lent {
+                drop(inventories);
+                return self
+                    .send_trade_error(player_id, super::inventory::LENT_ITEM_MESSAGE)
+                    .await;
+            }
             item.item_def_id.clone()
         };
         if let Some(seller) = self.official_npc_def(player_id).await {
@@ -1478,7 +1509,7 @@ impl super::GameState {
                 inventories.get_mut(player_id).and_then(|inv| {
                     inv.bag
                         .iter()
-                        .position(|i| i.instance_id == instance_id && !i.locked)
+                        .position(|i| i.instance_id == instance_id && !i.locked && !i.lent)
                         .map(|idx| {
                             (
                                 idx,
@@ -1629,6 +1660,8 @@ impl super::GameState {
         .await;
         self.send_gold_update(player_id).await;
         self.abort_instrument_if_lost(player_id).await;
+        self.tee_shop_state_to_watchers(player_id, npc_player_id, &def)
+            .await;
 
         if let Some(npc_snapshot) = npc_snapshot {
             self.send_direct_message(
@@ -1749,6 +1782,13 @@ impl super::GameState {
                     )
                     .await;
             };
+            if item.lent {
+                drop(inventories);
+                drop(gold_map);
+                return self
+                    .send_trade_error(player_id, super::inventory::LENT_ITEM_MESSAGE)
+                    .await;
+            }
             if item.locked {
                 drop(inventories);
                 drop(gold_map);
@@ -1902,6 +1942,7 @@ impl super::GameState {
                     &mut npc_inv.bag,
                     BagInsert {
                         locked: false,
+                        lent: false,
                         stackable,
                         item_def_id: &plan.item_def_id,
                         enchant: plan.enchant,
@@ -1999,6 +2040,8 @@ impl super::GameState {
         .await;
         self.send_gold_update(player_id).await;
         self.abort_instrument_if_lost(player_id).await;
+        self.tee_shop_state_to_watchers(player_id, npc_player_id, &def)
+            .await;
 
         if let Some(npc_snapshot) = npc_snapshot {
             self.send_direct_message(
@@ -2327,6 +2370,8 @@ impl super::GameState {
             },
         )
         .await;
+        self.tee_shop_state_to_watchers(player_id, npc_player_id, &TraderDef::Merchant(def))
+            .await;
         let npc_gold = self.get_player_gold(npc_player_id).await;
         for entry in &entries {
             self.send_trade_notice(

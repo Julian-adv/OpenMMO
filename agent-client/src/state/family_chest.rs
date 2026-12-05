@@ -69,12 +69,20 @@ impl SharedState {
                 error.trim().trim_end_matches('.')
             ));
         }
-        let Some(state) = state.as_ref().filter(|s| s.family) else {
+        let Some(state) = state
+            .as_ref()
+            .filter(|s| s.family || s.item_def_id == onlinerpg_shared::maid::UNIFORM_WARDROBE)
+        else {
             return;
         };
         self.family_chest_updates += 1;
+        let (tag, label) = if state.item_def_id == onlinerpg_shared::maid::UNIFORM_WARDROBE {
+            ("Maid", "Uniform wardrobe")
+        } else {
+            ("FamilyChest", "Family chest")
+        };
         self.push_agent_event(format!(
-            "[FamilyChest] Family chest [chest_id {}] holds {} stacks; {}.",
+            "[{tag}] {label} [chest_id {}] holds {} stacks; {}.",
             state.chest_id,
             state.items.len(),
             access_text(state)
@@ -85,6 +93,23 @@ impl SharedState {
     }
 
     pub(super) fn format_family_chests(&self, lines: &mut Vec<String>) {
+        if let Some(player) = self.self_player.as_ref() {
+            for (kind, label) in [
+                (onlinerpg_shared::maid::UNIFORM_WARDROBE, "Uniform wardrobe"),
+                (onlinerpg_shared::maid::SOUP_POT, "Soup pot"),
+            ] {
+                for (dist, c) in self.world_cache.read().unwrap().estate_furniture_near(
+                    &player.position,
+                    CHEST_SIGHT_M,
+                    kind,
+                ) {
+                    lines.push(format!(
+                        "{label} [furniture_id {}] at ({:.1}, {:.1}), {:.1}m away",
+                        c.id, c.position.x, c.position.z, dist
+                    ));
+                }
+            }
+        }
         let chests = self.family_chests_near(CHEST_SIGHT_M);
         for (dist, c) in &chests {
             lines.push(format!(

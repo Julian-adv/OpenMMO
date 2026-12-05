@@ -213,6 +213,7 @@ async fn bag_count(game_state: &GameState, player_id: &PlayerId, item_def_id: &s
 fn bag_item(instance_id: u64, item_def_id: &str, quantity: u32) -> ItemInstance {
     ItemInstance {
         locked: false,
+        lent: false,
         instance_id,
         item_def_id: item_def_id.to_string(),
         quantity,

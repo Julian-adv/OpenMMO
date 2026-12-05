@@ -33,7 +33,12 @@
     isOverAnyDialog,
     FALLBACK_ICON,
   } from '../stores/dragStore'
-  import { putOnWatchRack, returnToWatchRack } from '../utils/watchRackDrop'
+  import {
+    putInUniformWardrobe,
+    putOnWatchRack,
+    returnToUniformWardrobe,
+    returnToWatchRack,
+  } from '../utils/watchRackDrop'
   import { isLoanedWatchItem, watchRack } from '../stores/watchDutyStore'
   import { itemTooltip } from '../actions/itemTooltip'
   import { draggablePanel } from '../actions/draggablePanel'
@@ -46,6 +51,7 @@
     characterPanelTab,
     type CharacterPanelTab,
   } from '../stores/debugStore'
+  import { watchMode } from '../stores/watchStore'
 
   interface Props {
     visible: boolean
@@ -155,6 +161,7 @@
   const xpInfo = $derived(levelProgress(level, currentXp))
 
   function unequip(slot: EquipSlot) {
+    if (watchMode) return
     networkManager.sendUnequipItem(slot)
   }
 
@@ -166,6 +173,7 @@
       item_def_id: string
       enchant: number
       locked?: boolean
+      lent?: boolean
     }
   ) {
     if (e.button !== 0) return
@@ -188,7 +196,8 @@
           return
         }
         if (returnToWatchRack(item.item_def_id, x, y)) return
-        if (!item.locked && !isOverAnyDialog(x, y)) {
+        if (returnToUniformWardrobe(item.instance_id, x, y)) return
+        if (!item.locked && !item.lent && !isOverAnyDialog(x, y)) {
           networkManager.sendDropItems([
             { instance_id: item.instance_id, qty: 1 },
           ])
@@ -378,8 +387,13 @@
                   ? { def, item, side: left > 50 ? 'left' : 'right' }
                   : null}
                 ondblclick={() => {
+                  if (watchMode) return
                   if (ammo) networkManager.sendSelectAmmo(null)
-                  else if (item && !putOnWatchRack(item.item_def_id))
+                  else if (
+                    item &&
+                    !putOnWatchRack(item.item_def_id) &&
+                    !putInUniformWardrobe(item.instance_id)
+                  )
                     unequip(stored)
                 }}
                 onpointerdown={(e: PointerEvent) => {
@@ -416,7 +430,9 @@
                       {...ability}
                       name={$t(`ability.${ability.id}.name`)}
                       description={$t(`ability.${ability.id}.description`)}
-                      onUse={() => useAbility(ability.id)}
+                      onUse={() => {
+                        if (!watchMode) useAbility(ability.id)
+                      }}
                     />
                   </li>
                 {/each}

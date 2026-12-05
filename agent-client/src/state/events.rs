@@ -1152,6 +1152,23 @@ impl SharedState {
                             }
                         ));
                     }
+                    match duty.uniform {
+                        onlinerpg_shared::maid::MaidUniformState::NeedDraw => {
+                            text.push_str(
+                                " Borrow and wear the uniform at the wardrobe (uniform).",
+                            );
+                        }
+                        onlinerpg_shared::maid::MaidUniformState::NeedWear => {
+                            text.push_str(" Equip all borrowed uniform pieces.");
+                        }
+                        onlinerpg_shared::maid::MaidUniformState::NeedReturn => {
+                            text.push_str(
+                                " Shift ended: return the borrowed uniform at the wardrobe (uniform) to settle your wage.",
+                            );
+                        }
+                        onlinerpg_shared::maid::MaidUniformState::None
+                        | onlinerpg_shared::maid::MaidUniformState::Worn => {}
+                    }
                     for guest in &duty.waiting {
                         text.push_str(&format!(
                             " {} is on an aid cot: take_soup at the pot, then serve_soup within {} s.",
@@ -1159,6 +1176,20 @@ impl SharedState {
                         ));
                     }
                     self.push_agent_event(text);
+                }
+            }
+            ServerMessage::UniformWardrobeState { state, error } => {
+                if let Some(err) = error {
+                    self.push_agent_event(format!("[Maid] {err}"));
+                } else if let Some(view) = state {
+                    self.push_agent_event(format!(
+                        "[Maid] Wardrobe [furniture_id {}] at {}: {} available, {} borrowed, returnable={}.",
+                        view.wardrobe_id,
+                        view.estate_name,
+                        view.available.len(),
+                        view.borrowed.len(),
+                        view.returnable
+                    ));
                 }
             }
             ServerMessage::MaidPosting { posting } => {

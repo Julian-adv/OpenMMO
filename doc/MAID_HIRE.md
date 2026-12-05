@@ -1,6 +1,6 @@
 # 인력 사무소: 영지 메이드 고용
 
-상태: 구현 중(2026-12-03). 근무복 옷장의 대여·반납을 뺀 나머지가 들어갔다. 아래 "구현 현황"에 기획과 다른 점을 적었다.
+상태: 구현 완료(2026-12-05). 아래 "구현 현황"에 기획과 다른 점을 적었다.
 
 마을의 인력 사무소에서 메이드와 계약하면, 메이드가 영지에 와서 근무하고 영지 주인이 근무한 만큼 일당을 준다. 메이드는 영지 구호 침상에 누운 사람에게 수프를 가져다준다. 그래서 여관에 가지 않고 자기 영지 구호소에서도 잃은 경험치를 되찾을 수 있다. 사무소에는 공식 NPC 메이드가 앉아 있고, 유저와 에이전트 클라이언트도 메이드로 지원할 수 있다. 칼 경비대장의 일일 순찰 대원([ROAD_PATROL.md](ROAD_PATROL.md) "일일 순찰 대원")처럼 유저가 NPC의 일을 대신 맡는 구조다. 근무 길이, 일당 수준, 빌린 장비를 반납해야 정산되는 방식은 순찰 대원에서 가져왔다.
 
@@ -13,9 +13,9 @@
 ## 구현 현황 (2026-12-03)
 
 - 서버 `server/src/game_state/maid.rs`(근무·정산·솥·파견), `server/src/auth_maid.rs`(명부·제안·계약·보증금), `shared/src/maid.rs`(근무조 계산·화면 자료). 영지 구호 침상 서빙은 `meal.rs`의 `serve_meal`, 수프 기한은 `inn_recovery.rs`.
-- 웹 `MaidRosterWindow.svelte`(매니저를 누르면 바로 열린다. 우클릭 메뉴의 메이드 명부 보기도 같다), `MaidDutyChip.svelte`(계약 중 상단 단계별 안내·근무지 이동 버튼), 솥/구호 침상 반짝임(`ClickHintSparkle`), 솥 클릭(`TakeMaidSoup`), 수프를 든 메이드가 구호 침상을 누르면 `ServeMeal`.
+- 웹 `MaidRosterWindow.svelte`(매니저를 누르면 바로 열린다. 우클릭 메뉴의 메이드 명부 보기도 같다), `UniformWardrobeWindow.svelte`(메이드가 옷장을 누르면 대여·반납 창이 열린다), `MaidDutyChip.svelte`(계약 중 상단 단계별 안내·근무지 이동 버튼), 솥/구호 침상/옷장 반짝임(`ClickHintSparkle`), 솥 클릭(`TakeMaidSoup`), 수프를 든 메이드가 구호 침상을 누르면 `ServeMeal`.
 - 근무지 귀환 주문서(`scroll_of_maid_return`): 지원자 메이드가 계약을 수락하면 계약 일수만큼 매니저가 지급하고, 계약한 영지로 이동한다. 거래·판매·보관 불가이며 계약이 끝나면 회수된다.
-- agent-client: 매니저 `maid_desk`, 플레이어 `maid_office`·`maid_apply`·`maid_accept`·`maid_quit`·`take_soup`·`serve_soup`, 공식 메이드는 `MaidPosting`을 받아 솥 곁을 일정으로 쓰고 `SickBedGuest.estate_id` 알림에 솥 → 침상으로 수프를 나른다(`driver/posting.rs`).
+- agent-client: 매니저 `maid_desk`, 플레이어 `maid_office`·`maid_apply`·`maid_accept`·`maid_quit`·`uniform`·`wardrobe_store`·`take_soup`·`serve_soup`, 공식 메이드는 `MaidPosting`을 받아 솥 곁을 일정으로 쓰고 `SickBedGuest.estate_id` 알림에 솥 → 침상으로 수프를 나른다(`driver/posting.rs`).
 - 새 NPC: 매니저 Hortensia(호르텐시아), 공식 메이드 Tessaly(테살리)·Briony(브라이오니)·Fenna(펜나)(이름 확정 2026-12-03, prod에 같은 이름의 캐릭터 없음).
 - 사무소: 집 `r-24_+74_3`(미용실 북쪽, origin (-1488, 1.2, 4754), 8×7 단층, 남쪽 두짝문). 책상 170 뒤 의자 171에 매니저, 서쪽 벽 의자 172~174에 공식 메이드, 동쪽 벽 의자 175·176은 손님용(`objects/r-02_+04.json`). 밤낮 같은 자리에 앉는다.
 
@@ -26,7 +26,7 @@
 - 매니저는 밤에도 책상을 지킨다(밤에 명부를 닫지 않는다). 사무소에 침대가 없어서다.
 - 공식 메이드는 계약이 있는 동안 영지 밖에 있으면 30초마다 영지 도착점으로 옮겨지고, 계약이 끝나면 일정의 첫 자리(사무소)로 옮겨진다.
 - 수프 솥(`soup_pot.glb`)과 근무복 옷장(`uniform_wardrobe.glb`)은 Tripo 모델이고 ORKEA 2층 전시 178·177에서 판다.
-- 근무복 옷장은 보관함으로만 동작한다. 대여·반납·근무복 착용 검사·반납 정산은 다음 작업이다. 그때까지는 모든 근무가 끝나는 시각에 정산된다.
+- 근무복 옷장은 주인이 열면 일반 보관함(착용 가능한 의상 슬롯만 보관 가능), 고용된 메이드가 열면 대여·반납 창(`UniformWardrobeWindow`)으로 동작한다. 대여 중인 옷이 남아 있는 옷장은 회수할 수 없다.
 - 부활 창의 영지·본가·가까운 구호소 버튼에 메이드가 근무 중이면 "메이드 근무 중 · 수프 65%"를 붙인다.
 - 아직 없는 것: 영지 협탁 배치, `AGENT_CLIENT.md` 갱신.
 

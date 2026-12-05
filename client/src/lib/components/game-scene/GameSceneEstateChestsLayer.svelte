@@ -41,6 +41,7 @@
     maidSoupCount,
     MAID_SOUP,
     SOUP_POT,
+    UNIFORM_WARDROBE,
   } from '../../stores/maidStore'
   import { AID_COT } from '../../stores/respawnStore'
   import { playPropSound } from '../../managers/sfxManager'
@@ -495,6 +496,11 @@
           networkManager.sendStartEstateFurnitureMove(chest.id)
       } else if (chest.item_def_id === SOUP_POT)
         networkManager.sendTakeMaidSoup(chest.id)
+      else if (
+        chest.item_def_id === UNIFORM_WARDROBE &&
+        get(maidDuty)?.estate_id === chest.estate_id
+      )
+        networkManager.sendUniformWardrobeOpen(chest.id)
       else if (definition?.capacityKg)
         networkManager.sendOpenEstateChest(chest.id)
       else if (getObjectDef(definition?.modelId)?.mailbox)
@@ -595,16 +601,15 @@
   )
   const maidSparkleTargets = $derived.by(() => {
     const duty = $maidDuty
-    if (
-      !duty?.on_shift ||
-      duty.waiting.length === 0 ||
-      $currentDungeonDepth > 0 ||
-      !player
-    )
-      return []
-    const waitingCots = carryingMaidSoup
-      ? new Set(duty.waiting.map((guest) => guest.cot_id))
-      : null
+    if (!duty || $currentDungeonDepth > 0 || !player) return []
+    const needWardrobe =
+      duty.uniform === 'need_draw' || duty.uniform === 'need_return'
+    const needServe = duty.on_shift && duty.waiting.length > 0 && !needWardrobe
+    if (!needWardrobe && !needServe) return []
+    const waitingCots =
+      needServe && carryingMaidSoup
+        ? new Set(duty.waiting.map((guest) => guest.cot_id))
+        : null
     const targets: {
       id: number
       x: number
@@ -618,9 +623,11 @@
         chest.floor_level !== $playerVisualFloorLevel
       )
         continue
-      const match = waitingCots
-        ? chest.item_def_id === AID_COT && waitingCots.has(chest.id)
-        : chest.item_def_id === SOUP_POT
+      const match = needWardrobe
+        ? chest.item_def_id === UNIFORM_WARDROBE
+        : waitingCots
+          ? chest.item_def_id === AID_COT && waitingCots.has(chest.id)
+          : chest.item_def_id === SOUP_POT
       if (!match) continue
       targets.push({
         id: chest.id,

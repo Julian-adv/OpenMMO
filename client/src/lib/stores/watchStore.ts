@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store'
+import { get, writable, type Writable } from 'svelte/store'
 
 const watchLink =
   typeof location !== 'undefined' &&
@@ -17,3 +17,20 @@ export const watchWaiting = writable(false)
 /// own player takes `WATCHER_SELF_ID`, so no self-only path claims it.
 export const watchedPlayerId = writable<number | null>(null)
 export const WATCHER_SELF_ID = -1
+
+const autoPanels = new Set<Writable<boolean>>()
+
+export function openWatchAutoPanel(panel: Writable<boolean>) {
+  if (watchMode && !get(panel)) autoPanels.add(panel)
+  panel.set(true)
+}
+
+export function closeWatchAutoPanel(panel: Writable<boolean>) {
+  if (!watchMode || !autoPanels.delete(panel)) return
+  panel.set(false)
+}
+
+export function closeAllWatchAutoPanels() {
+  for (const panel of autoPanels) panel.set(false)
+  autoPanels.clear()
+}

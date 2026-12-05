@@ -3,6 +3,8 @@
   import { t } from '../i18n'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeaveNpc } from '../utils/closeOnLeave'
   import {
     contractEscrow,
     maidRoster,
@@ -14,6 +16,7 @@
   import { formatGold } from '../utils/currency'
 
   const roster = $derived($maidRoster)
+  const npcId = $derived(roster?.npcPlayerId)
   let tab = $state<'hire' | 'work'>('hire')
   let picked = $state<number | null>(null)
   let shift = $state<MaidShift>('Day')
@@ -28,6 +31,8 @@
   }
 
   $effect(() => mountOverlay('maidRoster', close))
+
+  $effect(() => closeOnLeaveNpc(npcId, close))
 
   // Pick the tab and intro once per opening.
   $effect(() => {
@@ -60,7 +65,7 @@
   }
 
   function hire() {
-    if (!roster || !pickedEntry) return
+    if (watchMode || !roster || !pickedEntry) return
     networkManager.sendMaidOffer(
       roster.npcPlayerId,
       pickedEntry.character_id,
@@ -136,7 +141,7 @@
                       shift: $t(`maid.shift.${entry.hired}`),
                     })}
                   </p>
-                {:else if roster.ownsEstate}
+                {:else if roster.ownsEstate && !watchMode}
                   <button
                     type="button"
                     class="btn primary choose-btn"
@@ -188,25 +193,29 @@
           {$t('maid.introLabel')}
           <input maxlength="80" bind:value={intro} />
         </label>
-        <div class="row">
-          <button
-            type="button"
-            class="btn primary large"
-            onclick={() =>
-              networkManager.sendMaidApply(roster.npcPlayerId, intro)}
-            >{$t(roster.intro === null ? 'maid.apply' : 'maid.update')}</button
-          >
-          {#if roster.intro !== null}
+        {#if !watchMode}
+          <div class="row">
             <button
               type="button"
-              class="btn large"
-              onclick={() => {
-                networkManager.sendMaidWithdraw()
-                maidRoster.set({ ...roster, intro: null, offers: [] })
-              }}>{$t('maid.withdraw')}</button
+              class="btn primary large"
+              onclick={() =>
+                networkManager.sendMaidApply(roster.npcPlayerId, intro)}
+              >{$t(
+                roster.intro === null ? 'maid.apply' : 'maid.update'
+              )}</button
             >
-          {/if}
-        </div>
+            {#if roster.intro !== null}
+              <button
+                type="button"
+                class="btn large"
+                onclick={() => {
+                  networkManager.sendMaidWithdraw()
+                  maidRoster.set({ ...roster, intro: null, offers: [] })
+                }}>{$t('maid.withdraw')}</button
+              >
+            {/if}
+          </div>
+        {/if}
         {#if roster.offers.length > 0}
           <h3 class="section-title">{$t('maid.offers')}</h3>
           <ul class="entries">
@@ -220,28 +229,30 @@
                     days: offer.days,
                   })}
                 </p>
-                <div class="row">
-                  <button
-                    type="button"
-                    class="btn primary"
-                    onclick={() =>
-                      networkManager.sendMaidOfferRespond(
-                        roster.npcPlayerId,
-                        offer.offer_id,
-                        true
-                      )}>{$t('maid.accept')}</button
-                  >
-                  <button
-                    type="button"
-                    class="btn"
-                    onclick={() =>
-                      networkManager.sendMaidOfferRespond(
-                        roster.npcPlayerId,
-                        offer.offer_id,
-                        false
-                      )}>{$t('maid.decline')}</button
-                  >
-                </div>
+                {#if !watchMode}
+                  <div class="row">
+                    <button
+                      type="button"
+                      class="btn primary"
+                      onclick={() =>
+                        networkManager.sendMaidOfferRespond(
+                          roster.npcPlayerId,
+                          offer.offer_id,
+                          true
+                        )}>{$t('maid.accept')}</button
+                    >
+                    <button
+                      type="button"
+                      class="btn"
+                      onclick={() =>
+                        networkManager.sendMaidOfferRespond(
+                          roster.npcPlayerId,
+                          offer.offer_id,
+                          false
+                        )}>{$t('maid.decline')}</button
+                    >
+                  </div>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -263,34 +274,36 @@
                   paid: formatGold(contract.paid),
                 })}
               </p>
-              {#if ending === contract.contract_id}
-                <div class="row">
-                  <span class="hint"
-                    >{$t(
-                      contract.as_owner ? 'maid.endAsk' : 'maid.quitAsk'
-                    )}</span
-                  >
+              {#if !watchMode}
+                {#if ending === contract.contract_id}
+                  <div class="row">
+                    <span class="hint"
+                      >{$t(
+                        contract.as_owner ? 'maid.endAsk' : 'maid.quitAsk'
+                      )}</span
+                    >
+                    <button
+                      type="button"
+                      class="btn danger"
+                      onclick={() => {
+                        ending = null
+                        networkManager.sendMaidEndContract(contract.contract_id)
+                      }}>{$t('maid.yes')}</button
+                    >
+                    <button
+                      type="button"
+                      class="btn"
+                      onclick={() => (ending = null)}>{$t('maid.no')}</button
+                    >
+                  </div>
+                {:else}
                   <button
                     type="button"
-                    class="btn danger"
-                    onclick={() => {
-                      ending = null
-                      networkManager.sendMaidEndContract(contract.contract_id)
-                    }}>{$t('maid.yes')}</button
+                    class="btn choose-btn"
+                    onclick={() => (ending = contract.contract_id)}
+                    >{$t(contract.as_owner ? 'maid.end' : 'maid.quit')}</button
                   >
-                  <button
-                    type="button"
-                    class="btn"
-                    onclick={() => (ending = null)}>{$t('maid.no')}</button
-                  >
-                </div>
-              {:else}
-                <button
-                  type="button"
-                  class="btn choose-btn"
-                  onclick={() => (ending = contract.contract_id)}
-                  >{$t(contract.as_owner ? 'maid.end' : 'maid.quit')}</button
-                >
+                {/if}
               {/if}
             </li>
           {/each}

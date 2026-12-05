@@ -169,6 +169,7 @@ impl GameState {
             return;
         };
         if item.locked
+            || item.lent
             || self.item_defs.untradeable(&item.item_def_id)
             || (item.item_def_id == "tip_hat" && self.tip_hats.read().await.contains_key(player_id))
         {

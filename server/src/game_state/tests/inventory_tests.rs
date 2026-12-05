@@ -13,6 +13,7 @@ fn insert(
         bag,
         BagInsert {
             locked: false,
+            lent: false,
             stackable,
             item_def_id: def,
             enchant,

@@ -1062,10 +1062,22 @@ impl GameState {
             if line.qty > item.quantity {
                 return Err("Invalid storage quantity.");
             }
+            if item.lent {
+                return Err(super::inventory::LENT_ITEM_MESSAGE);
+            }
             if is_estate_storage_item(&item.item_def_id)
                 || self.item_defs.untradeable(&item.item_def_id)
             {
                 return Err("Bound or untradeable items cannot be stored.");
+            }
+            if state.item_def_id == onlinerpg_shared::maid::UNIFORM_WARDROBE
+                && !self
+                    .item_defs
+                    .get(&item.item_def_id)
+                    .and_then(|d| d.equip_slot)
+                    .is_some_and(onlinerpg_shared::maid::is_uniform_slot)
+            {
+                return Err("Only wearable clothing can be stored in the uniform wardrobe.");
             }
             let stackable = self
                 .item_defs
@@ -1164,6 +1176,7 @@ impl GameState {
             }
             let insert = BagInsert {
                 locked: item.locked,
+                lent: false,
                 stackable: *stackable,
                 item_def_id: &item.item_def_id,
                 enchant: item.enchant,

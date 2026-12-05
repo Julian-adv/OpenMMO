@@ -83,6 +83,7 @@ pub(crate) fn bag_item(id: u64, def: &str, qty: u32) -> onlinerpg_shared::invent
         cape_color: None,
         cape_texture: None,
         locked: false,
+        lent: false,
     }
 }
 

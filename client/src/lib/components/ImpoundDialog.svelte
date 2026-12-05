@@ -3,18 +3,23 @@
   import { impoundSession } from '../stores/impoundStore'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeaveNpc } from '../utils/closeOnLeave'
   import { itemDisplayName } from '../data/itemDefs'
   import { formatGold } from '../utils/currency'
 
   const session = $derived($impoundSession)
+  const npcId = $derived(session?.npcPlayerId)
   const items = $derived(session?.items ?? [])
   const total = $derived(items.reduce((sum, item) => sum + item.fee, 0))
   const close = () => impoundSession.set(null)
 
   $effect(() => mountOverlay('impound', close))
 
+  $effect(() => closeOnLeaveNpc(npcId, close))
+
   function reclaim() {
-    if (!session) return
+    if (watchMode || !session) return
     impoundSession.set({ ...session, pending: true, error: null })
     networkManager.sendImpoundReclaim(session.npcPlayerId)
   }

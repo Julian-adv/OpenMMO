@@ -29,6 +29,8 @@ const COIN_PILE_JACKPOT_CHANCE: f64 = 0.03;
 
 pub(super) const PLACEMENT_DISTANCE_M: f32 = 1.0;
 pub(super) const LOCKED_ITEM_MESSAGE: &str = "Unlock this item before dropping or trading it.";
+pub(super) const LENT_ITEM_MESSAGE: &str =
+    "Lent uniform clothes can only be worn or returned to the wardrobe.";
 
 struct ItemAuditActor {
     character_id: Option<i64>,
@@ -124,6 +126,7 @@ pub(super) fn normalize_hex_color(color: &str) -> Option<String> {
 #[derive(Clone)]
 pub(super) struct BagInsert<'a> {
     pub locked: bool,
+    pub lent: bool,
     pub stackable: bool,
     pub item_def_id: &'a str,
     pub enchant: i32,
@@ -152,6 +155,7 @@ impl<'a> BagInsert<'a> {
     fn matches_stack(&self, item: &ItemInstance) -> bool {
         item.item_def_id == self.item_def_id
             && item.locked == self.locked
+            && item.lent == self.lent
             && item.enchant == self.enchant
             && item.cape_color == self.cape_color
             && item.cape_texture == self.cape_texture
@@ -166,6 +170,7 @@ impl<'a> BagInsert<'a> {
         Self {
             stackable,
             locked: false,
+            lent: false,
             item_def_id,
             enchant,
             first_instance_id,
@@ -209,6 +214,7 @@ pub(super) fn stack_into_bag(bag: &mut Vec<ItemInstance>, insert: BagInsert) -> 
     }
     let BagInsert {
         locked,
+        lent,
         stackable,
         item_def_id,
         enchant,
@@ -221,6 +227,7 @@ pub(super) fn stack_into_bag(bag: &mut Vec<ItemInstance>, insert: BagInsert) -> 
     if stackable {
         bag.push(ItemInstance {
             locked,
+            lent,
             instance_id: first_instance_id,
             item_def_id: item_def_id.to_string(),
             quantity,
@@ -237,6 +244,7 @@ pub(super) fn stack_into_bag(bag: &mut Vec<ItemInstance>, insert: BagInsert) -> 
     if let (Some(id), 1) = (kept_id, quantity) {
         bag.push(ItemInstance {
             locked,
+            lent,
             instance_id: id,
             item_def_id: item_def_id.to_string(),
             quantity: 1,
@@ -252,6 +260,7 @@ pub(super) fn stack_into_bag(bag: &mut Vec<ItemInstance>, insert: BagInsert) -> 
     for offset in 0..quantity as u64 {
         bag.push(ItemInstance {
             locked,
+            lent,
             instance_id: first_instance_id + offset,
             item_def_id: item_def_id.to_string(),
             quantity: 1,
@@ -288,7 +297,9 @@ pub(super) fn draw_from_bag(
         let Some(idx) = bag
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.item_def_id == item_def_id && (allow_locked || !item.locked))
+            .filter(|(_, item)| {
+                item.item_def_id == item_def_id && !item.lent && (allow_locked || !item.locked)
+            })
             .min_by_key(|(_, item)| item.enchant)
             .map(|(idx, _)| idx)
         else {
@@ -431,10 +442,9 @@ pub(super) fn hold_by_def(
 ) -> Option<BagHold> {
     let mut remaining = count;
     let mut lines = Vec::new();
-    for item in bag
-        .iter()
-        .filter(|item| item.item_def_id == item_def_id && (allow_locked || !item.locked))
-    {
+    for item in bag.iter().filter(|item| {
+        item.item_def_id == item_def_id && !item.lent && (allow_locked || !item.locked)
+    }) {
         let take = item.quantity.min(remaining);
         if take > 0 {
             lines.push((item.instance_id, take));
@@ -480,6 +490,7 @@ pub(super) fn serialize_inventory(inv: &PlayerInventory) -> Vec<ItemRow> {
         .iter()
         .map(|item| ItemRow {
             locked: item.locked,
+            lent: item.lent,
             item_def_id: item.item_def_id.clone(),
             quantity: item.quantity,
             equip_slot: None,
@@ -492,6 +503,7 @@ pub(super) fn serialize_inventory(inv: &PlayerInventory) -> Vec<ItemRow> {
     for (slot, item) in &inv.equipped {
         rows.push(ItemRow {
             locked: item.locked,
+            lent: item.lent,
             item_def_id: item.item_def_id.clone(),
             quantity: 1,
             equip_slot: Some(slot.as_str().to_string()),
@@ -662,6 +674,7 @@ impl super::GameState {
                                 slot,
                                 ItemInstance {
                                     locked: row.locked,
+                                    lent: row.lent,
                                     instance_id: kept.unwrap_or(next_id),
                                     item_def_id: row.item_def_id,
                                     quantity: 1,
@@ -685,6 +698,7 @@ impl super::GameState {
                             &mut inventory.bag,
                             BagInsert {
                                 locked: row.locked,
+                                lent: row.lent,
                                 stackable,
                                 item_def_id: &row.item_def_id,
                                 enchant: row.enchant,
@@ -969,6 +983,11 @@ impl super::GameState {
                 .await;
                 return;
             };
+            if item.lent {
+                drop(inventories);
+                self.send_system_message(player_id, LENT_ITEM_MESSAGE).await;
+                return;
+            }
             if item.locked == locked {
                 return;
             }
@@ -1356,6 +1375,7 @@ impl super::GameState {
     fn wears_cape(&self, inv: &PlayerInventory) -> bool {
         inv.equipped
             .get(&EquipSlot::Back)
+            .filter(|item| !item.lent)
             .and_then(|item| self.item_defs.get(&item.item_def_id))
             .is_some_and(|def| def.is_cape())
     }
@@ -1863,6 +1883,7 @@ impl super::GameState {
                         .get(&EquipSlot::MainHand)
                         .filter(|item| {
                             !item.locked
+                                && !item.lent
                                 && defs.get(&item.item_def_id).is_some_and(|d| d.is_weapon())
                         })
                         .map(|_| EquipSlot::MainHand)
@@ -1895,6 +1916,7 @@ impl super::GameState {
                         .iter()
                         .filter(|(_, item)| {
                             !item.locked
+                                && !item.lent
                                 && defs.get(&item.item_def_id).is_some_and(|d| d.is_armor())
                         })
                         .map(|(slot, _)| *slot)
@@ -2322,6 +2344,11 @@ impl super::GameState {
                     .await;
                     return;
                 };
+                if item.lent {
+                    drop(inventories);
+                    self.send_system_message(player_id, LENT_ITEM_MESSAGE).await;
+                    return;
+                }
                 if item.locked {
                     drop(inventories);
                     self.send_system_message(player_id, LOCKED_ITEM_MESSAGE)
@@ -2620,6 +2647,7 @@ impl super::GameState {
                 &mut inv.bag,
                 BagInsert {
                     locked: false,
+                    lent: false,
                     stackable,
                     item_def_id: &ground_item.item_def_id,
                     enchant: ground_item.enchant,
@@ -2923,6 +2951,7 @@ mod tests {
     fn unit(instance_id: u64, def: &str, quantity: u32) -> ItemInstance {
         ItemInstance {
             locked: false,
+            lent: false,
             instance_id,
             item_def_id: def.to_string(),
             quantity,

@@ -1,22 +1,28 @@
 <script lang="ts">
+  import './hudDialog.css'
   import { locale, t } from '../i18n'
   import { npcDisplayName } from '../i18n/npcs'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
   import { watchOffer } from '../stores/watchDutyStore'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeaveNpc } from '../utils/closeOnLeave'
   import { formatGold } from '../utils/currency'
 
   const TERMS = ['rollCall', 'share', 'gear', 'work', 'return'] as const
 
   const offer = $derived($watchOffer)
+  const npcId = $derived(offer?.npcPlayerId)
   const close = () => watchOffer.set(null)
 
   $effect(() => {
     if (offer) return mountOverlay('watchOffer', close)
   })
 
+  $effect(() => closeOnLeaveNpc(npcId, close))
+
   function accept() {
-    if (!offer) return
+    if (watchMode || !offer) return
     networkManager.sendWatchShiftAccept(offer.npcPlayerId, offer.sergeant)
     close()
   }
@@ -26,10 +32,25 @@
 </script>
 
 {#if offer}
-  <div class="watch-offer-backdrop">
-    <div class="watch-offer" role="dialog" aria-labelledby="watch-offer-title">
-      <h2 id="watch-offer-title">{$t('watch.offer.title')}</h2>
-      <p>
+  <div class="hud-dialog-layer">
+    <div
+      class="hud-dialog watch-offer"
+      role="dialog"
+      aria-labelledby="watch-offer-title"
+    >
+      <div class="panel-header">
+        <h2 class="panel-title" id="watch-offer-title">
+          {$t('watch.offer.title')}
+        </h2>
+        <button
+          type="button"
+          class="close-btn"
+          onclick={close}
+          title={$t('common.close')}
+          aria-label={$t('common.close')}>&times;</button
+        >
+      </div>
+      <p class="intro">
         {$t('watch.offer.intro', {
           sergeant: npcDisplayName(offer.sergeant, $locale),
           departs: clock(offer.departsMinute),
@@ -43,54 +64,32 @@
       </ul>
       <p class="ask">{$t('watch.offer.ask')}</p>
       <div class="actions">
-        <button type="button" class="secondary" onclick={close}
-          >{$t('watch.offer.no')}</button
+        <button type="button" class="btn large" onclick={close}
+          >{$t(watchMode ? 'common.close' : 'watch.offer.no')}</button
         >
-        <button type="button" onclick={accept}>{$t('watch.offer.yes')}</button>
+        {#if !watchMode}
+          <button type="button" class="btn primary large" onclick={accept}
+            >{$t('watch.offer.yes')}</button
+          >
+        {/if}
       </div>
     </div>
   </div>
 {/if}
 
 <style>
-  .watch-offer-backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: 45;
-    display: grid;
-    place-items: center;
-    padding: 16px;
-    box-sizing: border-box;
-    background: rgba(8, 5, 4, 0.58);
-    backdrop-filter: blur(2px);
-  }
   .watch-offer {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
     width: min(440px, calc(100vw - 32px));
-    box-sizing: border-box;
-    padding: 22px;
-    border: 1px solid rgba(200, 184, 138, 0.7);
-    border-radius: 12px;
-    background: #18160f;
-    color: #f3e8d2;
-    box-shadow: 0 22px 55px rgba(0, 0, 0, 0.55);
-    font:
-      13px/1.55 'Noto Sans KR',
-      sans-serif;
+    padding: 14px;
+    gap: 10px;
+    line-height: 1.55;
   }
-  h2 {
-    margin: 0;
-    color: #fff4df;
-    font-size: 18px;
-  }
-  p {
-    margin: 0;
-    color: #dbc98f;
+  .intro {
+    color: #9fb2c3;
   }
   .ask {
-    color: #fff4df;
+    color: #e6edf3;
+    font-weight: 600;
   }
   ul {
     margin: 0;
@@ -100,23 +99,7 @@
     padding: 2px 0;
   }
   .actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    margin-top: 6px;
-  }
-  button {
-    padding: 9px 12px;
-    border: 1px solid #c8b88a;
-    border-radius: 7px;
-    background: #6b5a2e;
-    color: #fff4df;
-    font: inherit;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  button.secondary {
-    border-color: #675b4e;
-    background: #2b251f;
+    gap: 8px;
+    margin-top: 4px;
   }
 </style>

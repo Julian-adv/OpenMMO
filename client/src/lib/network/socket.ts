@@ -1156,6 +1156,26 @@ class NetworkManager {
     this.sendMessage({ TakeMaidSoup: { furniture_id: furnitureId } })
   }
 
+  sendUniformWardrobeOpen(wardrobeId: number) {
+    this.sendMessage({ UniformWardrobeOpen: { wardrobe_id: wardrobeId } })
+  }
+
+  sendUniformWardrobeMove(
+    wardrobeId: number,
+    itemId: number,
+    take: boolean,
+    equip: boolean
+  ) {
+    this.sendMessage({
+      UniformWardrobeMove: {
+        wardrobe_id: wardrobeId,
+        item_id: itemId,
+        take,
+        equip,
+      },
+    })
+  }
+
   sendServeMeal(seatObjectId: number, itemDefId: string) {
     this.sendMessage({
       ServeMeal: { seat_object_id: seatObjectId, item_def_id: itemDefId },

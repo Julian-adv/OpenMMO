@@ -28,6 +28,7 @@ async fn setup_enchant_reader(
             *slot,
             ItemInstance {
                 locked: false,
+                lent: false,
                 instance_id: index as u64 + 1,
                 item_def_id: item_def_id.to_string(),
                 quantity: 1,

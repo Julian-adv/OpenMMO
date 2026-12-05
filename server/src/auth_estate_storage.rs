@@ -332,6 +332,7 @@ fn read_items(conn: &Connection, chest_id: i64) -> Result<StoredItems, rusqlite:
         Ok((
             ItemInstance {
                 locked: row.get(6)?,
+                lent: false,
                 instance_id: row.get::<_, i64>(0)? as u64,
                 item_def_id: row.get(1)?,
                 quantity: row.get::<_, i64>(2)? as u32,
@@ -909,6 +910,8 @@ impl AuthService {
                         locked: item.locked,
                         charged: false,
                         item_id: (!deposit.stackable).then_some(item.instance_id),
+                        lent_contract_id: None,
+                        lent_wardrobe_id: None,
                     },
                 )?;
             }
@@ -948,6 +951,16 @@ impl AuthService {
         )?;
         if count != 0 {
             return Ok(Err("Empty the storage chest before recovering it."));
+        }
+        let lent: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM items WHERE lent_wardrobe_id=?1",
+            [chest_id],
+            |row| row.get(0),
+        )?;
+        if lent != 0 {
+            return Ok(Err(
+                "Clothes lent from this wardrobe must be returned before recovering it.",
+            ));
         }
         tx.execute("DELETE FROM estate_chests WHERE id=?1", [chest_id])?;
         Self::write_character_states(&tx, std::slice::from_ref(character))?;

@@ -17,6 +17,7 @@ export const PANEL_IDS = [
   'landscaping',
   'storage',
   'watchRack',
+  'uniformWardrobe',
   'salon',
   'stall',
   'inspection',

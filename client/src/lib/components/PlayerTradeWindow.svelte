@@ -1,6 +1,7 @@
 <script lang="ts">
   import { locale } from '../i18n'
   import { networkManager } from '../network/socket'
+  import { watchMode } from '../stores/watchStore'
   import { inventoryStore, playerGold } from '../stores/inventoryStore'
   import { getItemDef, itemDisplayName } from '../data/itemDefs'
   import { itemTooltip } from '../actions/itemTooltip'
@@ -29,7 +30,7 @@
     max: number
   } | null>(null)
 
-  const locked = $derived(trade?.you.locked ?? false)
+  const locked = $derived(watchMode || (trade?.you.locked ?? false))
 
   $effect(() => {
     // Adopt the server's copper whenever our side is frozen or reset, so the
@@ -40,6 +41,10 @@
   $effect(() => {
     if (!trade) return
     return mountOverlay('playerTrade', () => {
+      if (watchMode) {
+        playerTrade.set(null)
+        return
+      }
       // Escape is free before the lock and inert after it: locking is the
       // "I mean it" signal, and a reflex key must not undo a negotiation.
       if (!$playerTrade?.you.locked) networkManager.sendPlayerTradeCancel()
@@ -63,6 +68,7 @@
   /** Every request the player makes retires the last error: an update from
    *  the other side must not wipe a refusal before it is read. */
   function act(send: () => void) {
+    if (watchMode) return
     playerTradeError.set(null)
     send()
   }
@@ -160,7 +166,10 @@
       <span class="panel-title">Trade with {trade.them.name}</span>
       <button
         class="close-btn"
-        onclick={() => networkManager.sendPlayerTradeCancel()}
+        onclick={() =>
+          watchMode
+            ? playerTrade.set(null)
+            : networkManager.sendPlayerTradeCancel()}
       >
         ×
       </button>

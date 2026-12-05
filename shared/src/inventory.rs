@@ -96,6 +96,8 @@ pub struct ItemInstance {
     pub cape_texture: Option<String>,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub lent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -708,6 +708,7 @@ async fn sell_item_applies_deal_bonus() {
         let mut inv: onlinerpg_shared::inventory::PlayerInventory = Default::default();
         inv.bag.push(onlinerpg_shared::inventory::ItemInstance {
             locked: false,
+            lent: false,
             instance_id: 7,
             item_def_id: "iron_sword".to_string(),
             quantity: 1,

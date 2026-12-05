@@ -122,6 +122,8 @@ impl AuthService {
                 cape_texture TEXT,
                 locked INTEGER NOT NULL DEFAULT 0,
                 charged INTEGER NOT NULL DEFAULT 0,
+                lent_contract_id INTEGER,
+                lent_wardrobe_id INTEGER,
                 CHECK ((character_id IS NOT NULL) + (chest_id IS NOT NULL)
                     + (account_name IS NOT NULL) = 1)
             );
@@ -133,6 +135,18 @@ impl AuthService {
                 ON items(chest_id) WHERE chest_id IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_items_account
                 ON items(account_name) WHERE account_name IS NOT NULL;",
+        )?;
+        let item_cols = Self::table_columns(conn, "items")?;
+        for col in ["lent_contract_id", "lent_wardrobe_id"] {
+            if !item_cols.contains(col) {
+                conn.execute(&format!("ALTER TABLE items ADD COLUMN {col} INTEGER"), [])?;
+            }
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_items_lent_contract
+                ON items(lent_contract_id) WHERE lent_contract_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_items_lent_wardrobe
+                ON items(lent_wardrobe_id) WHERE lent_wardrobe_id IS NOT NULL;",
         )?;
         Self::ensure_land_schema(conn)?;
         Self::ensure_fence_schema(conn)?;

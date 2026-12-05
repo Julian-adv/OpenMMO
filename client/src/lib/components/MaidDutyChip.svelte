@@ -44,6 +44,14 @@
     carryingSoup: boolean,
     hasScroll: boolean
   ): MessageKey {
+    if (duty.uniform === 'need_return') {
+      if (!duty.on_estate) {
+        return hasScroll
+          ? 'maid.guide.useScrollToReturnUniform'
+          : 'maid.guide.returnUniformFromAway'
+      }
+      return 'maid.guide.returnUniform'
+    }
     if (!duty.on_shift) {
       if (duty.on_estate) return 'maid.guide.waitShift'
       return hasScroll
@@ -60,6 +68,8 @@
         ? 'maid.guide.useScrollToReturn'
         : 'maid.guide.returnToEstate'
     }
+    if (duty.uniform === 'need_draw') return 'maid.guide.drawUniform'
+    if (duty.uniform === 'need_wear') return 'maid.guide.wearUniform'
     if (duty.waiting.length > 0) {
       return carryingSoup ? 'maid.guide.serveSoup' : 'maid.guide.takeSoup'
     }
@@ -74,8 +84,10 @@
   <div
     class="maid-duty"
     class:below-watch={!!$watchDuty}
-    class:marked={duty.on_shift &&
-      (duty.served < duty.guests || duty.waiting.length > 0)}
+    class:marked={duty.uniform === 'need_return' ||
+      duty.uniform === 'need_draw' ||
+      duty.uniform === 'need_wear' ||
+      (duty.on_shift && (duty.served < duty.guests || duty.waiting.length > 0))}
   >
     <div class="maid-row">
       <span>

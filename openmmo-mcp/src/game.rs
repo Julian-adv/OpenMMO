@@ -624,6 +624,18 @@ impl Game {
                 )
                 .await;
         }
+        if let Some(target) = strip_command(&message, "/goto") {
+            anyhow::ensure!(!target.is_empty(), "Usage: /goto <character name>");
+            return self
+                .admin_command(
+                    "/goto",
+                    ClientMessage::ChatMessage {
+                        message: format!("/goto {target}"),
+                    },
+                    &format!("Teleporting to {target}."),
+                )
+                .await;
+        }
         anyhow::ensure!(
             may_say(&message),
             "that chat command is not available to you"

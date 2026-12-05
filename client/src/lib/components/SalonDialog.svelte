@@ -6,6 +6,8 @@
   import { playerGold } from '../stores/inventoryStore'
   import { salonSession, requestRestyle } from '../stores/salonStore'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeaveOrigin } from '../utils/closeOnLeave'
   import { draggablePanel } from '../actions/draggablePanel'
   import { formatGold } from '../utils/currency'
   import { createPreviewWebGPURenderer } from '../utils/renderer'
@@ -64,6 +66,7 @@
   const close = () => salonSession.set(null)
 
   $effect(() => mountOverlay('salon', close))
+  $effect(() => closeOnLeaveOrigin(3.0, close))
 </script>
 
 {#if session && player && current && draft}
@@ -150,7 +153,7 @@
         <button
           type="button"
           disabled={session.pending || total === 0 || short}
-          onclick={() => draft && requestRestyle(draft)}
+          onclick={() => !watchMode && draft && requestRestyle(draft)}
           >{$t('salon.confirm')}</button
         >
       {/if}

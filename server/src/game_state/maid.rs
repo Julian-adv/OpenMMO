@@ -4,11 +4,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use onlinerpg_shared::inventory::{EquipSlot, ItemInstance, PlayerInventory};
 use onlinerpg_shared::maid::{
     next_shift, shift_number, shift_of, shift_wage, MaidContractView, MaidDutyView, MaidEndReason,
-    MaidOfferView, MaidPosting, MaidRosterEntry, MaidShift, MaidSpot, MaidWaitingGuest,
-    ABSENT_SHIFTS_END, INTRO_MAX_CHARS, MAID_MANAGER, MAID_RETURN_SCROLL, MAID_SOUP, MAX_DAYS,
-    OFFICIAL_MAX_DAYS, SERVE_WINDOW_MS, SOUP_POT,
+    MaidOfferView, MaidPosting, MaidRosterEntry, MaidShift, MaidSpot, MaidUniformState,
+    MaidWaitingGuest, UniformWardrobeItem, UniformWardrobeView, ABSENT_SHIFTS_END, INTRO_MAX_CHARS,
+    LOST_UNIFORM_WAGE, MAID_MANAGER, MAID_RETURN_SCROLL, MAID_SOUP, MAX_DAYS, OFFICIAL_MAX_DAYS,
+    SERVE_WINDOW_MS, SOUP_POT, UNIFORM_WARDROBE,
 };
 use onlinerpg_shared::respawn::{ShelterAccess, AID_COT};
 use onlinerpg_terrain::land::plot_addr;
@@ -71,6 +73,15 @@ impl MaidContract {
 
     fn on_shift(&self, now_shift: i64) -> bool {
         self.row.cur_shift == now_shift && self.covers(now_shift)
+    }
+
+    fn pending_uniform_return(&self, now_shift: i64) -> bool {
+        !self.row.official
+            && self.row.cur_shift >= self.row.first_shift
+            && self.row.cur_shift < now_shift
+            && self.row.settled_through < self.row.cur_shift
+            && self.row.clocked_in
+            && self.row.has_uniform()
     }
 }
 
@@ -400,12 +411,42 @@ impl GameState {
                     return;
                 };
                 let next = (contract.row.settled_through + 2).max(contract.row.first_shift);
-                (next < now_shift && next <= contract.row.last_shift()).then_some(next)
+                if !(next < now_shift && next <= contract.row.last_shift()) {
+                    None
+                } else if next == contract.row.cur_shift
+                    && !contract.row.official
+                    && contract.row.has_uniform()
+                {
+                    if contract.row.clocked_in && now_shift < next + 2 {
+                        None
+                    } else {
+                        Some((
+                            next,
+                            contract.row.clocked_in,
+                            true,
+                            PlayerId::of_character(contract.row.maid_character_id),
+                        ))
+                    }
+                } else {
+                    Some((
+                        next,
+                        false,
+                        false,
+                        PlayerId::of_character(contract.row.maid_character_id),
+                    ))
+                }
             };
-            let Some(shift) = due else {
+            let Some((shift, overdue_uniform, reclaim_uniform, maid_id)) = due else {
                 break;
             };
-            if !self.settle_maid_contract_shift(id, shift, auth).await {
+            if reclaim_uniform {
+                self.reclaim_contract_uniforms_and_sync(id, &maid_id, auth)
+                    .await;
+            }
+            if !self
+                .settle_maid_contract_shift(id, shift, overdue_uniform, auth)
+                .await
+            {
                 return;
             }
         }
@@ -433,10 +474,25 @@ impl GameState {
                 .filter(|contract| {
                     contract.covers(now_shift) && contract.row.cur_shift != now_shift
                 })
-                .map(|contract| contract.row.estate_id)
+                .map(|contract| (contract.row.estate_id, contract.row.official))
         };
-        if let Some(estate_id) = starts {
+        if let Some((estate_id, official)) = starts {
             let plots = self.load_estate_plots(estate_id, auth).await;
+            let has_wardrobe = !official
+                && self
+                    .estate_chests
+                    .read()
+                    .await
+                    .all()
+                    .any(|c| c.estate_id == estate_id && c.item_def_id == UNIFORM_WARDROBE);
+            let uniform_slots = if !has_wardrobe {
+                Vec::new()
+            } else {
+                let auth_copy = auth.clone();
+                auth_db(move || auth_copy.estate_wardrobe_slots(estate_id))
+                    .await
+                    .unwrap_or_default()
+            };
             let row = {
                 let mut office = self.maid_office.lock().await;
                 office.contracts.get_mut(&id).map(|contract| {
@@ -446,6 +502,7 @@ impl GameState {
                     contract.row.clocked_in = false;
                     contract.row.guests = 0;
                     contract.row.served = 0;
+                    contract.row.set_uniform_slots(&uniform_slots);
                     contract.row.clone()
                 })
             };
@@ -455,6 +512,7 @@ impl GameState {
                     estate = row.estate_id,
                     maid = %row.maid_name,
                     shift = now_shift,
+                    uniform = %row.shift_uniform_slots,
                     "maid shift began"
                 );
                 self.save_maid_shift(row, auth).await;
@@ -465,7 +523,11 @@ impl GameState {
             office
                 .contracts
                 .get(&id)
-                .filter(|contract| contract.on_shift(now_shift) && !contract.row.clocked_in)
+                .filter(|contract| {
+                    contract.on_shift(now_shift)
+                        && !contract.row.clocked_in
+                        && (contract.row.official || !contract.row.has_uniform())
+                })
                 .map(|contract| (contract.row.maid_character_id, contract.plots.clone()))
         };
         if let Some((maid, plots)) = clock_in {
@@ -504,7 +566,13 @@ impl GameState {
     }
 
     /// Pay one finished shift. False when it could not be saved yet.
-    async fn settle_maid_contract_shift(&self, id: i64, shift: i64, auth: &AuthService) -> bool {
+    async fn settle_maid_contract_shift(
+        &self,
+        id: i64,
+        shift: i64,
+        cap_unreturned: bool,
+        auth: &AuthService,
+    ) -> bool {
         let snapshot = {
             let office = self.maid_office.lock().await;
             office.contracts.get(&id).map(|contract| {
@@ -537,13 +605,19 @@ impl GameState {
                 guests += waiting.len() as u32;
             }
         }
+        let raw_wage = shift_wage(clocked_in, guests, served);
+        let wage = if cap_unreturned {
+            raw_wage.min(LOST_UNIFORM_WAGE)
+        } else {
+            raw_wage
+        };
         let settlement = MaidSettlement {
             contract_id: id,
             shift,
             clocked_in,
             guests,
             served,
-            wage: shift_wage(clocked_in, guests, served),
+            wage,
         };
         let maid = PlayerId::of_character(row.maid_character_id);
         let paid = if row.official {
@@ -582,6 +656,7 @@ impl GameState {
                     row.clocked_in = false;
                     row.guests = 0;
                     row.served = 0;
+                    row.shift_uniform_slots.clear();
                     contract.waiting.clear();
                 }
             }
@@ -678,10 +753,22 @@ impl GameState {
             "maid contract ended"
         );
         let maid = PlayerId::of_character(row.maid_character_id);
+        if !row.official {
+            self.reclaim_contract_uniforms_and_sync(id, &maid, auth)
+                .await;
+        }
         self.remove_maid_items(&maid, &MAID_CLEAR_ITEMS).await;
         if row.official {
             self.recall_official_maid(&row).await;
         }
+        self.send_direct_message(
+            &maid,
+            ServerMessage::UniformWardrobeState {
+                state: None,
+                error: None,
+            },
+        )
+        .await;
         self.send_direct_message(&maid, ServerMessage::MaidDuty { duty: None })
             .await;
         let (code, text) = match reason {
@@ -1047,11 +1134,45 @@ impl GameState {
         }
     }
 
+    fn uniform_state(
+        &self,
+        contract: &MaidContract,
+        now_shift: i64,
+        inventory: Option<&PlayerInventory>,
+    ) -> MaidUniformState {
+        if contract.row.official || !contract.row.has_uniform() {
+            return MaidUniformState::None;
+        }
+        if contract.pending_uniform_return(now_shift) {
+            return MaidUniformState::NeedReturn;
+        }
+        if !contract.on_shift(now_shift) {
+            return MaidUniformState::None;
+        }
+        let Some(inv) = inventory else {
+            return MaidUniformState::NeedDraw;
+        };
+        let required = contract.row.uniform_slots();
+        let all_worn = required
+            .iter()
+            .all(|slot| inv.equipped.get(slot).is_some_and(|item| item.lent));
+        if all_worn {
+            return MaidUniformState::Worn;
+        }
+        let held = self.held_lent_slots(inv);
+        if required.iter().all(|slot| held.contains(slot)) {
+            MaidUniformState::NeedWear
+        } else {
+            MaidUniformState::NeedDraw
+        }
+    }
+
     fn duty_view(
         contract: &MaidContract,
         now_shift: i64,
         now_ms: u64,
         at_estate: bool,
+        uniform: MaidUniformState,
     ) -> MaidDutyView {
         let active = contract.on_shift(now_shift);
         MaidDutyView {
@@ -1062,6 +1183,7 @@ impl GameState {
             on_shift: active,
             on_estate: at_estate,
             clocked_in: active && contract.row.clocked_in,
+            uniform,
             guests: if active { contract.row.guests } else { 0 },
             served: if active { contract.row.served } else { 0 },
             waiting: if active {
@@ -1086,11 +1208,13 @@ impl GameState {
         contract: &MaidContract,
         now_shift: i64,
         at_estate: bool,
+        uniform: MaidUniformState,
     ) -> bool {
         let active = contract.on_shift(now_shift);
         prev.on_shift == active
             && prev.on_estate == at_estate
             && prev.clocked_in == (active && contract.row.clocked_in)
+            && prev.uniform == uniform
             && prev.guests == if active { contract.row.guests } else { 0 }
             && prev.served == if active { contract.row.served } else { 0 }
             && if active {
@@ -1103,16 +1227,46 @@ impl GameState {
             }
     }
 
+    fn uniform_state_for_slots(
+        &self,
+        required: &[EquipSlot],
+        inv: Option<&PlayerInventory>,
+    ) -> MaidUniformState {
+        let Some(inv) = inv else {
+            return MaidUniformState::NeedDraw;
+        };
+        if required
+            .iter()
+            .all(|slot| inv.equipped.get(slot).is_some_and(|item| item.lent))
+        {
+            return MaidUniformState::Worn;
+        }
+        let held = self.held_lent_slots(inv);
+        if required.iter().all(|slot| held.contains(slot)) {
+            MaidUniformState::NeedWear
+        } else {
+            MaidUniformState::NeedDraw
+        }
+    }
+
     async fn send_maid_duty_now(&self, contract_id: i64) {
-        let maid = {
+        let now_shift = shift_number(self.game_minutes_now());
+        let target = {
             let office = self.maid_office.lock().await;
             office
                 .contracts
                 .get(&contract_id)
                 .filter(|c| !c.row.official)
-                .map(|c| PlayerId::of_character(c.row.maid_character_id))
+                .map(|c| {
+                    let needed = if c.on_shift(now_shift) && c.row.has_uniform() {
+                        Some(c.row.uniform_slots())
+                    } else {
+                        None
+                    };
+                    (PlayerId::of_character(c.row.maid_character_id), needed)
+                })
         };
-        let Some(maid) = maid else {
+        let Some((maid, needed_slots)) = target else {
             return;
         };
         let plot = {
@@ -1122,7 +1276,12 @@ impl GameState {
             };
             surface_plot(player)
         };
-        let now_shift = shift_number(self.game_minutes_now());
+        let computed_uniform = if let Some(required) = needed_slots {
+            let inventories = self.inventories.read().await;
+            Some(self.uniform_state_for_slots(&required, inventories.get(&maid)))
+        } else {
+            None
+        };
         let now_ms = Self::now_ms();
         let duty = {
             let mut office = self.maid_office.lock().await;
@@ -1130,7 +1289,9 @@ impl GameState {
                 return;
             };
             let at_estate = plot.is_some_and(|p| contract.plots.contains(&p));
-            let view = Self::duty_view(contract, now_shift, now_ms, at_estate);
+            let uniform =
+                computed_uniform.unwrap_or_else(|| self.uniform_state(contract, now_shift, None));
+            let view = Self::duty_view(contract, now_shift, now_ms, at_estate, uniform);
             contract.last_duty = Some(view.clone());
             view
         };
@@ -1140,41 +1301,84 @@ impl GameState {
 
     /// Tell player maids how their contract goes, when it changed.
     async fn send_maid_duties(&self, now_shift: i64, now_ms: u64) {
-        let tracked: Vec<(i64, PlayerId)> = {
+        let tracked: Vec<(i64, PlayerId, Option<Vec<EquipSlot>>)> = {
             let office = self.maid_office.lock().await;
             office
                 .contracts
                 .values()
                 .filter(|c| !c.row.official)
-                .map(|c| (c.row.id, PlayerId::of_character(c.row.maid_character_id)))
+                .map(|c| {
+                    let needed = if c.on_shift(now_shift) && c.row.has_uniform() {
+                        Some(c.row.uniform_slots())
+                    } else {
+                        None
+                    };
+                    (
+                        c.row.id,
+                        PlayerId::of_character(c.row.maid_character_id),
+                        needed,
+                    )
+                })
                 .collect()
         };
         if tracked.is_empty() {
             return;
         }
-        let presence: Vec<(i64, Option<(i32, i32, u8)>)> = {
+        let presence: Vec<(
+            i64,
+            PlayerId,
+            Option<(i32, i32, u8)>,
+            Option<Vec<EquipSlot>>,
+        )> = {
             let players = self.players.read().await;
             tracked
-                .iter()
-                .filter_map(|(id, maid)| players.get(maid).map(|p| (*id, surface_plot(p))))
+                .into_iter()
+                .filter_map(|(id, maid, needed)| {
+                    players
+                        .get(&maid)
+                        .map(|p| (id, maid, surface_plot(p), needed))
+                })
                 .collect()
         };
+        if presence.is_empty() {
+            return;
+        }
+        let uniforms: HashMap<i64, MaidUniformState> =
+            if presence.iter().any(|(_, _, _, needed)| needed.is_some()) {
+                let inventories = self.inventories.read().await;
+                presence
+                    .iter()
+                    .filter_map(|(id, maid, _, needed)| {
+                        needed.as_ref().map(|required| {
+                            (
+                                *id,
+                                self.uniform_state_for_slots(required, inventories.get(maid)),
+                            )
+                        })
+                    })
+                    .collect()
+            } else {
+                HashMap::new()
+            };
         let mut sends = Vec::new();
         {
             let mut office = self.maid_office.lock().await;
-            for (id, plot) in presence {
+            for (id, maid, plot, _) in presence {
                 let Some(contract) = office.contracts.get_mut(&id) else {
                     continue;
                 };
                 let at_estate = plot.is_some_and(|p| contract.plots.contains(&p));
-                let unchanged = contract
-                    .last_duty
-                    .as_ref()
-                    .is_some_and(|prev| Self::duty_matches(prev, contract, now_shift, at_estate));
+                let uniform = uniforms
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_else(|| self.uniform_state(contract, now_shift, None));
+                let unchanged = contract.last_duty.as_ref().is_some_and(|prev| {
+                    Self::duty_matches(prev, contract, now_shift, at_estate, uniform)
+                });
                 if !unchanged {
-                    let duty = Self::duty_view(contract, now_shift, now_ms, at_estate);
+                    let duty = Self::duty_view(contract, now_shift, now_ms, at_estate, uniform);
                     contract.last_duty = Some(duty.clone());
-                    sends.push((PlayerId::of_character(contract.row.maid_character_id), duty));
+                    sends.push((maid, duty));
                 }
             }
         }
@@ -1260,6 +1464,21 @@ impl GameState {
             self.send_system_message(player_id, message).await;
             return;
         };
+        if !contract.row.official && contract.row.has_uniform() {
+            let worn = {
+                let inventories = self.inventories.read().await;
+                self.uniform_state(&contract, now_shift, inventories.get(player_id))
+                    == MaidUniformState::Worn
+            };
+            if !worn {
+                let message = localized(
+                    "server.maidWearUniform",
+                    "Put on the full uniform from the wardrobe before ladling soup.",
+                );
+                self.send_system_message(player_id, message).await;
+                return;
+            }
+        }
         let allowance = self.maid_soup_allowance(&contract, now_shift).await;
         let held = self
             .inventories
@@ -1881,10 +2100,17 @@ impl GameState {
             office.contracts.get(&contract_id).map(|c| {
                 let as_maid = c.row.maid_character_id == player_id.character_id();
                 let as_owner = c.row.owner_account.eq_ignore_ascii_case(&account);
-                (as_maid, as_owner, c.on_shift(now_shift) && c.row.clocked_in)
+                let shift_to_pay = if c.on_shift(now_shift) && c.row.clocked_in {
+                    Some(now_shift)
+                } else if c.pending_uniform_return(now_shift) {
+                    Some(c.row.cur_shift)
+                } else {
+                    None
+                };
+                (as_maid, as_owner, shift_to_pay)
             })
         };
-        let Some((as_maid, as_owner, working)) = role else {
+        let Some((as_maid, as_owner, shift_to_pay)) = role else {
             return;
         };
         let reason = if as_owner {
@@ -1894,18 +2120,600 @@ impl GameState {
         } else {
             return;
         };
-        if reason == MaidEndReason::OwnerEnded
-            && working
-            && !self
-                .settle_maid_contract_shift(contract_id, now_shift, auth)
-                .await
-        {
-            return;
+        if reason == MaidEndReason::OwnerEnded {
+            if let Some(shift) = shift_to_pay {
+                if !self
+                    .settle_maid_contract_shift(contract_id, shift, false, auth)
+                    .await
+                {
+                    return;
+                }
+            }
         }
         self.end_maid_contract(contract_id, reason, auth).await;
         let contracts = self.maid_contract_views(player_id, auth).await;
         self.send_direct_message(player_id, ServerMessage::MaidContracts { contracts })
             .await;
+    }
+
+    async fn reclaim_contract_uniforms_and_sync(
+        &self,
+        contract_id: i64,
+        maid: &PlayerId,
+        auth: &AuthService,
+    ) {
+        let auth_copy = auth.clone();
+        let reclaimed =
+            match auth_db(move || auth_copy.reclaim_contract_uniforms(contract_id)).await {
+                Ok(ids) => ids,
+                Err(error) => {
+                    warn!(%error, contract = contract_id, "Failed to reclaim lent uniforms");
+                    return;
+                }
+            };
+        if reclaimed.is_empty() {
+            return;
+        }
+        let reclaimed_set: HashSet<u64> = reclaimed.into_iter().collect();
+        let snapshot = {
+            let mut inventories = self.inventories.write().await;
+            let Some(inv) = inventories.get_mut(maid) else {
+                return;
+            };
+            let before_bag = inv.bag.len();
+            let before_eq = inv.equipped.len();
+            inv.bag
+                .retain(|item| !(item.lent && reclaimed_set.contains(&item.instance_id)));
+            inv.equipped
+                .retain(|_, item| !(item.lent && reclaimed_set.contains(&item.instance_id)));
+            if inv.bag.len() == before_bag && inv.equipped.len() == before_eq {
+                return;
+            }
+            inv.clone()
+        };
+        self.send_inventory_snapshot(maid, snapshot).await;
+    }
+
+    async fn wardrobe_for_maid(
+        &self,
+        player_id: &PlayerId,
+        wardrobe_id: i64,
+        auth: &AuthService,
+    ) -> Result<(onlinerpg_shared::estate_storage::EstateChest, MaidContract), String> {
+        if !self.load_maid_office(auth).await {
+            return Err("The maid office is unavailable.".to_string());
+        }
+        let chest = self
+            .reachable_furniture(player_id, wardrobe_id)
+            .await
+            .map_err(str::to_string)?;
+        if chest.item_def_id != UNIFORM_WARDROBE {
+            return Err("That is not a uniform wardrobe.".to_string());
+        }
+        let contract = {
+            let office = self.maid_office.lock().await;
+            office
+                .contracts
+                .values()
+                .find(|c| {
+                    !c.row.official
+                        && c.row.maid_character_id == player_id.character_id()
+                        && c.row.estate_id == chest.estate_id
+                })
+                .cloned()
+        };
+        let Some(contract) = contract else {
+            return Err("Only this estate's hired maid may draw uniforms here.".to_string());
+        };
+        Ok((chest, contract))
+    }
+
+    fn held_lent_slots(&self, inv: &PlayerInventory) -> HashSet<EquipSlot> {
+        let mut slots = HashSet::new();
+        for (&slot, item) in &inv.equipped {
+            if item.lent {
+                slots.insert(slot);
+            }
+        }
+        for item in &inv.bag {
+            if item.lent {
+                if let Some(slot) = self
+                    .item_defs
+                    .get(&item.item_def_id)
+                    .and_then(|d| d.equip_slot)
+                {
+                    slots.insert(slot);
+                }
+            }
+        }
+        slots
+    }
+
+    fn borrowed_uniform_views(inv: &PlayerInventory) -> Vec<UniformWardrobeItem> {
+        inv.items()
+            .filter(|item| item.lent)
+            .map(|item| UniformWardrobeItem {
+                item_id: item.instance_id,
+                item_def_id: item.item_def_id.clone(),
+                enchant: item.enchant,
+                cape_color: item.cape_color.clone(),
+                cape_texture: item.cape_texture.clone(),
+            })
+            .collect()
+    }
+
+    async fn build_wardrobe_view(
+        &self,
+        player_id: &PlayerId,
+        wardrobe_id: i64,
+        contract: &MaidContract,
+        auth: &AuthService,
+    ) -> Result<UniformWardrobeView, String> {
+        let now_shift = shift_number(self.game_minutes_now());
+        let on_shift = contract.on_shift(now_shift);
+        let returnable = contract.pending_uniform_return(now_shift);
+        let (borrowed, held_slots) = {
+            let inventories = self.inventories.read().await;
+            match inventories.get(player_id) {
+                Some(inv) => (Self::borrowed_uniform_views(inv), self.held_lent_slots(inv)),
+                None => (Vec::new(), HashSet::new()),
+            }
+        };
+        let available = if on_shift && contract.row.has_uniform() {
+            let required: HashSet<EquipSlot> = contract.row.uniform_slots().into_iter().collect();
+            let auth_copy = auth.clone();
+            let raw = auth_db(move || auth_copy.wardrobe_uniform_items(wardrobe_id))
+                .await
+                .map_err(|_| "Could not read the uniform wardrobe.".to_string())?;
+            raw.into_iter()
+                .filter(|item| {
+                    self.item_defs
+                        .get(&item.item_def_id)
+                        .and_then(|d| d.equip_slot)
+                        .is_some_and(|slot| required.contains(&slot) && !held_slots.contains(&slot))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(UniformWardrobeView {
+            wardrobe_id,
+            estate_name: contract.row.estate_name.clone(),
+            available,
+            borrowed,
+            returnable,
+        })
+    }
+
+    pub async fn uniform_wardrobe_open(
+        &self,
+        player_id: &PlayerId,
+        wardrobe_id: i64,
+        auth: &AuthService,
+    ) {
+        let result = match self.wardrobe_for_maid(player_id, wardrobe_id, auth).await {
+            Ok((_, contract)) => {
+                self.build_wardrobe_view(player_id, wardrobe_id, &contract, auth)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        let msg = match result {
+            Ok(view) => ServerMessage::UniformWardrobeState {
+                state: Some(view),
+                error: None,
+            },
+            Err(error) => ServerMessage::UniformWardrobeState {
+                state: None,
+                error: Some(error),
+            },
+        };
+        self.send_direct_message(player_id, msg).await;
+    }
+
+    async fn clock_in_with_uniform(&self, contract_id: i64, auth: &AuthService) {
+        let row = {
+            let mut office = self.maid_office.lock().await;
+            office
+                .contracts
+                .get_mut(&contract_id)
+                .filter(|c| !c.row.clocked_in)
+                .map(|c| {
+                    c.row.clocked_in = true;
+                    c.row.clone()
+                })
+        };
+        if let Some(row) = row {
+            info!(contract = row.id, maid = %row.maid_name, "maid clocked in with uniform");
+            self.save_maid_shift(row, auth).await;
+        }
+    }
+
+    async fn try_borrow_one_uniform(
+        &self,
+        player_id: &PlayerId,
+        wardrobe_id: i64,
+        contract: &MaidContract,
+        item_id: u64,
+        equip: bool,
+        auth: &AuthService,
+    ) -> Result<(), String> {
+        let now_shift = shift_number(self.game_minutes_now());
+        if !contract.on_shift(now_shift) || !contract.row.has_uniform() {
+            return Err("You can draw uniforms only during your shift.".to_string());
+        }
+        let required = contract.row.uniform_slots();
+        let held_slots: Vec<EquipSlot> = {
+            let inventories = self.inventories.read().await;
+            inventories
+                .get(player_id)
+                .map(|inv| self.held_lent_slots(inv).into_iter().collect())
+                .unwrap_or_default()
+        };
+        let fallback_id = self.reserve_instance_ids(1).await;
+        let maid_char_id = player_id.character_id();
+        let contract_id = contract.row.id;
+        let required_db = required.clone();
+        let auth_copy = auth.clone();
+        let borrowed = auth_db(move || {
+            auth_copy.borrow_uniform_item(
+                wardrobe_id,
+                item_id,
+                maid_char_id,
+                contract_id,
+                &required_db,
+                &held_slots,
+                equip,
+                fallback_id,
+            )
+        })
+        .await
+        .map_err(|_| "Could not borrow that uniform piece.".to_string())?;
+        let (lasting_id, slot, row) = borrowed.map_err(str::to_string)?;
+        let item = ItemInstance {
+            instance_id: lasting_id,
+            item_def_id: row.item_def_id,
+            quantity: 1,
+            enchant: row.enchant,
+            cape_color: row.cape_color,
+            cape_texture: row.cape_texture,
+            locked: row.locked,
+            lent: true,
+        };
+        let (snapshot, all_held) = {
+            let mut inventories = self.inventories.write().await;
+            let Some(inv) = inventories.get_mut(player_id) else {
+                return Err("Inventory not found.".to_string());
+            };
+            if equip {
+                if let Some(old) = inv.equipped.insert(slot, item) {
+                    inv.bag.push(old);
+                }
+            } else {
+                inv.bag.push(item);
+            }
+            let held_now = self.held_lent_slots(inv);
+            let all_held = required.iter().all(|s| held_now.contains(s));
+            (inv.clone(), all_held)
+        };
+        self.mark_inventory_dirty(player_id).await;
+        self.send_inventory_snapshot(player_id, snapshot).await;
+        if all_held {
+            self.clock_in_with_uniform(contract_id, auth).await;
+        }
+        Ok(())
+    }
+
+    async fn settle_returned_shift(
+        &self,
+        contract_id: i64,
+        shift: i64,
+        auth: &AuthService,
+    ) -> bool {
+        if self
+            .settle_maid_contract_shift(contract_id, shift, false, auth)
+            .await
+        {
+            let done = {
+                let office = self.maid_office.lock().await;
+                office
+                    .contracts
+                    .get(&contract_id)
+                    .is_some_and(|c| c.row.settled_through >= c.row.last_shift())
+            };
+            if done {
+                self.end_maid_contract(contract_id, MaidEndReason::Completed, auth)
+                    .await;
+                return true;
+            }
+        }
+        false
+    }
+
+    async fn try_return_one_uniform(
+        &self,
+        player_id: &PlayerId,
+        contract: &MaidContract,
+        item_id: u64,
+        auth: &AuthService,
+    ) -> Result<bool, String> {
+        let now_shift = shift_number(self.game_minutes_now());
+        if !contract.pending_uniform_return(now_shift) {
+            return Err("You can return the uniform once your shift ends.".to_string());
+        }
+        let has_lent = {
+            let inventories = self.inventories.read().await;
+            inventories
+                .get(player_id)
+                .is_some_and(|inv| inv.items().any(|i| i.lent && i.instance_id == item_id))
+        };
+        if !has_lent {
+            return Err("You do not hold that borrowed uniform piece.".to_string());
+        }
+        let maid_char_id = player_id.character_id();
+        let contract_id = contract.row.id;
+        let auth_copy = auth.clone();
+        let returned =
+            auth_db(move || auth_copy.return_uniform_item(item_id, maid_char_id, contract_id))
+                .await
+                .map_err(|_| "Could not return that uniform piece.".to_string())?;
+        if returned.is_none() {
+            return Err("Could not return that uniform piece.".to_string());
+        }
+        let (snapshot, remaining_lent) = {
+            let mut inventories = self.inventories.write().await;
+            let Some(inv) = inventories.get_mut(player_id) else {
+                return Err("Inventory not found.".to_string());
+            };
+            inv.bag
+                .retain(|item| !(item.lent && item.instance_id == item_id));
+            inv.equipped
+                .retain(|_, item| !(item.lent && item.instance_id == item_id));
+            let remaining = inv.items().any(|item| item.lent);
+            (inv.clone(), remaining)
+        };
+        self.send_inventory_snapshot(player_id, snapshot).await;
+        if !remaining_lent {
+            return Ok(self
+                .settle_returned_shift(contract_id, contract.row.cur_shift, auth)
+                .await);
+        }
+        Ok(false)
+    }
+
+    async fn send_wardrobe_view(
+        &self,
+        player_id: &PlayerId,
+        wardrobe_id: i64,
+        contract_id: i64,
+        auth: &AuthService,
+    ) {
+        let updated = self
+            .maid_office
+            .lock()
+            .await
+            .contracts
+            .get(&contract_id)
+            .cloned();
+        if let Some(updated) = updated {
+            if let Ok(view) = self
+                .build_wardrobe_view(player_id, wardrobe_id, &updated, auth)
+                .await
+            {
+                self.send_direct_message(
+                    player_id,
+                    ServerMessage::UniformWardrobeState {
+                        state: Some(view),
+                        error: None,
+                    },
+                )
+                .await;
+            }
+        }
+    }
+
+    pub async fn uniform_wardrobe_move(
+        &self,
+        player_id: &PlayerId,
+        wardrobe_id: i64,
+        item_id: u64,
+        take: bool,
+        equip: bool,
+        auth: &AuthService,
+    ) {
+        let (_, contract) = match self.wardrobe_for_maid(player_id, wardrobe_id, auth).await {
+            Ok(found) => found,
+            Err(error) => {
+                self.send_system_message(player_id, error).await;
+                return;
+            }
+        };
+        let contract_id = contract.row.id;
+        let outcome = if take {
+            self.try_borrow_one_uniform(player_id, wardrobe_id, &contract, item_id, equip, auth)
+                .await
+                .map(|_| false)
+        } else {
+            self.try_return_one_uniform(player_id, &contract, item_id, auth)
+                .await
+        };
+        match outcome {
+            Ok(contract_ended) => {
+                if !contract_ended {
+                    self.send_wardrobe_view(player_id, wardrobe_id, contract_id, auth)
+                        .await;
+                    self.send_maid_duty_now(contract_id).await;
+                }
+            }
+            Err(error) => {
+                self.send_system_message(player_id, error).await;
+            }
+        }
+    }
+
+    pub async fn uniform_wardrobe_use(
+        &self,
+        player_id: &PlayerId,
+        wardrobe_id: i64,
+        auth: &AuthService,
+    ) {
+        let (_, contract) = match self.wardrobe_for_maid(player_id, wardrobe_id, auth).await {
+            Ok(found) => found,
+            Err(error) => {
+                self.send_system_message(player_id, error).await;
+                return;
+            }
+        };
+        let contract_id = contract.row.id;
+        let now_shift = shift_number(self.game_minutes_now());
+        if contract.pending_uniform_return(now_shift) {
+            self.reclaim_contract_uniforms_and_sync(contract_id, player_id, auth)
+                .await;
+            let ended = self
+                .settle_returned_shift(contract_id, contract.row.cur_shift, auth)
+                .await;
+            if !ended {
+                self.send_wardrobe_view(player_id, wardrobe_id, contract_id, auth)
+                    .await;
+                self.send_maid_duty_now(contract_id).await;
+            }
+            self.send_system_message(
+                player_id,
+                localized(
+                    "server.maidUniformReturned",
+                    "You returned the borrowed uniform to the wardrobe.",
+                ),
+            )
+            .await;
+            return;
+        }
+        if !contract.on_shift(now_shift) {
+            self.send_system_message(
+                player_id,
+                localized(
+                    "server.maidWardrobeOffShift",
+                    "You can draw the uniform once your shift begins.",
+                ),
+            )
+            .await;
+            return;
+        }
+        if !contract.row.has_uniform() {
+            self.send_system_message(
+                player_id,
+                localized(
+                    "server.maidNoUniform",
+                    "No uniform is required for this shift.",
+                ),
+            )
+            .await;
+            return;
+        }
+        let required = contract.row.uniform_slots();
+        let needed: Vec<EquipSlot> = {
+            let inventories = self.inventories.read().await;
+            let held = inventories
+                .get(player_id)
+                .map(|inv| self.held_lent_slots(inv))
+                .unwrap_or_default();
+            required
+                .iter()
+                .copied()
+                .filter(|slot| !held.contains(slot))
+                .collect()
+        };
+        let borrowed = if needed.is_empty() {
+            Vec::new()
+        } else {
+            let fallback_start = self.reserve_instance_ids(needed.len() as u64).await;
+            let maid_char_id = player_id.character_id();
+            let auth_copy = auth.clone();
+            match auth_db(move || {
+                auth_copy.borrow_uniform_batch(
+                    wardrobe_id,
+                    maid_char_id,
+                    contract_id,
+                    &needed,
+                    fallback_start,
+                )
+            })
+            .await
+            {
+                Ok(items) => items,
+                Err(_) => {
+                    self.send_system_message(
+                        player_id,
+                        "Could not borrow uniforms from the wardrobe.".to_string(),
+                    )
+                    .await;
+                    return;
+                }
+            }
+        };
+        let (snapshot, all_held, changed) = {
+            let mut inventories = self.inventories.write().await;
+            let Some(inv) = inventories.get_mut(player_id) else {
+                return;
+            };
+            let mut changed = !borrowed.is_empty();
+            for (lasting_id, slot, row) in borrowed {
+                let item = ItemInstance {
+                    instance_id: lasting_id,
+                    item_def_id: row.item_def_id,
+                    quantity: 1,
+                    enchant: row.enchant,
+                    cape_color: row.cape_color,
+                    cape_texture: row.cape_texture,
+                    locked: row.locked,
+                    lent: true,
+                };
+                if let Some(old) = inv.equipped.insert(slot, item) {
+                    inv.bag.push(old);
+                }
+            }
+            let mut bag_idx = 0;
+            while bag_idx < inv.bag.len() {
+                let slot = if inv.bag[bag_idx].lent {
+                    self.item_defs
+                        .get(&inv.bag[bag_idx].item_def_id)
+                        .and_then(|d| d.equip_slot)
+                } else {
+                    None
+                };
+                if let Some(slot) = slot {
+                    let item = inv.bag.remove(bag_idx);
+                    if let Some(old) = inv.equipped.insert(slot, item) {
+                        inv.bag.push(old);
+                    }
+                    changed = true;
+                } else {
+                    bag_idx += 1;
+                }
+            }
+            let held_now = self.held_lent_slots(inv);
+            let all_held = required.iter().all(|s| held_now.contains(s));
+            (changed.then(|| inv.clone()), all_held, changed)
+        };
+        if let Some(snapshot) = snapshot {
+            self.mark_inventory_dirty(player_id).await;
+            self.send_inventory_snapshot(player_id, snapshot).await;
+        }
+        if all_held {
+            self.clock_in_with_uniform(contract_id, auth).await;
+        }
+        if changed || all_held {
+            self.send_wardrobe_view(player_id, wardrobe_id, contract_id, auth)
+                .await;
+            self.send_maid_duty_now(contract_id).await;
+        }
+        self.send_system_message(
+            player_id,
+            localized(
+                "server.maidUniformWorn",
+                "You put on the uniform from the wardrobe.",
+            ),
+        )
+        .await;
     }
 
     #[cfg(test)]

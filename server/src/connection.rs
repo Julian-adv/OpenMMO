@@ -1437,6 +1437,32 @@ async fn handle_client_message(
                 game_state.take_maid_soup(id, furniture_id).await;
             }
         }
+        ClientMessage::UniformWardrobeOpen { wardrobe_id } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .uniform_wardrobe_open(id, wardrobe_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::UniformWardrobeMove {
+            wardrobe_id,
+            item_id,
+            take,
+            equip,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .uniform_wardrobe_move(id, wardrobe_id, item_id, take, equip, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::UniformWardrobeUse { wardrobe_id } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .uniform_wardrobe_use(id, wardrobe_id, auth_service)
+                    .await;
+            }
+        }
         ClientMessage::WatchShiftQuit => {
             if let Some(id) = &state.player_id {
                 game_state.watch_shift_quit(id, auth_service).await;

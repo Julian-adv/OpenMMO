@@ -4,9 +4,10 @@
 
 use super::{AuthError, AuthService, CharacterSaveData, ItemRow};
 use crate::metrics::{GoldSink, GoldSinkRecord};
+use onlinerpg_shared::inventory::EquipSlot;
 use onlinerpg_shared::maid::{
-    office_fee, MaidEndReason, MaidRecord, MaidShift, OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS,
-    SHIFT_WAGE,
+    is_uniform_slot, office_fee, MaidEndReason, MaidRecord, MaidShift, UniformWardrobeItem,
+    OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, SHIFT_WAGE, UNIFORM_WARDROBE,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::HashMap;
@@ -40,6 +41,7 @@ pub struct MaidContractRow {
     pub guests_total: u32,
     pub served_total: u32,
     pub paid_total: i64,
+    pub shift_uniform_slots: String,
 }
 
 impl MaidContractRow {
@@ -49,6 +51,25 @@ impl MaidContractRow {
 
     pub fn last_shift(&self) -> i64 {
         self.first_shift + 2 * (i64::from(self.days) - 1)
+    }
+
+    pub fn uniform_slots(&self) -> Vec<EquipSlot> {
+        self.shift_uniform_slots
+            .split(',')
+            .filter_map(|s| s.parse::<EquipSlot>().ok())
+            .collect()
+    }
+
+    pub fn set_uniform_slots(&mut self, slots: &[EquipSlot]) {
+        self.shift_uniform_slots = slots
+            .iter()
+            .map(EquipSlot::as_str)
+            .collect::<Vec<_>>()
+            .join(",");
+    }
+
+    pub fn has_uniform(&self) -> bool {
+        !self.shift_uniform_slots.is_empty()
     }
 }
 
@@ -97,7 +118,8 @@ const CONTRACT_COLUMNS: &str = "c.id, c.estate_id, COALESCE(e.name, o.character_
     c.owner_account, COALESCE(o.character_name, ''), c.maid_character_id, \
     COALESCE(m.character_name, ''), c.official, c.shift, c.days, c.first_shift, c.escrow, c.fee, \
     c.shifts_done, c.shifts_absent, c.absent_streak, c.settled_through, c.cur_shift, \
-    c.clocked_in, c.guests, c.served, c.guests_total, c.served_total, c.paid_total";
+    c.clocked_in, c.guests, c.served, c.guests_total, c.served_total, c.paid_total, \
+    c.shift_uniform_slots";
 
 const CONTRACT_JOINS: &str = "FROM maid_contracts c \
     LEFT JOIN land_estates e ON e.id=c.estate_id \
@@ -130,6 +152,7 @@ fn contract_row(row: &rusqlite::Row) -> rusqlite::Result<MaidContractRow> {
         guests_total: row.get(21)?,
         served_total: row.get(22)?,
         paid_total: row.get(23)?,
+        shift_uniform_slots: row.get(24)?,
     })
 }
 
@@ -177,6 +200,7 @@ impl AuthService {
                 guests_total INTEGER NOT NULL DEFAULT 0,
                 served_total INTEGER NOT NULL DEFAULT 0,
                 paid_total INTEGER NOT NULL DEFAULT 0,
+                shift_uniform_slots TEXT NOT NULL DEFAULT '',
                 created_ms INTEGER NOT NULL,
                 ended_ms INTEGER,
                 end_reason TEXT
@@ -187,7 +211,15 @@ impl AuthService {
                 ON maid_contracts(maid_character_id) WHERE ended_ms IS NULL;
             CREATE INDEX IF NOT EXISTS idx_maid_contracts_maid_all
                 ON maid_contracts(maid_character_id);",
-        )
+        )?;
+        let cols = Self::table_columns(conn, "maid_contracts")?;
+        if !cols.contains("shift_uniform_slots") {
+            conn.execute(
+                "ALTER TABLE maid_contracts ADD COLUMN shift_uniform_slots TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        Ok(())
     }
 
     pub fn active_maid_contracts(&self) -> Result<Vec<MaidContractRow>, AuthError> {
@@ -327,14 +359,16 @@ impl AuthService {
     pub fn save_maid_shift(&self, row: &MaidContractRow) -> Result<(), AuthError> {
         let conn = self.open_connection()?;
         conn.execute(
-            "UPDATE maid_contracts SET cur_shift=?2, clocked_in=?3, guests=?4, served=?5
+            "UPDATE maid_contracts SET cur_shift=?2, clocked_in=?3, guests=?4, served=?5,
+               shift_uniform_slots=?6
              WHERE id=?1 AND ended_ms IS NULL",
             params![
                 row.id,
                 row.cur_shift,
                 row.clocked_in,
                 row.guests,
-                row.served
+                row.served,
+                row.shift_uniform_slots
             ],
         )?;
         Ok(())
@@ -355,7 +389,8 @@ impl AuthService {
                shifts_done=shifts_done+(?4), shifts_absent=shifts_absent+(1-?4),
                absent_streak=CASE WHEN ?4 THEN 0 ELSE absent_streak+1 END,
                guests_total=guests_total+?5, served_total=served_total+?6,
-               paid_total=paid_total+?3, clocked_in=0, guests=0, served=0
+               paid_total=paid_total+?3, clocked_in=0, guests=0, served=0,
+               shift_uniform_slots=''
              WHERE id=?1 AND settled_through < ?2 AND ended_ms IS NULL",
             params![
                 settlement.contract_id,
@@ -647,6 +682,369 @@ impl AuthService {
             return Ok(Err("You are not under a maid contract."));
         };
         Ok(Ok(super::family::estate_destination(&conn, estate_id)?))
+    }
+
+    pub fn estate_wardrobe_slots(&self, estate_id: i64) -> Result<Vec<EquipSlot>, AuthError> {
+        let conn = self.open_connection()?;
+        let defs = crate::item_defs::item_defs();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT i.item_def_id FROM items i
+             JOIN estate_chests c ON c.id = i.chest_id
+             WHERE c.estate_id = ?1 AND c.item_def_id = ?2 AND i.quantity > 0",
+        )?;
+        let item_ids: Vec<String> = stmt
+            .query_map(params![estate_id, UNIFORM_WARDROBE], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut slots = Vec::new();
+        for def_id in item_ids {
+            if let Some(slot) = defs
+                .get(&def_id)
+                .and_then(|d| d.equip_slot)
+                .filter(|&s| is_uniform_slot(s))
+            {
+                if !slots.contains(&slot) {
+                    slots.push(slot);
+                }
+            }
+        }
+        slots.sort_by_key(|s| s.as_str());
+        Ok(slots)
+    }
+
+    pub fn wardrobe_uniform_items(
+        &self,
+        wardrobe_id: i64,
+    ) -> Result<Vec<UniformWardrobeItem>, AuthError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT COALESCE(item_id, id), item_def_id, enchant, cape_color, cape_texture
+             FROM items WHERE chest_id = ?1 AND quantity > 0 ORDER BY id",
+        )?;
+        let rows = stmt
+            .query_map([wardrobe_id], |row| {
+                Ok(UniformWardrobeItem {
+                    item_id: row.get::<_, i64>(0)? as u64,
+                    item_def_id: row.get(1)?,
+                    enchant: row.get(2)?,
+                    cape_color: row.get(3)?,
+                    cape_texture: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn borrow_uniform_item(
+        &self,
+        wardrobe_id: i64,
+        requested_id: u64,
+        maid_character_id: i64,
+        contract_id: i64,
+        required_slots: &[EquipSlot],
+        held_slots: &[EquipSlot],
+        equip: bool,
+        fallback_item_id: u64,
+    ) -> Result<Result<(u64, EquipSlot, ItemRow), &'static str>, AuthError> {
+        let mut conn = self.open_connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found: Option<(
+            i64,
+            Option<u64>,
+            String,
+            i32,
+            Option<String>,
+            Option<String>,
+            bool,
+        )> = tx
+            .query_row(
+                "SELECT id, item_id, item_def_id, enchant, cape_color, cape_texture, locked
+                 FROM items
+                 WHERE chest_id = ?1 AND quantity > 0 AND COALESCE(item_id, id) = ?2",
+                params![wardrobe_id, requested_id as i64],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get::<_, Option<u64>>(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((
+            row_id,
+            existing_item_id,
+            item_def_id,
+            enchant,
+            cape_color,
+            cape_texture,
+            locked,
+        )) = found
+        else {
+            return Ok(Err("That uniform piece is no longer in the wardrobe."));
+        };
+        let Some(slot) = crate::item_defs::item_defs()
+            .get(&item_def_id)
+            .and_then(|d| d.equip_slot)
+            .filter(|slot| required_slots.contains(slot))
+        else {
+            return Ok(Err("That item is not part of this shift's uniform."));
+        };
+        if held_slots.contains(&slot) {
+            return Ok(Err("You already borrowed a uniform piece for that slot."));
+        }
+        let equip_slot = equip.then(|| slot.as_str());
+        let lasting_id = existing_item_id.unwrap_or(fallback_item_id);
+        tx.execute(
+            "UPDATE items
+             SET chest_id = NULL, character_id = ?2, equip_slot = ?3,
+                 item_id = ?4, lent_contract_id = ?5, lent_wardrobe_id = ?6
+             WHERE id = ?1 AND chest_id = ?6",
+            params![
+                row_id,
+                maid_character_id,
+                equip_slot,
+                lasting_id as i64,
+                contract_id,
+                wardrobe_id,
+            ],
+        )?;
+        tx.execute(
+            "UPDATE estate_chests SET revision = revision + 1 WHERE id = ?1",
+            [wardrobe_id],
+        )?;
+        tx.commit()?;
+        Ok(Ok((
+            lasting_id,
+            slot,
+            ItemRow {
+                locked,
+                lent: true,
+                item_def_id,
+                quantity: 1,
+                equip_slot: equip_slot.map(str::to_string),
+                enchant,
+                cape_color,
+                cape_texture,
+                item_id: Some(lasting_id),
+            },
+        )))
+    }
+
+    pub fn borrow_uniform_batch(
+        &self,
+        wardrobe_id: i64,
+        maid_character_id: i64,
+        contract_id: i64,
+        needed_slots: &[EquipSlot],
+        fallback_start_id: u64,
+    ) -> Result<Vec<(u64, EquipSlot, ItemRow)>, AuthError> {
+        if needed_slots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.open_connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows: Vec<(
+            i64,
+            Option<u64>,
+            String,
+            i32,
+            Option<String>,
+            Option<String>,
+            bool,
+        )> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, item_id, item_def_id, enchant, cape_color, cape_texture, locked
+                 FROM items
+                 WHERE chest_id = ?1 AND quantity > 0
+                 ORDER BY id ASC",
+            )?;
+            let mapped = stmt.query_map([wardrobe_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, Option<u64>>(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            })?;
+            mapped.collect::<Result<_, _>>()?
+        };
+        let defs = crate::item_defs::item_defs();
+        let mut taken = Vec::new();
+        let mut borrowed = Vec::new();
+        let mut next_fallback = fallback_start_id;
+        for (row_id, existing_item_id, item_def_id, enchant, cape_color, cape_texture, locked) in
+            rows
+        {
+            let Some(slot) = defs
+                .get(&item_def_id)
+                .and_then(|d| d.equip_slot)
+                .filter(|slot| needed_slots.contains(slot) && !taken.contains(slot))
+            else {
+                continue;
+            };
+            taken.push(slot);
+            let lasting_id = existing_item_id.unwrap_or_else(|| {
+                let id = next_fallback;
+                next_fallback += 1;
+                id
+            });
+            let slot_str = slot.as_str();
+            tx.execute(
+                "UPDATE items
+                 SET chest_id = NULL, character_id = ?2, equip_slot = ?3,
+                     item_id = ?4, lent_contract_id = ?5, lent_wardrobe_id = ?6
+                 WHERE id = ?1 AND chest_id = ?6",
+                params![
+                    row_id,
+                    maid_character_id,
+                    slot_str,
+                    lasting_id as i64,
+                    contract_id,
+                    wardrobe_id,
+                ],
+            )?;
+            borrowed.push((
+                lasting_id,
+                slot,
+                ItemRow {
+                    locked,
+                    lent: true,
+                    item_def_id,
+                    quantity: 1,
+                    equip_slot: Some(slot_str.to_string()),
+                    enchant,
+                    cape_color,
+                    cape_texture,
+                    item_id: Some(lasting_id),
+                },
+            ));
+        }
+        if !borrowed.is_empty() {
+            tx.execute(
+                "UPDATE estate_chests SET revision = revision + 1 WHERE id = ?1",
+                [wardrobe_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(borrowed)
+    }
+
+    pub fn return_uniform_item(
+        &self,
+        item_id: u64,
+        maid_character_id: i64,
+        contract_id: i64,
+    ) -> Result<Option<i64>, AuthError> {
+        let mut conn = self.open_connection()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let wardrobe_id: Option<i64> = tx
+            .query_row(
+                "SELECT lent_wardrobe_id FROM items
+                 WHERE item_id = ?1 AND character_id = ?2 AND lent_contract_id = ?3",
+                params![item_id as i64, maid_character_id, contract_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(wardrobe_id) = wardrobe_id else {
+            return Ok(None);
+        };
+        let wardrobe_exists: bool = tx
+            .query_row(
+                "SELECT 1 FROM estate_chests WHERE id = ?1",
+                [wardrobe_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if wardrobe_exists {
+            tx.execute(
+                "UPDATE items
+                 SET character_id = NULL, equip_slot = NULL, chest_id = ?4,
+                     lent_contract_id = NULL, lent_wardrobe_id = NULL
+                 WHERE item_id = ?1 AND character_id = ?2 AND lent_contract_id = ?3",
+                params![item_id as i64, maid_character_id, contract_id, wardrobe_id],
+            )?;
+            tx.execute(
+                "UPDATE estate_chests SET revision = revision + 1 WHERE id = ?1",
+                [wardrobe_id],
+            )?;
+        } else {
+            tx.execute(
+                "DELETE FROM items
+                 WHERE item_id = ?1 AND character_id = ?2 AND lent_contract_id = ?3",
+                params![item_id as i64, maid_character_id, contract_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Some(wardrobe_id))
+    }
+
+    pub fn reclaim_contract_uniforms(&self, contract_id: i64) -> Result<Vec<u64>, AuthError> {
+        let mut conn = self.open_connection()?;
+        let any_lent: bool = conn
+            .query_row(
+                "SELECT 1 FROM items
+                 WHERE lent_contract_id = ?1 AND lent_wardrobe_id IS NOT NULL
+                 LIMIT 1",
+                [contract_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !any_lent {
+            return Ok(Vec::new());
+        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let items: Vec<(u64, i64, bool)> = {
+            let mut stmt = tx.prepare(
+                "SELECT COALESCE(i.item_id, i.id), i.lent_wardrobe_id, ec.id IS NOT NULL
+                 FROM items i
+                 LEFT JOIN estate_chests ec ON ec.id = i.lent_wardrobe_id
+                 WHERE i.lent_contract_id = ?1 AND i.lent_wardrobe_id IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([contract_id], |row| {
+                Ok((row.get::<_, i64>(0)? as u64, row.get(1)?, row.get(2)?))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        tx.execute(
+            "UPDATE items
+             SET character_id = NULL, equip_slot = NULL, chest_id = lent_wardrobe_id,
+                 lent_contract_id = NULL, lent_wardrobe_id = NULL
+             WHERE lent_contract_id = ?1
+               AND lent_wardrobe_id IN (SELECT id FROM estate_chests)",
+            [contract_id],
+        )?;
+        tx.execute(
+            "DELETE FROM items
+             WHERE lent_contract_id = ?1 AND lent_wardrobe_id IS NOT NULL",
+            [contract_id],
+        )?;
+        let mut wardrobes: Vec<i64> = items
+            .iter()
+            .filter_map(|(_, w, exists)| exists.then_some(*w))
+            .collect();
+        wardrobes.sort_unstable();
+        wardrobes.dedup();
+        for wardrobe_id in wardrobes {
+            tx.execute(
+                "UPDATE estate_chests SET revision = revision + 1 WHERE id = ?1",
+                [wardrobe_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(items.into_iter().map(|(id, _, _)| id).collect())
     }
 }
 

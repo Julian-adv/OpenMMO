@@ -2,6 +2,9 @@
   import { locale, t, type MessageKey } from '../i18n'
   import './tradePanel.css'
   import { closeStallPanel, openStall } from '../stores/stallStore'
+  import { stallManager } from '../managers/stallManager'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeave } from '../utils/closeOnLeave'
   import { inventoryStore, playerGold } from '../stores/inventoryStore'
   import { getItemDef, itemDisplayName } from '../data/itemDefs'
   import { STALL_MAX_LISTINGS } from '../data/stallLimits'
@@ -19,6 +22,7 @@
   type CartLine = { listing: StallListing; qty: number }
 
   const stall = $derived($openStall)
+  const stallId = $derived(stall?.stall_id)
   const listings = $derived(stall?.listings ?? [])
   const listed = $derived(new Set(listings.map((l) => l.instance_id)))
   const bag = $derived(
@@ -58,6 +62,16 @@
   $effect(() => {
     if (!stall) return
     return mountOverlay('stall', closeStallPanel)
+  })
+
+  $effect(() => {
+    const id = stallId
+    if (id === undefined) return
+    return closeOnLeave(
+      () => stallManager.stalls.get(id)?.position ?? null,
+      5.0,
+      closeStallPanel
+    )
   })
 
   // Remove sold-out or withdrawn listings from the cart.
@@ -109,6 +123,7 @@
   )
 
   function startDraft(item: ItemInstance) {
+    if (watchMode) return
     if (
       listings.length + (stall?.buy_orders.length ?? 0) >=
       STALL_MAX_LISTINGS
@@ -122,7 +137,7 @@
   }
 
   function submitDraft() {
-    if (!draft || !draftValid || draftPrice === null) return
+    if (watchMode || !draft || !draftValid || draftPrice === null) return
     networkManager.sendListStallItem(
       draft.item.instance_id,
       draft.quantity,
@@ -132,7 +147,7 @@
   }
 
   function chooseListing(listing: StallListing) {
-    if (!stall) return
+    if (watchMode || !stall) return
     if (stall.owned) {
       networkManager.sendUnlistStallItem(listing.instance_id)
       return
@@ -172,7 +187,7 @@
   }
 
   function buy() {
-    if (!stall || !canConfirm) return
+    if (watchMode || !stall || !canConfirm) return
     networkManager.sendBuyFromStall(
       stall.stall_id,
       cart.map((line) => ({
@@ -184,6 +199,7 @@
   }
 
   function saveSign() {
+    if (watchMode) return
     networkManager.sendSetStallSign(signText.trim())
   }
 

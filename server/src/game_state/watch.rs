@@ -151,6 +151,14 @@ impl super::GameState {
             .remove(&id);
     }
 
+    pub(crate) fn is_watched(&self, id: &PlayerId) -> bool {
+        self.player_watches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .is_some_and(|watch| watch.is_watched())
+    }
+
     pub(crate) fn tee_to_watchers(&self, id: &PlayerId, msg: &ServerMessage) {
         let watch = self
             .player_watches

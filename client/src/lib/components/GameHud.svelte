@@ -60,6 +60,7 @@
   import ImpoundDialog from './ImpoundDialog.svelte'
   import WatchOfferDialog from './WatchOfferDialog.svelte'
   import WatchRackWindow from './WatchRackWindow.svelte'
+  import UniformWardrobeWindow from './UniformWardrobeWindow.svelte'
   import SalonDialog from './SalonDialog.svelte'
   import { impoundSession } from '../stores/impoundStore'
   import BookmarkDialog from './BookmarkDialog.svelte'
@@ -305,13 +306,13 @@
     <WatchDutyChip />
     <MaidDutyChip />
     <EstateDefenseHud />
-    <!-- A watcher can only look. -->
+    <TradeWindow />
+    <EstateStorageWindow />
+    <WatchRackWindow />
+    <UniformWardrobeWindow />
+    <PlayerTradeWindow />
+    <StallWindow />
     {#if !watchMode}
-      <TradeWindow />
-      <EstateStorageWindow />
-      <WatchRackWindow />
-      <PlayerTradeWindow />
-      <StallWindow />
       <TradeOfferToast />
       <PartyInviteToast />
       <PlayerTradeRequestToast />
@@ -558,6 +559,31 @@
   <WorldMapDialog />
 {/if}
 
+{#if $impoundSession}
+  <ImpoundDialog />
+{/if}
+
+<EstateTrophyWindow />
+
+{#if $blessSession}
+  <BlessDialog />
+{/if}
+
+<WatchOfferDialog />
+<MaidRosterWindow />
+
+{#if $salonSession}
+  <SalonDialog />
+{/if}
+
+{#if $noticeBoard}
+  <NoticeBoardPanel session={$noticeBoard} />
+{/if}
+
+{#if $mailSession}
+  <MailPanel session={$mailSession} />
+{/if}
+
 {#if !watchMode}
   {#if $capeDyeDialog}
     <CapeDyeDialog
@@ -577,12 +603,6 @@
     <MergerPledgeDialog />
   {/if}
 
-  {#if $impoundSession}
-    <ImpoundDialog />
-  {/if}
-
-  <EstateTrophyWindow />
-
   {#if $bookmarkDialog}
     <BookmarkDialog />
   {/if}
@@ -595,31 +615,12 @@
     <SeasonalEventsPanel />
   {/if}
 
-  {#if $blessSession}
-    <BlessDialog />
-  {/if}
-
-  <WatchOfferDialog />
-  <MaidRosterWindow />
-
-  {#if $salonSession}
-    <SalonDialog />
-  {/if}
-
   {#if $altarOffering}
     <AltarOfferingDialog
       offering={$altarOffering}
       onConfirm={confirmAltarOffering}
       onCancel={() => altarOffering.set(null)}
     />
-  {/if}
-
-  {#if $noticeBoard}
-    <NoticeBoardPanel session={$noticeBoard} />
-  {/if}
-
-  {#if $mailSession}
-    <MailPanel session={$mailSession} />
   {/if}
 
   {#if $houseDemolitionConfirmation}

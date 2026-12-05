@@ -3,8 +3,11 @@
   import { locale, t } from '../i18n'
   import { getItemDef, itemDisplayName } from '../data/itemDefs'
   import { networkManager } from '../network/socket'
+  import { inventoryVisible } from '../stores/debugStore'
   import { mountOverlay } from '../stores/overlayStack'
   import { inventoryStore } from '../stores/inventoryStore'
+  import { closeWatchAutoPanel, watchMode } from '../stores/watchStore'
+  import { closeOnLeaveOrigin } from '../utils/closeOnLeave'
   import {
     FALLBACK_ICON,
     dragMeta,
@@ -32,10 +35,18 @@
       $dragMeta.source.type !== 'rack' &&
       !!rack?.owed.includes($dragMeta.defId)
   )
-  const close = () => watchRack.set(null)
+  const close = () => {
+    watchRack.set(null)
+    closeWatchAutoPanel(inventoryVisible)
+  }
 
   $effect(() => {
     if (isOpen) return mountOverlay('watchRack', close)
+  })
+
+  $effect(() => {
+    if (!isOpen) return
+    return closeOnLeaveOrigin(4.5, close)
   })
 
   /** Lent pieces the player holds, in the bag or worn. */
@@ -49,13 +60,13 @@
   const missing = $derived(rack ? rack.owed.filter((id) => !held.has(id)) : [])
 
   function move(itemDefId: string, take: boolean, equip: boolean) {
-    if (rack)
-      networkManager.sendWatchRackMove(rack.objectId, itemDefId, take, equip)
+    if (watchMode || !rack) return
+    networkManager.sendWatchRackMove(rack.objectId, itemDefId, take, equip)
   }
 
   /** Drag a piece off the rack: onto the character to wear it, into the bag to carry it. */
   function dragOff(e: PointerEvent, itemDefId: string) {
-    if (e.button !== 0) return
+    if (watchMode || e.button !== 0) return
     e.preventDefault()
     const def = getItemDef(itemDefId)
     startDrag(
@@ -153,7 +164,7 @@
       {/each}
     </div>
 
-    {#if rack.returnable && missing.length > 0}
+    {#if !watchMode && rack.returnable && missing.length > 0}
       <button
         class="settle"
         onclick={() => networkManager.sendWatchRackSettle(rack.objectId)}

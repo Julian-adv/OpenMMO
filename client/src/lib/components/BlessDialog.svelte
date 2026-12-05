@@ -3,6 +3,8 @@
   import { t } from '../i18n'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeaveNpc } from '../utils/closeOnLeave'
   import { formatGold } from '../utils/currency'
   import { blessing_price } from '../wasm/onlinerpg_shared'
   import QuantityStepper from './QuantityStepper.svelte'
@@ -11,6 +13,7 @@
   const PRICE = blessing_price()
 
   const session = $derived($blessSession)
+  const npcId = $derived(session?.npcPlayerId)
   const owned = $derived($blessableScrolls)
   let quantity = $state(1)
   const count = $derived(Math.min(quantity, owned))
@@ -19,8 +22,10 @@
 
   $effect(() => mountOverlay('bless', close))
 
+  $effect(() => closeOnLeaveNpc(npcId, close))
+
   function bless() {
-    if (!session || count < 1) return
+    if (watchMode || !session || count < 1) return
     blessSession.set({ ...session, pending: true, error: null })
     networkManager.sendBlessScrolls(session.npcPlayerId, count)
   }

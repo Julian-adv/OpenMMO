@@ -729,6 +729,65 @@ pub(super) async fn run_turn(
             continue;
         }
 
+        if let AgentAction::WardrobeStore { item } = action {
+            let wardrobe = {
+                let s = state.lock().await;
+                s.estate_furniture_near(onlinerpg_shared::maid::UNIFORM_WARDROBE, 3.0)
+            };
+            let Some(chest_id) = wardrobe else {
+                state.lock().await.push_agent_event(
+                    "[Maid] No uniform wardrobe within reach; stand beside the estate's wardrobe."
+                        .to_string(),
+                );
+                continue;
+            };
+            let need_open = {
+                let s = state.lock().await;
+                s.open_family_chest.as_ref().map(|p| p.state.chest_id) != Some(chest_id)
+            };
+            if need_open {
+                let seen = state.lock().await.family_chest_replies;
+                let cmd = onlinerpg_shared::ClientMessage::OpenEstateChest { chest_id };
+                let sent = state.lock().await.send_command(cmd).await;
+                if let Err(e) = sent {
+                    error!("Failed to open uniform wardrobe: {e}");
+                    continue;
+                }
+                wait_for_answer(state, seen, |s| s.family_chest_replies).await;
+            }
+            let cmd = {
+                let s = state.lock().await;
+                estate_chest_deposit_command(
+                    &s,
+                    chest_id,
+                    item,
+                    None,
+                    &spent_units,
+                    "Could not open the uniform wardrobe.",
+                    "You may not store items in this uniform wardrobe.",
+                )
+            };
+            match cmd {
+                Ok((lines, transfer)) => {
+                    let seen = state.lock().await.family_chest_replies;
+                    let sent = state.lock().await.send_command(transfer).await;
+                    if let Err(e) = sent {
+                        error!("Failed to store in uniform wardrobe: {e}");
+                    } else {
+                        for line in lines {
+                            *spent_units.entry(line.instance_id).or_default() += line.qty;
+                        }
+                        wait_for_answer(state, seen, |s| s.family_chest_replies).await;
+                    }
+                }
+                Err(reason) => state
+                    .lock()
+                    .await
+                    .push_agent_event(format!("[Maid] {reason}")),
+            }
+            continue;
+        }
+
         let direct = match maid_command(state, action).await {
             Some(res) => Some(("[Maid]", res)),
             None => furniture_command(state, action, &spent_units)
@@ -3349,6 +3408,43 @@ pub(super) async fn wait_for_answer(
     }
 }
 
+fn estate_chest_deposit_command(
+    s: &SharedState,
+    chest_id: i64,
+    item: &str,
+    qty: Option<&Qty>,
+    spent: &HashMap<u64, u32>,
+    not_open_err: &str,
+    blocked_err: &str,
+) -> Result<(Vec<BagLineItem>, onlinerpg_shared::ClientMessage), String> {
+    let open = s
+        .open_family_chest
+        .as_ref()
+        .map(|p| &p.state)
+        .filter(|state| state.chest_id == chest_id)
+        .ok_or_else(|| not_open_err.to_string())?;
+    if !open.can_deposit {
+        return Err(blocked_err.to_string());
+    }
+    match s.find_carried_bag_copies(item, spent) {
+        Some(CarriedBagCopies::InBag { def_id, copies }) => {
+            let lines =
+                resolve_qty_lines(&copies, qty).map_err(|reason| format!("{def_id}: {reason}"))?;
+            let msg = onlinerpg_shared::ClientMessage::TransferEstateItems {
+                chest_id,
+                deposits: lines.clone(),
+                withdrawals: Vec::new(),
+                expected_revision: open.revision,
+            };
+            Ok((lines, msg))
+        }
+        Some(CarriedBagCopies::WornOnly { def_id }) => {
+            Err(format!("{def_id} is equipped — take it off first"))
+        }
+        None => Err(format!("Nothing called '{item}' is left in your bag")),
+    }
+}
+
 /// The server message for a family chest action at `chest_id`, or why it
 /// would be refused.
 fn family_chest_command(
@@ -3360,6 +3456,20 @@ fn family_chest_command(
     use onlinerpg_shared::ClientMessage;
     if let AgentAction::OpenFamilyChest { .. } = action {
         return Ok(ClientMessage::OpenEstateChest { chest_id });
+    }
+    if let AgentAction::FamilyChestDeposit { item, qty, .. } = action {
+        let not_open = format!("Open family chest {chest_id} first to see what it holds");
+        let blocked = format!("You may not store items in family chest {chest_id}");
+        return estate_chest_deposit_command(
+            s,
+            chest_id,
+            item,
+            qty.as_ref(),
+            spent,
+            &not_open,
+            &blocked,
+        )
+        .map(|(_, msg)| msg);
     }
     let open = s
         .open_family_chest
@@ -3374,24 +3484,6 @@ fn family_chest_command(
         expected_revision: open.revision,
     };
     match action {
-        AgentAction::FamilyChestDeposit { item, qty, .. } => {
-            if !open.can_deposit {
-                return Err(format!(
-                    "You may not store items in family chest {chest_id}"
-                ));
-            }
-            match s.find_carried_bag_copies(item, spent) {
-                Some(CarriedBagCopies::InBag { def_id, copies }) => {
-                    let lines = resolve_qty_lines(&copies, qty.as_ref())
-                        .map_err(|reason| format!("{def_id}: {reason}"))?;
-                    Ok(transfer(lines, Vec::new()))
-                }
-                Some(CarriedBagCopies::WornOnly { def_id }) => {
-                    Err(format!("{def_id} is equipped — take it off first"))
-                }
-                None => Err(format!("Nothing called '{item}' is left in your bag")),
-            }
-        }
         AgentAction::FamilyChestWithdraw { item, qty, .. } => {
             if !open.can_withdraw {
                 return Err(format!(
@@ -4062,6 +4154,12 @@ async fn maid_command(
             .estate_furniture_near(onlinerpg_shared::maid::SOUP_POT, 3.0)
             .map(|furniture_id| Msg::TakeMaidSoup { furniture_id })
             .ok_or_else(|| "No soup pot within reach; stand beside the estate's pot.".to_string()),
+        AgentAction::Uniform => s
+            .estate_furniture_near(onlinerpg_shared::maid::UNIFORM_WARDROBE, 3.0)
+            .map(|wardrobe_id| Msg::UniformWardrobeUse { wardrobe_id })
+            .ok_or_else(|| {
+                "No uniform wardrobe within reach; stand beside the estate's wardrobe.".to_string()
+            }),
         AgentAction::ServeSoup { player } => s
             .resolve_nearby_player(player)
             .and_then(|(id, _)| s.nearby_players.get(&id))

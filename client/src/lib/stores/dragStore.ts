@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store'
 import type { EquipSlot } from '../network/networkTypes'
 import { assignQuickslot, type QuickslotEntry } from './quickslotStore'
+import { watchMode } from './watchStore'
 
 export const FALLBACK_ICON = 'icon_frame.png'
 
@@ -117,6 +118,7 @@ export function startDrag(
   /** Click below the drag threshold; do not also bind a native click handler. */
   onClick?: () => void
 ) {
+  if (watchMode) return
   const target = e.currentTarget as HTMLElement
   target.setPointerCapture(e.pointerId)
   const startX = e.clientX

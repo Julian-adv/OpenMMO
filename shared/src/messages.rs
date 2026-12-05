@@ -1534,6 +1534,21 @@ pub enum ClientMessage {
     TakeMaidSoup {
         furniture_id: i64,
     },
+    /// Open an estate's uniform wardrobe as its hired maid.
+    UniformWardrobeOpen {
+        wardrobe_id: i64,
+    },
+    /// Borrow or return one uniform item at the estate's wardrobe.
+    UniformWardrobeMove {
+        wardrobe_id: i64,
+        item_id: u64,
+        take: bool,
+        equip: bool,
+    },
+    /// Draw and wear all required uniform pieces, or return all once off shift (agents).
+    UniformWardrobeUse {
+        wardrobe_id: i64,
+    },
     /// Settle a finished watch with lent gear that cannot be put back.
     WatchRackSettle {
         object_id: u32,
@@ -2907,6 +2922,11 @@ pub enum ServerMessage {
     MaidPosting {
         posting: Option<crate::maid::MaidPosting>,
     },
+    /// Direct to a maid: her view of the estate's uniform wardrobe.
+    UniformWardrobeState {
+        state: Option<crate::maid::UniformWardrobeView>,
+        error: Option<String>,
+    },
     /// Direct to an admin: who `/follow` now shadows, `None` once it ends.
     /// `name` is the target's either way.
     AdminFollowChanged {
@@ -3518,6 +3538,7 @@ impl ServerMessage {
             | Self::MaidContracts { .. }
             | Self::MaidDuty { .. }
             | Self::MaidPosting { .. }
+            | Self::UniformWardrobeState { .. }
             | Self::AdminFollowChanged { .. }
             | Self::FamilyEmblemShown { .. }
             | Self::TradeDeclined { .. }

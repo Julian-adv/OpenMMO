@@ -542,6 +542,7 @@ async fn setup_archer_with_ammo(
         EquipSlot::MainHand,
         ItemInstance {
             locked: false,
+            lent: false,
             instance_id: 1,
             item_def_id: weapon.to_string(),
             quantity: 1,

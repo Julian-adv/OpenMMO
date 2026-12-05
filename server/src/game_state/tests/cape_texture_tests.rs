@@ -190,6 +190,7 @@ async fn prints_keep_otherwise_identical_capes_apart() {
             &mut bag,
             super::super::inventory::BagInsert {
                 locked: false,
+                lent: false,
                 stackable: true,
                 item_def_id: "wool_cape",
                 enchant: 0,

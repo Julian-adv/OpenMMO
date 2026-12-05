@@ -8,6 +8,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
     pub locked: bool,
+    pub lent: bool,
     pub item_def_id: String,
     pub quantity: u32,
     pub equip_slot: Option<String>,
@@ -39,6 +40,8 @@ pub(crate) struct HeldItem<'a> {
     pub locked: bool,
     pub charged: bool,
     pub item_id: Option<u64>,
+    pub lent_contract_id: Option<i64>,
+    pub lent_wardrobe_id: Option<i64>,
 }
 
 /// Insert a held unit. A lasting id saved under another owner moves here:
@@ -57,16 +60,18 @@ pub(crate) fn put_item(
     conn.prepare_cached(
         "INSERT INTO items
             (character_id, chest_id, account_name, item_def_id, quantity, equip_slot, enchant,
-             cape_color, cape_texture, locked, charged, item_id)
+             cape_color, cape_texture, locked, charged, item_id, lent_contract_id, lent_wardrobe_id)
          VALUES (:character_id, :chest_id, :account_name, :item_def_id, :quantity, :equip_slot,
-             :enchant, :cape_color, :cape_texture, :locked, :charged, :item_id)
+             :enchant, :cape_color, :cape_texture, :locked, :charged, :item_id,
+             :lent_contract_id, :lent_wardrobe_id)
          ON CONFLICT(item_id) WHERE item_id IS NOT NULL DO UPDATE SET
             character_id = excluded.character_id, chest_id = excluded.chest_id,
             account_name = excluded.account_name, item_def_id = excluded.item_def_id,
             quantity = excluded.quantity, equip_slot = excluded.equip_slot,
             enchant = excluded.enchant, cape_color = excluded.cape_color,
             cape_texture = excluded.cape_texture, locked = excluded.locked,
-            charged = excluded.charged",
+            charged = excluded.charged, lent_contract_id = excluded.lent_contract_id,
+            lent_wardrobe_id = excluded.lent_wardrobe_id",
     )?
     .execute(rusqlite::named_params! {
         ":character_id": character_id,
@@ -81,6 +86,8 @@ pub(crate) fn put_item(
         ":locked": item.locked,
         ":charged": item.charged,
         ":item_id": item.item_id.map(|id| id as i64),
+        ":lent_contract_id": item.lent_contract_id,
+        ":lent_wardrobe_id": item.lent_wardrobe_id,
     })?;
     Ok(())
 }
@@ -215,8 +222,33 @@ impl AuthService {
         let defs = crate::item_defs::item_defs();
 
         for (character_id, items) in inventories {
+            let lent_meta: HashMap<u64, (i64, i64)> = if items.iter().any(|item| item.lent) {
+                let mut stmt = conn.prepare_cached(
+                    "SELECT item_id, lent_contract_id, lent_wardrobe_id FROM items
+                     WHERE character_id = ?1 AND lent_contract_id IS NOT NULL
+                       AND lent_wardrobe_id IS NOT NULL AND item_id IS NOT NULL",
+                )?;
+                let rows = stmt.query_map(params![character_id], |row| {
+                    Ok((
+                        row.get::<_, u64>(0)?,
+                        (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?),
+                    ))
+                })?;
+                rows.collect::<Result<_, _>>()?
+            } else {
+                HashMap::new()
+            };
             delete.execute(params![character_id])?;
             for item in items {
+                let (lent_contract_id, lent_wardrobe_id) = if item.lent {
+                    let Some((c, w)) = item.item_id.and_then(|id| lent_meta.get(&id).copied())
+                    else {
+                        continue;
+                    };
+                    (Some(c), Some(w))
+                } else {
+                    (None, None)
+                };
                 put_item(
                     conn,
                     ItemOwner::Bag(character_id),
@@ -230,6 +262,8 @@ impl AuthService {
                         locked: item.locked,
                         charged: false,
                         item_id: item.item_id,
+                        lent_contract_id,
+                        lent_wardrobe_id,
                     },
                 )?;
             }
@@ -507,12 +541,13 @@ impl AuthService {
         let conn = self.open_connection()?;
         let mut stmt = conn.prepare(
             "SELECT item_def_id, quantity, equip_slot, enchant, cape_color, cape_texture, locked, \
-             item_id FROM items WHERE character_id = ?1",
+             item_id, lent_contract_id IS NOT NULL FROM items WHERE character_id = ?1",
         )?;
         let rows = stmt
             .query_map(params![character_id], |row| {
                 Ok(ItemRow {
                     locked: row.get(6)?,
+                    lent: row.get(8)?,
                     item_def_id: row.get(0)?,
                     quantity: row.get(1)?,
                     equip_slot: row.get(2)?,

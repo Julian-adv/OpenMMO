@@ -4,6 +4,8 @@
   import { formatGameDateTime } from '../data/gameCalendar'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeaveOrigin } from '../utils/closeOnLeave'
   import type { GameDateTime } from '../stores/noticeBoardStore'
   import {
     closeMailbox,
@@ -24,6 +26,7 @@
   const unread = $derived(session.letters.filter((l) => !l.read).length)
 
   $effect(() => mountOverlay('mailbox', closeMailbox))
+  $effect(() => closeOnLeaveOrigin(4.5, closeMailbox))
   $effect(() => {
     tick().then(() => dialog?.focus())
   })
@@ -35,6 +38,7 @@
   }
 
   function startWriting(to: string) {
+    if (watchMode) return
     if ($letterPaperCount === 0) {
       mailSession.update((s) =>
         s ? { ...s, notice: { refused: 'no_letter_paper' } } : s
@@ -51,18 +55,21 @@
   }
 
   function openLetter(letterId: number) {
+    if (watchMode) return
     markPending()
     networkManager.sendReadMail(session.mailbox, letterId)
   }
 
   function deleteLetter(letterId: number) {
+    if (watchMode) return
     markPending()
     networkManager.sendDeleteMail(session.mailbox, letterId)
   }
 
   function submit(event: SubmitEvent) {
     event.preventDefault()
-    if (!recipient.trim() || !body.trim() || session.pending) return
+    if (watchMode || !recipient.trim() || !body.trim() || session.pending)
+      return
     markPending()
     networkManager.sendMail(session.mailbox, recipient, body)
   }

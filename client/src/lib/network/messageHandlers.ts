@@ -27,12 +27,14 @@ import {
   handleFieldRaidNotice,
 } from './altarMessages'
 import {
+  closeNoticeBoard,
   handleNoticeBoard,
   handleNoticeBoardPapers,
   handleNoticeBoardRefused,
   handleNoticePostView,
 } from '../stores/noticeBoardStore'
 import {
+  closeMailbox,
   handleMailbox,
   handleMailLetter,
   handleMailNotice,
@@ -53,6 +55,9 @@ import {
 import { get } from 'svelte/store'
 import {
   WATCHER_SELF_ID,
+  closeAllWatchAutoPanels,
+  closeWatchAutoPanel,
+  openWatchAutoPanel,
   watchMode,
   watchWaiting,
   watchedPlayerId,
@@ -166,7 +171,7 @@ import {
   resetEstateStorage,
   stopEstateChestMode,
 } from '../stores/estateStorageStore'
-import { inventoryVisible } from '../stores/debugStore'
+import { characterPanelVisible, inventoryVisible } from '../stores/debugStore'
 import {
   landClaimDialog,
   applyLandClaimPreview,
@@ -180,7 +185,7 @@ import {
 import { capeTextureDialog } from '../stores/capeTextureStore'
 import { setCapeUploadToken } from '../utils/networkUtils'
 import { hungerState, grilling, type HungerBand } from '../stores/hungerStore'
-import { maidDuty, maidRoster } from '../stores/maidStore'
+import { maidDuty, maidRoster, uniformWardrobe } from '../stores/maidStore'
 import { setXpRecovery } from '../stores/xpRecoveryStore'
 import { activeDebuffs, type ActiveDebuff } from '../stores/debuffStore'
 import { debuffPresentation } from '../data/debuffPresentation'
@@ -244,13 +249,22 @@ import {
   resetFriendStores,
   MAX_PENDING_FRIEND_REQUESTS,
 } from '../stores/friendStore'
-import { applyImpoundState, openImpound } from '../stores/impoundStore'
+import {
+  applyImpoundState,
+  impoundSession,
+  openImpound,
+} from '../stores/impoundStore'
 import { watchDuty, watchOffer, watchRack } from '../stores/watchDutyStore'
 import { setAdminFollow } from '../stores/followStore'
-import { applySalonResult, openSalonFromChair } from '../stores/salonStore'
+import {
+  applySalonResult,
+  openSalonFromChair,
+  salonSession,
+} from '../stores/salonStore'
 import {
   applyBlessResult,
   applyBookmarks,
+  blessSession,
   openBlessing,
   refuseBookmark,
 } from '../stores/bookmarkStore'
@@ -767,7 +781,25 @@ import {
   applyEstateFurnitureEditResult,
 } from '../stores/estateFurniturePlacementStore'
 import type { EstateChest, EstateTrophyRecord, XpSource } from './networkTypes'
-import { receiveTrophyRecord } from '../stores/estateTrophyStore'
+import { receiveTrophyRecord, shownTrophy } from '../stores/estateTrophyStore'
+
+function closeInteractionWindows() {
+  shopSession.set(null)
+  openEstateChest.set(null)
+  uniformWardrobe.set(null)
+  watchRack.set(null)
+  watchOffer.set(null)
+  maidRoster.set(null)
+  playerTrade.set(null)
+  openStall.set(null)
+  impoundSession.set(null)
+  shownTrophy.set(null)
+  blessSession.set(null)
+  salonSession.set(null)
+  closeNoticeBoard()
+  closeMailbox()
+  closeAllWatchAutoPanels()
+}
 import { TerrainSnapshots, type TerrainSnapshot } from './terrainSnapshots'
 import {
   furniturePurchasePending,
@@ -947,6 +979,7 @@ export function handleServerMessage(
 
     case 'WatchWaiting': {
       watchWaiting.set(true)
+      closeInteractionWindows()
       resetTeleportEffects()
       worldView.synchronized = false
       // The last place stays on screen until the next character joins.
@@ -962,6 +995,7 @@ export function handleServerMessage(
 
     case 'JoinSuccess': {
       if (watchMode) {
+        closeInteractionWindows()
         clearWorldEntities()
         watchedPlayerId.set(data.player.id)
       }
@@ -1208,6 +1242,7 @@ export function handleServerMessage(
         // and one surviving the player's own departure would mislead.
         pendingPartySummons.set([])
         maidRoster.set(null)
+        uniformWardrobe.set(null)
         break
       }
       const tpDeckY = bridgeManager.findDeckYAt(
@@ -2237,7 +2272,7 @@ export function handleServerMessage(
       })
       break
     case 'WatchRackState':
-      if (!get(watchRack)) inventoryVisible.set(true)
+      if (!get(watchRack)) openWatchAutoPanel(inventoryVisible)
       watchRack.set({
         objectId: data.object_id,
         onRack: data.on_rack ?? [],
@@ -2247,7 +2282,12 @@ export function handleServerMessage(
       break
     case 'WatchDuty':
       watchDuty.set(data.duty ?? null)
-      if (!data.duty) watchRack.set(null)
+      if (data.duty) {
+        watchOffer.set(null)
+      } else {
+        watchRack.set(null)
+        closeWatchAutoPanel(inventoryVisible)
+      }
       break
     case 'MaidRoster': {
       const opening = !get(maidRoster)
@@ -2273,6 +2313,20 @@ export function handleServerMessage(
       break
     case 'MaidDuty':
       maidDuty.set(data.duty ? { ...data.duty, receivedAt: Date.now() } : null)
+      if (!data.duty) {
+        uniformWardrobe.set(null)
+        closeWatchAutoPanel(characterPanelVisible)
+      }
+      break
+    case 'UniformWardrobeState':
+      if (data.error) {
+        addChatMessage({ text: data.error, sender: 'system' })
+      }
+      if (data.state && !get(uniformWardrobe)) {
+        openWatchAutoPanel(characterPanelVisible)
+      }
+      uniformWardrobe.set(data.state ?? null)
+      if (!data.state) closeWatchAutoPanel(characterPanelVisible)
       break
     case 'AdminFollowChanged':
       setAdminFollow(
@@ -2340,7 +2394,7 @@ export function handleServerMessage(
       if (data.state) {
         const opening = get(openEstateChest) === null
         openEstateChest.set(data.state)
-        if (opening) inventoryVisible.set(true)
+        if (opening) openWatchAutoPanel(inventoryVisible)
       }
       break
 
@@ -2875,6 +2929,7 @@ export function handleServerMessage(
       // a small accept/decline toast instead of hijacking the view.
       const current = get(shopSession)
       if (
+        watchMode ||
         wasShopRequested(data.merchant_player_id) ||
         current?.merchantPlayerId === data.merchant_player_id
       ) {

@@ -1,7 +1,8 @@
 use super::*;
 use onlinerpg_shared::estate_storage::EstateChest;
 use onlinerpg_shared::maid::{
-    next_shift, shift_start_minutes, MaidShift, MAID_RETURN_SCROLL, MAID_SOUP, SHIFT_WAGE, SOUP_POT,
+    next_shift, shift_start_minutes, MaidShift, MAID_RETURN_SCROLL, MAID_SOUP, SHIFT_WAGE,
+    SOUP_POT, UNIFORM_WARDROBE,
 };
 use onlinerpg_shared::respawn::AID_COT;
 
@@ -402,4 +403,148 @@ async fn hired_maid_receives_return_scrolls_and_loses_them_when_contract_ends() 
     walk(game, "Hana", far).await;
     game.use_estate_return_scroll(&pid("Hana"), 777, auth).await;
     assert_eq!(game.players.read().await[&pid("Hana")].position, far);
+}
+
+#[tokio::test]
+async fn uniform_wardrobe_lends_enforces_wearing_blocks_abuse_and_settles_on_return() {
+    use onlinerpg_shared::inventory::EquipSlot;
+    use onlinerpg_shared::messages::BagLineItem;
+
+    let estate = hired("uniform").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    let wardrobe_pos = pos3(2.5, 5.0, 2.5);
+    {
+        let mut invs = game.inventories.write().await;
+        let bag = &mut invs.get_mut(&pid("Keeper")).unwrap().bag;
+        bag.push(bag_item(60, UNIFORM_WARDROBE, 1));
+        bag.push(bag_item(61, "maid_top", 1));
+        bag.push(bag_item(62, "maid_pants", 1));
+        bag.push(bag_item(63, "apple", 1));
+    }
+    walk(game, "Keeper", wardrobe_pos).await;
+    game.place_estate_chest(&pid("Keeper"), 60, wardrobe_pos, 0.0, 0, auth)
+        .await;
+    let wardrobe_id = auth
+        .load_estate_chests()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.item_def_id == UNIFORM_WARDROBE)
+        .unwrap()
+        .id;
+
+    // Non-clothing items cannot be stored in the uniform wardrobe.
+    game.transfer_estate_items(
+        &pid("Keeper"),
+        wardrobe_id,
+        vec![BagLineItem {
+            instance_id: 63,
+            qty: 1,
+        }],
+        vec![],
+        0,
+        auth,
+    )
+    .await;
+    assert_eq!(auth.wardrobe_uniform_items(wardrobe_id).unwrap().len(), 0);
+
+    // Keeper stores maid_top and maid_pants in the wardrobe.
+    game.transfer_estate_items(
+        &pid("Keeper"),
+        wardrobe_id,
+        vec![
+            BagLineItem {
+                instance_id: 61,
+                qty: 1,
+            },
+            BagLineItem {
+                instance_id: 62,
+                qty: 1,
+            },
+        ],
+        vec![],
+        0,
+        auth,
+    )
+    .await;
+    assert_eq!(auth.wardrobe_uniform_items(wardrobe_id).unwrap().len(), 2);
+
+    // Shift begins: uniform slots are recorded, and standing on the estate does
+    // not clock Hana in until she draws the uniform.
+    game.tick_maid_shifts(auth).await;
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    assert!(!row.clocked_in, "must draw uniform to clock in");
+    assert!(row.has_uniform());
+
+    // Without wearing the uniform, Hana cannot ladle soup.
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    game.take_maid_soup(&pid("Hana"), estate.pot.id).await;
+    assert_eq!(soup_held(game).await, 0);
+
+    // Hana draws and wears the uniform from the wardrobe -> clocked in!
+    walk(game, "Hana", wardrobe_pos).await;
+    game.uniform_wardrobe_use(&pid("Hana"), wardrobe_id, auth)
+        .await;
+    let row = game.maid_contract_row(estate.contract).await.unwrap();
+    assert!(row.clocked_in, "borrowing full uniform clocks Hana in");
+    let hana_inv = game.get_player_inventory(&pid("Hana")).await.unwrap();
+    let worn_top = hana_inv.equipped.get(&EquipSlot::Chest).unwrap();
+    assert_eq!(worn_top.item_def_id, "maid_top");
+    assert!(worn_top.lent);
+    assert!(hana_inv.equipped.get(&EquipSlot::Pants).unwrap().lent);
+    assert_eq!(auth.wardrobe_uniform_items(wardrobe_id).unwrap().len(), 0);
+
+    // Lent uniform cannot be dropped, and the wardrobe cannot be recovered while lent out.
+    let top_id = worn_top.instance_id;
+    game.drop_items(
+        &pid("Hana"),
+        vec![BagLineItem {
+            instance_id: top_id,
+            qty: 1,
+        }],
+    )
+    .await;
+    assert!(game
+        .get_player_inventory(&pid("Hana"))
+        .await
+        .unwrap()
+        .equipped
+        .get(&EquipSlot::Chest)
+        .is_some_and(|i| i.lent));
+    game.recover_estate_chest(&pid("Keeper"), wardrobe_id, auth)
+        .await;
+    assert!(auth
+        .load_estate_chests()
+        .unwrap()
+        .iter()
+        .any(|c| c.id == wardrobe_id));
+
+    // Wearing the full uniform, Hana ladles and serves soup.
+    walk(game, "Hana", POT).await;
+    game.take_maid_soup(&pid("Hana"), estate.pot.id).await;
+    assert_eq!(soup_held(game).await, 1);
+    walk(game, "Hana", COT).await;
+    game.serve_meal(&pid("Hana"), estate.cot.id as u32, MAID_SOUP)
+        .await;
+
+    // Shift ends (+12 game hours): wage waits until the uniform is returned.
+    let gold_before = gold_in_db(&estate.db, "Hana");
+    let shift_end = shift_start_minutes(row.cur_shift + 1) * 60 + 60;
+    game.debug_set_game_seconds(shift_end);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(
+        gold_in_db(&estate.db, "Hana"),
+        gold_before,
+        "wage waits for uniform return"
+    );
+
+    // Hana returns the uniform at the wardrobe -> pieces go back and full wage is paid!
+    walk(game, "Hana", wardrobe_pos).await;
+    game.uniform_wardrobe_use(&pid("Hana"), wardrobe_id, auth)
+        .await;
+    assert_eq!(auth.wardrobe_uniform_items(wardrobe_id).unwrap().len(), 2);
+    let hana_inv = game.get_player_inventory(&pid("Hana")).await.unwrap();
+    assert!(!hana_inv.equipped.values().any(|i| i.lent));
+    assert!(!hana_inv.bag.iter().any(|i| i.lent));
+    assert_eq!(gold_in_db(&estate.db, "Hana"), gold_before + SHIFT_WAGE);
 }

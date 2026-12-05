@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::entity::PlayerId;
+use crate::inventory::EquipSlot;
 
 /// `npcs.csv` id of the hiring office's manager.
 pub const MAID_MANAGER: &str = "maid_manager";
@@ -13,8 +14,12 @@ pub const MAID_SOUP: &str = "maid_soup";
 pub const MAID_RETURN_SCROLL: &str = "scroll_of_maid_return";
 /// Estate furniture the maid ladles the soup from.
 pub const SOUP_POT: &str = "furniture_soup_pot";
+/// Estate furniture storing uniform clothes lent to a hired maid.
+pub const UNIFORM_WARDROBE: &str = "furniture_uniform_wardrobe";
 /// One shift's wage, in copper: the watch's 2 gold.
 pub const SHIFT_WAGE: i64 = 20_000;
+/// Wage cap when borrowed uniform clothes are not returned before the next shift.
+pub const LOST_UNIFORM_WAGE: i64 = 100;
 /// The office's fee on an applicant's contract, burned (percent of escrow).
 pub const OFFICE_FEE_PERCENT: i64 = 10;
 /// Real time a maid has to set soup by a guest's aid cot.
@@ -171,6 +176,52 @@ pub struct MaidContractView {
     pub as_owner: bool,
 }
 
+pub fn is_uniform_slot(slot: EquipSlot) -> bool {
+    matches!(
+        slot,
+        EquipSlot::Head
+            | EquipSlot::Chest
+            | EquipSlot::Pants
+            | EquipSlot::Boots
+            | EquipSlot::Hands
+            | EquipSlot::Back
+            | EquipSlot::Shirt
+            | EquipSlot::Belt
+    )
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaidUniformState {
+    #[default]
+    None,
+    NeedDraw,
+    NeedWear,
+    Worn,
+    NeedReturn,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UniformWardrobeItem {
+    pub item_id: u64,
+    pub item_def_id: String,
+    #[serde(default)]
+    pub enchant: i32,
+    #[serde(default)]
+    pub cape_color: Option<String>,
+    #[serde(default)]
+    pub cape_texture: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UniformWardrobeView {
+    pub wardrobe_id: i64,
+    pub estate_name: String,
+    pub available: Vec<UniformWardrobeItem>,
+    pub borrowed: Vec<UniformWardrobeItem>,
+    pub returnable: bool,
+}
+
 /// The maid's duty chip while under contract.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaidDutyView {
@@ -181,6 +232,8 @@ pub struct MaidDutyView {
     pub on_shift: bool,
     pub on_estate: bool,
     pub clocked_in: bool,
+    #[serde(default)]
+    pub uniform: MaidUniformState,
     pub guests: u32,
     pub served: u32,
     /// Guests lying on the aid cots now, with the seconds left to serve each.

@@ -4,6 +4,8 @@
   import { formatGameDateTime } from '../data/gameCalendar'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
+  import { closeOnLeaveOrigin } from '../utils/closeOnLeave'
   import { capeTextureUrl, uploadCapeTexture } from '../utils/networkUtils'
   import {
     BOARD_FACE_H,
@@ -99,6 +101,7 @@
   const pinned = $derived([...session.posts].sort((a, b) => a.id - b.id))
 
   $effect(() => mountOverlay('noticeBoard', closeNoticeBoard))
+  $effect(() => closeOnLeaveOrigin(4.5, closeNoticeBoard))
   $effect(() => {
     tick().then(() => dialog?.focus())
   })
@@ -127,6 +130,7 @@
 
   /** Refuses up front what would only be refused after writing. */
   function startWriting() {
+    if (watchMode) return
     const refuse = (refusal: NoticeBoardRefusal) =>
       noticeBoard.update((s) => (s ? { ...s, refusal } : s))
     if (!canWrite) return refuse('no_family_rank')
@@ -141,6 +145,7 @@
   }
 
   function openPost(postId: number) {
+    if (watchMode) return
     markPending()
     networkManager.sendReadNoticePost(session.board, postId)
   }
@@ -196,7 +201,7 @@
 
   async function submitPost(event: SubmitEvent) {
     event.preventDefault()
-    if (!canPost) return
+    if (watchMode || !canPost) return
     pictureError = null
     const image = await pictureHash()
     if (image === undefined) return
@@ -206,13 +211,13 @@
 
   function submitComment(event: Event, postId: number) {
     event.preventDefault()
-    if (!comment.trim() || session.pending) return
+    if (watchMode || !comment.trim() || session.pending) return
     markPending()
     networkManager.sendWriteNoticeComment(session.board, postId, comment)
   }
 
   function removePost(postId: number) {
-    if (session.pending) return
+    if (watchMode || session.pending) return
     markPending()
     networkManager.sendRemoveNoticePost(session.board, postId)
   }

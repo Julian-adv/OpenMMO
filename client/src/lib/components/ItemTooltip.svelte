@@ -24,6 +24,7 @@
     def: ItemDefinition
     enchant?: number
     locked?: boolean
+    lent?: boolean
     side?: 'left' | 'right'
     anchor: DOMRect
     compare?: { def: ItemDefinition; enchant: number }
@@ -37,6 +38,7 @@
     def,
     enchant = 0,
     locked = false,
+    lent = false,
     side = 'right',
     anchor,
     compare,
@@ -106,6 +108,9 @@
   <div class="tooltip-name">{displayName(def, enchant, $locale)}</div>
   {#if locked}
     <div class="tooltip-lock">{$t('item.locked')}</div>
+  {/if}
+  {#if lent}
+    <div class="tooltip-lock">{$t('item.lent')}</div>
   {/if}
   <div class="tooltip-desc">{itemDescription(def, $locale)}</div>
   {#if trophyRecord}

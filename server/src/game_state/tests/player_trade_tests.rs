@@ -272,6 +272,7 @@ async fn an_overweight_receiver_aborts_the_whole_trade() {
     // put the receiver over the line.
     let heavy = ItemInstance {
         locked: false,
+        lent: false,
         instance_id: 1,
         item_def_id: "iron_sword".to_string(),
         quantity: 500,

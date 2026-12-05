@@ -43,6 +43,7 @@ export function itemTooltip(
         def: params.def,
         enchant: params.item?.enchant ?? params.enchant,
         locked: params.item?.locked,
+        lent: params.item?.lent,
         itemId: params.item?.instance_id,
         compare: displacedDef
           ? { def: displacedDef, enchant: displaced.enchant }
@@ -74,7 +75,11 @@ export function itemTooltip(
 
   return {
     update(next: ItemTooltipParams | null) {
-      if (next?.item?.locked !== params?.item?.locked) hide()
+      if (
+        next?.item?.locked !== params?.item?.locked ||
+        next?.item?.lent !== params?.item?.lent
+      )
+        hide()
       params = next
       if (!next) hide()
     },

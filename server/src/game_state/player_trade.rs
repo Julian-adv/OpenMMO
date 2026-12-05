@@ -215,6 +215,9 @@ fn resolve_offer(
             .iter()
             .find(|item| item.instance_id == slot.instance_id)
             .ok_or_else(|| "You no longer have that item.".to_string())?;
+        if item.lent {
+            return Err(super::inventory::LENT_ITEM_MESSAGE.to_string());
+        }
         if item.locked {
             return Err(super::inventory::LOCKED_ITEM_MESSAGE.to_string());
         }
@@ -1040,6 +1043,7 @@ impl super::GameState {
                             &mut inv.bag,
                             BagInsert {
                                 locked: false,
+                                lent: false,
                                 stackable: self.item_defs.stackable(&item.item_def_id),
                                 item_def_id: &item.item_def_id,
                                 enchant: item.enchant,

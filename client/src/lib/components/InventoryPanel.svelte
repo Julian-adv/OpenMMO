@@ -30,7 +30,10 @@
     isOverAnyDialog,
     FALLBACK_ICON,
   } from '../stores/dragStore'
-  import { returnToWatchRack } from '../utils/watchRackDrop'
+  import {
+    returnToUniformWardrobe,
+    returnToWatchRack,
+  } from '../utils/watchRackDrop'
   import { isLoanedWatchItem, watchRack } from '../stores/watchDutyStore'
   import {
     depositGroupToEstateStorage,
@@ -56,6 +59,7 @@
   import { playerTrade, reservedQuantity } from '../stores/playerTradeStore'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
   import { draggablePanel } from '../actions/draggablePanel'
+  import { watchMode } from '../stores/watchStore'
   import WeightBar from './WeightBar.svelte'
 
   interface Props {
@@ -116,7 +120,7 @@
   const bagIds = $derived(
     new Set(
       $inventoryStore.bag
-        .filter((item) => !item.locked)
+        .filter((item) => !item.locked && !item.lent)
         .map((item) => item.instance_id)
     )
   )
@@ -140,7 +144,11 @@
   }
 
   function isSelectable(slot: ItemInstance): boolean {
-    return !slot.locked && getItemDef(slot.item_def_id)?.stackable !== true
+    return (
+      !slot.locked &&
+      !slot.lent &&
+      getItemDef(slot.item_def_id)?.stackable !== true
+    )
   }
 
   function lockTargets(slot: ItemInstance): number[] {
@@ -153,12 +161,14 @@
   }
 
   function toggleSelectMode() {
+    if (watchMode) return
     selectMode = !selectMode
     itemLockMode.set(false)
     selected.clear()
   }
 
   function toggleLockMode() {
+    if (watchMode) return
     itemLockMode.update((active) => !active)
     selectMode = false
     selected.clear()
@@ -192,7 +202,7 @@
   }
 
   function onDblClick(slot: ItemInstance | null) {
-    if (!slot || selectMode) return
+    if (watchMode || !slot || selectMode) return
     const def = getItemDef(slot.item_def_id)
     if (def?.equipSlot) {
       networkManager.sendEquipItem(slot.instance_id)
@@ -247,6 +257,7 @@
         if (
           panelEl &&
           !slot.locked &&
+          !slot.lent &&
           !pointInRect(x, y, panelEl.getBoundingClientRect()) &&
           !isOverAnyDialog(x, y)
         ) {
@@ -311,13 +322,14 @@
           }
         }
         if (returnToWatchRack(slot.item_def_id, x, y)) return
+        if (returnToUniformWardrobe(slot.instance_id, x, y)) return
         if (depositItemToEstateStorage(slot, x, y)) return
         if (
           panelEl &&
           !pointInRect(x, y, panelEl.getBoundingClientRect()) &&
           !isOverAnyDialog(x, y)
         ) {
-          if (slot.locked) return
+          if (slot.locked || slot.lent) return
           if (slot.quantity > 1 && def) {
             pendingDrop = { slot, def }
           } else {

@@ -481,6 +481,16 @@ export type ClientMessage =
     }
   | { MaidEndContract: { contract_id: number } }
   | { TakeMaidSoup: { furniture_id: number } }
+  | { UniformWardrobeOpen: { wardrobe_id: number } }
+  | {
+      UniformWardrobeMove: {
+        wardrobe_id: number
+        item_id: number
+        take: boolean
+        equip: boolean
+      }
+    }
+  | { UniformWardrobeUse: { wardrobe_id: number } }
   | { ServeMeal: { seat_object_id: number; item_def_id: string } }
   | {
       ChangeAppearance: {
@@ -550,6 +560,7 @@ export type EquipSlot =
 
 export type ItemInstance = {
   locked?: boolean
+  lent?: boolean
   instance_id: number
   item_def_id: string
   quantity: number

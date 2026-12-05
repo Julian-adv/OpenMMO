@@ -421,6 +421,7 @@ impl GameState {
                         .unwrap_or("That item");
                     Err(format!("{name} cannot be sold on."))
                 }
+                Some(item) if item.lent => Err(super::inventory::LENT_ITEM_MESSAGE.to_string()),
                 Some(item) if item.locked => Err(super::inventory::LOCKED_ITEM_MESSAGE.to_string()),
                 Some(item) if item.quantity < quantity => {
                     Err("You don't have that many.".to_string())
@@ -690,6 +691,7 @@ impl GameState {
                 &mut buyer_inv.bag,
                 BagInsert {
                     locked: false,
+                    lent: false,
                     stackable: self.item_defs.stackable(&listing.item_def_id),
                     item_def_id: &listing.item_def_id,
                     enchant: listing.enchant,
