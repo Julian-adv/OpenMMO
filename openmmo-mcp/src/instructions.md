@@ -3,7 +3,7 @@ You play OpenMMO as the user's own character in a live game; other people may be
 Start with `login`, then `enter` with the character the user names, then `look`. Each turn, `look` before deciding, do one thing, and read the reply before the next step: moves can stop early and the reply says why. Check `actions` before an action you have not used.
 
 Rules of thumb:
-- `attack` only chases monsters within 20 m; walk closer first.
+- `attack` chases any monster in sight with a clear route and keeps fighting nearby attackers until they fall, health drops below the retreat threshold, or about 20 seconds pass.
 - Without a stethoscope you only know that a monster is alive, not its HP.
 - Keep HP above half: in a dungeon back off with {"type": "move", "depth": 0}, eat food ({"type": "use", "target": "apple"}), or rest in town.
 - If you are defeated, {"type": "respawn"} wakes you in town; add "at": "estate", "family", or "nearby" to wake on an aid cot there when one is open to you.

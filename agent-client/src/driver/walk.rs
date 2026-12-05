@@ -2,16 +2,15 @@
 //! [`WalkTo`] and [`Tuning`] define arrival and retry behavior.
 
 use std::sync::Arc;
-
-const WALK_SEGMENT_DISTANCE: f32 = 27.0;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use onlinerpg_shared::door::DoorId;
 use onlinerpg_shared::housing::WallDirection;
 use onlinerpg_shared::messages::MoveStatus;
 use onlinerpg_shared::pathfinding;
-use onlinerpg_shared::{ClientMessage, PlayerId, Position};
+use onlinerpg_shared::{ClientMessage, PlayerId, Position, MAX_MOVE_TARGET_DISTANCE};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use super::long_route::{toward, LongRoute, MAX_LEG};
 use crate::dungeon::{DoorApproach, Dungeon};
@@ -27,21 +26,19 @@ const PLACE_ARRIVE_RANGE: f32 = 0.75;
 
 const SCHEDULE_ARRIVAL_RADIUS: f32 = 2.0;
 
-const MAX_CHASE_DISTANCE: f32 = 20.0;
-
 const REROUTE_THRESHOLD: f32 = 1.5;
 
-const MAX_CHASE_SECS: f32 = 15.0;
+const MAX_CHASE_SECS: f32 = 30.0;
 
 const MAX_APPROACH_SECS: f32 = 30.0;
 
-const MAX_PICKUP_WALK_SECS: f32 = 12.0;
+const MAX_PICKUP_WALK_SECS: f32 = 20.0;
 
 const MAX_POINT_WALK_SECS: f32 = 15.0;
 
 pub const MAX_DOORS_PER_WALK: usize = 6;
 
-const MAX_CHASE_DOORS: usize = 2;
+const MAX_CHASE_DOORS: usize = 4;
 
 const DOOR_TOGGLE_WAIT: Duration = Duration::from_millis(400);
 
@@ -123,7 +120,7 @@ impl WalkTo<'_> {
             // reaching the pulled-back path goal always counts as in range.
             Self::Character(_) => Tuning {
                 arrive_range: APPROACH_RANGE + 0.2,
-                max_distance: WALK_SEGMENT_DISTANCE,
+                max_distance: MAX_MOVE_TARGET_DISTANCE,
                 max_secs: MAX_APPROACH_SECS,
                 needs_clear_line: false,
                 max_doors: MAX_CHASE_DOORS,
@@ -134,23 +131,21 @@ impl WalkTo<'_> {
                 } else {
                     s.attack_approach_range()
                 },
-                max_distance: MAX_CHASE_DISTANCE,
+                max_distance: f32::INFINITY,
                 max_secs: MAX_CHASE_SECS,
                 needs_clear_line: true,
                 max_doors: MAX_CHASE_DOORS,
             },
             Self::GroundItem(_) => Tuning {
                 arrive_range: PICKUP_ARRIVE_RANGE,
-                max_distance: WALK_SEGMENT_DISTANCE,
+                max_distance: MAX_MOVE_TARGET_DISTANCE,
                 max_secs: MAX_PICKUP_WALK_SECS,
                 needs_clear_line: false,
                 max_doors: MAX_CHASE_DOORS,
             },
-            // A fixed point is only ever offered once we share its room, so
-            // the sight radius is slack, not a leash.
             Self::Point { arrive_range, .. } => Tuning {
                 arrive_range: *arrive_range,
-                max_distance: WALK_SEGMENT_DISTANCE,
+                max_distance: MAX_MOVE_TARGET_DISTANCE,
                 max_secs: MAX_POINT_WALK_SECS,
                 needs_clear_line: false,
                 max_doors: MAX_CHASE_DOORS,
@@ -251,8 +246,15 @@ async fn walk_inner(
     let tuning = to.tuning(&*state.lock().await);
     let schedule = matches!(to, WalkTo::Schedule { .. });
     let fixed = matches!(to, WalkTo::Place { .. } | WalkTo::Schedule { .. });
+    let moving = matches!(to, WalkTo::Monster(_) | WalkTo::Character(_));
     let started = Instant::now();
+    let deadline = tuning
+        .max_secs
+        .is_finite()
+        .then(|| started + Duration::from_secs_f32(tuning.max_secs));
     let mut last_goal: Option<(f32, f32)> = None;
+    let mut last_target: Option<(f32, f32, u8)> = None;
+    let mut last_floor: Option<u8> = None;
     let mut request_id = None;
     let mut request_is_final = false;
     let mut request_from: Option<(f32, f32)> = None;
@@ -263,7 +265,7 @@ async fn walk_inner(
     let mut request_is_planned = false;
     let relocations = state.lock().await.relocations;
     loop {
-        if started.elapsed().as_secs_f32() > tuning.max_secs {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
             return Walked::Lost(LostReason::Timeout);
         }
         if schedule && request_id.is_none() && !shortcut_checked {
@@ -376,16 +378,22 @@ async fn walk_inner(
                 PlanarDelta::to_xz(&me.position, x, z).dist <= REROUTE_THRESHOLD
             });
         let schedule_failed = schedule && terminal && (request_is_final || stuck);
-        if !fixed || request_id.is_none() || terminal {
+        let current_floor = s.passability_floor();
+        let target_moved = moving
+            && sent_at.elapsed() >= Duration::from_millis(200)
+            && (last_floor != Some(current_floor)
+                || last_target.is_none_or(|(x, z, f)| {
+                    f != target_floor
+                        || PlanarDelta::xz(x, z, target.x, target.z).dist > REROUTE_THRESHOLD
+                }));
+        if request_id.is_none() || terminal || target_moved {
+            last_target = Some((target.x, target.z, target_floor));
+            last_floor = Some(current_floor);
             let mut goal = (target.x, target.z);
             let mut final_goal = true;
-            if !schedule_failed && s.passability_floor() != target_floor {
+            if !schedule_failed && current_floor != target_floor {
                 let route = s.find_path_to(target.x, target.z, target_floor);
-                if let Some(point) = route
-                    .waypoints
-                    .iter()
-                    .find(|p| p.floor != s.passability_floor())
-                {
+                if let Some(point) = route.waypoints.iter().find(|p| p.floor != current_floor) {
                     goal = (point.x, point.z);
                     final_goal = false;
                 }
@@ -397,7 +405,7 @@ async fn walk_inner(
             let here = (me.position.x, me.position.z);
             let mut planned = None;
             if PlanarDelta::to_xz(&me.position, goal.0, goal.1).dist > MAX_LEG {
-                if fixed && target_floor == 0 && s.passability_floor() == 0 {
+                if fixed && target_floor == 0 && current_floor == 0 {
                     let world = s.world_cache.read().unwrap();
                     planned = long_route.leg(world.passability_cache(), here, goal);
                 }
@@ -410,13 +418,15 @@ async fn walk_inner(
             if schedule_failed || (stalled && !changed) {
                 drop(s);
                 if doors_opened < tuning.max_doors
-                    && open_blocking_door(state, background, sprint, owned_request).await
+                    && open_blocking_door(state, background, sprint, owned_request, deadline).await
                 {
                     doors_opened += 1;
                     shortcut_checked = false;
                     long_route = LongRoute::default();
                     request_id = None;
                     last_goal = None;
+                    last_target = None;
+                    last_floor = None;
                     continue;
                 }
                 let s = state.lock().await;
@@ -426,10 +436,7 @@ async fn walk_inner(
                     LostReason::NoPath
                 });
             }
-            if request_id.is_none()
-                || (changed && sent_at.elapsed() >= Duration::from_millis(200))
-                || terminal
-            {
+            if request_id.is_none() || changed || terminal {
                 match s.request_move(goal.0, goal.1, background, sprint).await {
                     Ok(id) => {
                         request_id = Some(id);
@@ -485,7 +492,11 @@ async fn open_blocking_door(
     background: bool,
     sprint: Option<bool>,
     owned_request: &mut Option<u32>,
+    deadline: Option<Instant>,
 ) -> bool {
+    if deadline.is_some_and(|d| Instant::now() >= d) {
+        return false;
+    }
     let mut candidates = {
         let s = state.lock().await;
         let Some(player) = s.self_player.as_ref() else {
@@ -508,7 +519,19 @@ async fn open_blocking_door(
     };
     let mut tried = Vec::new();
     for (_, door) in candidates.drain(..).take(MAX_DOOR_PROBES) {
-        match approach_and_toggle(state, door, background, sprint, owned_request, &mut tried).await
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return false;
+        }
+        match approach_and_toggle(
+            state,
+            door,
+            background,
+            sprint,
+            owned_request,
+            deadline,
+            &mut tried,
+        )
+        .await
         {
             Probe::Toggled => return true,
             Probe::Aborted => return false,
@@ -538,6 +561,7 @@ async fn approach_and_toggle(
     background: bool,
     sprint: Option<bool>,
     owned_request: &mut Option<u32>,
+    deadline: Option<Instant>,
     tried: &mut Vec<String>,
 ) -> Probe {
     let ClientMessage::ToggleDoor { door: door_id } = &door.toggle else {
@@ -561,6 +585,9 @@ async fn approach_and_toggle(
         sides
     };
     for (_, _, side) in sides {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Probe::Aborted;
+        }
         let id = {
             let mut s = state.lock().await;
             let Ok(id) = s.request_move(side.0, side.1, background, sprint).await else {
@@ -571,6 +598,9 @@ async fn approach_and_toggle(
         };
         let mut outcome = None;
         for _ in 0..300 {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return Probe::Aborted;
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
             let mut s = state.lock().await;
             if s.move_request_id != id {
@@ -700,7 +730,16 @@ async fn open_shortcut_door(
     };
     let mut tried = Vec::new();
     let toggled = matches!(
-        approach_and_toggle(state, door, background, sprint, owned_request, &mut tried).await,
+        approach_and_toggle(
+            state,
+            door,
+            background,
+            sprint,
+            owned_request,
+            None,
+            &mut tried
+        )
+        .await,
         Probe::Toggled
     );
     if !toggled {
@@ -797,4 +836,93 @@ fn closed_doors_on_our_floor(s: &SharedState) -> Vec<DoorCandidate> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{ground_item, monster, p, test_player, test_state};
+    use onlinerpg_shared::ServerMessage;
+
+    fn move_progress(request_id: u32, x: f32, status: MoveStatus) -> ServerMessage {
+        ServerMessage::PlayerMoveProgress {
+            request_id,
+            position: p(x, 0.0, 0.0),
+            rotation: 0.0,
+            floor_level: 0,
+            server_time_ms: 0,
+            next_waypoint: 0,
+            speed: 5.0,
+            status,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn monster_chase_reaches_target_past_20m_and_through_detour() {
+        let (mut s, mut rx) = test_state();
+        let player = test_player(0.0, 0.0);
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        let mut target = monster("far");
+        target.position.x = 28.0;
+        s.nearby_monsters.insert("far".into(), target);
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, x, .. }) = rx.recv().await else {
+                panic!("expected initial PlayerMoveGoal");
+            };
+            assert!((x - 28.0).abs() < 0.01);
+            // Detour pushes straight-line distance past MAX_LEG (53m) without rerouting.
+            driver
+                .lock()
+                .await
+                .push_event(move_progress(request_id, -25.0, MoveStatus::Moving));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(
+                rx.try_recv().is_err(),
+                "detour around a stationary monster must not re-issue PlayerMoveGoal"
+            );
+            driver
+                .lock()
+                .await
+                .push_event(move_progress(request_id, 26.5, MoveStatus::Arrived));
+        });
+
+        assert_eq!(
+            walk(&state, &WalkTo::Monster("far"), false, None).await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ground_item_walk_covers_full_sight_radius() {
+        let (mut s, mut rx) = test_state();
+        let player = test_player(0.0, 0.0);
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        s.push_event(ServerMessage::GroundItemSpawned {
+            item: ground_item(42, "iron_sword", 31.0, 0.0, 0),
+        });
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected PlayerMoveGoal");
+            };
+            driver
+                .lock()
+                .await
+                .push_event(move_progress(request_id, 30.0, MoveStatus::Arrived));
+        });
+
+        assert_eq!(
+            walk(&state, &WalkTo::GroundItem(42), false, None).await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
+    }
 }
