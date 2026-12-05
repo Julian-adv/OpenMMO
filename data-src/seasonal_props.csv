@@ -1,2 +1,10 @@
-id,event,object,x,z,rotation
-winter_tree_aldermark,winter,winter_tree,-1467,4752,0
+id,event,object,x,z,rotation,gameWinter
+snowman_bucket_aldermark,winter,snowman_bucket,-1475.3,4737.6,320,true
+snowman_bucket_melting_aldermark,winter,snowman_bucket_melting,-1475.3,4737.6,320,false
+snowman_small_aldermark,winter,snowman_small,-1455.1,4755,300,true
+snowman_small_melting_aldermark,winter,snowman_small_melting,-1455.1,4755,300,false
+snowman_small_melting_salon_aldermark,winter,snowman_small_melting,-1486,4778.1,310,false
+snowman_small_salon_aldermark,winter,snowman_small,-1486,4778.1,310,true
+snowman_tophat_aldermark,winter,snowman_tophat,-1472,4756,330,true
+snowman_tophat_melting_aldermark,winter,snowman_tophat_melting,-1472,4756,330,false
+winter_tree_aldermark,winter,winter_tree,-1467,4752,0,

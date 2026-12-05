@@ -12,6 +12,42 @@
     "minZ": -1.7,
     "maxZ": 1.7
   },
+  "snowman_tophat": {
+    "minX": -0.45,
+    "maxX": 0.45,
+    "minZ": -0.45,
+    "maxZ": 0.45
+  },
+  "snowman_bucket": {
+    "minX": -0.5,
+    "maxX": 0.5,
+    "minZ": -0.5,
+    "maxZ": 0.5
+  },
+  "snowman_small": {
+    "minX": -0.3,
+    "maxX": 0.3,
+    "minZ": -0.3,
+    "maxZ": 0.3
+  },
+  "snowman_tophat_melting": {
+    "minX": -0.48,
+    "maxX": 0.48,
+    "minZ": -0.48,
+    "maxZ": 0.48
+  },
+  "snowman_bucket_melting": {
+    "minX": -0.52,
+    "maxX": 0.52,
+    "minZ": -0.52,
+    "maxZ": 0.52
+  },
+  "snowman_small_melting": {
+    "minX": -0.32,
+    "maxX": 0.32,
+    "minZ": -0.32,
+    "maxZ": 0.32
+  },
   "mannequin": {
     "minX": -0.42,
     "maxX": 0.42,
