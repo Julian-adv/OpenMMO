@@ -2428,8 +2428,10 @@ pub(super) fn action_to_command(
                 monster_id: Some(monster_id.clone()),
                 target_player_id: None,
             },
-            None => ClientMessage::PlayerAttack {
+            None => ClientMessage::StartPlayerAttack {
                 monster_id: monster_id.clone(),
+                dagger_skill: false,
+                request_id: 0,
             },
         }),
         AgentAction::UseAbility {

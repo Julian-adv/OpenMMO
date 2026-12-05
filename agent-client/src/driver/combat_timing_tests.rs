@@ -2,7 +2,7 @@ use super::*;
 use crate::state::tests::{bag_item, monster, test_player, test_state};
 use onlinerpg_shared::ability::{AbilityId, AbilityTimer};
 use onlinerpg_shared::inventory::EquipSlot;
-use onlinerpg_shared::{CharacterClass, ServerMessage};
+use onlinerpg_shared::{AttackRejectReason, CharacterClass, ServerMessage};
 use tokio::sync::mpsc;
 
 fn combat_state() -> (Arc<Mutex<SharedState>>, mpsc::Receiver<ClientMessage>) {
@@ -20,18 +20,33 @@ fn combat_state() -> (Arc<Mutex<SharedState>>, mpsc::Receiver<ClientMessage>) {
     (Arc::new(Mutex::new(state)), rx)
 }
 
-fn attacks(rx: &mut mpsc::Receiver<ClientMessage>) -> Vec<String> {
+fn started_attacks(rx: &mut mpsc::Receiver<ClientMessage>) -> Vec<(String, u32)> {
     let mut result = Vec::new();
     while let Ok(command) = rx.try_recv() {
-        if let ClientMessage::PlayerAttack { monster_id } = command {
-            result.push(monster_id);
+        if let ClientMessage::StartPlayerAttack {
+            monster_id,
+            request_id,
+            ..
+        } = command
+        {
+            result.push((monster_id, request_id));
+        }
+    }
+    result
+}
+
+fn stopped_attacks(rx: &mut mpsc::Receiver<ClientMessage>) -> Vec<u32> {
+    let mut result = Vec::new();
+    while let Ok(command) = rx.try_recv() {
+        if let ClientMessage::StopPlayerAttack { request_id } = command {
+            result.push(request_id);
         }
     }
     result
 }
 
 #[tokio::test(start_paused = true)]
-async fn llm_opening_attack_and_combat_tick_share_the_cooldown() {
+async fn llm_opening_attack_starts_auto_attack_and_combat_tick_does_not_resend() {
     let (state, mut rx) = combat_state();
     let target = handle_response(
         &state,
@@ -42,30 +57,26 @@ async fn llm_opening_attack_and_combat_tick_share_the_cooldown() {
     )
     .await
     .unwrap();
-    assert_eq!(attacks(&mut rx), ["first"]);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 1)]);
 
     tokio::time::advance(Duration::from_millis(62)).await;
     assert!(tick_combat(&state, &target.0, target.1).await);
-    assert!(attacks(&mut rx).is_empty());
+    assert!(started_attacks(&mut rx).is_empty());
     assert_eq!(
         state.lock().await.player_attack_wait(),
         Duration::from_millis(1471)
     );
 
-    tokio::time::advance(Duration::from_millis(1470)).await;
+    tokio::time::advance(Duration::from_millis(2000)).await;
     assert!(tick_combat(&state, &target.0, target.1).await);
-    assert!(attacks(&mut rx).is_empty());
-
-    tokio::time::advance(Duration::from_millis(1)).await;
-    assert!(tick_combat(&state, &target.0, target.1).await);
-    assert_eq!(attacks(&mut rx), ["first"]);
+    assert!(started_attacks(&mut rx).is_empty());
 }
 
 #[tokio::test(start_paused = true)]
 async fn repeated_llm_attacks_defer_to_the_latest_target_without_resetting_the_timer() {
     let (state, mut rx) = combat_state();
     assert!(tick_combat(&state, "first", None).await);
-    assert_eq!(attacks(&mut rx), ["first"]);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 1)]);
     tokio::time::advance(Duration::from_millis(62)).await;
 
     let target = handle_response(
@@ -78,7 +89,14 @@ async fn repeated_llm_attacks_defer_to_the_latest_target_without_resetting_the_t
     .await
     .unwrap();
     assert_eq!(target.0, "third");
-    assert!(attacks(&mut rx).is_empty());
+    assert_eq!(
+        started_attacks(&mut rx).last().map(|(id, _)| id.as_str()),
+        Some("third")
+    );
+    assert_eq!(
+        state.lock().await.player_attack_wait(),
+        Duration::from_millis(1471)
+    );
     assert!(!state
         .lock()
         .await
@@ -86,9 +104,8 @@ async fn repeated_llm_attacks_defer_to_the_latest_target_without_resetting_the_t
         .iter()
         .any(|event| event.starts_with("[NoResult]") || event.starts_with("[Aborted]")));
 
-    tokio::time::advance(Duration::from_millis(1471)).await;
     assert!(tick_combat(&state, &target.0, target.1).await);
-    assert_eq!(attacks(&mut rx), ["third"]);
+    assert!(started_attacks(&mut rx).is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -141,16 +158,21 @@ async fn llm_double_slash_is_used_once_then_combat_resumes_with_normal_attacks()
             cooldown_ms: 10_000,
         });
     assert!(tick_combat(&state, &target.0, target.1).await);
-    assert!(attacks(&mut rx).is_empty());
-    tokio::time::advance(Duration::from_millis(1533)).await;
-    assert!(tick_combat(&state, &target.0, target.1).await);
     assert!(matches!(
         rx.try_recv(),
         Ok(ClientMessage::PlayerFace { .. })
     ));
-    assert!(
-        matches!(rx.try_recv(), Ok(ClientMessage::PlayerAttack { monster_id }) if monster_id == "first")
-    );
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientMessage::StartPlayerAttack {
+            monster_id,
+            dagger_skill: false,
+            request_id: 1,
+        }) if monster_id == "first"
+    ));
+    assert!(rx.try_recv().is_err());
+    tokio::time::advance(Duration::from_millis(1533)).await;
+    assert!(tick_combat(&state, &target.0, target.1).await);
     assert!(rx.try_recv().is_err());
     assert!(!state.lock().await.double_slash_wait().is_zero());
 }
@@ -159,7 +181,7 @@ async fn llm_double_slash_is_used_once_then_combat_resumes_with_normal_attacks()
 async fn double_slash_respects_attack_recovery_and_its_own_server_cooldown() {
     let (state, mut rx) = combat_state();
     assert!(tick_combat(&state, "first", None).await);
-    assert_eq!(attacks(&mut rx), ["first"]);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 1)]);
     for cooldown_ms in [0, 8_000] {
         if cooldown_ms > 0 {
             tokio::time::advance(Duration::from_millis(1533)).await;
@@ -303,7 +325,7 @@ async fn a_bow_without_arrows_refuses_the_attack_instead_of_sending_it() {
     .await;
     assert!(target.is_none());
     assert!(!tick_combat(&state, "first", None).await);
-    assert!(attacks(&mut rx).is_empty());
+    assert!(started_attacks(&mut rx).is_empty());
     let events = state.lock().await.drain_agent_events();
     assert!(
         events
@@ -327,9 +349,8 @@ async fn combat_ends_once_the_last_arrow_is_gone() {
         s.self_bag = vec![bag_item(2, "iron_arrow", 1)];
     }
     assert!(tick_combat(&state, "first", None).await);
-    assert_eq!(attacks(&mut rx), ["first"]);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 1)]);
 
-    // The server spends the round and syncs the bag without it.
     state
         .lock()
         .await
@@ -343,7 +364,130 @@ async fn combat_ends_once_the_last_arrow_is_gone() {
                 active_ammo: Some("iron_arrow".into()),
             },
         });
-    tokio::time::advance(Duration::from_millis(1533)).await;
     assert!(!tick_combat(&state, "first", None).await);
-    assert!(attacks(&mut rx).is_empty());
+    assert_eq!(stopped_attacks(&mut rx), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn auto_attack_stops_immediately_when_monster_dies() {
+    let (state, mut rx) = combat_state();
+    assert!(tick_combat(&state, "first", None).await);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 1)]);
+
+    state.lock().await.push_event(ServerMessage::MonsterDead {
+        monster_id: "first".into(),
+        dropped_weapon_item_def_id: None,
+    });
+    assert!(!tick_combat(&state, "first", None).await);
+    assert_eq!(stopped_attacks(&mut rx), [1]);
+}
+
+async fn push_out_of_range_stop(
+    state: &Arc<Mutex<SharedState>>,
+    monster_id: &str,
+    request_id: u32,
+) {
+    let mut s = state.lock().await;
+    s.push_event(ServerMessage::PlayerAttackRejected {
+        monster_id: monster_id.into(),
+        reason: AttackRejectReason::OutOfRange,
+    });
+    s.push_event(ServerMessage::PlayerAttackStopped {
+        monster_id: monster_id.into(),
+        request_id,
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn out_of_range_stop_retries_closer_and_gives_up_after_limit() {
+    let (state, mut rx) = combat_state();
+    assert!(tick_combat(&state, "first", None).await);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 1)]);
+
+    for req_id in [1u32, 2] {
+        push_out_of_range_stop(&state, "first", req_id).await;
+        assert!(tick_combat(&state, "first", None).await);
+        assert!(state.lock().await.retry_closer_for("first"));
+        assert_eq!(started_attacks(&mut rx), [("first".into(), req_id + 1)]);
+    }
+
+    push_out_of_range_stop(&state, "first", 3).await;
+    assert!(!tick_combat(&state, "first", None).await);
+    assert!(started_attacks(&mut rx).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn landed_hit_resets_out_of_range_retries() {
+    let (state, mut rx) = combat_state();
+    assert!(tick_combat(&state, "first", None).await);
+    started_attacks(&mut rx);
+
+    push_out_of_range_stop(&state, "first", 1).await;
+    assert!(tick_combat(&state, "first", None).await);
+    assert!(state.lock().await.retry_closer_for("first"));
+
+    let player_id = state.lock().await.self_player_id.unwrap();
+    state
+        .lock()
+        .await
+        .push_event(ServerMessage::PlayerAttacked {
+            player_id,
+            monster_id: "first".into(),
+            hit: true,
+            roll: 15,
+            damage: 4,
+            critical: false,
+            ammo_item_def_id: None,
+            dagger_strike: None,
+            charge: false,
+        });
+    assert!(!state.lock().await.retry_closer_for("first"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_stop_does_not_cancel_restarted_auto_attack_or_eat_its_rejection() {
+    let (state, mut rx) = combat_state();
+    assert!(tick_combat(&state, "first", None).await);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 1)]);
+
+    push_out_of_range_stop(&state, "first", 1).await;
+    assert!(tick_combat(&state, "first", None).await);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 2)]);
+
+    push_out_of_range_stop(&state, "first", 1).await;
+    assert!(state.lock().await.is_auto_attacking("first"));
+
+    state
+        .lock()
+        .await
+        .push_event(ServerMessage::PlayerAttackStopped {
+            monster_id: "first".into(),
+            request_id: 2,
+        });
+    assert!(tick_combat(&state, "first", None).await);
+    assert_eq!(started_attacks(&mut rx), [("first".into(), 3)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn server_stop_without_rejection_ends_combat() {
+    let (state, mut rx) = combat_state();
+    assert!(tick_combat(&state, "first", None).await);
+    started_attacks(&mut rx);
+
+    state
+        .lock()
+        .await
+        .push_event(ServerMessage::PlayerAttackStopped {
+            monster_id: "first".into(),
+            request_id: 1,
+        });
+    assert!(!tick_combat(&state, "first", None).await);
+    assert!(started_attacks(&mut rx).is_empty());
+}
+
+#[test]
+fn default_attack_cooldown_matches_server_interval() {
+    let (state, _rx) = test_state();
+    assert_eq!(state.attack_cooldown, Duration::from_millis(1533));
+    assert_eq!(combat::load_attack_cooldown(), Duration::from_millis(1533));
 }

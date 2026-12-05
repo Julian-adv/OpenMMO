@@ -284,25 +284,28 @@ impl SharedState {
             player.rotation = rotation;
             player.floor_level = floor_level;
         }
+        self.last_face_rotation = None;
         self.adopt_floor_level(floor_level);
         if let Some(id) = self.self_player_id {
             self.latest_player_moves.remove(&id);
         }
     }
 
-    /// Apply the server's monster pose.
     pub(super) fn apply_monster_pose(
         &mut self,
         monster_id: &str,
         position: Position,
         rotation: f32,
         state: MonsterState,
-    ) {
+    ) -> bool {
         if let Some(m) = self.nearby_monsters.get_mut(monster_id) {
+            let changed = m.position != position || state == MonsterState::Dead;
             m.position = position;
             m.rotation = rotation;
             m.state = state;
+            return changed;
         }
+        false
     }
 
     /// Apply an authoritative player pose. Supersedes whatever move that player
@@ -348,6 +351,9 @@ impl SharedState {
         self.move_request_id = self.move_request_id.wrapping_add(1);
         self.move_status = None;
         self.relocations = self.relocations.wrapping_add(1);
+        self.active_auto_attack = None;
+        self.last_face_rotation = None;
+        self.combat_notify.notify_one();
     }
 
     pub fn bookmark_by_number(&self, number: usize) -> Option<i64> {
@@ -563,20 +569,35 @@ impl SharedState {
         walkable_near(world.passability_cache(), x, z, floor)
     }
 
-    /// Whether a wall stands between us and a point, as the server judges
-    /// every blow.
     pub fn attack_line_blocked(&self, to_x: f32, to_z: f32) -> bool {
         let Some(from) = self.self_player.as_ref().map(|p| p.position) else {
             return false;
         };
         let floor = self.passability_floor();
+        self.attack_line_blocked_on_floor(
+            from,
+            Position {
+                x: to_x,
+                y: from.y,
+                z: to_z,
+            },
+            floor,
+        )
+    }
+
+    pub(super) fn attack_line_blocked_on_floor(
+        &self,
+        from: Position,
+        to: Position,
+        floor: u8,
+    ) -> bool {
         let world = self.world_cache.read().unwrap();
         pathfinding::attack_line_blocked(
             world.passability_cache(),
             from.x,
             from.z,
-            to_x,
-            to_z,
+            to.x,
+            to.z,
             floor,
         )
     }
@@ -665,6 +686,16 @@ impl SharedState {
     pub fn face_monster_command(&self, monster_id: &str) -> Option<ClientMessage> {
         let target_pos = self.nearby_monsters.get(monster_id)?.position;
         self.face_position_command(target_pos)
+    }
+
+    pub fn face_monster_if_turned(&self, monster_id: &str) -> Option<ClientMessage> {
+        let self_player = self.self_player.as_ref()?;
+        let target_pos = self.nearby_monsters.get(monster_id)?.position;
+        let desired =
+            crate::geom::PlanarDelta::between(&self_player.position, &target_pos).rotation();
+        let current = self.last_face_rotation.unwrap_or(self_player.rotation);
+        (onlinerpg_shared::mount_movement::angle_delta(current, desired).abs() > 0.2)
+            .then_some(ClientMessage::PlayerFace { rotation: desired })
     }
 
     /// Like `face_monster_command`, but toward another player or NPC — a

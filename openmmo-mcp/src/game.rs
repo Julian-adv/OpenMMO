@@ -495,30 +495,37 @@ impl Game {
         let retreat = retreat_hp_percent
             .unwrap_or(DEFAULT_RETREAT_HP_PERCENT)
             .min(100);
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
+        let combat_notify = state.lock().await.combat_notify.clone();
         loop {
-            let wait = {
-                let s = state.lock().await;
-                let Some(me) = &s.self_player else {
-                    return "You are no longer in the world.";
+            {
+                let mut s = state.lock().await;
+                let stop_reason = match &s.self_player {
+                    None => Some("You are no longer in the world."),
+                    Some(me) if me.health == 0 => Some("You are defeated."),
+                    Some(me) if me.petrified => {
+                        Some("You are turned to stone; the attack stopped.")
+                    }
+                    Some(me) if me.health * 100 < me.max_health * retreat => {
+                        Some("Your health is below the retreat threshold; the attack stopped.")
+                    }
+                    Some(_) => None,
                 };
-                if me.health == 0 {
-                    return "You are defeated.";
+                if let Some(reason) = stop_reason {
+                    let _ = s.stop_auto_attack().await;
+                    return reason;
                 }
-                if me.health * 100 < me.max_health * retreat {
-                    return "Your health is below the retreat threshold; the attack stopped.";
-                }
-                s.player_attack_wait()
-            };
-            if started.elapsed() >= ATTACK_TURN {
-                return "Still fighting; call attack again to continue.";
-            }
-            if !wait.is_zero() {
-                tokio::time::sleep(wait.min(Duration::from_millis(200))).await;
-                continue;
             }
             if !tick_combat(state, monster_id, sprint).await {
                 return "The fight is over.";
+            }
+            let remaining = ATTACK_TURN.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return "Still fighting; call attack again to continue.";
+            }
+            tokio::select! {
+                _ = combat_notify.notified() => {},
+                _ = tokio::time::sleep(remaining.min(Duration::from_secs(1))) => {},
             }
         }
     }
@@ -787,19 +794,19 @@ mod tests {
         assert!(matches!(parse_time_command("/time"), Some(Err(_))));
     }
 
-    #[tokio::test]
-    async fn initial_state_waits_for_gold_and_bookmarks_for_humans() {
-        use super::initial_state_ready;
+    fn test_state() -> (
+        agent_client::state::SharedState,
+        tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+    ) {
         use agent_client::session::World;
         use agent_client::state::SharedState;
-        use onlinerpg_shared::{Player, Position, ServerMessage};
         use std::sync::Arc;
         use tokio::sync::mpsc;
 
         let dir = std::env::temp_dir().to_string_lossy().into_owned();
         let world = World::open(&dir, &dir, "http://127.0.0.1:1".into());
-        let (tx, _rx) = mpsc::channel(4);
-        let mut s = SharedState::new(
+        let (tx, rx) = mpsc::channel(16);
+        let state = SharedState::new(
             Vec::new(),
             tx,
             Arc::clone(&world.height_sampler),
@@ -807,18 +814,22 @@ mod tests {
             Arc::clone(&world.world_cache),
             None,
         );
-        let mut player = Player {
+        (state, rx)
+    }
+
+    fn test_player(hp: u32) -> onlinerpg_shared::Player {
+        onlinerpg_shared::Player {
             id: 1.into(),
             name: "Hero".into(),
-            position: Position {
+            position: onlinerpg_shared::Position {
                 x: 0.0,
                 y: 0.0,
                 z: 0.0,
             },
             rotation: 0.0,
             level: 1,
-            health: 10,
-            max_health: 10,
+            health: hp,
+            max_health: hp,
             class: onlinerpg_shared::CharacterClass::Knight,
             gender: Default::default(),
             appearance: Default::default(),
@@ -844,7 +855,28 @@ mod tests {
             title: None,
             family: None,
             rank: None,
-        };
+        }
+    }
+
+    fn stopped_attacks(
+        rx: &mut tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+    ) -> Vec<u32> {
+        let mut stopped = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            if let onlinerpg_shared::ClientMessage::StopPlayerAttack { request_id } = msg {
+                stopped.push(request_id);
+            }
+        }
+        stopped
+    }
+
+    #[tokio::test]
+    async fn initial_state_waits_for_gold_and_bookmarks_for_humans() {
+        use super::initial_state_ready;
+        use onlinerpg_shared::ServerMessage;
+
+        let (mut s, _rx) = test_state();
+        let mut player = test_player(10);
         assert!(!initial_state_ready(&s));
 
         s.push_event(ServerMessage::JoinSuccess {
@@ -868,5 +900,131 @@ mod tests {
         assert!(!initial_state_ready(&s));
         s.push_event(ServerMessage::GoldUpdate { gold: 100 });
         assert!(initial_state_ready(&s));
+    }
+
+    fn fight_test_state() -> (
+        std::sync::Arc<tokio::sync::Mutex<agent_client::state::SharedState>>,
+        tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+    ) {
+        use onlinerpg_shared::{Monster, MonsterState, Position, ServerMessage};
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
+
+        let (mut s, rx) = test_state();
+        s.push_event(ServerMessage::JoinSuccess {
+            player: test_player(100),
+            is_admin: false,
+        });
+        s.nearby_monsters.insert(
+            "m1".into(),
+            Monster {
+                id: "m1".into(),
+                monster_type: "slime".into(),
+                position: Position {
+                    x: 1.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                rotation: 0.0,
+                health: 100,
+                max_health: 100,
+                state: MonsterState::Idle,
+                floor_level: 0,
+                level_override: None,
+                aggressive: false,
+                dormant: false,
+                scale: None,
+                lifecycle: Default::default(),
+                last_attack_at: 0,
+                siege: None,
+            },
+        );
+        (Arc::new(Mutex::new(s)), rx)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_keeps_auto_attack_running_on_turn_timeout() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+
+        let (state, mut rx) = fight_test_state();
+        let outcome = Game::fight(&state, "m1", None, None).await;
+        assert_eq!(outcome, "Still fighting; call attack again to continue.");
+
+        let mut starts = 0;
+        let mut stops = 0;
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                ClientMessage::StartPlayerAttack { monster_id, .. } if monster_id == "m1" => {
+                    starts += 1;
+                }
+                ClientMessage::StopPlayerAttack { .. } => stops += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(starts, 1);
+        assert_eq!(stops, 0);
+        assert!(state.lock().await.is_auto_attacking("m1"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_stops_auto_attack_on_retreat_hp() {
+        use super::Game;
+        use onlinerpg_shared::ServerMessage;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let hit_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            hit_state
+                .lock()
+                .await
+                .push_event(ServerMessage::MonsterAttackedPlayer {
+                    monster_id: "m1".into(),
+                    player_id: 1.into(),
+                    hit: true,
+                    roll: 18,
+                    damage: 80,
+                    current_health: 20,
+                    ranged: false,
+                });
+        });
+
+        let outcome = Game::fight(&state, "m1", None, Some(30)).await;
+        assert_eq!(
+            outcome,
+            "Your health is below the retreat threshold; the attack stopped."
+        );
+        assert_eq!(stopped_attacks(&mut rx), [1]);
+        assert!(!state.lock().await.is_auto_attacking("m1"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_ends_immediately_when_monster_dies() {
+        use super::Game;
+        use onlinerpg_shared::ServerMessage;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let started = tokio::time::Instant::now();
+        let kill_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            kill_state
+                .lock()
+                .await
+                .push_event(ServerMessage::MonsterDead {
+                    monster_id: "m1".into(),
+                    dropped_weapon_item_def_id: None,
+                });
+        });
+
+        let outcome = Game::fight(&state, "m1", None, None).await;
+        assert_eq!(outcome, "The fight is over.");
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(stopped_attacks(&mut rx), [1]);
     }
 }

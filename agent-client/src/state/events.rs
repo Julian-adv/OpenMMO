@@ -324,6 +324,7 @@ impl SharedState {
             | ServerMessage::PlayerWetToggled { .. }
             | ServerMessage::PlayerPetrifiedToggled { .. }
             | ServerMessage::PlayerDanceSync { .. }
+            | ServerMessage::PlayerAttackStopped { .. }
             | ServerMessage::PlayerTradeRequestResult { .. }
             | ServerMessage::PlayerTradeUpdate { .. } => EventUrgency::Noise,
             ServerMessage::PlayerTradeRequested { .. }
@@ -570,6 +571,9 @@ impl SharedState {
             return urgency;
         }
         if self.apply_player_trade_event(&msg) {
+            if self.active_auto_attack.is_some() && self.player_trade_in_progress() {
+                self.combat_notify.notify_one();
+            }
             return self.classify_event(&msg);
         }
         // Feed the spectator panel before mutating, while names still resolve
@@ -898,8 +902,15 @@ impl SharedState {
                 max_health,
             } => {
                 if self.self_player_id.as_ref() == Some(player_id) {
+                    let dropped = self
+                        .self_player
+                        .as_ref()
+                        .is_some_and(|p| *health < p.health);
                     if let Some(p) = self.self_player.as_mut() {
                         (p.health, p.max_health) = (*health, *max_health);
+                    }
+                    if dropped {
+                        self.combat_notify.notify_one();
                     }
                 }
                 if let Some(p) = self.nearby_players.get_mut(player_id) {
@@ -917,24 +928,49 @@ impl SharedState {
             } => {
                 self.set_player_health(player_id, *current_health);
                 self.record_combat(monster_id, player_id);
+                if self.self_player_id == Some(*player_id) {
+                    self.combat_notify.notify_one();
+                }
             }
             ServerMessage::MonsterSkillStruck {
                 monster_id,
                 victims,
                 ..
             } => {
+                let mut hit_self = false;
                 for v in victims {
                     self.set_player_health(&v.player_id, v.current_health);
                     self.record_combat(monster_id, &v.player_id);
+                    hit_self |= self.self_player_id == Some(v.player_id);
+                }
+                if hit_self {
+                    self.combat_notify.notify_one();
                 }
             }
             ServerMessage::PlayerAttacked {
                 player_id,
                 monster_id,
                 ..
-            } => self.record_combat(monster_id, player_id),
+            } => {
+                self.record_combat(monster_id, player_id);
+                if self.self_player_id == Some(*player_id) {
+                    self.last_player_attack_at = Some(tokio::time::Instant::now());
+                    self.last_attack_rejected = None;
+                    if self
+                        .out_of_range_retries
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == monster_id)
+                    {
+                        self.out_of_range_retries = None;
+                    }
+                }
+            }
             ServerMessage::PlayerDead { player_id } => {
                 self.set_player_health(player_id, 0);
+                if self.self_player_id == Some(*player_id) {
+                    self.active_auto_attack = None;
+                    self.combat_notify.notify_one();
+                }
             }
             // Only ever sent direct to the player who earned (or lost) the XP,
             // so this never describes anyone in `nearby_players`.
@@ -975,6 +1011,9 @@ impl SharedState {
                 }
                 if let Some(me) = self.self_player.as_mut().filter(|me| me.id == *player_id) {
                     me.petrified = *petrified;
+                    if *petrified {
+                        self.combat_notify.notify_one();
+                    }
                 }
             }
             ServerMessage::PlayerTitleChanged { player_id, title } => {
@@ -1272,20 +1311,52 @@ impl SharedState {
                     monster.health = 0;
                     monster.state = MonsterState::Dead;
                 }
+                if self
+                    .active_auto_attack
+                    .as_ref()
+                    .is_none_or(|a| a.monster_id == *monster_id)
+                {
+                    self.combat_notify.notify_one();
+                }
             }
             ServerMessage::MonsterRemoved { monster_id } => {
                 self.combat_monsters.remove(monster_id);
                 self.forget_monster(monster_id);
+                if self
+                    .active_auto_attack
+                    .as_ref()
+                    .is_none_or(|a| a.monster_id == *monster_id)
+                {
+                    self.combat_notify.notify_one();
+                }
             }
-            // The server just said this monster does not exist: its
-            // MonsterDead/MonsterRemoved never reached us. Silently drop the
-            // ghost — the [AttackRejected] event already tells the agent the
-            // swing failed, and the next CURRENT STATE no longer lists it.
-            ServerMessage::PlayerAttackRejected {
+            ServerMessage::PlayerAttackRejected { monster_id, reason } => {
+                self.last_attack_rejected = Some((monster_id.clone(), *reason));
+                if matches!(reason, onlinerpg_shared::AttackRejectReason::InvalidTarget) {
+                    self.forget_monster(monster_id);
+                    self.combat_notify.notify_one();
+                }
+            }
+            ServerMessage::PlayerAttackStopped {
                 monster_id,
-                reason: onlinerpg_shared::AttackRejectReason::InvalidTarget,
+                request_id,
             } => {
-                self.forget_monster(monster_id);
+                if self
+                    .active_auto_attack
+                    .as_ref()
+                    .is_some_and(|a| a.request_id == *request_id && a.monster_id == *monster_id)
+                {
+                    let reason = self
+                        .last_attack_rejected
+                        .take_if(|(id, _)| id == monster_id)
+                        .map(|(_, reason)| reason);
+                    self.active_auto_attack = None;
+                    self.last_auto_attack_stop = Some(AutoAttackStop {
+                        monster_id: monster_id.clone(),
+                        reason,
+                    });
+                    self.combat_notify.notify_one();
+                }
             }
 
             ServerMessage::GroundItemSpawned { item } => {
@@ -1695,6 +1766,8 @@ impl SharedState {
                 // The join snapshot only — mid-session hands are the agent's.
                 if matches!(msg, ServerMessage::InventoryState { .. }) {
                     self.take_up_instrument();
+                } else if self.active_auto_attack.is_some() && self.missing_ammo().is_some() {
+                    self.combat_notify.notify_one();
                 }
             }
             // A player sold to us = we bought a wishlist item (the server
@@ -1721,6 +1794,7 @@ impl SharedState {
                         // The reply to a turn in place, which `keep_post_facing` checks.
                         p.rotation = *rotation;
                     }
+                    self.last_face_rotation = None;
                 }
                 if let Some(p) = self.nearby_players.get_mut(player_id) {
                     p.position = *position;
@@ -1734,7 +1808,12 @@ impl SharedState {
                 state,
                 ..
             } => {
-                self.apply_monster_pose(monster_id, *position, *rotation, *state);
+                if self.apply_monster_pose(monster_id, *position, *rotation, *state)
+                    && self.is_auto_attacking(monster_id)
+                    && !self.within_attack_reach(monster_id)
+                {
+                    self.combat_notify.notify_one();
+                }
             }
             ServerMessage::HouseSpawned { ref house } => {
                 self.world_cache.write().unwrap().add_house(house.clone());
@@ -1895,6 +1974,7 @@ impl SharedState {
             ServerMessage::PartyPositions { .. } => return urgency,
             // Only a browser seeks a clip to the beat.
             ServerMessage::PlayerDanceSync { .. } => return urgency,
+            ServerMessage::PlayerAttackStopped { .. } => return urgency,
             // In-flight fishing beats: the reflex layer above already
             // answered them; the LLM only needs the FishingEnded outcome.
             ServerMessage::FishingCasted { .. }

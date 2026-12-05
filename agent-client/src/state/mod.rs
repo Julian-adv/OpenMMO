@@ -67,7 +67,7 @@ use tokio::sync::{mpsc, Notify};
 pub(crate) use onlinerpg_shared::messages::MUSIC_EMOTE;
 
 pub(crate) const DEFAULT_ATTACK_COOLDOWN: std::time::Duration =
-    std::time::Duration::from_millis(1500);
+    std::time::Duration::from_millis(1533);
 pub(crate) const FISHING_RECAST_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const FISHING_CAST_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const TELEPORT_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -97,6 +97,17 @@ const FAVOR_MAX: i32 = 5;
 /// their wishlist, and keepsake offers, only around such players —
 /// strangers get small talk, not personal business.
 const TRADE_FAVOR_THRESHOLD: i32 = 3;
+
+struct ActiveAutoAttack {
+    monster_id: String,
+    request_id: u32,
+}
+
+#[derive(Debug)]
+pub(crate) struct AutoAttackStop {
+    pub monster_id: String,
+    pub reason: Option<onlinerpg_shared::AttackRejectReason>,
+}
 
 /// An order the LLM accepted: who gets what, at which chair. A meal and a
 /// drink ordered together merge into one request and ride one trip.
@@ -541,6 +552,13 @@ pub struct SharedState {
     cmd_tx: mpsc::Sender<ClientMessage>,
     pub attack_cooldown: std::time::Duration,
     last_player_attack_at: Option<tokio::time::Instant>,
+    attack_request_id: u32,
+    active_auto_attack: Option<ActiveAutoAttack>,
+    last_attack_rejected: Option<(String, onlinerpg_shared::AttackRejectReason)>,
+    last_auto_attack_stop: Option<AutoAttackStop>,
+    out_of_range_retries: Option<(String, u8)>,
+    last_face_rotation: Option<f32>,
+    pub combat_notify: Arc<Notify>,
     ability_ready_at: HashMap<AbilityId, tokio::time::Instant>,
     buff_expires_at: HashMap<AbilityId, tokio::time::Instant>,
     /// Notified when an urgent event arrives
@@ -720,6 +738,13 @@ impl SharedState {
             cmd_tx,
             attack_cooldown: DEFAULT_ATTACK_COOLDOWN,
             last_player_attack_at: None,
+            attack_request_id: 0,
+            active_auto_attack: None,
+            last_attack_rejected: None,
+            last_auto_attack_stop: None,
+            out_of_range_retries: None,
+            last_face_rotation: None,
+            combat_notify: Arc::new(Notify::new()),
             ability_ready_at: HashMap::new(),
             buff_expires_at: HashMap::new(),
             urgent_notify: Arc::new(Notify::new()),

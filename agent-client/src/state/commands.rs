@@ -18,6 +18,54 @@ impl SharedState {
             })
     }
 
+    pub fn is_auto_attacking(&self, monster_id: &str) -> bool {
+        self.active_auto_attack
+            .as_ref()
+            .is_some_and(|a| a.monster_id == monster_id)
+    }
+
+    pub(crate) fn take_auto_attack_stop(&mut self, monster_id: &str) -> Option<AutoAttackStop> {
+        self.last_auto_attack_stop
+            .take_if(|stop| stop.monster_id == monster_id)
+    }
+
+    pub fn note_out_of_range_retry(&mut self, monster_id: &str, max_retries: u8) -> bool {
+        let count = match &mut self.out_of_range_retries {
+            Some((id, count)) if id == monster_id => {
+                *count = count.saturating_add(1);
+                *count
+            }
+            slot => {
+                *slot = Some((monster_id.to_string(), 1));
+                1
+            }
+        };
+        count <= max_retries
+    }
+
+    pub fn clear_out_of_range_retries(&mut self) {
+        self.out_of_range_retries = None;
+    }
+
+    pub fn retry_closer_for(&self, monster_id: &str) -> bool {
+        self.out_of_range_retries
+            .as_ref()
+            .is_some_and(|(id, count)| id == monster_id && *count > 0)
+    }
+
+    pub async fn stop_auto_attack(&mut self) -> anyhow::Result<()> {
+        self.last_attack_rejected = None;
+        self.last_auto_attack_stop = None;
+        self.out_of_range_retries = None;
+        let Some(active) = self.active_auto_attack.take() else {
+            return Ok(());
+        };
+        self.send_background_command(ClientMessage::StopPlayerAttack {
+            request_id: active.request_id,
+        })
+        .await
+    }
+
     pub fn double_slash_wait(&self) -> std::time::Duration {
         self.ability_wait(AbilityId::DaggerDoubleSlash)
     }
@@ -82,6 +130,7 @@ impl SharedState {
                         | ClientMessage::PlayerMoveDirection { .. }
                         | ClientMessage::PlayerFace { .. }
                         | ClientMessage::PlayerAttack { .. }
+                        | ClientMessage::StartPlayerAttack { .. }
                         | ClientMessage::UseAbility { .. }
                 ))
         {
@@ -151,10 +200,42 @@ impl SharedState {
             // The combat loop retries the latest target after the cooldown.
             return Ok(());
         }
+        let mut started_auto_attack: Option<ActiveAutoAttack> = None;
+        let face_rotation = match &msg {
+            ClientMessage::PlayerFace { rotation } => Some(*rotation),
+            _ => None,
+        };
         let msg = match msg {
             ClientMessage::CloseStall => {
                 self.open_stall = None;
                 ClientMessage::CloseStall
+            }
+            ClientMessage::StartPlayerAttack {
+                monster_id,
+                dagger_skill,
+                ..
+            } => {
+                let next_id = self.attack_request_id.wrapping_add(1);
+                self.attack_request_id = if next_id == 0 { 1 } else { next_id };
+                started_auto_attack = Some(ActiveAutoAttack {
+                    monster_id: monster_id.clone(),
+                    request_id: self.attack_request_id,
+                });
+                ClientMessage::StartPlayerAttack {
+                    monster_id,
+                    dagger_skill,
+                    request_id: self.attack_request_id,
+                }
+            }
+            ClientMessage::StopPlayerAttack { request_id } => {
+                if self
+                    .active_auto_attack
+                    .as_ref()
+                    .is_some_and(|a| a.request_id == request_id)
+                {
+                    self.active_auto_attack = None;
+                }
+                ClientMessage::StopPlayerAttack { request_id }
             }
             ClientMessage::PlayerMoveGoal {
                 x,
@@ -164,6 +245,7 @@ impl SharedState {
                 stop_at_entrance,
                 ..
             } => {
+                self.active_auto_attack = None;
                 self.move_request_id = self.move_request_id.wrapping_add(1);
                 self.move_status = Some(onlinerpg_shared::messages::MoveStatus::Searching);
                 ClientMessage::PlayerMoveGoal {
@@ -179,7 +261,12 @@ impl SharedState {
                         .map(|p| [p.position.x, p.position.z]),
                 }
             }
+            other @ ClientMessage::PlayerMoveDirection { .. } => {
+                self.active_auto_attack = None;
+                other
+            }
             ClientMessage::PlayerMoveStop { .. } => {
+                self.active_auto_attack = None;
                 self.move_request_id = self.move_request_id.wrapping_add(1);
                 self.move_status = Some(onlinerpg_shared::messages::MoveStatus::Searching);
                 ClientMessage::PlayerMoveStop {
@@ -212,6 +299,24 @@ impl SharedState {
             .map_err(|e| anyhow::anyhow!("Command channel closed: {e}"))?;
         if teleporting {
             self.teleport_pending_until = Some(tokio::time::Instant::now() + TELEPORT_ACK_TIMEOUT);
+        }
+        if let Some(rotation) = face_rotation {
+            self.last_face_rotation = Some(rotation);
+        }
+        if let Some(active) = started_auto_attack {
+            if self
+                .out_of_range_retries
+                .as_ref()
+                .is_some_and(|(id, _)| id != &active.monster_id)
+            {
+                self.out_of_range_retries = None;
+            }
+            if self.player_attack_wait().is_zero() {
+                self.last_player_attack_at = Some(tokio::time::Instant::now());
+            }
+            self.active_auto_attack = Some(active);
+            self.last_attack_rejected = None;
+            self.last_auto_attack_stop = None;
         }
         if player_attack {
             self.last_player_attack_at = Some(tokio::time::Instant::now());

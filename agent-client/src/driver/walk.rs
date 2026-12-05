@@ -94,7 +94,7 @@ struct Tuning {
 impl WalkTo<'_> {
     fn position(&self, s: &SharedState) -> Option<Position> {
         match self {
-            Self::Monster(id) => s.nearby_monsters.get(*id).map(|m| m.position),
+            Self::Monster(id) => s.live_monster(*id).map(|m| m.position),
             Self::Character(id) => s.nearby_players.get(*id).map(|p| p.position),
             Self::GroundItem(id) => s.ground_item(*id).map(|i| i.position),
             Self::Point { pos, .. } => Some(*pos),
@@ -128,8 +128,12 @@ impl WalkTo<'_> {
                 needs_clear_line: false,
                 max_doors: MAX_CHASE_DOORS,
             },
-            Self::Monster(_) => Tuning {
-                arrive_range: s.attack_approach_range(),
+            Self::Monster(id) => Tuning {
+                arrive_range: if s.retry_closer_for(id) {
+                    (s.attack_approach_range() - 0.5).max(0.5)
+                } else {
+                    s.attack_approach_range()
+                },
                 max_distance: MAX_CHASE_DISTANCE,
                 max_secs: MAX_CHASE_SECS,
                 needs_clear_line: true,

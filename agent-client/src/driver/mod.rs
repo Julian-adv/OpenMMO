@@ -649,9 +649,9 @@ pub async fn llm_driver(
         claims,
         api_base_url,
     } = config;
-    let urgent_notify = {
+    let (urgent_notify, combat_notify) = {
         let s = state.lock().await;
-        Arc::clone(&s.urgent_notify)
+        (Arc::clone(&s.urgent_notify), Arc::clone(&s.combat_notify))
     };
 
     // Wait until we're in the game
@@ -893,12 +893,6 @@ pub async fn llm_driver(
             crate::weather::refresh_sectors(&state, &api_base_url, &label).await;
         }
 
-        let tick_duration = if attack_target.is_some() {
-            state.lock().await.player_attack_wait()
-        } else {
-            Duration::from_secs(1)
-        };
-
         tokio::select! {
             _ = urgent_notify.notified() => {
                 // Sets both the rate-limit floor below and the queue priority.
@@ -916,7 +910,8 @@ pub async fn llm_driver(
                     prompt_pending_since = Some(Instant::now());
                 }
             }
-            _ = tokio::time::sleep(tick_duration) => {}
+            _ = combat_notify.notified(), if attack_target.is_some() => {}
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
 
         // === Auto-respawn ===
@@ -937,21 +932,18 @@ pub async fn llm_driver(
             request_respawn(&state, &memory_file, &label).await;
         }
         if self_dead {
+            let _ = state.lock().await.stop_auto_attack().await;
             attack_target = None;
             continue;
         }
 
         // === Combat tick ===
-        if let Some((monster_id, sprint, targeted_at)) = attack_target.clone() {
-            let (relocated, attack_ready) = {
-                let s = state.lock().await;
-                (
-                    s.relocations != targeted_at,
-                    s.player_attack_wait().is_zero(),
-                )
-            };
-            if relocated || (attack_ready && !tick_combat(&state, &monster_id, sprint).await) {
-                state.lock().await.forget_combat(&monster_id);
+        if let Some((monster_id, sprint, targeted_at)) = attack_target.as_ref() {
+            let relocated = state.lock().await.relocations != *targeted_at;
+            if relocated || !tick_combat(&state, monster_id, *sprint).await {
+                let mut s = state.lock().await;
+                let _ = s.stop_auto_attack().await;
+                s.forget_combat(monster_id);
                 attack_target = None;
             }
         } else {

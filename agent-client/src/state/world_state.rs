@@ -165,6 +165,38 @@ impl SharedState {
         }
     }
 
+    pub fn attack_reach(&self) -> f32 {
+        self.attack_approach_range() + onlinerpg_shared::reach::REACH_SLACK_METERS
+    }
+
+    pub fn live_monster(&self, monster_id: &str) -> Option<&Monster> {
+        self.nearby_monsters
+            .get(monster_id)
+            .filter(|m| m.state != MonsterState::Dead)
+    }
+
+    pub fn monster_alive(&self, monster_id: &str) -> bool {
+        self.live_monster(monster_id).is_some()
+    }
+
+    pub fn within_attack_reach(&self, monster_id: &str) -> bool {
+        let Some(me) = self.self_player.as_ref() else {
+            return false;
+        };
+        let Some(monster) = self.live_monster(monster_id) else {
+            return false;
+        };
+        let floor = self.passability_floor();
+        if floor != onlinerpg_shared::dungeon::passability_floor_for_level(monster.floor_level) {
+            return false;
+        }
+        let reach = self.attack_reach();
+        let dx = monster.position.x - me.position.x;
+        let dz = monster.position.z - me.position.z;
+        dx * dx + dz * dz <= reach * reach
+            && !self.attack_line_blocked_on_floor(me.position, monster.position, floor)
+    }
+
     /// Current game time snapshot for schedule resolution.
     pub fn time_context(
         &self,

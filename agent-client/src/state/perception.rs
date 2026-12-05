@@ -47,7 +47,7 @@ impl SharedState {
         let player = self
             .live_official_npc()
             .filter(|p| crate::shop_info::self_defense(&p.name))?;
-        let reach = self.attack_approach_range() + onlinerpg_shared::reach::REACH_SLACK_METERS;
+        let reach = self.attack_reach();
         self.nearest_recent_combat(player, reach)
     }
 
