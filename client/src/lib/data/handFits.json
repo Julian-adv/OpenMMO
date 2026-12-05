@@ -18,7 +18,7 @@
     "model:armor/mirror_shield.glb": {
       "rotation": [0.170659, 0.002636, 1.657126]
     },
-    "item:snow_shovel": {
+    "model:weapons/snow_shovel.glb": {
       "rotation": [-2.898, -0.072, -0.316]
     },
     "type:great_sword": {

@@ -13,6 +13,7 @@ export type ItemDragMeta = {
     | { type: 'bag' }
     | { type: 'equipped'; slot: EquipSlot }
     | { type: 'rack' }
+    | { type: 'storage' }
   icon: string
   /** Icons and quantities for a multi-item selection. */
   groupItems?: { icon: string; quantity: number }[]
@@ -75,11 +76,36 @@ export function quickslotAt(x: number, y: number): number {
   return best
 }
 
-export function isOverAnyDialog(x: number, y: number): boolean {
-  for (const dialog of document.querySelectorAll('[role="dialog"]')) {
-    if (pointInRect(x, y, dialog.getBoundingClientRect())) return true
+export function isOverSelector(
+  selector: string,
+  x: number,
+  y: number
+): boolean {
+  for (const el of document.querySelectorAll(selector)) {
+    if (pointInRect(x, y, el.getBoundingClientRect())) return true
   }
   return false
+}
+
+export function isOverInventory(x: number, y: number): boolean {
+  return isOverSelector(
+    '[data-panel="inventory"], [data-panel="inventoryBundle"]',
+    x,
+    y
+  )
+}
+
+export function isOverAnyDialog(x: number, y: number): boolean {
+  return isOverSelector('[role="dialog"]', x, y)
+}
+
+export function canBindQuickslot(meta: DragMeta): boolean {
+  return (
+    'skill' in meta ||
+    (meta.groupItems === undefined &&
+      meta.source.type !== 'storage' &&
+      meta.source.type !== 'rack')
+  )
 }
 
 const DRAG_THRESHOLD_SQ = 64
@@ -136,10 +162,13 @@ export function startDrag(
         const qsIndex = quickslotAt(ue.clientX, ue.clientY)
         if (qsIndex < 0) {
           onDrop?.(ue.clientX, ue.clientY)
-        } else if ('skill' in meta) {
-          assignQuickslot(qsIndex, { skill: meta.skill })
-        } else if (meta.groupItems === undefined) {
-          assignQuickslot(qsIndex, { defId: meta.defId, enchant: meta.enchant })
+        } else if (canBindQuickslot(meta)) {
+          assignQuickslot(
+            qsIndex,
+            'skill' in meta
+              ? { skill: meta.skill }
+              : { defId: meta.defId, enchant: meta.enchant }
+          )
         }
       } else {
         onClick?.()

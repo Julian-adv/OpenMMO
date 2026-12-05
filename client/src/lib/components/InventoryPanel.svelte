@@ -1,4 +1,5 @@
 <script lang="ts">
+  import './loanedSlot.css'
   import { t, locale } from '../i18n'
   import { itemDisplayName } from '../data/itemDefs'
   import {
@@ -30,6 +31,11 @@
     FALLBACK_ICON,
   } from '../stores/dragStore'
   import { returnToWatchRack } from '../utils/watchRackDrop'
+  import { isLoanedWatchItem, watchRack } from '../stores/watchDutyStore'
+  import {
+    depositGroupToEstateStorage,
+    depositItemToEstateStorage,
+  } from '../utils/estateStorageDrop'
   import { itemTooltip } from '../actions/itemTooltip'
   import { buildInventorySlots } from './inventorySlots'
   import { inventoryGroupKey, sortBag } from './inventorySort'
@@ -45,7 +51,7 @@
     inventorySortMode,
   } from '../stores/inventorySortSettings'
   import ItemLockButton from './ItemLockButton.svelte'
-  import { groupBagForSelection, splitGroupQty } from './inventoryGroups'
+  import { splitItemLines } from './inventoryGroups'
   import QuantityPopup from './QuantityPopup.svelte'
   import { playerTrade, reservedQuantity } from '../stores/playerTradeStore'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
@@ -164,18 +170,15 @@
     else selected.add(slot.instance_id)
   }
 
-  /** Split merged display stacks across their real bag instances. */
   function dropQty(slot: ItemInstance, qty: number) {
     if (slot.locked) return
-    const key = inventoryGroupKey(slot)
-    const group = groupBagForSelection(
-      $inventoryStore.bag.filter((item) => !item.locked)
-    ).find((g) => g.key === key)
-    if (!group) return
-    const lines = splitGroupQty(group, Math.min(qty, group.totalQty))
-    networkManager.sendDropItems(
-      lines.map((l) => ({ instance_id: l.instanceId, qty: l.qty }))
+    const lines = splitItemLines(
+      $inventoryStore.bag.filter((item) => !item.locked),
+      slot,
+      qty
     )
+    if (lines.length === 0) return
+    networkManager.sendDropItems(lines)
   }
 
   function confirmPendingDrop(qty: number) {
@@ -237,6 +240,10 @@
         groupItems,
       },
       (x, y) => {
+        if (depositGroupToEstateStorage(liveBagIds(groupIds), x, y)) {
+          selected.clear()
+          return
+        }
         if (
           panelEl &&
           !slot.locked &&
@@ -304,6 +311,7 @@
           }
         }
         if (returnToWatchRack(slot.item_def_id, x, y)) return
+        if (depositItemToEstateStorage(slot, x, y)) return
         if (
           panelEl &&
           !pointInRect(x, y, panelEl.getBoundingClientRect()) &&
@@ -329,9 +337,12 @@
   {@const onTable = slot ? reservedQuantity($playerTrade, slot.instance_id) : 0}
   {@const potionWait =
     def && isHealingPotion(def) ? $potionCooldownRemaining : 0}
+  {@const loaned =
+    slot !== null && isLoanedWatchItem(slot.item_def_id, $watchRack)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="grid-cell"
+    class:loaned-slot={loaned}
     class:selected={slot !== null && selected.has(slot.instance_id)}
     class:locked
     class:on-table={onTable > 0}
@@ -370,7 +381,9 @@
 {#if visible}
   <div
     class="inventory-panel"
-    class:drop-target={$dragMeta?.source.type === 'equipped'}
+    class:drop-target={$dragMeta?.source.type === 'equipped' ||
+      $dragMeta?.source.type === 'storage' ||
+      $dragMeta?.source.type === 'rack'}
     role="dialog"
     aria-label={$t('inventory.title')}
     data-panel="inventory"

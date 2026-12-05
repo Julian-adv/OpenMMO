@@ -1,6 +1,6 @@
 import { get } from 'svelte/store'
 import { networkManager } from '../network/socket'
-import { pointInRect } from '../stores/dragStore'
+import { isOverSelector } from '../stores/dragStore'
 import { watchRack } from '../stores/watchDutyStore'
 
 /** With the rack window open, a lent piece goes back on the rack. */
@@ -17,7 +17,6 @@ export function returnToWatchRack(
   x: number,
   y: number
 ): boolean {
-  const panel = document.querySelector('[data-watch-rack]')
-  if (!panel || !pointInRect(x, y, panel.getBoundingClientRect())) return false
+  if (!isOverSelector('[data-watch-rack]', x, y)) return false
   return putOnWatchRack(itemDefId)
 }

@@ -1,0 +1,54 @@
+.loaned-slot {
+  overflow: hidden;
+  border-color: transparent;
+  background: rgba(110, 150, 185, 0.12);
+}
+
+.loaned-slot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, rgba(168, 204, 232, 0.75) 50%, transparent 50%),
+    linear-gradient(90deg, rgba(168, 204, 232, 0.75) 50%, transparent 50%),
+    linear-gradient(180deg, rgba(168, 204, 232, 0.75) 50%, transparent 50%),
+    linear-gradient(180deg, rgba(168, 204, 232, 0.75) 50%, transparent 50%);
+  background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
+  background-size:
+    10px 1.5px,
+    10px 1.5px,
+    1.5px 10px,
+    1.5px 10px;
+  background-position:
+    0 0,
+    0 100%,
+    100% 0,
+    0 0;
+  animation: loaned-slot-march 1.8s linear infinite;
+}
+
+@keyframes loaned-slot-march {
+  from {
+    background-position:
+      0 0,
+      0 100%,
+      100% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      10px 0,
+      -10px 100%,
+      100% 10px,
+      0 -10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loaned-slot::before {
+    animation: none;
+  }
+}

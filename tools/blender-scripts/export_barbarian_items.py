@@ -16,6 +16,10 @@ PARTS = {
     "boots": "boots",
     "bracers": "gloves",
 }
+ICON_ROTATIONS = {
+    "helmet": ("-80", "0", "0"),
+    "pants": ("-80", "0", "0"),
+}
 
 with tempfile.TemporaryDirectory(prefix="barbarian-items-") as temporary:
     for name, part in PARTS.items():
@@ -49,8 +53,9 @@ with tempfile.TemporaryDirectory(prefix="barbarian-items-") as temporary:
             filepath=str(static), export_format="GLB", use_selection=True,
             export_animations=False, export_skins=False, export_extras=False,
         )
+        icon_rotation = ICON_ROTATIONS.get(name, ("-65", "-8", "-12"))
         sys.argv = [str(SCRIPTS / "export_item_asset.py"), "--",
                     "--source", str(static), "--name", f"barbarian_{name}",
                     "--category", "armor", "--size", str(size),
-                    "--icon-rotation", "-65", "-8", "-12", "--exposure", "-1.2"]
+                    "--icon-rotation", *icon_rotation, "--exposure", "-1.2"]
         runpy.run_path(str(SCRIPTS / "export_item_asset.py"), run_name="__main__")

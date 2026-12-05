@@ -3,12 +3,28 @@ import * as THREE from 'three'
 export const standingMotions = new Set([
   'rest',
   'idle1',
+  'idle2',
+  'idle3',
+  'idle4',
+  'idle5',
   'idle_armed',
   'combat_idle',
   'torch_idle1',
+  'torch_idle2',
   'torch_combat_idle',
   'torch_sword_idle1',
+  'stand_pose2',
+  'stand_pose3',
+  'stand_pose4',
+  'weight_shift',
+  'yawn',
+  'fishing_idle',
+  'great_sword_idle',
+  'spear_idle',
 ])
+
+// Standing poses whose bare tiptoe pitches the heeled sole steeper than this also unwind ToeBase.
+const TIPTOE_SOLE_SIN = Math.sin(THREE.MathUtils.degToRad(10))
 
 const parentRotation = new THREE.Quaternion()
 const worldRotation = new THREE.Quaternion()
@@ -63,6 +79,7 @@ export function femaleBootGround(
       )
     : []
   const states = [...offsets, ...legStates, ...armStates]
+  const offsetByName = new Map(offsets.map((entry) => [entry.bone.name, entry]))
   const footAxes = offsets
     .filter(({ bone }) => bone.name.endsWith('Foot'))
     .map(({ bone, rotation }) => {
@@ -73,7 +90,26 @@ export function femaleBootGround(
         new THREE.Vector3(x, 0, z)
           .transformDirection(inverse)
           .applyQuaternion(undo)
-      return { bone, direction: axis(1, 0), forward: axis(0, 1) }
+      const toeEntry = offsetByName.get(bone.name.replace(/Foot$/, 'ToeBase'))
+      let flatToe: THREE.Quaternion | undefined
+      if (toeEntry) {
+        const toeBind = body.skeleton.boneInverses[
+          body.skeleton.bones.indexOf(toeEntry.bone)
+        ]
+          .clone()
+          .invert()
+        const localBind = inverse.clone().multiply(toeBind)
+        flatToe = new THREE.Quaternion()
+          .setFromRotationMatrix(new THREE.Matrix4().extractRotation(localBind))
+          .multiply(toeEntry.rotation)
+      }
+      return {
+        bone,
+        direction: axis(1, 0),
+        forward: axis(0, 1),
+        toe: toeEntry?.bone,
+        flatToe,
+      }
     })
   let applied = false
   const sample = (mesh: THREE.SkinnedMesh, height: number) => {
@@ -158,12 +194,11 @@ export function femaleBootGround(
     applied = true
     model.updateMatrixWorld(true)
     if (standingMotions.has(motion)) {
-      for (const { bone, direction, forward } of footAxes) {
+      for (const { bone, direction, forward, toe, flatToe } of footAxes) {
         const rotation = bone.getWorldQuaternion(worldRotation)
+        const pitchBefore = heading.copy(forward).applyQuaternion(rotation).y
         lateral.copy(direction).applyQuaternion(rotation)
-        horizontal
-          .crossVectors(up, heading.copy(forward).applyQuaternion(rotation))
-          .normalize()
+        horizontal.crossVectors(up, heading).normalize()
         rotation.premultiply(correction.setFromUnitVectors(lateral, horizontal))
         heading.copy(forward).applyQuaternion(rotation)
         rotation.premultiply(
@@ -172,6 +207,9 @@ export function femaleBootGround(
             level.copy(heading).setY(0).normalize()
           )
         )
+        if (toe && flatToe && pitchBefore < -TIPTOE_SOLE_SIN) {
+          toe.quaternion.copy(flatToe)
+        }
         setWorldQuaternion(bone, rotation)
       }
     }

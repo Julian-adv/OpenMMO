@@ -22,6 +22,7 @@ export type OverlayId =
   | 'instrument'
   | 'inventory'
   | 'trade'
+  | 'estateStorage'
   | 'playerTrade'
   | 'stall'
   | 'settings'
@@ -70,6 +71,7 @@ const OVERLAYS: Record<OverlayId, { layer: number; close?: () => void }> = {
   seasonalEvents: { layer: 0 },
   instrument: { layer: 1 },
   trade: { layer: 1, close: () => shopSession.set(null) },
+  estateStorage: { layer: 1 },
   // Closer registered by the window: once a side is locked Escape
   // must not throw the negotiation away.
   playerTrade: { layer: 1 },
@@ -87,7 +89,7 @@ const OVERLAYS: Record<OverlayId, { layer: number; close?: () => void }> = {
   'party-summon': { layer: 3 },
   bless: { layer: 3 },
   watchOffer: { layer: 3 },
-  watchRack: { layer: 3 },
+  watchRack: { layer: 1 },
 
   maidRoster: { layer: 3 },
   salon: { layer: 3 },

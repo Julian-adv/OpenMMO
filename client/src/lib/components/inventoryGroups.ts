@@ -1,4 +1,4 @@
-import type { ItemInstance } from '../network/networkTypes'
+import type { BagLineItem, ItemInstance } from '../network/networkTypes'
 import { compareInventoryOrder, inventoryGroupKey } from './inventorySort'
 
 /** A displayed group and its backing bag entries. */
@@ -38,6 +38,33 @@ export function groupBagForSelection(
   return [...groups.values()].sort((a, b) =>
     compareInventoryOrder(a.itemDefId, a.totalQty, b.itemDefId, b.totalQty)
   )
+}
+
+/** Split `qty` of a displayed merged stack across its backing instances. */
+export function splitItemLines(
+  items: readonly ItemInstance[],
+  displayItem: ItemInstance,
+  qty: number
+): BagLineItem[] {
+  const key = inventoryGroupKey(displayItem)
+  const lines: BagLineItem[] = []
+  let need = qty
+  for (const item of items) {
+    if (need <= 0) break
+    if (
+      item.item_def_id !== displayItem.item_def_id ||
+      item.enchant !== displayItem.enchant ||
+      inventoryGroupKey(item) !== key
+    ) {
+      continue
+    }
+    const take = Math.min(need, item.quantity)
+    if (take > 0) {
+      lines.push({ instance_id: item.instance_id, qty: take })
+      need -= take
+    }
+  }
+  return lines
 }
 
 /** Allocates one request. Reuse `createGroupAllocator` for shared groups. */

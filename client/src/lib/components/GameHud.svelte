@@ -309,6 +309,7 @@
     {#if !watchMode}
       <TradeWindow />
       <EstateStorageWindow />
+      <WatchRackWindow />
       <PlayerTradeWindow />
       <StallWindow />
       <TradeOfferToast />
@@ -599,7 +600,6 @@
   {/if}
 
   <WatchOfferDialog />
-  <WatchRackWindow />
   <MaidRosterWindow />
 
   {#if $salonSession}

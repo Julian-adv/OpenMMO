@@ -1,4 +1,5 @@
 <script lang="ts">
+  import './loanedSlot.css'
   import { locale, t } from '../i18n'
   import { itemDisplayName } from '../data/itemDefs'
   import ItemLockButton from './ItemLockButton.svelte'
@@ -28,11 +29,12 @@
     dragMeta,
     startDrag,
     isSlotCompatible,
-    pointInRect,
+    isOverInventory,
     isOverAnyDialog,
     FALLBACK_ICON,
   } from '../stores/dragStore'
   import { putOnWatchRack, returnToWatchRack } from '../utils/watchRackDrop'
+  import { isLoanedWatchItem, watchRack } from '../stores/watchDutyStore'
   import { itemTooltip } from '../actions/itemTooltip'
   import { draggablePanel } from '../actions/draggablePanel'
   import CharacterStatusPane from './CharacterStatusPane.svelte'
@@ -181,8 +183,7 @@
         icon: def?.icon ?? FALLBACK_ICON,
       },
       (x, y) => {
-        const invPanel = document.querySelector('[data-panel="inventory"]')
-        if (invPanel && pointInRect(x, y, invPanel.getBoundingClientRect())) {
+        if (isOverInventory(x, y)) {
           networkManager.sendUnequipItem(slot)
           return
         }
@@ -347,9 +348,14 @@
                   : !blocked &&
                     draggedItem &&
                     isSlotCompatible(draggedItem.equipSlot, stored))}
+              {@const loaned =
+                !ammo &&
+                item != null &&
+                isLoanedWatchItem(item.item_def_id, $watchRack)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 class="equip-slot"
+                class:loaned-slot={loaned}
                 class:blocked
                 class:drop-target={isDropTarget}
                 style="top:{top}%;left:{left}%"

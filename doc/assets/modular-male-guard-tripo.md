@@ -68,7 +68,7 @@ Tripo API, 유료 API 크레딧. [Tripo 이용 조건](https://developers.tripo3
 
 ## 게임 연결
 
-- 아이템 `guard_helmet`(guard 2), `guard_top`(5), `guard_pants`(1), `guard_gloves`(1), `guard_boots`(1), `guard_tabard`(망토 칸, `capeColor #c7a682`): 2026-12-01부터 리네아 옷가게에서 판다(60실버, 2골드 50실버, 25실버, 20실버, 25실버, 망토 40실버). 거래 가능(사용자 결정). 아이콘과 바닥 모델은 `export_outfit_items.py --outfit guard --texture-size 512`.
+- 아이템 `guard_helmet`(guard 2), `guard_top`(5), `guard_pants`(1), `guard_gloves`(1), `guard_boots`(1), `guard_tabard`(망토 칸, `capeColor #c7a682`): 2026-12-01부터 리네아 옷가게에서 판다(60실버, 2골드 50실버, 25실버, 20실버, 25실버, 망토 40실버). 거래 가능(사용자 결정). 아이콘과 바닥 모델은 `export_outfit_items.py --outfit guard --texture-size 512`(`guard_top.png`는 `--parts top --icons-only --icon-rotation -75 0 0 --turn 18`, `guard_pants.png`는 `--parts pants --icons-only --icon-rotation -80 0 0 --turn 10`, `guard_boots.png`는 `--parts boots --icons-only --icon-rotation -80 0 0 --turn 18`, `guard_tabard.png`는 `--parts tabard --icons-only --icon-rotation -78 0 0 --turn 15`).
 - 타바드는 `capeColor`가 있어 서버에서는 망토다. 염색약, 그림 전사, 가문 문장, NPC 문장이 그대로 적용된다. 클라이언트는 바닥 모델 이름으로 타바드를 알아보고(`utils/tabard.ts`) 망토 천 대신 피팅된 부위를 보인다.
 - `data-src/npcs.csv`의 Karl: 창과 위 여섯 아이템 착용, 문장 `aldermark`, 성별 male. NPC 옷 판매·선물은 2026-12-01 폐지했다.
 - `modelPaths.ts`에서 Karl의 `guard.glb` 지정을 지웠다. `guard.glb`는 **[미사용]**이다.

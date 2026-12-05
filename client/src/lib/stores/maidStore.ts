@@ -5,6 +5,7 @@ export type MaidShift = 'Day' | 'Night'
 
 export const MAID_SOUP = 'maid_soup'
 export const SOUP_POT = 'furniture_soup_pot'
+export const UNIFORM_WARDROBE = 'furniture_uniform_wardrobe'
 export const SHIFT_WAGE = 20_000
 export const OFFICE_FEE_PERCENT = 10
 export const MAX_DAYS = 30

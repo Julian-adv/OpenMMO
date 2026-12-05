@@ -44,6 +44,13 @@ def export_glb(objects, out_path) -> None:
     print(f"wrote {out_path}")
 
 
+DEFAULT_STUDIO_LIGHTS = (
+    ((0.7, -0.9, 1.1), 45),
+    ((-1.0, -0.6, 0.4), 14),
+    ((-0.4, 1.0, 0.8), 22),
+)
+
+
 def add_light(location, energy, size, aim=(0, 0, 0)) -> None:
     light = bpy.data.lights.new("key", "AREA")
     light.energy = energy
@@ -54,6 +61,24 @@ def add_light(location, energy, size, aim=(0, 0, 0)) -> None:
         (Vector(aim) - Vector(location)).to_track_quat("-Z", "Y").to_euler()
     )
     bpy.context.collection.objects.link(obj)
+
+
+def setup_icon_studio(
+    lights=DEFAULT_STUDIO_LIGHTS,
+    bg_color=(0.55, 0.57, 0.62, 1),
+    bg_strength=1.2,
+    exposure=0.0,
+) -> bpy.types.Scene:
+    for location, energy in lights:
+        add_light(location, energy, 1.5)
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new("IconWorld")
+    scene.world.use_nodes = True
+    background = scene.world.node_tree.nodes["Background"]
+    background.inputs["Color"].default_value = bg_color
+    background.inputs["Strength"].default_value = bg_strength
+    scene.view_settings.exposure = exposure
+    return scene
 
 
 def render_icon(objects, out_path, pivot_rotation, margin=1.04) -> None:

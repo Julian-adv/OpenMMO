@@ -1,4 +1,5 @@
 <script lang="ts">
+  import './containerPanel.css'
   import { locale, t } from '../i18n'
   import { getItemDef, itemDisplayName } from '../data/itemDefs'
   import { networkManager } from '../network/socket'
@@ -7,15 +8,23 @@
   import {
     FALLBACK_ICON,
     dragMeta,
-    pointInRect,
+    isOverInventory,
+    isOverSelector,
     startDrag,
   } from '../stores/dragStore'
   import { watchRack } from '../stores/watchDutyStore'
+  import { draggablePanel } from '../actions/draggablePanel'
   import { itemTooltip } from '../actions/itemTooltip'
+  import { buildInventorySlots } from './inventorySlots'
 
-  const SLOTS = 4
+  const RACK_COLUMNS = 4
+  const RACK_MIN_ROWS = 6
 
   const rack = $derived($watchRack)
+  const isOpen = $derived(rack !== null)
+  const cells = $derived(
+    buildInventorySlots(rack?.onRack ?? [], RACK_COLUMNS, RACK_MIN_ROWS)
+  )
   /** A lent piece is being dragged from the bag or the body: it can land here. */
   const returning = $derived(
     $dragMeta !== null &&
@@ -26,7 +35,7 @@
   const close = () => watchRack.set(null)
 
   $effect(() => {
-    if (rack) return mountOverlay('watchRack', close)
+    if (isOpen) return mountOverlay('watchRack', close)
   })
 
   /** Lent pieces the player holds, in the bag or worn. */
@@ -60,40 +69,70 @@
         icon: def?.icon ?? FALLBACK_ICON,
       },
       (x, y) => {
-        const over = (selector: string) =>
-          [...document.querySelectorAll<HTMLElement>(selector)].some((el) =>
-            pointInRect(x, y, el.getBoundingClientRect())
-          )
-        if (over('.character-panel')) move(itemDefId, true, true)
-        else if (over('[data-panel="inventory"]')) move(itemDefId, true, false)
+        if (isOverSelector('.character-panel', x, y))
+          move(itemDefId, true, true)
+        else if (isOverInventory(x, y)) move(itemDefId, true, false)
       }
     )
   }
 </script>
 
 {#if rack}
-  {@const cells = [
-    ...rack.onRack,
-    ...Array<null>(Math.max(0, SLOTS - rack.onRack.length)).fill(null),
-  ]}
   <div
-    class="watch-rack"
+    class="container-panel"
     class:drop-target={returning}
     role="dialog"
     aria-label={$t('watch.rack.title')}
+    data-panel="watchRack"
     data-watch-rack
+    use:draggablePanel={'watchRack'}
   >
-    <header class="panel-header">
+    <div class="panel-header" data-drag-handle>
       <span class="panel-title">{$t('watch.rack.title')}</span>
-      <button class="close-btn" onclick={close} aria-label="Close">×</button>
-    </header>
+      <button class="close-btn" onclick={close} aria-label={$t('common.close')}
+        >&times;</button
+      >
+    </div>
 
-    <div class="rack-grid">
+    <p class="container-hint">
+      {$t(
+        rack.owed.length === 0
+          ? 'watch.rack.takeHint'
+          : rack.returnable
+            ? 'watch.rack.putHint'
+            : 'watch.rack.keepHint'
+      )}
+    </p>
+
+    {#if rack.owed.length > 0}
+      <div class="owed-section">
+        <span class="owed-label">{$t('watch.rack.owedLabel')}</span>
+        <div class="owed-list">
+          {#each rack.owed as id (id)}
+            {@const def = getItemDef(id)}
+            <span class="owed-chip" class:missing={!held.has(id)}>
+              {#if def}
+                <img
+                  class="owed-icon"
+                  src="/items/{def.icon}"
+                  alt=""
+                  draggable="false"
+                />
+              {/if}
+              <span>{itemDisplayName(id, 0, $locale)}</span>
+            </span>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    <div class="container-grid">
       {#each cells as id, i (i)}
         {@const def = id ? getItemDef(id) : null}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="grid-cell"
+          class:occupied={id !== null}
           use:itemTooltip={def ? { def, side: 'right' } : null}
           ondblclick={() => {
             if (id) move(id, true, true)
@@ -114,15 +153,6 @@
       {/each}
     </div>
 
-    <p class="hint">
-      {$t(
-        rack.owed.length === 0
-          ? 'watch.rack.takeHint'
-          : rack.returnable
-            ? 'watch.rack.putHint'
-            : 'watch.rack.keepHint'
-      )}
-    </p>
     {#if rack.returnable && missing.length > 0}
       <button
         class="settle"
@@ -135,90 +165,55 @@
 {/if}
 
 <style>
-  .watch-rack {
-    --slot: 64px;
-    position: fixed;
-    top: 22%;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 45;
-    display: flex;
-    flex-direction: column;
-    width: max-content;
-    max-width: calc(100vw - 32px);
+  .owed-section {
+    width: 0;
+    min-width: 100%;
+    margin: 0 0 8px;
+    padding: 6px 8px;
     box-sizing: border-box;
-    padding: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 10px;
-    background: rgba(6, 10, 14, 0.88);
-    backdrop-filter: blur(4px);
-    color: #e6edf3;
-    font-family: 'Noto Sans KR', sans-serif;
-    font-size: 12px;
-    pointer-events: auto;
-    user-select: none;
+    border: 1px solid rgba(95, 212, 255, 0.25);
+    border-radius: 6px;
+    background: rgba(16, 42, 58, 0.45);
   }
-  .watch-rack.drop-target {
-    border-color: rgba(88, 255, 88, 0.5);
-    box-shadow: inset 0 0 12px rgba(88, 255, 88, 0.15);
-  }
-  .panel-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding-bottom: 8px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.15);
-    margin-bottom: 8px;
-  }
-  .panel-title {
-    font-size: 14px;
+
+  .owed-label {
+    display: block;
+    margin-bottom: 5px;
+    color: #8be6ff;
+    font-size: 11px;
     font-weight: 700;
-    color: #f0c040;
   }
-  .close-btn {
-    background: none;
-    border: none;
-    color: #9fb2c3;
-    font-size: 18px;
-    cursor: pointer;
-    padding: 0 2px;
-    line-height: 1;
-  }
-  .close-btn:hover {
-    color: #fff;
-  }
-  .rack-grid {
-    display: grid;
-    grid-template-columns: repeat(4, var(--slot));
-    grid-auto-rows: var(--slot);
-    gap: 6px;
-  }
-  .grid-cell {
-    position: relative;
-    box-sizing: border-box;
+
+  .owed-list {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 4px;
-    touch-action: none;
+    flex-wrap: wrap;
+    gap: 5px;
   }
-  .item-icon {
-    position: absolute;
-    inset: 0;
-    margin: auto;
-    width: 90%;
-    height: 90%;
+
+  .owed-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px 2px 4px;
+    border: 1px solid rgba(95, 212, 255, 0.35);
+    border-radius: 4px;
+    background: rgba(9, 24, 36, 0.78);
+    color: #e6f6ff;
+    font-size: 11px;
+  }
+
+  .owed-chip.missing {
+    border-color: rgba(240, 140, 120, 0.5);
+    color: #ffb8aa;
+  }
+
+  .owed-icon {
+    width: 16px;
+    height: 16px;
     object-fit: contain;
     image-rendering: pixelated;
   }
-  .hint {
-    width: 0;
-    min-width: 100%;
-    margin: 8px 0 0;
-    color: #9fb2c3;
-    line-height: 1.45;
-  }
+
   .settle {
     margin-top: 8px;
     padding: 7px 10px;

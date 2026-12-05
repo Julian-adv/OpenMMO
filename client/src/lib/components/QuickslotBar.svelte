@@ -36,7 +36,12 @@
     resolveQuickslot,
     quickslotAction,
   } from '../stores/quickslotStore'
-  import { dragMeta, dragPos, quickslotAt } from '../stores/dragStore'
+  import {
+    canBindQuickslot,
+    dragMeta,
+    dragPos,
+    quickslotAt,
+  } from '../stores/dragStore'
   import { itemTooltip } from '../actions/itemTooltip'
   import { instrumentPanelVisible } from '../stores/instrumentStore'
   import { skillsStore } from '../stores/skillsStore'
@@ -83,9 +88,8 @@
     })
   })
 
-  // Match the drop handler's target.
   const dropIndex = $derived(
-    $dragMeta && ('skill' in $dragMeta || $dragMeta.groupItems === undefined)
+    $dragMeta && canBindQuickslot($dragMeta)
       ? quickslotAt($dragPos.x, $dragPos.y)
       : -1
   )

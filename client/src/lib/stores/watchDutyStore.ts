@@ -31,6 +31,20 @@ export const watchDuty = writable<WatchDuty | null>(null)
 export const watchOffer = writable<WatchOffer | null>(null)
 export const watchRack = writable<WatchRack | null>(null)
 
+const LOANED_WATCH_ITEMS = new Set([
+  'watch_tabard',
+  'watch_spear',
+  'watch_shovel',
+])
+
+/** Whether an item is guard watch gear lent from the watch house rack. */
+export function isLoanedWatchItem(
+  itemDefId: string,
+  rack: WatchRack | null
+): boolean {
+  return LOANED_WATCH_ITEMS.has(itemDefId) || !!rack?.owed.includes(itemDefId)
+}
+
 /** Whether the recruit has gear to draw from the rack or to put back. */
 export function rackDue(duty: WatchDuty | null): boolean {
   return !!duty && (duty.gear === 'issued') === (duty.stage === 'done')

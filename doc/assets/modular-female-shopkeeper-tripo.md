@@ -66,7 +66,7 @@ OpenAI Codex built-in ImageGen, **ChatGPT Pro 20x**. OpenAI 생성 출력물 이
 
 ## 게임 연결
 
-- 아이템 `shopkeeper_top`, `shopkeeper_pants`, `shopkeeper_boots`: 2026-12-01부터 리네아 옷가게에서 판다(1골드 20실버, 1골드 20실버, 60실버). 아이콘과 바닥 모델은 `export_outfit_items.py --outfit shopkeeper --texture-size 512`.
+- 아이템 `shopkeeper_top`, `shopkeeper_pants`, `shopkeeper_boots`: 2026-12-01부터 리네아 옷가게에서 판다(1골드 20실버, 1골드 20실버, 60실버). 아이콘과 바닥 모델은 `export_outfit_items.py --outfit shopkeeper --texture-size 512`(`shopkeeper_top.png`는 `--parts top --icons-only --icon-rotation -78 0 0 --turn 10`, `shopkeeper_pants.png`는 `--parts pants --icons-only --icon-rotation -80 0 0 --turn 10`).
 - `data-src/npcs.csv`의 Rica: 위 세 아이템 착용, 헤어 `long_wavy`([제작 기록](modular-female-long-wavy-hair.md)), 머리색 `#d9d5cd`, 기본 얼굴.
 - `modelPaths.ts`에서 Rica의 `npc_woman.glb` 지정을 지웠다.
 - 개발 서버에서 Rica가 이 의상과 `long_wavy` 헤어로 가게에 서서 인사하는 것을 확인했다(2026-11-16).

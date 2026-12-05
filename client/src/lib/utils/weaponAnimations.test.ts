@@ -59,6 +59,17 @@ describe('weapon type animations', () => {
     )
     expect(getWeaponAnimation('iron_sword')).toBeUndefined()
     expect(getWeaponAnimation('bow')).toBeUndefined()
+    expect(getWeaponAnimation('greatclub')).toBeUndefined()
+    for (const id of ['snow_shovel', 'watch_shovel']) {
+      const shovel = getWeaponAnimation(id)
+      expect(shovel?.pack).toBe('animations/spear.glb')
+      expect(weaponAnimationClipName(shovel, 'idle', 'walk')).toBe('spear_idle')
+      expect(weaponAnimationClipName(shovel, 'moving', 'walk')).toBe(
+        'spear_walk'
+      )
+      expect(weaponAnimationClipName(shovel, 'moving', 'run')).toBe('spear_run')
+      expect(weaponAnimationClipName(shovel, 'attack', 'walk')).toBeUndefined()
+    }
     expect(weaponAnimationClipName(profile, 'dead', 'walk')).toBeUndefined()
     expect(weaponAnimationClipName(profile, 'interact', 'walk')).toBeUndefined()
   })

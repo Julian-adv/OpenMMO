@@ -10,7 +10,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from icon_render import add_light, render_icon
+from icon_render import render_icon, setup_icon_studio
 
 REPO = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -18,6 +18,7 @@ parser.add_argument("model", nargs="?", default="chair")
 parser.add_argument("--geometry", type=Path)
 parser.add_argument("--yaw", type=float, default=-30)
 parser.add_argument("--tilt", type=float, default=-62)
+parser.add_argument("--exposure", type=float, default=-1.2)
 args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -63,19 +64,7 @@ for obj in meshes:
         vertex.co = (vertex.co - center) * scale
     obj.rotation_euler.z = math.radians(args.yaw)
 
-for position, energy in (
-    ((0.7, -0.9, 1.1), 45),
-    ((-1.0, -0.6, 0.4), 14),
-    ((-0.4, 1.0, 0.8), 22),
-):
-    add_light(position, energy, 1.5)
-scene = bpy.context.scene
-scene.world = bpy.data.worlds.new("IconWorld")
-scene.world.use_nodes = True
-background = scene.world.node_tree.nodes["Background"]
-background.inputs["Color"].default_value = (0.55, 0.57, 0.62, 1)
-background.inputs["Strength"].default_value = 1.2
-scene.view_settings.exposure = -1.2
+setup_icon_studio(exposure=args.exposure)
 render_icon(
     meshes,
     str(REPO / f"client/public/items/objects/{args.model}.png"),

@@ -22,9 +22,22 @@ const profiles = definitions as Partial<
   Record<WeaponType, WeaponAnimationDefinition>
 >
 
+const SNOW_SHOVEL_MODEL = 'weapons/snow_shovel.glb'
+const snowShovelProfile: WeaponAnimationDefinition | undefined = profiles.spear
+  ? {
+      id: profiles.spear.id,
+      pack: profiles.spear.pack,
+      idle: profiles.spear.idle,
+      walk: profiles.spear.walk,
+      run: profiles.spear.run,
+      restIdle: profiles.spear.restIdle,
+    }
+  : undefined
+
 export function weaponAnimationFor(
-  def: Pick<ItemDefinition, 'weaponType'> | undefined
+  def: Pick<ItemDefinition, 'weaponType' | 'worldModel'> | undefined
 ) {
+  if (def?.worldModel === SNOW_SHOVEL_MODEL) return snowShovelProfile
   return def?.weaponType ? profiles[def.weaponType] : undefined
 }
 
