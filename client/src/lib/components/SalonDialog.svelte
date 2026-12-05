@@ -65,8 +65,13 @@
   )
   const close = () => salonSession.set(null)
 
+  const isPreview = $derived((session?.npcPlayerId ?? 0) < 0)
+
   $effect(() => mountOverlay('salon', close))
-  $effect(() => closeOnLeaveOrigin(3.0, close))
+  $effect(() => {
+    if (isPreview) return
+    return closeOnLeaveOrigin(3.0, close)
+  })
 </script>
 
 {#if session && player && current && draft}

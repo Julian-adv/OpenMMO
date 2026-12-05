@@ -11,6 +11,7 @@
   import { gameStore } from '../stores/gameStore'
   import { networkManager } from '../network/socket'
   import { mountOverlay } from '../stores/overlayStack'
+  import { watchMode } from '../stores/watchStore'
   import type { Emblem } from '../utils/familyEmblem'
   import EmblemChip from './EmblemChip.svelte'
 
@@ -85,6 +86,7 @@
 
   function submit(event: Event) {
     event.preventDefault()
+    if (watchMode) return
     const name = head.trim()
     if (!name) return
     networkManager.sendProposeFamilyMerge(name, { ...terms })

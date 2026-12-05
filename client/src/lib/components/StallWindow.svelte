@@ -66,7 +66,7 @@
 
   $effect(() => {
     const id = stallId
-    if (id === undefined) return
+    if (id === undefined || id < 0) return
     return closeOnLeave(
       () => stallManager.stalls.get(id)?.position ?? null,
       5.0,

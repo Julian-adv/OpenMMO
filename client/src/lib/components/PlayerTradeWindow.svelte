@@ -18,6 +18,7 @@
   import QuantityPopup from './QuantityPopup.svelte'
 
   const trade = $derived($playerTrade)
+  const readOnly = $derived(watchMode || (trade?.you.player_id ?? 0) < 0)
 
   // What we've locally staged. Sent whole (never a delta) and replaced by
   // whatever the server echoes back, so the two windows cannot drift.
@@ -30,7 +31,7 @@
     max: number
   } | null>(null)
 
-  const locked = $derived(watchMode || (trade?.you.locked ?? false))
+  const locked = $derived(readOnly || (trade?.you.locked ?? false))
 
   $effect(() => {
     // Adopt the server's copper whenever our side is frozen or reset, so the
@@ -41,7 +42,7 @@
   $effect(() => {
     if (!trade) return
     return mountOverlay('playerTrade', () => {
-      if (watchMode) {
+      if (readOnly) {
         playerTrade.set(null)
         return
       }
@@ -68,7 +69,7 @@
   /** Every request the player makes retires the last error: an update from
    *  the other side must not wipe a refusal before it is read. */
   function act(send: () => void) {
-    if (watchMode) return
+    if (readOnly) return
     playerTradeError.set(null)
     send()
   }
@@ -167,7 +168,7 @@
       <button
         class="close-btn"
         onclick={() =>
-          watchMode
+          readOnly
             ? playerTrade.set(null)
             : networkManager.sendPlayerTradeCancel()}
       >

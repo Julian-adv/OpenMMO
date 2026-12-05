@@ -39,7 +39,7 @@ export function closeOnLeaveNpc(
   onLeave: () => void,
   maxDistance = 5.5
 ): (() => void) | undefined {
-  if (npcId === undefined) return
+  if (npcId === undefined || npcId < 0) return
   return closeOnLeave(
     () => remotePlayerManager.players.get(npcId)?.position ?? null,
     maxDistance,
@@ -52,7 +52,7 @@ export function closeOnLeaveChest(
   onLeave: () => void,
   maxDistance = 4.5
 ): (() => void) | undefined {
-  if (chestId === undefined) return
+  if (chestId === undefined || chestId < 0) return
   return closeOnLeave(
     () => get(estateChests).get(chestId)?.position ?? null,
     maxDistance,

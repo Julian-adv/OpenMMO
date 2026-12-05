@@ -202,7 +202,11 @@
     outline-offset: -2px;
   }
   .owed-section {
-    padding: 8px 10px 4px;
+    width: 0;
+    min-width: 100%;
+    box-sizing: border-box;
+    margin: 0 0 8px;
+    padding: 8px 10px 6px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
     flex-direction: column;

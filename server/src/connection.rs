@@ -427,6 +427,7 @@ fn requires_admin(msg: &ClientMessage) -> bool {
         | ClientMessage::DebugDropItem { .. }
         | ClientMessage::DebugSetTime { .. }
         | ClientMessage::DebugResetDungeonProps { .. }
+        | ClientMessage::DebugPreviewUi { .. }
         | ClientMessage::QuerySeasonalEvents
         | ClientMessage::SetSeasonalEvent { .. } => true,
         ClientMessage::ChatMessage { message } => {
@@ -903,6 +904,14 @@ async fn handle_client_message(
         ClientMessage::DebugResetDungeonProps { entrance_id } => {
             if state.require_in_game("debug dungeon prop reset").is_some() {
                 game_state.debug_reset_dungeon_props(&entrance_id).await;
+            }
+        }
+
+        ClientMessage::DebugPreviewUi { name } => {
+            if let Some(id) = &state.require_in_game("debug preview ui") {
+                game_state
+                    .send_direct_message(id, ServerMessage::DebugPreviewUi { name })
+                    .await;
             }
         }
 

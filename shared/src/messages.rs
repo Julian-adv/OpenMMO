@@ -831,6 +831,9 @@ pub enum ClientMessage {
     DebugResetDungeonProps {
         entrance_id: String,
     },
+    DebugPreviewUi {
+        name: String,
+    },
     /// Operator only, like the Debug* messages.
     QuerySeasonalEvents,
     SetSeasonalEvent {
@@ -2927,6 +2930,10 @@ pub enum ServerMessage {
         state: Option<crate::maid::UniformWardrobeView>,
         error: Option<String>,
     },
+    /// Direct to an admin (and watchers): open a client-side debug UI preview.
+    DebugPreviewUi {
+        name: String,
+    },
     /// Direct to an admin: who `/follow` now shadows, `None` once it ends.
     /// `name` is the target's either way.
     AdminFollowChanged {
@@ -3539,6 +3546,7 @@ impl ServerMessage {
             | Self::MaidDuty { .. }
             | Self::MaidPosting { .. }
             | Self::UniformWardrobeState { .. }
+            | Self::DebugPreviewUi { .. }
             | Self::AdminFollowChanged { .. }
             | Self::FamilyEmblemShown { .. }
             | Self::TradeDeclined { .. }

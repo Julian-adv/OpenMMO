@@ -64,6 +64,9 @@ fn requires_admin_classifies_cheat_messages() {
     assert!(requires_admin(&ClientMessage::DebugDropItem {
         item_def_id: "x".into()
     }));
+    assert!(requires_admin(&ClientMessage::DebugPreviewUi {
+        name: "wardrobe".into()
+    }));
     assert!(requires_admin(&ClientMessage::QuerySeasonalEvents));
     assert!(requires_admin(&ClientMessage::SetSeasonalEvent {
         event: "winter".into(),

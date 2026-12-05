@@ -6,6 +6,7 @@ import { ANNOUNCEMENT_DURATION_MS } from './stores/announcementStore'
 import { gameStore, addChatMessage, isAdminUser } from './stores/gameStore'
 import { worldToTileCell } from './components/game-scene/terrain-utils'
 import { networkManager } from './network/socket'
+import { watchMode } from './stores/watchStore'
 import {
   editorHeightManager,
   editorSplatManager,
@@ -595,6 +596,19 @@ const COMMANDS: Record<string, Command> = {
     },
   },
 
+  '/debug': {
+    desc: 'command.help.debug',
+    admin: true,
+    run: (args) => {
+      if (watchMode) {
+        void import('./utils/debugUiPreview').then(({ runDebugUiCommand }) => {
+          addChatMessage({ text: runDebugUiCommand(args), sender: 'system' })
+        })
+        return
+      }
+      networkManager.sendDebugPreviewUi(args.trim())
+    },
+  },
   '/regrow': {
     desc: 'command.help.regrow',
     admin: true,

@@ -813,6 +813,10 @@ class NetworkManager {
     this.sendMessage({ DebugSetTime: { hour, minute } })
   }
 
+  sendDebugPreviewUi(name: string) {
+    this.sendMessage({ DebugPreviewUi: { name } })
+  }
+
   sendQuerySeasonalEvents() {
     this.sendMessage('QuerySeasonalEvents')
   }
@@ -2124,7 +2128,8 @@ export const networkManager = hmrSingleton(
 // is opened via an explicit OpenShop; this mirrors it with a CloseShop.
 let lastOpenMerchantId: number | null = null
 shopSession.subscribe((session) => {
-  const merchantId = session?.merchantPlayerId ?? null
+  const merchantId =
+    session && session.merchantPlayerId >= 0 ? session.merchantPlayerId : null
   if (merchantId === lastOpenMerchantId) return
   if (lastOpenMerchantId !== null) {
     networkManager.sendCloseShop(lastOpenMerchantId)

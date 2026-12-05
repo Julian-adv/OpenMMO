@@ -929,6 +929,7 @@
   "command.help.cape": "Wear a cape with no item equipped, for fitting work",
   "command.help.cape_depth": "Sink the cape collar into the back: /cape_depth <metres|auto>",
   "command.help.passability": "Toggle the passability overlay",
+  "command.help.debug": "Preview interface windows (/debug <name|close>)",
   "command.help.regrow": "Regenerate grass on your current tile",
   "command.available": "Available commands:",
   "command.admin": "Admin commands:",

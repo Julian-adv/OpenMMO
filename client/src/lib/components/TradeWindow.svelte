@@ -100,7 +100,7 @@
     landAccountError.set(null)
     landTransferPending.set(false)
     transfer = null
-    if (watchMode || merchantId === undefined) return
+    if (watchMode || merchantId === undefined || merchantId < 0) return
     networkManager.sendLandAccount(merchantId)
     const timer = setInterval(() => {
       if (!get(landTransferPending)) networkManager.sendLandAccount(merchantId)
@@ -169,7 +169,7 @@
   const isResident = $derived(session !== null && session.wishlist.length > 0)
 
   $effect(() => {
-    if (!session) return
+    if (!session || session.merchantPlayerId < 0) return
     const merchantId = session.merchantPlayerId
     const timer = setInterval(() => {
       now = Date.now()

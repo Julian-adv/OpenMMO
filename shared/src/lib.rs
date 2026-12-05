@@ -350,7 +350,7 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v192: female `FaceStyle::Mature`.
 /// v193: `MaidDutyView` carries `estate_id`, `shift`, `on_shift`, `on_estate`.
 /// v194: maid uniform wardrobe lending (`ItemInstance.lent`, `MaidDutyView.uniform`, `UniformWardrobe*`).
-pub const PROTOCOL_VERSION: u32 = 194;
+pub const PROTOCOL_VERSION: u32 = 195;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

@@ -929,6 +929,7 @@
   "command.help.cape": "无需装备物品即可穿戴披风以调整外观",
   "command.help.cape_depth": "调整披风领口嵌入背部的深度：/cape_depth <米|auto>",
   "command.help.passability": "切换可通行区域显示",
+  "command.help.debug": "预览界面窗口 (/debug <名称|close>)",
   "command.help.regrow": "重新生成当前地块的草",
   "command.available": "可用命令：",
   "command.admin": "管理员命令：",

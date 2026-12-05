@@ -929,6 +929,7 @@
   "command.help.cape": "調整用にアイテムなしでマントを着用",
   "command.help.cape_depth": "マントの襟を背中に沈める深さ：/cape_depth <メートル|auto>",
   "command.help.passability": "通行可能範囲の表示を切り替える",
+  "command.help.debug": "インターフェース画面をプレビュー (/debug <名前|close>)",
   "command.help.regrow": "現在のタイルの草を再生成",
   "command.available": "使用可能なコマンド：",
   "command.admin": "管理者用コマンド：",

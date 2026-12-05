@@ -336,6 +336,7 @@ export type ClientMessage =
   | { DebugTeleport: { position: Position } }
   | { DebugDropItem: { item_def_id: string } }
   | { DebugSetTime: { hour: number; minute: number } }
+  | { DebugPreviewUi: { name: string } }
   | { DebugResetDungeonProps: { entrance_id: string } }
   | 'QuerySeasonalEvents'
   | { SetSeasonalEvent: { event: string; schedule: SeasonSchedule } }

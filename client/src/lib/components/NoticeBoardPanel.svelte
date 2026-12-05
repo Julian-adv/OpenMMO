@@ -100,8 +100,15 @@
   )
   const pinned = $derived([...session.posts].sort((a, b) => a.id - b.id))
 
+  const isPreview = $derived(
+    'Village' in session.board && session.board.Village.object_id < 0
+  )
+
   $effect(() => mountOverlay('noticeBoard', closeNoticeBoard))
-  $effect(() => closeOnLeaveOrigin(4.5, closeNoticeBoard))
+  $effect(() => {
+    if (isPreview) return
+    return closeOnLeaveOrigin(4.5, closeNoticeBoard)
+  })
   $effect(() => {
     tick().then(() => dialog?.focus())
   })

@@ -929,6 +929,7 @@
   "command.help.cape": "외형 조정을 위해 아이템 없이 망토 착용",
   "command.help.cape_depth": "망토 옷깃의 등 안쪽 깊이 조정: /cape_depth <미터|auto>",
   "command.help.passability": "이동 가능 영역 표시 전환",
+  "command.help.debug": "인터페이스 창 미리보기 (/debug <이름|close>)",
   "command.help.regrow": "현재 타일의 풀 다시 생성",
   "command.available": "사용 가능한 명령어:",
   "command.admin": "관리자 명령어:",

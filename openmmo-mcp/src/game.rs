@@ -636,6 +636,22 @@ impl Game {
                 )
                 .await;
         }
+        if let Some(name) = strip_command(&message, "/debug") {
+            let outcome = if name.is_empty() {
+                "Listed debug UI previews.".to_string()
+            } else {
+                format!("Debug UI: {name}.")
+            };
+            return self
+                .admin_command(
+                    "/debug",
+                    ClientMessage::DebugPreviewUi {
+                        name: name.to_string(),
+                    },
+                    &outcome,
+                )
+                .await;
+        }
         anyhow::ensure!(
             may_say(&message),
             "that chat command is not available to you"

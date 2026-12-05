@@ -584,6 +584,14 @@
   <MailPanel session={$mailSession} />
 {/if}
 
+{#if $landClaimDialog}
+  <LandClaimDialog />
+{/if}
+
+{#if $mergerPledgeOpen}
+  <MergerPledgeDialog />
+{/if}
+
 {#if !watchMode}
   {#if $capeDyeDialog}
     <CapeDyeDialog
@@ -593,14 +601,6 @@
       }}
       onCancel={() => capeDyeDialog.set(null)}
     />
-  {/if}
-
-  {#if $landClaimDialog}
-    <LandClaimDialog />
-  {/if}
-
-  {#if $mergerPledgeOpen}
-    <MergerPledgeDialog />
   {/if}
 
   {#if $bookmarkDialog}

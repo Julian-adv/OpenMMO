@@ -44,8 +44,10 @@
     if (isOpen) return mountOverlay('watchRack', close)
   })
 
+  const rackObjectId = $derived(rack?.objectId)
+
   $effect(() => {
-    if (!isOpen) return
+    if (rackObjectId === undefined || rackObjectId < 0) return
     return closeOnLeaveOrigin(4.5, close)
   })
 

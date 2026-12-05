@@ -25,8 +25,15 @@
   const view = $derived(session.view)
   const unread = $derived(session.letters.filter((l) => !l.read).length)
 
+  const isPreview = $derived(
+    'Village' in session.mailbox && session.mailbox.Village.object_id < 0
+  )
+
   $effect(() => mountOverlay('mailbox', closeMailbox))
-  $effect(() => closeOnLeaveOrigin(4.5, closeMailbox))
+  $effect(() => {
+    if (isPreview) return
+    return closeOnLeaveOrigin(4.5, closeMailbox)
+  })
   $effect(() => {
     tick().then(() => dialog?.focus())
   })

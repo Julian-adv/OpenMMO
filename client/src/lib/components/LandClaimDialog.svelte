@@ -4,6 +4,7 @@
   import { landClaimDialog } from '../stores/landClaimStore'
   import { mountOverlay } from '../stores/overlayStack'
   import { networkManager } from '../network/socket'
+  import { watchMode } from '../stores/watchStore'
   import { land_claim_min_level } from '../wasm/onlinerpg_shared'
 
   function close() {
@@ -12,7 +13,14 @@
 
   function confirm() {
     const claim = $landClaimDialog
-    if (!claim || claim.status !== 'confirm' || claim.refreshing) return
+    if (
+      watchMode ||
+      !claim ||
+      claim.instance_id < 0 ||
+      claim.status !== 'confirm' ||
+      claim.refreshing
+    )
+      return
     landClaimDialog.set({ ...claim, status: 'pending' })
     networkManager.sendLandClaim(claim)
   }

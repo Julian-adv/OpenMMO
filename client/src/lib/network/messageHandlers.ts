@@ -27,14 +27,12 @@ import {
   handleFieldRaidNotice,
 } from './altarMessages'
 import {
-  closeNoticeBoard,
   handleNoticeBoard,
   handleNoticeBoardPapers,
   handleNoticeBoardRefused,
   handleNoticePostView,
 } from '../stores/noticeBoardStore'
 import {
-  closeMailbox,
   handleMailbox,
   handleMailLetter,
   handleMailNotice,
@@ -55,7 +53,6 @@ import {
 import { get } from 'svelte/store'
 import {
   WATCHER_SELF_ID,
-  closeAllWatchAutoPanels,
   closeWatchAutoPanel,
   openWatchAutoPanel,
   watchMode,
@@ -195,6 +192,7 @@ import { tipHatManager } from '../managers/tipHatManager'
 import { closeStallPanel, openStall } from '../stores/stallStore'
 import { mealManager } from '../managers/mealManager'
 import { catchMessage } from './fishingMessages'
+import { closeInteractionWindows } from '../stores/interactionWindows'
 import { earnedTitles } from '../stores/titleStore'
 import { titleNameNow } from '../data/titleDefs'
 import { skillsStore } from '../stores/skillsStore'
@@ -249,22 +247,13 @@ import {
   resetFriendStores,
   MAX_PENDING_FRIEND_REQUESTS,
 } from '../stores/friendStore'
-import {
-  applyImpoundState,
-  impoundSession,
-  openImpound,
-} from '../stores/impoundStore'
+import { applyImpoundState, openImpound } from '../stores/impoundStore'
 import { watchDuty, watchOffer, watchRack } from '../stores/watchDutyStore'
 import { setAdminFollow } from '../stores/followStore'
-import {
-  applySalonResult,
-  openSalonFromChair,
-  salonSession,
-} from '../stores/salonStore'
+import { applySalonResult, openSalonFromChair } from '../stores/salonStore'
 import {
   applyBlessResult,
   applyBookmarks,
-  blessSession,
   openBlessing,
   refuseBookmark,
 } from '../stores/bookmarkStore'
@@ -781,25 +770,7 @@ import {
   applyEstateFurnitureEditResult,
 } from '../stores/estateFurniturePlacementStore'
 import type { EstateChest, EstateTrophyRecord, XpSource } from './networkTypes'
-import { receiveTrophyRecord, shownTrophy } from '../stores/estateTrophyStore'
-
-function closeInteractionWindows() {
-  shopSession.set(null)
-  openEstateChest.set(null)
-  uniformWardrobe.set(null)
-  watchRack.set(null)
-  watchOffer.set(null)
-  maidRoster.set(null)
-  playerTrade.set(null)
-  openStall.set(null)
-  impoundSession.set(null)
-  shownTrophy.set(null)
-  blessSession.set(null)
-  salonSession.set(null)
-  closeNoticeBoard()
-  closeMailbox()
-  closeAllWatchAutoPanels()
-}
+import { receiveTrophyRecord } from '../stores/estateTrophyStore'
 import { TerrainSnapshots, type TerrainSnapshot } from './terrainSnapshots'
 import {
   furniturePurchasePending,
@@ -2327,6 +2298,14 @@ export function handleServerMessage(
       }
       uniformWardrobe.set(data.state ?? null)
       if (!data.state) closeWatchAutoPanel(characterPanelVisible)
+      break
+    case 'DebugPreviewUi':
+      void import('../utils/debugUiPreview').then(({ runDebugUiCommand }) => {
+        addChatMessage({
+          text: runDebugUiCommand(data.name),
+          sender: 'system',
+        })
+      })
       break
     case 'AdminFollowChanged':
       setAdminFollow(
