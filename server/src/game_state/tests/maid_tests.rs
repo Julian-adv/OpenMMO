@@ -289,3 +289,68 @@ async fn without_a_pot_no_guest_is_put_on_the_maid() {
     game.tick_maid_shifts(auth).await;
     assert_eq!(game.maid_waiting(estate.contract).await, 0);
 }
+
+#[tokio::test]
+async fn aid_cot_soup_uses_estate_nightstand_or_head_beside_floor() {
+    use crate::game_state::meal::bedside_spot;
+    use onlinerpg_shared::meal::{Meal, ESTATE_NIGHTSTAND, NIGHTSTAND_SURFACE_Y};
+
+    async fn serve_cot_soup(estate: &Estate) -> Meal {
+        estate.game.tick_maid_shifts(&estate.auth).await;
+        keeper_on_cot(estate).await;
+        estate.game.tick_maid_shifts(&estate.auth).await;
+        estate
+            .game
+            .take_maid_soup(&pid("Hana"), estate.pot.id)
+            .await;
+        walk(&estate.game, "Hana", COT).await;
+        estate
+            .game
+            .serve_meal(&pid("Hana"), estate.cot.id as u32, MAID_SOUP)
+            .await;
+        estate
+            .game
+            .meals
+            .read()
+            .await
+            .values()
+            .next()
+            .unwrap()
+            .meal
+            .clone()
+    }
+
+    let without = hired("no_stand").await;
+    let bowl = serve_cot_soup(&without).await;
+    let cot_placement = crate::game_state::estate_storage::placement(&without.cot);
+    assert_eq!(bowl.position, bedside_spot(&cot_placement, None).0);
+    assert!((bowl.position.y - without.cot.position.y).abs() < 1e-4);
+
+    let with = hired("with_stand").await;
+    let stand_pos = pos3(4.8, 5.0, 5.7);
+    with.game
+        .inventories
+        .write()
+        .await
+        .get_mut(&pid("Keeper"))
+        .unwrap()
+        .bag
+        .push(bag_item(50, ESTATE_NIGHTSTAND, 1));
+    walk(&with.game, "Keeper", stand_pos).await;
+    with.game
+        .place_estate_chest(&pid("Keeper"), 50, stand_pos, 0.0, 0, &with.auth)
+        .await;
+    assert!(
+        with.game
+            .estate_chests
+            .read()
+            .await
+            .all()
+            .any(|c| c.item_def_id == ESTATE_NIGHTSTAND),
+        "nightstand should be placed"
+    );
+    let bowl = serve_cot_soup(&with).await;
+    assert!((bowl.position.x - stand_pos.x).abs() < 1e-4);
+    assert!((bowl.position.z - stand_pos.z).abs() < 1e-4);
+    assert!((bowl.position.y - (stand_pos.y + NIGHTSTAND_SURFACE_Y)).abs() < 1e-4);
+}

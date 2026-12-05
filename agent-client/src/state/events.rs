@@ -225,7 +225,8 @@ impl SharedState {
             | ServerMessage::PlayerTitles { .. }
             // Feedback on our own request.
             | ServerMessage::BookmarkRefused { .. }
-            | ServerMessage::BlessResult { .. } => EventUrgency::Routine,
+            | ServerMessage::BlessResult { .. }
+            | ServerMessage::RespawnOptions { .. } => EventUrgency::Routine,
 
             // Being relocated invalidates our walk targets and floor
             // assumptions; someone else being relocated does not.
@@ -388,6 +389,36 @@ impl SharedState {
         }
         if let Some(p) = self.nearby_players.get_mut(player_id) {
             p.health = health;
+        }
+    }
+
+    fn sync_respawn_options_request(&mut self) {
+        match self.self_player.as_ref() {
+            Some(p) if p.health == 0 && !p.is_official_npc => {
+                if !self.respawn_options_requested {
+                    self.respawn_options_requested = true;
+                    self.pending_commands
+                        .push(ClientMessage::RequestRespawnOptions);
+                }
+            }
+            Some(p) if p.health > 0 => {
+                self.respawn_options = None;
+                self.respawn_options_requested = false;
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn take_respawn_options_request(&mut self) -> bool {
+        if let Some(pos) = self
+            .pending_commands
+            .iter()
+            .position(|cmd| matches!(cmd, ClientMessage::RequestRespawnOptions))
+        {
+            self.pending_commands.remove(pos);
+            true
+        } else {
+            false
         }
     }
 
@@ -555,7 +586,7 @@ impl SharedState {
         // Update tracked state from certain messages
         let mut slipped: Option<String> = None;
         match &msg {
-            ServerMessage::JoinSuccess { player, .. } => {
+            ServerMessage::JoinSuccess { player, is_admin } => {
                 if let Some(id) = self.self_player_id {
                     let mut world = self.world_cache.write().unwrap();
                     world.remove_fence_view(id);
@@ -564,7 +595,10 @@ impl SharedState {
                 self.in_game = true;
                 self.self_player_id = Some(player.id);
                 self.self_player = Some(player.clone());
+                self.self_is_admin = *is_admin;
                 self.self_mana = None;
+                self.respawn_options = None;
+                self.respawn_options_requested = false;
                 self.ability_ready_at.clear();
                 self.buff_expires_at.clear();
                 self.player_trade = Default::default();
@@ -651,6 +685,24 @@ impl SharedState {
                     }
                 }
                 self.latest_player_moves.remove(&player.id);
+            }
+            ServerMessage::RespawnOptions {
+                estate,
+                family_seat,
+                nearby,
+                estate_maid,
+                family_seat_maid,
+                nearby_maid,
+            } => {
+                self.respawn_options = Some(super::RespawnOptions {
+                    estate: *estate,
+                    family_seat: *family_seat,
+                    nearby: nearby.clone(),
+                    estate_maid: *estate_maid,
+                    family_seat_maid: *family_seat_maid,
+                    nearby_maid: *nearby_maid,
+                });
+                self.respawn_options_replies += 1;
             }
             ServerMessage::DungeonPropState {
                 entrance_id,
@@ -1023,11 +1075,19 @@ impl SharedState {
                 ..
             } => {
                 self.maid_offers = offers.iter().map(|offer| offer.offer_id).collect();
+                self.maid_roster = entries
+                    .iter()
+                    .map(|e| (e.character_id, e.name.clone()))
+                    .collect();
                 let listed = entries
                     .iter()
                     .map(|e| {
+                        let hired = e
+                            .hired
+                            .map(|s| format!(", hired {s:?}"))
+                            .unwrap_or_default();
                         format!(
-                            "{}{} Lv.{} ({} shifts, served {}/{})",
+                            "{}{} Lv.{} ({} shifts, served {}/{}{hired})",
                             e.name,
                             if e.official { " [office]" } else { "" },
                             e.level,
@@ -1863,6 +1923,8 @@ impl SharedState {
             }
             _ => {}
         }
+
+        self.sync_respawn_options_request();
 
         let live = self.is_live(&msg, urgency);
         if urgency == EventUrgency::Urgent

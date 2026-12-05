@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn all_displays_sell_placeable_furniture() {
         let mut displays = std::collections::HashSet::new();
-        assert_eq!(SHOP.products.len(), 30);
+        assert_eq!(SHOP.products.len(), 33);
         for product in &SHOP.products {
             let definition =
                 crate::estate_storage::estate_storage_def(&product.item_def_id).unwrap();
@@ -91,6 +91,8 @@ mod tests {
                     50.0
                 } else if product.item_def_id == "family_chest" {
                     200.0
+                } else if product.item_def_id == "furniture_uniform_wardrobe" {
+                    20.0
                 } else {
                     0.0
                 }
@@ -100,7 +102,7 @@ mod tests {
                 assert!(displays.insert(id));
             }
         }
-        assert_eq!(displays.len(), 33);
+        assert_eq!(displays.len(), 37);
         assert!(!displays.contains(&84));
     }
 

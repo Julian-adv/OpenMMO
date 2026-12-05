@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use onlinerpg_shared::furniture::{solid_occupancy, FurniturePlacement};
 use onlinerpg_shared::meal::{
-    is_servable, Meal, MealSlot, BED_SERVE_Y, BED_TABLE_RADIUS_M, CHAIR_TABLE_RADIUS_M,
+    is_servable, Meal, MealSlot, BED_TABLE_RADIUS_M, CHAIR_TABLE_RADIUS_M, ESTATE_NIGHTSTAND,
     MEAL_EDGE_INSET_M, MEAL_SERVICE_RADIUS_M, NIGHTSTAND, NIGHTSTAND_SURFACE_Y, TABLE_SURFACE_Y,
 };
 use onlinerpg_shared::{Player, PlayerId, ServerMessage};
@@ -96,8 +96,8 @@ fn nearest_within<'a>(
         .map(|(p, _)| p)
 }
 
-/// Where a bedside dish goes: on the nearest nightstand top, or else on the
-/// bed beside the guest's hip. Rotation faces the bed.
+/// Where a bedside dish goes: on the nearest nightstand top, or on the floor
+/// beside the head of the bed when no nightstand is placed.
 pub(crate) fn bedside_spot(
     bed: &FurniturePlacement,
     nightstand: Option<&FurniturePlacement>,
@@ -114,11 +114,11 @@ pub(crate) fn bedside_spot(
             rotation,
         );
     }
-    // Bed origins sit at the foot (local z = 0), the headboard toward -z
-    // (doc/assets/props.md); the plate goes beside the hip, clear of the body.
-    let mut hip = local_to_world(bed, 0.32, -1.1);
-    hip.y += BED_SERVE_Y;
-    (hip, bed.rotation_deg.to_radians())
+    let head = local_to_world(bed, 0.0, -1.85);
+    let beside = local_to_world(bed, 0.70, -1.85);
+    let rotation =
+        onlinerpg_shared::world::bearing_xz(head.x - beside.x, head.z - beside.z).unwrap_or(0.0);
+    (beside, rotation)
 }
 
 /// Table-top point in front of `chair` on `table` for `slot`, and the yaw
@@ -233,6 +233,32 @@ impl GameState {
         Some((bed, nightstand))
     }
 
+    async fn estate_nightstand_near(
+        &self,
+        cot: &onlinerpg_shared::estate_storage::EstateChest,
+        bed: &FurniturePlacement,
+    ) -> Option<FurniturePlacement> {
+        let centre = footprint_centre(bed);
+        let stand = {
+            let chests = self.estate_chests.read().await;
+            chests
+                .around(&centre, BED_TABLE_RADIUS_M)
+                .into_iter()
+                .filter(|c| {
+                    c.estate_id == cot.estate_id
+                        && c.floor_level == cot.floor_level
+                        && c.item_def_id == ESTATE_NIGHTSTAND
+                })
+                .min_by(|a, b| {
+                    a.position
+                        .dist_xz_sq(&centre)
+                        .total_cmp(&b.position.dist_xz_sq(&centre))
+                })
+                .cloned()
+        };
+        stand.as_ref().map(super::estate_storage::placement)
+    }
+
     /// An official NPC sets `item_def_id` in front of the guest on the chair
     /// or bed `seat_object_id`.
     pub async fn serve_meal(&self, player_id: &PlayerId, seat_object_id: u32, item_def_id: &str) {
@@ -327,7 +353,11 @@ impl GameState {
             None
         };
         let spot = match &estate_contract {
-            Some((_, cot)) => Some(bedside_spot(&super::estate_storage::placement(cot), None)),
+            Some((_, cot)) => {
+                let bed = super::estate_storage::placement(cot);
+                let stand = self.estate_nightstand_near(cot, &bed).await;
+                Some(bedside_spot(&bed, stand.as_ref()))
+            }
             None if seat_kind == CHAIR => self
                 .resolve_table(seat_object_id, &guest_position, floor_level)
                 .map(|(chair, table)| plate_spot(&chair, &table, slot)),

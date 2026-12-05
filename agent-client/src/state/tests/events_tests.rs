@@ -813,3 +813,46 @@ fn whispers_stay_urgent_and_background_chat_wakes_as_routine() {
         .iter()
         .any(|line| line.contains("Two please")));
 }
+
+#[test]
+fn defeat_requests_respawn_options_formats_nearby_and_clears_on_respawn() {
+    use onlinerpg_shared::respawn::NearbyShelter;
+    let (mut s, _rx) = test_state();
+    let me = test_player(-1066.0, 3959.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me.clone());
+
+    s.push_event(ServerMessage::PlayerHealthUpdate {
+        player_id: me.id,
+        health: 0,
+        max_health: me.max_health,
+    });
+    assert!(matches!(
+        s.drain_pending_commands().as_slice(),
+        [ClientMessage::RequestRespawnOptions]
+    ));
+
+    s.push_event(ServerMessage::RespawnOptions {
+        estate: false,
+        family_seat: false,
+        nearby: Some(NearbyShelter {
+            estate_id: 2,
+            name: "jake5".into(),
+            distance_m: 12.4,
+        }),
+        estate_maid: false,
+        family_seat_maid: false,
+        nearby_maid: true,
+    });
+
+    let summary = s.format_world_state();
+    assert!(
+        summary.contains("\"nearby\" (jake5's shelter, 12m, maid on shift)"),
+        "expected nearby shelter in world state: {summary}"
+    );
+
+    let mut revived = test_player(-1066.0, 3959.0);
+    revived.health = revived.max_health;
+    s.push_event(ServerMessage::PlayerRespawned { player: revived });
+    assert!(s.respawn_options.is_none());
+}

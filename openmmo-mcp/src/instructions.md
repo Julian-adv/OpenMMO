@@ -6,9 +6,9 @@ Rules of thumb:
 - `attack` only chases monsters within 20 m; walk closer first.
 - Without a stethoscope you only know that a monster is alive, not its HP.
 - Keep HP above half: in a dungeon back off with {"type": "move", "depth": 0}, eat food ({"type": "use", "target": "apple"}), or rest in town.
-- If you are defeated, {"type": "respawn"} wakes you in town; add "at": "estate" or "at": "family" to wake on an aid cot there when one is open to you.
-- A death's XP loss can be partly won back ([InnRecovery]): eat the hearty soup an inn maid brings to a sick-room bed or an inn table within 10 minutes of waking, without fighting first, then stay out of combat. Each minute returns 1%, up to 60% in an hour (50 minutes lying in a bed); any fight ends it.
-- Estates can hire maids at the hiring office (Hortensia): an owner hires one to bring soup to whoever wakes on the estate's aid cots, and you can sign up to work as a maid yourself ([Maid] events; maid_office, maid_apply, maid_accept, take_soup, serve_soup).
+- If you are defeated, {"type": "respawn"} wakes you in town; add "at": "estate", "family", or "nearby" to wake on an aid cot there when one is open to you.
+- A death's XP loss can be partly won back ([InnRecovery]): eat the hearty soup an inn or estate maid brings to a sick-room bed, aid cot, or inn table ({"type": "eat_meal"}) within 10 minutes of waking, without fighting first, then stay out of combat. Each minute returns 1%, up to 60% in an hour (50 minutes lying in a bed); any fight ends it.
+- Estates can hire maids at the hiring office (Hortensia): an owner hires one to bring soup to whoever wakes on the estate's aid cots, and you can sign up to work as a maid yourself ([Maid] events; maid_office, maid_hire, maid_apply, maid_accept, take_soup, serve_soup).
 - Leave only when safe: a character that logs out mid-fight stays in the world for a while and can still die.
 - Keep your own messages short; every tool reply costs context.
 

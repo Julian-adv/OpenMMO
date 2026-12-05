@@ -120,6 +120,15 @@
       ]
     },
     {
+      "objectType": "nightstand",
+      "itemDefId": "furniture_nightstand",
+      "price": 1200,
+      "displayIds": [
+        179,
+        180
+      ]
+    },
+    {
       "objectType": "stone_hearth",
       "itemDefId": "furniture_stone_hearth",
       "price": 12000,

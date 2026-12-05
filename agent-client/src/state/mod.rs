@@ -221,6 +221,16 @@ struct SelfPerformance {
     from: Position,
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RespawnOptions {
+    pub estate: bool,
+    pub family_seat: bool,
+    pub nearby: Option<onlinerpg_shared::respawn::NearbyShelter>,
+    pub estate_maid: bool,
+    pub family_seat_maid: bool,
+    pub nearby_maid: bool,
+}
+
 /// Verses going out one `/recite` at a time. `until` starts as a short
 /// grace (the recite lands before the song does) and follows the song's
 /// clock once one is playing.
@@ -248,6 +258,7 @@ pub struct SharedState {
     pub self_player_id: Option<PlayerId>,
     /// Our own player state (updated from JoinSuccess, GameState, health updates, etc.)
     pub self_player: Option<Player>,
+    pub self_is_admin: bool,
     /// Our own gold in the smallest unit (from GoldUpdate). NPC traders'
     /// wallets are real server-side gold (economy phase 3).
     pub self_gold: Option<i64>,
@@ -315,10 +326,12 @@ pub struct SharedState {
     pub patrol_late: Vec<String>,
     /// Sergeant of the watch the guard captain last offered us.
     pub watch_offered: Option<String>,
-    /// Maid offers waiting for us at the office, newest first.
     pub maid_offers: Vec<i64>,
-    /// The maid contract we work, if any.
+    pub maid_roster: Vec<(i64, String)>,
     pub maid_contract: Option<i64>,
+    pub respawn_options: Option<RespawnOptions>,
+    pub respawn_options_replies: u64,
+    pub(crate) respawn_options_requested: bool,
     /// The fence the last scout found, and how many scouts were answered.
     pub patrol_target: Option<onlinerpg_shared::Position>,
     pub patrol_scouts: u64,
@@ -572,6 +585,7 @@ impl SharedState {
             in_game: false,
             self_player_id: None,
             self_player: None,
+            self_is_admin: false,
             self_gold: None,
             self_mana: None,
             self_temp_health: 0,
@@ -605,7 +619,11 @@ impl SharedState {
             patrol_late: Vec::new(),
             watch_offered: None,
             maid_offers: Vec::new(),
+            maid_roster: Vec::new(),
             maid_contract: None,
+            respawn_options: None,
+            respawn_options_replies: 0,
+            respawn_options_requested: false,
             patrol_target: None,
             patrol_scouts: 0,
             patrol_shovels: 0,

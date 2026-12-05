@@ -81,6 +81,8 @@
   "furniture_rustic_bed.name": "乡村床",
   "furniture_aid_cot.description": "拆封后可放置在自己的领地。倒下的人可以选择在这张床上醒来，谁能使用由主人决定。",
   "furniture_aid_cot.name": "救护床",
+  "furniture_nightstand.description": "拆开后放置在自己的领地。放在救护床旁，雇来的女仆会把汤放在上面。",
+  "furniture_nightstand.name": "床头柜",
   "furniture_soup_pot.description": "拆开后放置在自己的领地。雇来的女仆会从锅里盛汤，端给在救护床上醒来的人。",
   "furniture_soup_pot.name": "汤锅",
   "furniture_uniform_wardrobe.description": "拆开后放置在自己的领地。放在这里的衣服会借给雇来的女仆当作制服。",

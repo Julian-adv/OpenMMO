@@ -1757,6 +1757,42 @@ pub(super) async fn run_turn(
             continue;
         }
 
+        if let AgentAction::EatMeal { meal_id } = action {
+            let mut s = state.lock().await;
+            let resolved = meal_id.or_else(|| {
+                let sp = s.self_player.as_ref()?;
+                s.meals
+                    .values()
+                    .filter(|m| {
+                        !m.eaten
+                            && m.floor_level == sp.floor_level
+                            && (Some(m.for_player) == s.self_player_id
+                                || (sp.object_id == Some(m.seat_object_id)
+                                    && sp.object_type.as_deref() == Some(m.seat_kind.as_str())))
+                    })
+                    .min_by(|a, b| {
+                        a.position
+                            .dist_xz_sq(&sp.position)
+                            .total_cmp(&b.position.dist_xz_sq(&sp.position))
+                    })
+                    .map(|m| m.id)
+            });
+            match resolved {
+                Some(meal_id) => {
+                    if let Err(e) = s
+                        .send_command(onlinerpg_shared::ClientMessage::EatMeal { meal_id })
+                        .await
+                    {
+                        error!("Failed to send eat_meal: {e}");
+                    }
+                }
+                None => s.push_agent_event(
+                    "[MealFailed] No uneaten plate is served at your seat or bed.".to_string(),
+                ),
+            }
+            continue;
+        }
+
         // Smash a breakable prop in our own room: cross to the cell beside it
         // and ask the server, which owns the floor, proximity and kind checks.
         // Only a prop we share a room with counts, the way `open_chest` only
@@ -2202,6 +2238,60 @@ pub(super) async fn run_turn(
                             );
                         }
                     }
+                }
+            }
+            continue;
+        }
+
+        if matches!(action, AgentAction::Respawn { at } if at.as_deref() == Some("nearby")) {
+            let need_fetch = {
+                let mut s = state.lock().await;
+                if s.respawn_options.is_none() {
+                    let seen = s.respawn_options_replies;
+                    let should_send =
+                        !s.respawn_options_requested || s.take_respawn_options_request();
+                    if should_send {
+                        s.respawn_options_requested = true;
+                        match s
+                            .send_command(onlinerpg_shared::ClientMessage::RequestRespawnOptions)
+                            .await
+                        {
+                            Ok(()) => Some(seen),
+                            Err(e) => {
+                                error!("Failed to request respawn options: {e}");
+                                None
+                            }
+                        }
+                    } else {
+                        Some(seen)
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(seen) = need_fetch {
+                wait_for_answer(state, seen, |s| s.respawn_options_replies).await;
+            }
+            let mut s = state.lock().await;
+            let estate_id = s
+                .respawn_options
+                .as_ref()
+                .and_then(|o| o.nearby.as_ref())
+                .map(|n| n.estate_id);
+            match estate_id {
+                Some(estate_id) => {
+                    let cmd = onlinerpg_shared::ClientMessage::RequestRespawn {
+                        place: onlinerpg_shared::respawn::RespawnPlace::Nearby { estate_id },
+                    };
+                    if let Err(e) = s.send_command(cmd).await {
+                        error!("Failed to send nearby respawn: {e}");
+                    }
+                }
+                None => {
+                    s.push_agent_event(
+                        "[RespawnFailed] No nearby public shelter is open where you fell."
+                            .to_string(),
+                    );
                 }
             }
             continue;
@@ -3631,6 +3721,106 @@ mod family_chest_command_tests {
             Ok(ClientMessage::OpenEstateChest { chest_id: 31 })
         ));
     }
+
+    #[tokio::test]
+    async fn respawn_nearby_uses_offered_estate_id_and_reports_when_none() {
+        use onlinerpg_shared::respawn::{NearbyShelter, RespawnPlace};
+
+        let (mut s, mut rx) = test_state();
+        let mut me = test_player(-1066.0, 3959.0);
+        me.health = 0;
+        s.self_player_id = Some(me.id);
+        s.self_player = Some(me);
+        s.respawn_options = Some(crate::state::RespawnOptions {
+            nearby: Some(NearbyShelter {
+                estate_id: 2,
+                name: "jake5".into(),
+                distance_m: 8.0,
+            }),
+            nearby_maid: true,
+            ..Default::default()
+        });
+        let state = Arc::new(Mutex::new(s));
+        let response =
+            serde_json::json!({"actions":[{"type":"respawn","at":"nearby"}]}).to_string();
+        handle_response(&state, &response, &None, &None, false).await;
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::RequestRespawn {
+                place: RespawnPlace::Nearby { estate_id: 2 }
+            })
+        ));
+
+        state.lock().await.respawn_options = Some(crate::state::RespawnOptions::default());
+        handle_response(&state, &response, &None, &None, false).await;
+        assert!(rx.try_recv().is_err());
+        let events = state.lock().await.drain_agent_events();
+        assert!(
+            events.iter().any(|e| e.contains("[RespawnFailed]")),
+            "expected failure event, got {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn maid_hire_resolves_roster_name_and_shift() {
+        use onlinerpg_shared::maid::MaidShift;
+        use onlinerpg_shared::PlayerId;
+
+        let (mut s, mut rx) = test_state();
+        let mut manager = test_player(1.0, 1.0);
+        manager.id = PlayerId::from(9);
+        manager.name = "Hortensia".into();
+        manager.is_official_npc = true;
+        s.nearby_players.insert(manager.id, manager);
+        s.maid_roster = vec![(42, "Fenna".into())];
+        let state = Arc::new(Mutex::new(s));
+
+        let response = serde_json::json!({
+            "actions": [{"type": "maid_hire", "target": "fenna", "shift": "night", "days": 3}]
+        })
+        .to_string();
+        handle_response(&state, &response, &None, &None, false).await;
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::MaidOffer {
+                npc_player_id,
+                maid_character_id: 42,
+                shift: MaidShift::Night,
+                days: 3,
+            }) if npc_player_id == PlayerId::from(9)
+        ));
+    }
+
+    #[tokio::test]
+    async fn eat_meal_picks_served_plate_and_sends_eat_meal() {
+        use onlinerpg_shared::meal::Meal;
+
+        let (mut s, mut rx) = test_state();
+        let me = test_player(0.0, 0.0);
+        s.self_player_id = Some(me.id);
+        s.self_player = Some(me.clone());
+        s.meals.insert(
+            77,
+            Meal {
+                id: 77,
+                item_def_id: onlinerpg_shared::maid::MAID_SOUP.into(),
+                seat_object_id: 1770,
+                seat_kind: onlinerpg_shared::respawn::AID_COT.into(),
+                for_player: me.id,
+                position: me.position,
+                rotation: 0.0,
+                floor_level: 0,
+                eaten: false,
+            },
+        );
+        let state = Arc::new(Mutex::new(s));
+        let response = serde_json::json!({"actions": [{"type": "eat_meal"}]}).to_string();
+        handle_response(&state, &response, &None, &None, false).await;
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::EatMeal { meal_id: 77 })
+        ));
+    }
 }
 
 /// A player maid's office and shift actions (doc/MAID_HIRE.md): the command
@@ -3652,6 +3842,36 @@ async fn maid_command(
         AgentAction::MaidApply { intro } => manager().map(|npc_player_id| Msg::MaidApply {
             npc_player_id,
             intro: intro.clone(),
+        }),
+        AgentAction::MaidHire {
+            target,
+            shift,
+            days,
+        } => manager().and_then(|npc_player_id| {
+            let shift = match shift.trim().to_ascii_lowercase().as_str() {
+                "day" => onlinerpg_shared::maid::MaidShift::Day,
+                "night" => onlinerpg_shared::maid::MaidShift::Night,
+                _ => return Err("Specify shift as \"day\" or \"night\".".to_string()),
+            };
+            let needle = target.trim();
+            let maid_character_id = needle
+                .parse::<i64>()
+                .ok()
+                .or_else(|| {
+                    s.maid_roster
+                        .iter()
+                        .find(|(_, name)| name.eq_ignore_ascii_case(needle))
+                        .map(|(id, _)| *id)
+                })
+                .ok_or_else(|| {
+                    format!("Unknown maid '{needle}'; check the roster with maid_office first.")
+                })?;
+            Ok(Msg::MaidOffer {
+                npc_player_id,
+                maid_character_id,
+                shift,
+                days: *days,
+            })
         }),
         AgentAction::MaidAccept { offer } => manager().and_then(|npc_player_id| {
             let offer_id = offer

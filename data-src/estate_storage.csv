@@ -13,6 +13,7 @@ furniture_chair,chair,0,0.05,90,0.588,0.65,0,3,0,0.15,0.2,0,false
 furniture_table,table,0,0.05,90,1.594,0.974,0,3,0,0.15,0.2,0,false
 furniture_rustic_bed,rustic_bed,0,0.05,90,0.906,2.2,0,3,0,0.15,0.2,0,false
 furniture_aid_cot,aid_cot,0,0.05,90,0.906,2.2,0,3,0,0.15,0.2,0,false
+furniture_nightstand,nightstand,0,0.05,90,0.462,0.5,0,3,0,0.15,0.2,0,false
 furniture_soup_pot,soup_pot,0,0.05,90,0.56,0.662,0,3,0,0.15,0.2,0,false
 furniture_uniform_wardrobe,uniform_wardrobe,20,0.05,90,1.18,0.68,0,3,0.1,0.28,0.55,0,false
 furniture_stone_hearth,stone_hearth,0,0.05,90,1.93,0.696,0,3,0,0.15,0.2,0,false

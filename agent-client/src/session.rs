@@ -430,6 +430,11 @@ async fn handle_incoming(state: &Arc<Mutex<SharedState>>, label: &str, msg: Serv
             | ServerMessage::PlayerTradeError { .. }
     );
     s.push_event(msg);
+    if s.take_respawn_options_request() {
+        let _ = s
+            .send_background_command(ClientMessage::RequestRespawnOptions)
+            .await;
+    }
     if player_trade_event {
         s.drive_player_trade().await;
     }

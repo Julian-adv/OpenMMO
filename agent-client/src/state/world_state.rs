@@ -250,13 +250,42 @@ impl SharedState {
                 self.format_seating(&mut lines);
             }
             if p.health == 0 {
-                lines.push(
+                let mut line = String::from(
                     "You are DEFEATED (HP 0). You do NOT recover on your own and most \
                      actions stay blocked. Respawn now with {\"type\": \"respawn\"} — \
                      the death penalty was already paid when you fell; respawning \
-                     costs nothing more."
-                        .to_string(),
+                     costs nothing more.",
                 );
+                if let Some(opts) = &self.respawn_options {
+                    let maid = |on| if on { ", maid on shift" } else { "" };
+                    let mut choices = Vec::new();
+                    if opts.estate {
+                        choices.push(format!(
+                            "\"estate\" (your estate{})",
+                            maid(opts.estate_maid)
+                        ));
+                    }
+                    if opts.family_seat {
+                        choices.push(format!(
+                            "\"family\" (family seat{})",
+                            maid(opts.family_seat_maid)
+                        ));
+                    }
+                    if let Some(nearby) = &opts.nearby {
+                        choices.push(format!(
+                            "\"nearby\" ({}'s shelter, {:.0}m{})",
+                            nearby.name,
+                            nearby.distance_m,
+                            maid(opts.nearby_maid)
+                        ));
+                    }
+                    if !choices.is_empty() {
+                        line.push_str(" Open aid cots (add \"at\"): ");
+                        line.push_str(&choices.join("; "));
+                        line.push('.');
+                    }
+                }
+                lines.push(line);
             }
         }
         if let Some(line) = self.format_dungeon_state() {
@@ -761,7 +790,14 @@ Use the readiness status above. Wait for server success or failure feedback."#,
                 }
                 let d_sq = meal.position.dist_xz_sq(&sp.position);
                 let whose = if Some(meal.for_player) == self.self_player_id {
-                    "served to you — you eat it on your own once settled in the chair".to_string()
+                    if meal.eaten {
+                        "served to you".to_string()
+                    } else if sp.is_official_npc {
+                        "served to you — you eat it on your own once settled in the chair"
+                            .to_string()
+                    } else {
+                        "served to you — eat it with eat_meal".to_string()
+                    }
                 } else {
                     format!("served to {}", self.visible_name(&meal.for_player))
                 };

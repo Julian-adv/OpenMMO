@@ -23,6 +23,12 @@ fn reply(result: anyhow::Result<String>) -> CallToolResult {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct LoginParams {
+    /// Optional account profile name (e.g. "jake") to switch between cached Google accounts. Omit or pass "default" for the primary account.
+    account: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct EnterParams {
     /// Character name; the account's first character when omitted.
     character: Option<String>,
@@ -71,10 +77,10 @@ struct SayParams {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "Sign in to OpenMMO with the user's Google account and list their characters. If it answers with a URL and a code, show both to the user and call again once they have signed in."
+        description = "Sign in to OpenMMO with the user's Google account and list their characters. Pass an optional account profile name to switch between accounts. If it answers with a URL and a code, show both to the user and call again once they have signed in."
     )]
-    async fn login(&self) -> CallToolResult {
-        reply(self.game.characters().await)
+    async fn login(&self, Parameters(p): Parameters<LoginParams>) -> CallToolResult {
+        reply(self.game.characters(p.account.as_deref()).await)
     }
 
     #[tool(

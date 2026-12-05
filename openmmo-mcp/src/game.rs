@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use agent_client::driver::{
     adventurer_actions, format_event, run_actions, tick_combat, walk, WalkTo, Walked,
 };
-use agent_client::google_auth::{home_dir, DeviceSignIn, GoogleAuth, GoogleAuthConfig};
+use agent_client::google_auth::{
+    home_dir, resolve_cache_path, DeviceSignIn, GoogleAuth, GoogleAuthConfig,
+};
 use agent_client::session::{self, AuthSource, Session, World};
 use agent_client::state::SharedState;
 use agent_client::ws::ClientIdentity;
@@ -28,7 +30,7 @@ const ATTACK_TURN: Duration = Duration::from_secs(20);
 const DEFAULT_RETREAT_HP_PERCENT: u32 = 30;
 
 /// Lines `look` always repeats: what can change under the character.
-const LIVE_PREFIXES: [&str; 10] = [
+const LIVE_PREFIXES: [&str; 11] = [
     "You:",
     "You are DEFEATED",
     "You are indoors",
@@ -39,6 +41,7 @@ const LIVE_PREFIXES: [&str; 10] = [
     "Item on ground:",
     "Campfire nearby:",
     "Your party:",
+    "Plate of ",
 ];
 /// Only a full look lists these: their distances shift with every step.
 const DISTANT_PREFIX: &str = "Dungeon:";
@@ -46,12 +49,49 @@ const DISTANT_PREFIX: &str = "Dungeon:";
 /// Not confidential (RFC 8252 §8.5), but kept out of the repo.
 const BAKED_CLIENT_SECRET: Option<&str> = option_env!("GOOGLE_CLI_CLIENT_SECRET");
 
-fn google_config() -> GoogleAuthConfig {
+fn normalize_profile(account: Option<&str>) -> anyhow::Result<Option<String>> {
+    let Some(raw) = account.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if raw.eq_ignore_ascii_case("default") {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        raw.len() <= 32
+            && raw
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        "account profile name must be 1-32 ASCII letters, digits, '_' or '-'"
+    );
+    Ok(Some(raw.to_ascii_lowercase()))
+}
+
+fn profile_token_cache_from(base: Option<&str>, profile: Option<&str>) -> Option<String> {
+    let Some(name) = profile else {
+        return base.map(str::to_string);
+    };
+    let p = resolve_cache_path(base);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("google");
+    let file = match p.extension().and_then(|s| s.to_str()) {
+        Some(ext) => format!("{stem}-{name}.{ext}"),
+        None => format!("{stem}-{name}"),
+    };
+    Some(p.with_file_name(file).to_string_lossy().into_owned())
+}
+
+fn profile_token_cache(profile: Option<&str>) -> Option<String> {
+    let base = std::env::var("OPENMMO_GOOGLE_CACHE")
+        .ok()
+        .filter(|s| !s.is_empty());
+    profile_token_cache_from(base.as_deref(), profile)
+}
+
+fn google_config(profile: Option<&str>) -> GoogleAuthConfig {
     GoogleAuthConfig {
         client_secret: std::env::var("GOOGLE_CLI_CLIENT_SECRET")
             .ok()
             .or_else(|| BAKED_CLIENT_SECRET.map(str::to_string)),
-        token_cache: std::env::var("OPENMMO_GOOGLE_CACHE").ok(),
+        token_cache: profile_token_cache(profile),
         ..Default::default()
     }
 }
@@ -90,6 +130,22 @@ fn may_say(message: &str) -> bool {
         || PLAYER_COMMANDS
             .iter()
             .any(|command| strip_command(message, command).is_some())
+}
+
+fn parse_time_command(message: &str) -> Option<Result<(u8, u8), &'static str>> {
+    let rest = strip_command(message, "/time")?;
+    let trimmed = rest.trim();
+    let (h_str, m_str) = match trimmed.split_once(':') {
+        Some((h, m)) => (h, Some(m)),
+        None => (trimmed, None),
+    };
+    let valid_part = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !valid_part(h_str) || m_str.is_some_and(|m| !valid_part(m)) {
+        return Some(Err("Usage: /time HH[:MM] (e.g. /time 9:30)"));
+    }
+    let hour = h_str.parse::<u8>().unwrap_or(23).min(23);
+    let minute = m_str.map_or(0, |m| m.parse::<u8>().unwrap_or(59).min(59));
+    Some(Ok((hour, minute)))
 }
 
 fn lines_of(view: &str) -> HashSet<String> {
@@ -166,10 +222,16 @@ enum SignIn {
     In(Arc<Account>),
 }
 
+#[derive(Default)]
+struct Accounts {
+    active: Option<String>,
+    entries: HashMap<Option<String>, SignIn>,
+}
+
 pub struct Game {
     server: String,
     world: World,
-    sign_in: Mutex<SignIn>,
+    accounts: Mutex<Accounts>,
     session: Mutex<Option<Session>>,
     shown: Mutex<HashSet<String>>,
 }
@@ -181,22 +243,29 @@ impl Game {
         Self {
             server,
             world: World::open(terrain, &cache.to_string_lossy(), api_base_url),
-            sign_in: Mutex::new(SignIn::Out),
+            accounts: Mutex::new(Accounts::default()),
             session: Mutex::new(None),
             shown: Mutex::new(HashSet::new()),
         }
     }
 
     async fn account(&self) -> anyhow::Result<Arc<Account>> {
-        let mut sign_in = self.sign_in.lock().await;
-        let account = match &*sign_in {
+        let mut accounts = self.accounts.lock().await;
+        if let Some(SignIn::In(account)) = accounts.entries.get(&accounts.active) {
+            return Ok(Arc::clone(account));
+        }
+        let profile = accounts.active.clone();
+        let sign_in = accounts
+            .entries
+            .entry(profile.clone())
+            .or_insert(SignIn::Out);
+        let account = match sign_in {
             SignIn::In(account) => return Ok(Arc::clone(account)),
             SignIn::Pending { prompt, task } if !task.is_finished() => {
                 anyhow::bail!("Still waiting for Google sign-in. {prompt}")
             }
             SignIn::Pending { .. } => {
-                let SignIn::Pending { task, .. } = std::mem::replace(&mut *sign_in, SignIn::Out)
-                else {
+                let SignIn::Pending { task, .. } = std::mem::replace(sign_in, SignIn::Out) else {
                     unreachable!()
                 };
                 Account {
@@ -205,11 +274,11 @@ impl Game {
                 }
             }
             SignIn::Out => {
-                let config = google_config();
-                if let (Ok(name), Ok(token)) = (
-                    std::env::var("OPENMMO_ACCOUNT"),
-                    std::env::var("OPENMMO_NPC_TOKEN"),
-                ) {
+                let config = google_config(profile.as_deref());
+                let npc_account = profile
+                    .clone()
+                    .or_else(|| std::env::var("OPENMMO_ACCOUNT").ok());
+                if let (Some(name), Ok(token)) = (npc_account, std::env::var("OPENMMO_NPC_TOKEN")) {
                     Account {
                         auth: AuthSource::NpcToken(token),
                         name: Some(name),
@@ -269,7 +338,18 @@ impl Game {
         }
     }
 
-    pub async fn characters(&self) -> anyhow::Result<String> {
+    pub async fn characters(&self, account: Option<&str>) -> anyhow::Result<String> {
+        let profile = normalize_profile(account)?;
+        let switched = {
+            let mut accounts = self.accounts.lock().await;
+            let changed = accounts.active != profile;
+            accounts.active = profile;
+            changed
+        };
+        if switched {
+            *self.session.lock().await = None;
+            self.shown.lock().await.clear();
+        }
         let lobby = self.lobby().await?;
         if lobby.characters.is_empty() {
             return Ok(
@@ -503,6 +583,18 @@ impl Game {
     }
 
     pub async fn say(&self, message: String) -> anyhow::Result<String> {
+        if let Some(parsed) = parse_time_command(&message) {
+            let (hour, minute) = parsed.map_err(|usage| anyhow::anyhow!("{usage}"))?;
+            let state = self.state().await?;
+            {
+                let mut s = state.lock().await;
+                anyhow::ensure!(s.self_is_admin, "only admin characters may use /time");
+                s.send_command(ClientMessage::DebugSetTime { hour, minute })
+                    .await?;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            return Ok(Self::report(&state, &format!("Time set to {hour:02}:{minute:02}.")).await);
+        }
         anyhow::ensure!(
             may_say(&message),
             "that chat command is not available to you"
@@ -582,5 +674,41 @@ mod tests {
                 "[Attack] jake3 -> m1: hit=false dmg=0 critical=false",
             ]
         );
+    }
+
+    #[test]
+    fn account_profile_names_validate_and_map_cache_paths() {
+        use super::{normalize_profile, profile_token_cache_from};
+        assert_eq!(normalize_profile(None).unwrap(), None);
+        assert_eq!(normalize_profile(Some("")).unwrap(), None);
+        assert_eq!(normalize_profile(Some("default")).unwrap(), None);
+        assert_eq!(
+            normalize_profile(Some(" Jake_5 ")).unwrap(),
+            Some("jake_5".into())
+        );
+        assert!(normalize_profile(Some("../etc")).is_err());
+        assert!(normalize_profile(Some("a b")).is_err());
+        let default_named = profile_token_cache_from(None, Some("jake")).unwrap();
+        assert!(
+            default_named.ends_with("google-jake.json"),
+            "{default_named}"
+        );
+        let custom = profile_token_cache_from(Some("/tmp/tokens.json"), Some("jake")).unwrap();
+        assert_eq!(custom, "/tmp/tokens-jake.json");
+        assert_eq!(
+            profile_token_cache_from(Some("/tmp/tokens.json"), None).as_deref(),
+            Some("/tmp/tokens.json")
+        );
+    }
+
+    #[test]
+    fn time_command_parses_hours_and_minutes() {
+        use super::parse_time_command;
+        assert_eq!(parse_time_command("hello"), None);
+        assert_eq!(parse_time_command("/time 6"), Some(Ok((6, 0))));
+        assert_eq!(parse_time_command("/time 9:30"), Some(Ok((9, 30))));
+        assert_eq!(parse_time_command("/time 25:99"), Some(Ok((23, 59))));
+        assert!(matches!(parse_time_command("/time nope"), Some(Err(_))));
+        assert!(matches!(parse_time_command("/time"), Some(Err(_))));
     }
 }

@@ -81,6 +81,8 @@
   "furniture_rustic_bed.name": "素朴なベッド",
   "furniture_aid_cot.description": "開封すると自分の領地に配置できます。倒れた人はこのベッドで目覚めることを選べます。誰が使えるかは持ち主が決めます。",
   "furniture_aid_cot.name": "救護ベッド",
+  "furniture_nightstand.description": "開梱して自分の領地に置きます。救護ベッドのそばに置くと、雇ったメイドがスープをその上に置きます。",
+  "furniture_nightstand.name": "ナイトスタンド",
   "furniture_soup_pot.description": "開梱して自分の領地に置きます。雇ったメイドがこの鍋からスープをよそい、救護ベッドで目覚めた人に運びます。",
   "furniture_soup_pot.name": "スープ鍋",
   "furniture_uniform_wardrobe.description": "開梱して自分の領地に置きます。ここにしまった服を、雇ったメイドが制服として借りて着ます。",

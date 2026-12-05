@@ -303,7 +303,7 @@ fn describe(error_description: Option<String>) -> String {
         .unwrap_or_default()
 }
 
-fn resolve_cache_path(configured: Option<&str>) -> PathBuf {
+pub fn resolve_cache_path(configured: Option<&str>) -> PathBuf {
     if let Some(path) = configured {
         return expand_home(path);
     }
