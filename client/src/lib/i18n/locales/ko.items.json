@@ -543,6 +543,8 @@
   "trophy_serpent_head.description": "최상급 도발의 뿔나팔이 부른 습격에서 깃발을 지켜낸 영주에게 주는 벽걸이 트로피. 영지의 벽에 높여 겁니다. 거래하거나 팔 수 없습니다.",
   "scroll_of_family_return.name": "가문 귀환 주문서",
   "scroll_of_family_return.description": "룬을 읽으면 가문의 본가로 돌아갑니다. 본가에 놓인 귀향의 깔개 위나 안전한 바깥 땅에 도착합니다. 영지가 있는 가문에 속해야 합니다.",
+  "scroll_of_maid_return.name": "근무지 귀환 주문서",
+  "scroll_of_maid_return.description": "인력 사무소에서 지급하는 주문서. 룬을 읽으면 계약한 영지로 이동합니다. 계약이 끝나면 사라집니다.",
   "tuxedo_top.name": "예복 턱시도 재킷",
   "tuxedo_top.description": "새틴 깃을 단 검은 재킷. 흰 셔츠와 금색 조끼 위에 입고 깃에 초승달 두 개 핀을 답니다. 가문 합병식에서 입습니다.",
   "tuxedo_pants.name": "예복 정장 바지",

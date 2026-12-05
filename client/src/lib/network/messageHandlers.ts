@@ -1207,6 +1207,7 @@ export function handleServerMessage(
         // Any teleport settles the summon toast — an accepted one succeeded,
         // and one surviving the player's own departure would mislead.
         pendingPartySummons.set([])
+        maidRoster.set(null)
         break
       }
       const tpDeckY = bridgeManager.findDeckYAt(

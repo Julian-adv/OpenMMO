@@ -132,13 +132,17 @@ pub enum AuthenticatedUseAction {
     LandClaim,
     EstateReturn,
     FamilyReturn,
+    MaidReturn,
     EstateDefense,
 }
 
 impl AuthenticatedUseAction {
     /// The return scrolls that land on an estate.
     pub fn returns_to_estate(action: Option<Self>) -> bool {
-        matches!(action, Some(Self::EstateReturn | Self::FamilyReturn))
+        matches!(
+            action,
+            Some(Self::EstateReturn | Self::FamilyReturn | Self::MaidReturn)
+        )
     }
 }
 

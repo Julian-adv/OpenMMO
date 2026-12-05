@@ -13,7 +13,8 @@
 ## 구현 현황 (2026-12-03)
 
 - 서버 `server/src/game_state/maid.rs`(근무·정산·솥·파견), `server/src/auth_maid.rs`(명부·제안·계약·보증금), `shared/src/maid.rs`(근무조 계산·화면 자료). 영지 구호 침상 서빙은 `meal.rs`의 `serve_meal`, 수프 기한은 `inn_recovery.rs`.
-- 웹 `MaidRosterWindow.svelte`(매니저를 누르면 바로 열린다. 우클릭 메뉴의 메이드 명부 보기도 같다), `MaidDutyChip.svelte`, 솥 클릭(`TakeMaidSoup`), 수프를 든 메이드가 구호 침상을 누르면 `ServeMeal`.
+- 웹 `MaidRosterWindow.svelte`(매니저를 누르면 바로 열린다. 우클릭 메뉴의 메이드 명부 보기도 같다), `MaidDutyChip.svelte`(계약 중 상단 단계별 안내·근무지 이동 버튼), 솥/구호 침상 반짝임(`ClickHintSparkle`), 솥 클릭(`TakeMaidSoup`), 수프를 든 메이드가 구호 침상을 누르면 `ServeMeal`.
+- 근무지 귀환 주문서(`scroll_of_maid_return`): 지원자 메이드가 계약을 수락하면 계약 일수만큼 매니저가 지급하고, 계약한 영지로 이동한다. 거래·판매·보관 불가이며 계약이 끝나면 회수된다.
 - agent-client: 매니저 `maid_desk`, 플레이어 `maid_office`·`maid_apply`·`maid_accept`·`maid_quit`·`take_soup`·`serve_soup`, 공식 메이드는 `MaidPosting`을 받아 솥 곁을 일정으로 쓰고 `SickBedGuest.estate_id` 알림에 솥 → 침상으로 수프를 나른다(`driver/posting.rs`).
 - 새 NPC: 매니저 Hortensia(호르텐시아), 공식 메이드 Tessaly(테살리)·Briony(브라이오니)·Fenna(펜나)(이름 확정 2026-12-03, prod에 같은 이름의 캐릭터 없음).
 - 사무소: 집 `r-24_+74_3`(미용실 북쪽, origin (-1488, 1.2, 4754), 8×7 단층, 남쪽 두짝문). 책상 170 뒤 의자 171에 매니저, 서쪽 벽 의자 172~174에 공식 메이드, 동쪽 벽 의자 175·176은 손님용(`objects/r-02_+04.json`). 밤낮 같은 자리에 앉는다.

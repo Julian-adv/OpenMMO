@@ -348,7 +348,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// (`Maid*` messages, `TakeMaidSoup`, `OfferMaidDesk`, `MaidPosting`),
 /// `Meal.seat_kind` and `SickBedGuest.estate_id` (doc/MAID_HIRE.md).
 /// v192: female `FaceStyle::Mature`.
-pub const PROTOCOL_VERSION: u32 = 192;
+/// v193: `MaidDutyView` carries `estate_id`, `shift`, `on_shift`, `on_estate`.
+pub const PROTOCOL_VERSION: u32 = 193;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

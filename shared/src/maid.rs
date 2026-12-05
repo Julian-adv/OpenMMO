@@ -9,6 +9,8 @@ use crate::entity::PlayerId;
 pub const MAID_MANAGER: &str = "maid_manager";
 /// The soup an estate maid ladles from the pot.
 pub const MAID_SOUP: &str = "maid_soup";
+/// Return scroll issued by the office to commute to the contracted estate.
+pub const MAID_RETURN_SCROLL: &str = "scroll_of_maid_return";
 /// Estate furniture the maid ladles the soup from.
 pub const SOUP_POT: &str = "furniture_soup_pot";
 /// One shift's wage, in copper: the watch's 2 gold.
@@ -169,11 +171,15 @@ pub struct MaidContractView {
     pub as_owner: bool,
 }
 
-/// The maid's duty chip during a shift.
+/// The maid's duty chip while under contract.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaidDutyView {
     pub contract_id: i64,
+    pub estate_id: i64,
     pub estate_name: String,
+    pub shift: MaidShift,
+    pub on_shift: bool,
+    pub on_estate: bool,
     pub clocked_in: bool,
     pub guests: u32,
     pub served: u32,

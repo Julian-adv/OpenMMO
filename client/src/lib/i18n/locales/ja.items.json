@@ -543,6 +543,8 @@
   "trophy_serpent_head.description": "最上級挑発の角笛が呼んだ襲撃から旗を守り抜いた領主に贈られる壁掛けトロフィー。領地の壁に高く掛けます。取引も売却もできません。",
   "scroll_of_family_return.name": "家門帰還の巻物",
   "scroll_of_family_return.description": "ルーンを読むと家門の本家に戻ります。本家の帰郷のラグの上か、安全な屋外に着きます。領地のある家門に属している必要があります。",
+  "scroll_of_maid_return.name": "勤務地帰還の巻物",
+  "scroll_of_maid_return.description": "人材斡旋所から支給される巻物。ルーンを読むと契約した領地へ移動します。契約が終わると消えます。",
   "tuxedo_top.name": "礼装のタキシードジャケット",
   "tuxedo_top.description": "サテンの襟が付いた黒いジャケット。白いシャツと金色のベストの上に着て、襟に二つの三日月のピンを留めます。家門の合併式で着用します。",
   "tuxedo_pants.name": "礼装のスラックス",

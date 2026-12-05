@@ -543,6 +543,8 @@
   "trophy_serpent_head.description": "授予在顶级挑衅号角招来的袭击中守住旗帜的领主的壁挂奖杯。升高挂在领地的墙上。不能交易或出售。",
   "scroll_of_family_return.name": "家族传送卷轴",
   "scroll_of_family_return.description": "诵读符文即可回到家族的本家：落在本家的归乡地毯上或安全的户外地面。需要属于拥有领地的家族。",
+  "scroll_of_maid_return.name": "女仆上班卷轴",
+  "scroll_of_maid_return.description": "由人力事务所发放。诵读符文即可前往签约工作的领地。契约结束时消失。",
   "tuxedo_top.name": "礼服晚宴外套",
   "tuxedo_top.description": "带缎面翻领的黑色外套，穿在白衬衫和金色马甲外面，翻领上别着双新月胸针。在家族合并仪式上穿着。",
   "tuxedo_pants.name": "礼服西裤",

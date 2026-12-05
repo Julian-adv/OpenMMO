@@ -10,6 +10,7 @@
   import { get } from 'svelte/store'
   import * as THREE from 'three'
   import GameSceneEstateFurniturePlacementLayer from './GameSceneEstateFurniturePlacementLayer.svelte'
+  import ClickHintSparkle from '../ClickHintSparkle.svelte'
   import {
     loadEstateFurnitureModel,
     estateFurnitureInteractionData,
@@ -35,8 +36,12 @@
     type FireParticles,
   } from '../../effects/fire-particles'
   import { networkManager } from '../../network/socket'
-  import { inventoryStore } from '../../stores/inventoryStore'
-  import { MAID_SOUP, SOUP_POT } from '../../stores/maidStore'
+  import {
+    maidDuty,
+    maidSoupCount,
+    MAID_SOUP,
+    SOUP_POT,
+  } from '../../stores/maidStore'
   import { AID_COT } from '../../stores/respawnStore'
   import { playPropSound } from '../../managers/sfxManager'
   import { housingManager } from '../../managers/housingManager'
@@ -446,7 +451,7 @@
       if (
         !selecting &&
         chest?.item_def_id === AID_COT &&
-        get(inventoryStore).bag.some((item) => item.item_def_id === MAID_SOUP)
+        get(maidSoupCount) > 0
       ) {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -583,9 +588,61 @@
       lastOpened = opened
     }
   })
+  const carryingMaidSoup = $derived(
+    Boolean(
+      $maidDuty?.on_shift && $maidDuty.waiting.length > 0 && $maidSoupCount > 0
+    )
+  )
+  const maidSparkleTargets = $derived.by(() => {
+    const duty = $maidDuty
+    if (
+      !duty?.on_shift ||
+      duty.waiting.length === 0 ||
+      $currentDungeonDepth > 0 ||
+      !player
+    )
+      return []
+    const waitingCots = carryingMaidSoup
+      ? new Set(duty.waiting.map((guest) => guest.cot_id))
+      : null
+    const targets: {
+      id: number
+      x: number
+      y: number
+      z: number
+      rotation: number
+    }[] = []
+    for (const chest of $estateChests.values()) {
+      if (
+        chest.estate_id !== duty.estate_id ||
+        chest.floor_level !== $playerVisualFloorLevel
+      )
+        continue
+      const match = waitingCots
+        ? chest.item_def_id === AID_COT && waitingCots.has(chest.id)
+        : chest.item_def_id === SOUP_POT
+      if (!match) continue
+      targets.push({
+        id: chest.id,
+        x: unwrapWorldXNear(player.position.x, chest.position.x),
+        y: chest.position.y,
+        z: chest.position.z,
+        rotation: chest.rotation_deg,
+      })
+    }
+    return targets
+  })
 </script>
 
 <T is={group} />
+{#each maidSparkleTargets as target (target.id)}
+  <ClickHintSparkle
+    x={target.x}
+    y={target.y}
+    z={target.z}
+    rotation={target.rotation}
+  />
+{/each}
 {#if placementDefinition}
   {#key `${placementDefinition.itemDefId}:${movingFurnitureId ?? 'new'}`}
     <GameSceneEstateFurniturePlacementLayer

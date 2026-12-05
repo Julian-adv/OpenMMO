@@ -1,9 +1,11 @@
 import { writable } from 'svelte/store'
+import { bagItemCount } from './inventoryStore'
 
 /** Mirrors `onlinerpg_shared::maid` (doc/MAID_HIRE.md). */
 export type MaidShift = 'Day' | 'Night'
 
 export const MAID_SOUP = 'maid_soup'
+export const MAID_RETURN_SCROLL = 'scroll_of_maid_return'
 export const SOUP_POT = 'furniture_soup_pot'
 export const UNIFORM_WARDROBE = 'furniture_uniform_wardrobe'
 export const SHIFT_WAGE = 20_000
@@ -61,7 +63,11 @@ export interface MaidWaitingGuest {
 
 export interface MaidDuty {
   contract_id: number
+  estate_id: number
   estate_name: string
+  shift: MaidShift
+  on_shift: boolean
+  on_estate: boolean
   clocked_in: boolean
   guests: number
   served: number
@@ -81,8 +87,9 @@ export interface MaidRoster {
 
 /** The roster window at the office manager; null when closed. */
 export const maidRoster = writable<MaidRoster | null>(null)
-/** The maid's shift on her estate; null off shift. */
+/** The maid's contract status; null without an active contract. */
 export const maidDuty = writable<MaidDuty | null>(null)
+export const maidSoupCount = bagItemCount(MAID_SOUP)
 
 export function contractEscrow(days: number, official: boolean) {
   const escrow = days * SHIFT_WAGE

@@ -543,6 +543,8 @@
   "trophy_serpent_head.description": "授予在頂級挑釁號角招來的襲擊中守住旗幟的領主的壁掛獎盃。升高掛在領地的牆上。不能交易或出售。",
   "scroll_of_family_return.name": "家族傳送卷軸",
   "scroll_of_family_return.description": "誦讀符文即可回到家族的本家：落在本家的歸鄉地毯上或安全的戶外地面。需要屬於擁有領地的家族。",
+  "scroll_of_maid_return.name": "女僕上班卷軸",
+  "scroll_of_maid_return.description": "由人力事務所發放。誦讀符文即可前往簽約工作的領地。契約結束時消失。",
   "tuxedo_top.name": "禮服晚宴外套",
   "tuxedo_top.description": "帶緞面翻領的黑色外套，穿在白襯衫和金色背心外面，翻領上別著雙新月胸針。在家族合併儀式上穿著。",
   "tuxedo_pants.name": "禮服西褲",

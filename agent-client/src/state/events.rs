@@ -1130,12 +1130,27 @@ impl SharedState {
             ServerMessage::MaidDuty { duty } => {
                 self.maid_contract = duty.as_ref().map(|d| d.contract_id).or(self.maid_contract);
                 if let Some(duty) = duty {
-                    let mut text = format!(
-                        "[Maid] On shift at {}: served {} of {} guests.",
-                        duty.estate_name, duty.served, duty.guests
-                    );
-                    if !duty.clocked_in {
-                        text.push_str(" Go to the estate to clock in.");
+                    let mut text = if duty.on_shift {
+                        format!(
+                            "[Maid] On shift at {}: served {} of {} guests.",
+                            duty.estate_name, duty.served, duty.guests
+                        )
+                    } else {
+                        format!(
+                            "[Maid] Contract at {} ({:?} shift) — waiting for shift to begin.",
+                            duty.estate_name, duty.shift
+                        )
+                    };
+                    if !duty.on_estate {
+                        text.push_str(&format!(
+                            " Go to the estate (or use {} from your bag){}.",
+                            onlinerpg_shared::maid::MAID_RETURN_SCROLL,
+                            if duty.on_shift && !duty.clocked_in {
+                                " to clock in"
+                            } else {
+                                ""
+                            }
+                        ));
                     }
                     for guest in &duty.waiting {
                         text.push_str(&format!(

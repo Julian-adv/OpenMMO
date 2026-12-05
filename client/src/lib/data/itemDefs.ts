@@ -33,6 +33,7 @@ export type AuthenticatedUseAction =
   | 'land_claim'
   | 'estate_return'
   | 'family_return'
+  | 'maid_return'
 
 export interface ItemDefinition {
   id: string

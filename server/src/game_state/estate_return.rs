@@ -34,7 +34,6 @@ impl GameState {
         }
     }
 
-    /// Estate and family return scrolls, told apart by their use action.
     async fn try_estate_return(
         &self,
         player_id: &PlayerId,
@@ -56,13 +55,12 @@ impl GameState {
             return false;
         };
         let auth = auth.clone();
-        let family = action == Some(AuthenticatedUseAction::FamilyReturn);
-        let destination = auth_db(move || {
-            if family {
+        let destination = auth_db(move || match action {
+            Some(AuthenticatedUseAction::FamilyReturn) => {
                 auth.family_return_destination(character_id)
-            } else {
-                Ok(Ok(auth.homestead_destination(character_id)?))
             }
+            Some(AuthenticatedUseAction::MaidReturn) => auth.maid_return_destination(character_id),
+            _ => Ok(Ok(auth.homestead_destination(character_id)?)),
         })
         .await;
         let (plots, rugs) = match destination {

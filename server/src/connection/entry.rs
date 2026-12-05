@@ -404,7 +404,6 @@ pub(super) async fn enter_game(
     game_state
         .greet_watch_recruit(&id, &player.name, auth_service)
         .await;
-    game_state.resend_maid_duty(&id).await;
     game_state.send_player_titles(&id).await;
     game_state
         .player_entered_family(&id, &player.name, family_id, auth_service)
@@ -479,6 +478,7 @@ pub(super) async fn enter_game(
     game_state.add_player(player).await;
     // Stamps last_seen_at at the next flush.
     game_state.mark_dirty(&id).await;
+    game_state.resend_maid_duty(&id).await;
 
     if dungeon_reset_on_login {
         responses.push(ServerMessage::SystemMessage {

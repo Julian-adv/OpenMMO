@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use onlinerpg_shared::maid::{
     next_shift, shift_number, shift_of, shift_wage, MaidContractView, MaidDutyView, MaidEndReason,
     MaidOfferView, MaidPosting, MaidRosterEntry, MaidShift, MaidSpot, MaidWaitingGuest,
-    ABSENT_SHIFTS_END, INTRO_MAX_CHARS, MAID_MANAGER, MAID_SOUP, MAX_DAYS, OFFICIAL_MAX_DAYS,
-    SERVE_WINDOW_MS, SOUP_POT,
+    ABSENT_SHIFTS_END, INTRO_MAX_CHARS, MAID_MANAGER, MAID_RETURN_SCROLL, MAID_SOUP, MAX_DAYS,
+    OFFICIAL_MAX_DAYS, SERVE_WINDOW_MS, SOUP_POT,
 };
 use onlinerpg_shared::respawn::{ShelterAccess, AID_COT};
 use onlinerpg_terrain::land::plot_addr;
@@ -99,11 +99,15 @@ struct CotGuest {
     eat_by_ms: u64,
 }
 
-/// Whether a maid's character is on her estate, alive, now.
+const MAID_CLEAR_ITEMS: [(&str, u32); 2] = [(MAID_SOUP, 0), (MAID_RETURN_SCROLL, 0)];
+
+fn surface_plot(player: &crate::types::Player) -> Option<(i32, i32, u8)> {
+    (player.health > 0 && player.floor_level >= 0)
+        .then(|| plot_key(plot_addr(player.position.x, player.position.z)))
+}
+
 fn on_estate(plots: &HashSet<(i32, i32, u8)>, player: &crate::types::Player) -> bool {
-    player.health > 0
-        && player.floor_level >= 0
-        && plots.contains(&plot_key(plot_addr(player.position.x, player.position.z)))
+    surface_plot(player).is_some_and(|plot| plots.contains(&plot))
 }
 
 /// The office's refusals, translated.
@@ -674,7 +678,7 @@ impl GameState {
             "maid contract ended"
         );
         let maid = PlayerId::of_character(row.maid_character_id);
-        self.remove_maid_soup(&maid, 0).await;
+        self.remove_maid_items(&maid, &MAID_CLEAR_ITEMS).await;
         if row.official {
             self.recall_official_maid(&row).await;
         }
@@ -962,27 +966,51 @@ impl GameState {
         (contract.waiting.len().saturating_sub(placed)) as u32
     }
 
-    fn maid_soup_count(inventory: &onlinerpg_shared::inventory::PlayerInventory) -> u32 {
+    fn maid_item_count(
+        inventory: &onlinerpg_shared::inventory::PlayerInventory,
+        item_def_id: &str,
+    ) -> u32 {
         inventory
             .bag
             .iter()
-            .filter(|item| item.item_def_id == MAID_SOUP)
+            .filter(|item| item.item_def_id == item_def_id)
             .map(|item| item.quantity)
             .sum()
     }
 
-    /// Keep at most `keep` maid soups in the maid's bag.
-    async fn remove_maid_soup(&self, maid: &PlayerId, keep: u32) {
+    fn maid_soup_count(inventory: &onlinerpg_shared::inventory::PlayerInventory) -> u32 {
+        Self::maid_item_count(inventory, MAID_SOUP)
+    }
+
+    async fn remove_maid_items(&self, maid: &PlayerId, limits: &[(&str, u32)]) {
+        let excess = {
+            let inventories = self.inventories.read().await;
+            let Some(inventory) = inventories.get(maid) else {
+                return;
+            };
+            limits
+                .iter()
+                .any(|&(kind, keep)| Self::maid_item_count(inventory, kind) > keep)
+        };
+        if !excess {
+            return;
+        }
         let snapshot = {
             let mut inventories = self.inventories.write().await;
             let Some(inventory) = inventories.get_mut(maid) else {
                 return;
             };
-            let held = Self::maid_soup_count(inventory);
-            if held <= keep {
+            let mut changed = false;
+            for &(kind, keep) in limits {
+                let held = Self::maid_item_count(inventory, kind);
+                if held > keep {
+                    draw_from_bag(&mut inventory.bag, kind, held - keep, true);
+                    changed = true;
+                }
+            }
+            if !changed {
                 return;
             }
-            draw_from_bag(&mut inventory.bag, MAID_SOUP, held - keep, true);
             inventory.clone()
         };
         self.mark_inventory_dirty(maid).await;
@@ -1015,63 +1043,143 @@ impl GameState {
                 continue;
             };
             let keep = self.maid_soup_allowance(&contract, now_shift).await;
-            self.remove_maid_soup(&maid, keep).await;
+            self.remove_maid_items(&maid, &[(MAID_SOUP, keep)]).await;
         }
     }
 
-    fn duty_view(contract: &MaidContract, now_ms: u64) -> MaidDutyView {
+    fn duty_view(
+        contract: &MaidContract,
+        now_shift: i64,
+        now_ms: u64,
+        at_estate: bool,
+    ) -> MaidDutyView {
+        let active = contract.on_shift(now_shift);
         MaidDutyView {
             contract_id: contract.row.id,
+            estate_id: contract.row.estate_id,
             estate_name: contract.row.estate_name.clone(),
-            clocked_in: contract.row.clocked_in,
-            guests: contract.row.guests,
-            served: contract.row.served,
-            waiting: contract
-                .waiting
-                .iter()
-                .map(|g| MaidWaitingGuest {
-                    player_id: g.player_id,
-                    name: g.name.clone(),
-                    cot_id: g.cot_id,
-                    secs_left: (g.deadline_ms.saturating_sub(now_ms) / 1000) as u32,
-                })
-                .collect(),
+            shift: contract.row.maid_shift(),
+            on_shift: active,
+            on_estate: at_estate,
+            clocked_in: active && contract.row.clocked_in,
+            guests: if active { contract.row.guests } else { 0 },
+            served: if active { contract.row.served } else { 0 },
+            waiting: if active {
+                contract
+                    .waiting
+                    .iter()
+                    .map(|g| MaidWaitingGuest {
+                        player_id: g.player_id,
+                        name: g.name.clone(),
+                        cot_id: g.cot_id,
+                        secs_left: (g.deadline_ms.saturating_sub(now_ms) / 1000) as u32,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 
-    /// Tell player maids how their shift goes, when it changed.
+    fn duty_matches(
+        prev: &MaidDutyView,
+        contract: &MaidContract,
+        now_shift: i64,
+        at_estate: bool,
+    ) -> bool {
+        let active = contract.on_shift(now_shift);
+        prev.on_shift == active
+            && prev.on_estate == at_estate
+            && prev.clocked_in == (active && contract.row.clocked_in)
+            && prev.guests == if active { contract.row.guests } else { 0 }
+            && prev.served == if active { contract.row.served } else { 0 }
+            && if active {
+                prev.waiting
+                    .iter()
+                    .map(|w| w.player_id)
+                    .eq(contract.waiting.iter().map(|g| g.player_id))
+            } else {
+                prev.waiting.is_empty()
+            }
+    }
+
+    async fn send_maid_duty_now(&self, contract_id: i64) {
+        let maid = {
+            let office = self.maid_office.lock().await;
+            office
+                .contracts
+                .get(&contract_id)
+                .filter(|c| !c.row.official)
+                .map(|c| PlayerId::of_character(c.row.maid_character_id))
+        };
+        let Some(maid) = maid else {
+            return;
+        };
+        let plot = {
+            let players = self.players.read().await;
+            let Some(player) = players.get(&maid) else {
+                return;
+            };
+            surface_plot(player)
+        };
+        let now_shift = shift_number(self.game_minutes_now());
+        let now_ms = Self::now_ms();
+        let duty = {
+            let mut office = self.maid_office.lock().await;
+            let Some(contract) = office.contracts.get_mut(&contract_id) else {
+                return;
+            };
+            let at_estate = plot.is_some_and(|p| contract.plots.contains(&p));
+            let view = Self::duty_view(contract, now_shift, now_ms, at_estate);
+            contract.last_duty = Some(view.clone());
+            view
+        };
+        self.send_direct_message(&maid, ServerMessage::MaidDuty { duty: Some(duty) })
+            .await;
+    }
+
+    /// Tell player maids how their contract goes, when it changed.
     async fn send_maid_duties(&self, now_shift: i64, now_ms: u64) {
+        let tracked: Vec<(i64, PlayerId)> = {
+            let office = self.maid_office.lock().await;
+            office
+                .contracts
+                .values()
+                .filter(|c| !c.row.official)
+                .map(|c| (c.row.id, PlayerId::of_character(c.row.maid_character_id)))
+                .collect()
+        };
+        if tracked.is_empty() {
+            return;
+        }
+        let presence: Vec<(i64, Option<(i32, i32, u8)>)> = {
+            let players = self.players.read().await;
+            tracked
+                .iter()
+                .filter_map(|(id, maid)| players.get(maid).map(|p| (*id, surface_plot(p))))
+                .collect()
+        };
         let mut sends = Vec::new();
         {
             let mut office = self.maid_office.lock().await;
-            for contract in office.contracts.values_mut() {
-                if contract.row.official {
+            for (id, plot) in presence {
+                let Some(contract) = office.contracts.get_mut(&id) else {
                     continue;
-                }
-                let duty = contract
-                    .on_shift(now_shift)
-                    .then(|| Self::duty_view(contract, now_ms));
-                let same = |a: &Option<MaidDutyView>, b: &Option<MaidDutyView>| match (a, b) {
-                    (Some(a), Some(b)) => {
-                        a.clocked_in == b.clocked_in
-                            && a.guests == b.guests
-                            && a.served == b.served
-                            && a.waiting
-                                .iter()
-                                .map(|w| w.player_id)
-                                .eq(b.waiting.iter().map(|w| w.player_id))
-                    }
-                    (None, None) => true,
-                    _ => false,
                 };
-                if !same(&contract.last_duty, &duty) {
-                    contract.last_duty = duty.clone();
+                let at_estate = plot.is_some_and(|p| contract.plots.contains(&p));
+                let unchanged = contract
+                    .last_duty
+                    .as_ref()
+                    .is_some_and(|prev| Self::duty_matches(prev, contract, now_shift, at_estate));
+                if !unchanged {
+                    let duty = Self::duty_view(contract, now_shift, now_ms, at_estate);
+                    contract.last_duty = Some(duty.clone());
                     sends.push((PlayerId::of_character(contract.row.maid_character_id), duty));
                 }
             }
         }
         for (maid, duty) in sends {
-            self.send_direct_message(&maid, ServerMessage::MaidDuty { duty })
+            self.send_direct_message(&maid, ServerMessage::MaidDuty { duty: Some(duty) })
                 .await;
         }
     }
@@ -1079,21 +1187,28 @@ impl GameState {
     /// On login: the maid's chip again, and an official maid's post at once
     /// so her agent walks to it instead of to the office.
     pub async fn resend_maid_duty(&self, player_id: &PlayerId) {
-        let official = {
+        let found = {
             let mut office = self.maid_office.lock().await;
-            let Some(contract) = office
+            office
                 .contracts
                 .values_mut()
                 .find(|c| c.row.maid_character_id == player_id.character_id())
-            else {
-                return;
-            };
-            contract.last_duty = None;
-            contract.posted = None;
-            contract.dispatched_ms = 0;
-            contract.row.official.then(|| contract.clone())
+                .map(|contract| {
+                    contract.last_duty = None;
+                    contract.posted = None;
+                    contract.dispatched_ms = 0;
+                    (
+                        contract.row.id,
+                        contract.row.official.then(|| contract.clone()),
+                    )
+                })
+        };
+        let Some((contract_id, official)) = found else {
+            self.remove_maid_items(player_id, &MAID_CLEAR_ITEMS).await;
+            return;
         };
         let Some(contract) = official else {
+            self.send_maid_duty_now(contract_id).await;
             return;
         };
         let posting = self.maid_posting(&contract).await;
@@ -1665,20 +1780,39 @@ impl GameState {
             "maid contract signed"
         );
         let plots = self.load_estate_plots(row.estate_id, auth).await;
-        let (estate, maid_name) = (row.estate_name.clone(), row.maid_name.clone());
+        let (contract_id, estate, maid_name) =
+            (row.id, row.estate_name.clone(), row.maid_name.clone());
         self.maid_office
             .lock()
             .await
             .contracts
             .insert(row.id, MaidContract::new(row, plots));
+        let maid_id = PlayerId::of_character(maid);
         let message = localized(
             "server.maidHired",
             format!("{maid_name} is hired for {estate}."),
         )
         .with_param("name", maid_name)
-        .with_param("estate", estate);
-        for id in [PlayerId::of_character(owner), PlayerId::of_character(maid)] {
+        .with_param("estate", estate.clone());
+        for id in [PlayerId::of_character(owner), maid_id] {
             self.send_system_message(&id, message.clone()).await;
+        }
+        if !official {
+            match self.give_items(&maid_id, MAID_RETURN_SCROLL, days).await {
+                Ok(()) => {
+                    let scrolls = localized(
+                        "server.maidScrollsIssued",
+                        format!("You received {days} maid return scroll(s) for {estate}."),
+                    )
+                    .with_param("count", days.to_string())
+                    .with_param("estate", estate);
+                    self.send_system_message(&maid_id, scrolls).await;
+                }
+                Err(error) => {
+                    warn!(%error, contract = contract_id, "Failed to issue maid return scrolls")
+                }
+            }
+            self.send_maid_duty_now(contract_id).await;
         }
         true
     }

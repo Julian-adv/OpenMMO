@@ -629,6 +629,25 @@ impl AuthService {
         }
         Ok(offer)
     }
+
+    pub fn maid_return_destination(
+        &self,
+        character_id: i64,
+    ) -> Result<Result<super::family::EstateDestination, &'static str>, AuthError> {
+        let conn = self.open_connection()?;
+        let estate_id: Option<i64> = conn
+            .query_row(
+                "SELECT estate_id FROM maid_contracts
+                 WHERE maid_character_id=?1 AND ended_ms IS NULL",
+                [character_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(estate_id) = estate_id else {
+            return Ok(Err("You are not under a maid contract."));
+        };
+        Ok(Ok(super::family::estate_destination(&conn, estate_id)?))
+    }
 }
 
 #[cfg(test)]

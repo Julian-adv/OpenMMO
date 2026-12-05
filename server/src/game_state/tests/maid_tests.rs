@@ -1,7 +1,7 @@
 use super::*;
 use onlinerpg_shared::estate_storage::EstateChest;
 use onlinerpg_shared::maid::{
-    next_shift, shift_start_minutes, MaidShift, MAID_SOUP, SHIFT_WAGE, SOUP_POT,
+    next_shift, shift_start_minutes, MaidShift, MAID_RETURN_SCROLL, MAID_SOUP, SHIFT_WAGE, SOUP_POT,
 };
 use onlinerpg_shared::respawn::AID_COT;
 
@@ -353,4 +353,53 @@ async fn aid_cot_soup_uses_estate_nightstand_or_head_beside_floor() {
     assert!((bowl.position.x - stand_pos.x).abs() < 1e-4);
     assert!((bowl.position.z - stand_pos.z).abs() < 1e-4);
     assert!((bowl.position.y - (stand_pos.y + NIGHTSTAND_SURFACE_Y)).abs() < 1e-4);
+}
+
+#[tokio::test]
+async fn hired_maid_receives_return_scrolls_and_loses_them_when_contract_ends() {
+    let estate = hired("return_scroll").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    assert_eq!(
+        bag_count(game, &pid("Hana"), MAID_RETURN_SCROLL).await,
+        2,
+        "one scroll per contracted day"
+    );
+
+    let scroll_id = game.inventories.read().await[&pid("Hana")]
+        .bag
+        .iter()
+        .find(|item| item.item_def_id == MAID_RETURN_SCROLL)
+        .unwrap()
+        .instance_id;
+    let far = pos3(500.0, 0.0, 500.0);
+    walk(game, "Hana", far).await;
+    game.use_estate_return_scroll(&pid("Hana"), scroll_id, auth)
+        .await;
+
+    let landed = game.players.read().await[&pid("Hana")].position;
+    assert!(
+        (landed.x - POT.x).abs() < 20.0 && (landed.z - POT.z).abs() < 20.0,
+        "scroll should carry Hana to Keeper's estate, got {landed:?}"
+    );
+    assert_eq!(bag_count(game, &pid("Hana"), MAID_RETURN_SCROLL).await, 1);
+
+    game.maid_end_contract(&pid("Hana"), estate.contract, auth)
+        .await;
+    assert_eq!(
+        bag_count(game, &pid("Hana"), MAID_RETURN_SCROLL).await,
+        0,
+        "leftover scrolls vanish on end"
+    );
+
+    // A leftover scroll cannot teleport once the contract is over.
+    game.inventories
+        .write()
+        .await
+        .get_mut(&pid("Hana"))
+        .unwrap()
+        .bag
+        .push(bag_item(777, MAID_RETURN_SCROLL, 1));
+    walk(game, "Hana", far).await;
+    game.use_estate_return_scroll(&pid("Hana"), 777, auth).await;
+    assert_eq!(game.players.read().await[&pid("Hana")].position, far);
 }

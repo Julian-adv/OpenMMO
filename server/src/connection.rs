@@ -1208,7 +1208,9 @@ async fn handle_client_message(
                 }
                 match game_state.authenticated_use_action(id, instance_id).await {
                     Some(
-                        AuthenticatedUseAction::EstateReturn | AuthenticatedUseAction::FamilyReturn,
+                        AuthenticatedUseAction::EstateReturn
+                        | AuthenticatedUseAction::FamilyReturn
+                        | AuthenticatedUseAction::MaidReturn,
                     ) => {
                         game_state
                             .use_estate_return_scroll(id, instance_id, auth_service)
