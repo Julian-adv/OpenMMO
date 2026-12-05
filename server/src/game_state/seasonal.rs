@@ -56,14 +56,7 @@ impl SeasonalProps {
     }
 
     fn stands(&self, def: &SeasonalPropDef) -> bool {
-        self.runs(&def.event) && def.fits_game_season(self.game_winter)
-    }
-
-    fn standing(&self) -> impl Iterator<Item = &FurniturePlacement> {
-        self.sites
-            .iter()
-            .filter(|(def, _)| self.stands(def))
-            .map(|(_, placement)| placement)
+        def.fits_game_season(self.game_winter) && self.runs(&def.event)
     }
 }
 
@@ -145,10 +138,12 @@ impl GameState {
 
     /// The seasonal props standing today in this region.
     pub(super) fn seasonal_placements_in(&self, rx: i32, rz: i32) -> Vec<FurniturePlacement> {
-        self.seasonal_props_read()
-            .standing()
-            .filter(|p| region_of(p.x, p.z) == (rx, rz))
-            .cloned()
+        let props = self.seasonal_props_read();
+        props
+            .sites
+            .iter()
+            .filter(|(def, p)| region_of(p.x, p.z) == (rx, rz) && props.stands(def))
+            .map(|(_, p)| p.clone())
             .collect()
     }
 
@@ -181,12 +176,12 @@ impl GameState {
         )
     }
 
-    /// Move the calendar to `today`.
+    #[cfg(test)]
     pub(super) fn set_seasonal_date(&self, today: MonthDay) -> Vec<(i32, i32)> {
         self.change_seasonal(|props| props.today = today)
     }
 
-    /// Move the game calendar into or out of winter.
+    #[cfg(test)]
     pub(super) fn set_game_winter(&self, winter: bool) -> Vec<(i32, i32)> {
         self.change_seasonal(|props| props.game_winter = winter)
     }
@@ -235,12 +230,25 @@ impl GameState {
     /// Put props up and take them down as the real-world date crosses the
     /// edge of a run, or the game calendar the edge of winter.
     pub async fn refresh_seasonal_props(&self) {
-        let running = self.running_events();
-        let mut regions = self.set_seasonal_date(today_kst());
-        regions.extend(self.set_game_winter(is_game_winter(self.game_minutes_now())));
-        self.resync_seasonal_regions(sorted_regions(regions)).await;
-        if self.running_events() != running {
-            self.redress_seasonal_npcs().await;
+        let today = today_kst();
+        let game_winter = is_game_winter(self.game_minutes_now());
+        let today_changed = {
+            let props = self.seasonal_props_read();
+            if props.today == today && props.game_winter == game_winter {
+                return;
+            }
+            props.today != today
+        };
+        let running = today_changed.then(|| self.running_events());
+        let regions = self.change_seasonal(|props| {
+            props.today = today;
+            props.game_winter = game_winter;
+        });
+        self.resync_seasonal_regions(regions).await;
+        if let Some(running) = running {
+            if self.running_events() != running {
+                self.redress_seasonal_npcs().await;
+            }
         }
     }
 
@@ -286,11 +294,7 @@ impl GameState {
         Ok(())
     }
 
-    fn seasonal_game_winter(&self) -> bool {
-        self.seasonal_props_read().game_winter
-    }
-
-    fn seasonal_event_states(&self) -> (MonthDay, Vec<SeasonalEventState>) {
+    fn seasonal_event_states(&self) -> (MonthDay, bool, Vec<SeasonalEventState>) {
         let props = self.seasonal_props_read();
         let events = seasonal_event_defs()
             .iter()
@@ -310,11 +314,11 @@ impl GameState {
                 active: props.runs(&def.id),
             })
             .collect();
-        (props.today, events)
+        (props.today, props.game_winter, events)
     }
 
     pub fn seasonal_events_message(&self, error: Option<String>) -> ServerMessage {
-        let (today, events) = self.seasonal_event_states();
+        let (today, _, events) = self.seasonal_event_states();
         ServerMessage::SeasonalEvents {
             today,
             events,
@@ -323,7 +327,7 @@ impl GameState {
     }
 
     fn seasonal_summary(&self) -> String {
-        let (today, events) = self.seasonal_event_states();
+        let (today, game_winter, events) = self.seasonal_event_states();
         let lines: Vec<String> = events
             .iter()
             .map(|event| {
@@ -336,11 +340,7 @@ impl GameState {
                 format!("{} {run}, {state}", event.id)
             })
             .collect();
-        let game = if self.seasonal_game_winter() {
-            "winter"
-        } else {
-            "not winter"
-        };
+        let game = if game_winter { "winter" } else { "not winter" };
         format!("Season (KST {today}, game {game}): {}", lines.join("; "))
     }
 

@@ -897,6 +897,7 @@ async fn handle_client_message(
         ClientMessage::DebugSetTime { hour, minute } => {
             if state.require_in_game("debug set time").is_some() {
                 let datetime = game_state.debug_set_time(hour, minute);
+                game_state.refresh_seasonal_props().await;
                 info!("Debug time jump to {}", datetime);
             }
         }

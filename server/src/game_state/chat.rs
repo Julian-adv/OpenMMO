@@ -1131,7 +1131,7 @@ impl super::GameState {
             AdminCommand::Weather(args) => self.weather_command(admin_id, args),
             AdminCommand::Season(args) => self.season_command(admin_id, args, auth).await,
             AdminCommand::God => self.god_command(admin_id).await,
-            AdminCommand::FullMoon => self.full_moon_command(),
+            AdminCommand::FullMoon => self.full_moon_command().await,
             AdminCommand::WarHorn(grade) => self.practice_defense_command(admin_id, grade).await,
             AdminCommand::Spawnmob {
                 monster_type,

@@ -718,9 +718,12 @@ impl GameState {
         });
     }
 
-    pub(super) fn full_moon_command(&self) -> Result<String, String> {
+    pub(super) async fn full_moon_command(&self) -> Result<String, String> {
         match self.debug_jump_to_full_moon() {
-            Some(at) => Ok(format!("Fullmoon: clock moved to {at}.")),
+            Some(at) => {
+                self.refresh_seasonal_props().await;
+                Ok(format!("Fullmoon: clock moved to {at}."))
+            }
             None => Err("Fullmoon: none within 60 days.".to_string()),
         }
     }

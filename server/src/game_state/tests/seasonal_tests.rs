@@ -23,8 +23,6 @@ fn setup(today: MonthDay) -> (GameState, (i32, i32)) {
     (game, region_of(tree.x, tree.z))
 }
 
-/// Objects the winter event stands in the tree's region in or out of the
-/// game winter, sorted.
 fn plaza_objects(rx: i32, rz: i32, game_winter: bool) -> Vec<String> {
     let mut objects: Vec<String> = seasonal_prop_defs()
         .iter()
@@ -39,7 +37,6 @@ fn plaza_objects(rx: i32, rz: i32, game_winter: bool) -> Vec<String> {
     objects
 }
 
-/// How many props the plaza shows in the game winter `setup` starts in.
 fn plaza_props(rx: i32, rz: i32) -> usize {
     plaza_objects(rx, rz, true).len()
 }

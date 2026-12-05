@@ -16,12 +16,9 @@ static CATALOG_JSON: &str = include_str!("../../data/object_catalog.json");
 
 const DAYS_IN_MONTH: [u8; 12] = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-/// Winter depth from which the game counts as winter for `gameWinter` props:
-/// about 90 game days a year.
+/// Winter depth from which the game counts as winter for `gameWinter` props (~90 game days/year).
 const GAME_WINTER_DEPTH: f64 = 0.5;
 
-/// Whether the game calendar at `game_minutes` is deep enough in winter for
-/// `gameWinter: true` props, rather than `gameWinter: false` ones.
 pub fn is_game_winter(game_minutes: f64) -> bool {
     winter_depth(game_minutes) >= GAME_WINTER_DEPTH
 }
@@ -245,7 +242,7 @@ fn parse(row: Row, index: u32, catalog: &HashSet<String>) -> SeasonalPropDef {
     }
 }
 
-/// Every seasonal prop, ordered by id so placement ids stay stable.
+/// Every seasonal prop, ordered by id.
 pub fn seasonal_prop_defs() -> &'static [SeasonalPropDef] {
     static DEFS: OnceLock<Vec<SeasonalPropDef>> = OnceLock::new();
     DEFS.get_or_init(|| {
@@ -338,13 +335,38 @@ mod tests {
     fn every_thawed_prop_takes_the_place_of_a_winter_one() {
         let defs = seasonal_prop_defs();
         for thawed in defs.iter().filter(|def| def.game_winter == Some(false)) {
-            assert!(
-                defs.iter().any(|def| def.game_winter == Some(true)
-                    && def.event == thawed.event
-                    && (def.x, def.z) == (thawed.x, thawed.z)),
-                "{}",
-                thawed.id
-            );
+            let winter = defs
+                .iter()
+                .find(|def| {
+                    def.game_winter == Some(true)
+                        && def.event == thawed.event
+                        && (def.x, def.z) == (thawed.x, thawed.z)
+                })
+                .unwrap_or_else(|| panic!("{}", thawed.id));
+            match (
+                crate::furniture::solid_occupancy(&winter.object),
+                crate::furniture::solid_occupancy(&thawed.object),
+            ) {
+                (Some(w_occ), Some(t_occ)) => {
+                    let center = (winter.x.floor() as i32, winter.z.floor() as i32);
+                    let w_cells = crate::furniture::footprint_cells(
+                        &w_occ,
+                        winter.x,
+                        winter.z,
+                        winter.rotation,
+                    );
+                    let t_cells = crate::furniture::footprint_cells(
+                        &t_occ,
+                        thawed.x,
+                        thawed.z,
+                        thawed.rotation,
+                    );
+                    assert_eq!(w_cells, t_cells, "{}", thawed.id);
+                    assert!(w_cells.contains(&center), "{}: {w_cells:?}", winter.id);
+                }
+                (None, None) => {}
+                (w, t) => panic!("{}: solidity mismatch ({w:?} vs {t:?})", thawed.id),
+            }
         }
     }
 

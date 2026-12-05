@@ -37,7 +37,7 @@ MELT_WATER = "#5d7286"
 MELT_EDGE = "#8293a3"
 
 # Balls from the ground up: (radius, height / width).
-# Arms: (side, up, forward) direction of each, from the middle ball's sides.
+# Arms: (side, up, forward) direction of each, from the body ball's sides.
 SNOWMEN = {
     "snowman_tophat": {
         "balls": ((0.46, 0.9), (0.34, 0.92), (0.25, 1.0)),
@@ -176,9 +176,9 @@ class Figure:
     def strip(self, points, normals, across, width, thick, colors):
         """A flat band through `points`, lying on the surface whose outward normals are `normals`."""
         sections = []
+        side = across * (width / 2)
         for point, normal, color in zip(points, normals, colors):
             color = rgba(linear(color))
-            side = across * (width / 2)
             depth = normal * thick
             section = [
                 self.mesh.verts.new(point - side),
@@ -227,21 +227,13 @@ def ragged(radius, sides, low, spread, offset, frequency):
             for a in (i * math.tau / sides for i in range(sides))]
 
 
-def disc(fig, reach, rings, top, rise):
-    """A fan of rings out to `reach`; `rise(point, share)` lifts each ring point."""
-    sides = len(reach)
+def fan(fig, sides, rings, top, point_at):
+    """Concentric smooth rings radiating from `(0, 0, top)`."""
     centre = fig.mesh.verts.new((0, 0, top))
-    grid = []
-    for r in range(1, rings + 1):
-        share = r / rings
-        ring = []
-        for i in range(sides):
-            angle = i * math.tau / sides
-            distance = reach[i] * share
-            point = Vector((math.cos(angle) * distance, math.sin(angle) * distance, 0))
-            rise(point, share)
-            ring.append(fig.mesh.verts.new(point))
-        grid.append(ring)
+    grid = [
+        [fig.mesh.verts.new(point_at(i, i * math.tau / sides, r / rings)) for i in range(sides)]
+        for r in range(1, rings + 1)
+    ]
     for i in range(sides):
         fig.mesh.faces.new((centre, grid[0][i], grid[0][(i + 1) % sides])).smooth = True
     for inner, outer in zip(grid, grid[1:]):
@@ -249,6 +241,17 @@ def disc(fig, reach, rings, top, rise):
             j = (i + 1) % sides
             fig.mesh.faces.new((inner[i], outer[i], outer[j], inner[j])).smooth = True
     return [centre, *[v for ring in grid for v in ring]]
+
+
+def disc(fig, reach, rings, top, rise):
+    """A fan of rings out to `reach`; `rise(point, share)` lifts each ring point."""
+    def point_at(i, angle, share):
+        distance = reach[i] * share
+        point = Vector((math.cos(angle) * distance, math.sin(angle) * distance, 0))
+        rise(point, share)
+        return point
+
+    return fan(fig, len(reach), rings, top, point_at)
 
 
 def heap(fig, radius, colors=(SNOW, SNOW_SHADE)):
@@ -268,7 +271,7 @@ def heap(fig, radius, colors=(SNOW, SNOW_SHADE)):
         edge = math.hypot(vert.co.x, vert.co.y) / radius
         vert[fig.paint] = rgba(snow.lerp(under, 0.25 * edge**3 + 0.05 * (noise.noise(vert.co * 7) + 1)))
     # A few loose snowballs at the foot.
-    for k in range(3):
+    for _ in range(3):
         angle = fig.rng.uniform(0, math.tau)
         size = fig.rng.uniform(0.05, 0.085) * radius / 0.8
         distance = reach[int(angle / math.tau * sides) % sides] * fig.rng.uniform(0.72, 0.86)
@@ -317,7 +320,7 @@ def arm(fig, root, direction, length, thickness):
 def face(fig, centre, radius, height, droop=0.0):
     scale = radius / 0.25
     for side in (-1, 1):
-        point, normal = on_ball(centre, radius, height, side * 0.33, 0.27, 0.97)
+        point, _ = on_ball(centre, radius, height, side * 0.33, 0.27, 0.97)
         fig.ball(point, 0.036 * scale, COAL, (1, 1, 1.15))
     for i in range(5):
         yaw = (i - 2) * 0.2
@@ -344,9 +347,9 @@ def scarf(fig, lower, upper, colors):
     # Plain cloth down to a band of the second colour at the end.
     steps = (0, 0.15, 0.3, 0.45, 0.6, 0.74, 0.75, 0.84, 0.85, 1.0)
     shades = [colors[0]] * 6 + [colors[1]] * 2 + [colors[0]] * 2
+    top = math.asin(max(-1.0, min(1.0, (z - tube - centre.z) / (radius * height))))
     for yaw, drop, spread in ((0.55, 1.0, 0.0), (0.72, 0.68, 0.08)):
         points, normals = [], []
-        top = math.asin(max(-1.0, min(1.0, (z - tube - centre.z) / (radius * height))))
         for t in steps:
             point, normal = on_ball(centre, radius, height, yaw + spread * t, top - drop * 0.9 * t, 1.01)
             points.append(point)
@@ -392,29 +395,17 @@ def beanie(fig, centre, radius):
     tilt = Matrix.Translation(centre) @ Matrix.Rotation(0.18, 4, "Y") @ Matrix.Rotation(-0.1, 4, "X")
     cap_radius = radius * 1.07
     sides, rings, edge = 20, 6, 1.15
-    made = []
-    top = fig.mesh.verts.new((0, 0, cap_radius))
-    made.append(top)
-    grid = []
-    for r in range(1, rings + 1):
-        polar = edge * r / rings
-        ring = []
-        for i in range(sides):
-            angle = i * math.tau / sides
-            vert = fig.mesh.verts.new((
-                math.cos(angle) * math.sin(polar) * cap_radius,
-                math.sin(angle) * math.sin(polar) * cap_radius,
-                math.cos(polar) * cap_radius,
-            ))
-            ring.append(vert)
-        grid.append(ring)
-        made += ring
-    for i in range(sides):
-        fig.mesh.faces.new((top, grid[0][i], grid[0][(i + 1) % sides])).smooth = True
-    for inner, outer in zip(grid, grid[1:]):
-        for i in range(sides):
-            j = (i + 1) % sides
-            fig.mesh.faces.new((inner[i], outer[i], outer[j], inner[j])).smooth = True
+    made = fan(
+        fig,
+        sides,
+        rings,
+        cap_radius,
+        lambda _, angle, share: (
+            math.cos(angle) * math.sin(edge * share) * cap_radius,
+            math.sin(angle) * math.sin(edge * share) * cap_radius,
+            math.cos(edge * share) * cap_radius,
+        ),
+    )
     blue = linear("#3463b0")
     stripe = linear(IVORY)
     for vert in made:
@@ -449,6 +440,18 @@ def lean(fig, base, offset):
     for vert in fig.mesh.verts:
         t = max(0.0, (vert.co.z - base) / (top - base))
         vert.co += offset * t * t
+
+
+def add_object(name, bm, material=None):
+    data = bpy.data.meshes.new(name)
+    bm.normal_update()
+    bm.to_mesh(data)
+    bm.free()
+    if material is not None:
+        data.materials.append(material)
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
 
 
 def build(name, spec, melting=False):
@@ -489,14 +492,7 @@ def build(name, spec, melting=False):
         top = head[0].z + head[1]
         lean(fig, bottom[0].z + bottom[1] * bottom[2] * 0.5, Vector((0.2 * side, -0.06, -0.04)) * top)
 
-    data = bpy.data.meshes.new(name)
-    fig.mesh.normal_update()
-    fig.mesh.to_mesh(data)
-    fig.mesh.free()
-    data.materials.append(MATERIAL)
-    obj = bpy.data.objects.new(name, data)
-    bpy.context.scene.collection.objects.link(obj)
-    return obj
+    return add_object(name, fig.mesh, MATERIAL)
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -527,8 +523,9 @@ for name, obj in built.items():
         export_lights=False,
         use_selection=True,
     )
-    low = Vector(tuple(min((obj.matrix_world @ Vector(c))[i] for c in obj.bound_box) for i in range(3)))
-    high = Vector(tuple(max((obj.matrix_world @ Vector(c))[i] for c in obj.bound_box) for i in range(3)))
+    corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    low = Vector(tuple(min(c[i] for c in corners) for i in range(3)))
+    high = Vector(tuple(max(c[i] for c in corners) for i in range(3)))
     triangles = sum(len(p.vertices) - 2 for p in obj.data.polygons)
     print("RESULT %s x=%.2f..%.2f y=%.2f..%.2f z=%.2f..%.2f tris=%d" % (
         name, low.x, high.x, low.y, high.y, low.z, high.z, triangles))
@@ -541,15 +538,11 @@ if preview:
     for i, obj in enumerate(built.values()):
         obj.location = right * (i % 3 - 1) * 1.7 + near * (i // 3) * 2.2
         obj.rotation_euler = (0, 0, math.radians(-45))
-    stand_in = bpy.data.meshes.new("player")
     capsule = bmesh.new()
     bmesh.ops.create_cone(capsule, cap_ends=True, segments=12, radius1=0.25, radius2=0.2, depth=1.9,
                           matrix=Matrix.Translation((0, 0, 0.95)))
-    capsule.to_mesh(stand_in)
-    capsule.free()
-    player = bpy.data.objects.new("player", stand_in)
+    player = add_object("player", capsule)
     player.location = right * 2.9
-    scene.collection.objects.link(player)
 
     pitch = math.atan(1 / math.sqrt(2))
     back = Vector((-math.cos(pitch) / math.sqrt(2), -math.cos(pitch) / math.sqrt(2), math.sin(pitch)))
@@ -570,18 +563,13 @@ if preview:
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.42, 0.45, 0.5, 1)
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.9
     scene.world = world
-    ground = bpy.data.meshes.new("ground")
     plane = bmesh.new()
     bmesh.ops.create_grid(plane, x_segments=1, y_segments=1, size=12)
-    plane.to_mesh(ground)
-    plane.free()
-    floor = bpy.data.objects.new("ground", ground)
     floor_material = bpy.data.materials.new("ground")
     floor_material.use_nodes = True
     floor_shader = next(n for n in floor_material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     floor_shader.inputs["Base Color"].default_value = (0.16, 0.2, 0.11, 1)
-    ground.materials.append(floor_material)
-    scene.collection.objects.link(floor)
+    add_object("ground", plane, floor_material)
     scene.render.engine = "BLENDER_EEVEE"
     scene.render.resolution_x = 1280
     scene.render.resolution_y = 900
