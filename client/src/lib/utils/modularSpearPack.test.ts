@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -29,7 +31,11 @@ const rigs = [
   ['female', MODULAR_FEMALE_MODEL_PATH],
 ] as const
 
-describe('modular spear rest pose', () => {
+const hasModels = rigs.every(([, path]) =>
+  existsSync(resolve('public', path.slice(1)))
+)
+
+describe.skipIf(!hasModels)('modular spear rest pose', () => {
   for (const [name, modelPath] of rigs) {
     it(`stands the spear upright with its butt on the ground on the ${name} rig`, async () => {
       const profile = getWeaponAnimation('spear')!
@@ -61,7 +67,7 @@ describe('modular spear rest pose', () => {
   }
 })
 
-describe('modular spear carry', () => {
+describe.skipIf(!hasModels)('modular spear carry', () => {
   for (const [name, modelPath] of rigs) {
     it(`rocks the spear about its forward lean and keeps it off the ground on the move on the ${name} rig`, async () => {
       const profile = getWeaponAnimation('spear')!

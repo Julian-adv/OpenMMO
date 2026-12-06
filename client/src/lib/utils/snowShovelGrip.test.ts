@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -33,7 +35,11 @@ const rigs = [
   ['female', MODULAR_FEMALE_MODEL_PATH],
 ] as const
 
-describe('snow shovel in the dig clip', () => {
+const hasModels = rigs.every(([, path]) =>
+  existsSync(resolve('public', path.slice(1)))
+)
+
+describe.skipIf(!hasModels)('snow shovel in the dig clip', () => {
   for (const [name, modelPath] of rigs) {
     it(`runs the shaft through the left hand and brings the blade to the ground on the ${name} rig`, async () => {
       const source = await loadCharacterModel(modelPath)
