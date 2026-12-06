@@ -210,10 +210,16 @@ pub async fn wait_for_msg(
     }
 }
 
+pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+
 pub async fn send(tx: &mut WsTx, msg: &ClientMessage) -> anyhow::Result<()> {
     let bytes = serialize_client_msg(msg)?;
     tx.send(Message::Binary(bytes.into())).await?;
     Ok(())
+}
+
+pub async fn close(tx: &mut WsTx) {
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, tx.send(Message::Close(None))).await;
 }
 
 /// Every connection hears from the server well inside this window: GameTimeSync
@@ -321,5 +327,29 @@ mod tests {
     async fn plain_close_after_auth_error_is_an_account_refusal() {
         let err = auth_against(1000, false).await;
         assert!(err.is::<AuthRejected>(), "{err}");
+    }
+
+    #[tokio::test]
+    async fn close_sends_ws_close_frame_to_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            ws.next().await
+        });
+
+        let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+            .await
+            .unwrap();
+        let (mut tx, _rx) = ws.split();
+        close(&mut tx).await;
+        drop(tx);
+
+        let frame = server.await.unwrap();
+        assert!(
+            matches!(frame, Some(Ok(Message::Close(_)))),
+            "expected Close frame, got {frame:?}"
+        );
     }
 }

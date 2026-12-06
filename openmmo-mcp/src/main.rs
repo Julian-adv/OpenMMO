@@ -2,6 +2,8 @@ mod game;
 mod server;
 mod update;
 
+use std::sync::Arc;
+
 use rmcp::ServiceExt;
 
 const DEFAULT_SERVER: &str = "wss://openmmo.to.nexus/ws";
@@ -31,15 +33,22 @@ async fn main() -> anyhow::Result<()> {
             if let Some(code) = update::hand_over() {
                 std::process::exit(code);
             }
-            server::Server::new(game::Game::new(server, &terrain))
+            let game = Arc::new(game::Game::new(server, &terrain));
+            let service = server::Server::new(Arc::clone(&game))
                 .serve(rmcp::transport::stdio())
-                .await?
-                .waiting()
                 .await?;
+            let res = tokio::select! {
+                res = service.waiting() => res.map(|_| ()),
+                _ = agent_client::session::wait_for_termination() => Ok(()),
+            };
+            game.leave().await;
+            res?;
         }
         Some("probe") => {
             let game = game::Game::new(server, &terrain);
-            println!("{}", game.enter(args.get(1).map(String::as_str)).await?);
+            let res = game.enter(args.get(1).map(String::as_str)).await;
+            game.leave().await;
+            println!("{}", res?);
         }
         Some(_) => anyhow::bail!("{USAGE}\nprotocol {}", onlinerpg_shared::PROTOCOL_VERSION),
     }

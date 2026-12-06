@@ -1,12 +1,13 @@
 use axum::{
     body::Bytes,
-    extract::State,
-    http::header,
+    extract::{Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Router,
 };
 use serde::Serialize;
+use sha2::Digest;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,44 +42,54 @@ pub struct Announcement {
     translations: BTreeMap<String, Translation>,
 }
 
+struct CachedAnnouncements {
+    body: Bytes,
+    etag: HeaderValue,
+}
+
 pub struct AnnouncementStore {
     dir: PathBuf,
-    body: OnceCell<Bytes>,
+    cached: OnceCell<CachedAnnouncements>,
 }
 
 impl AnnouncementStore {
     pub fn new(dir: PathBuf) -> Self {
         Self {
             dir,
-            body: OnceCell::new(),
+            cached: OnceCell::new(),
         }
     }
 
     pub async fn warm(&self) {
-        let _ = self.body().await;
+        let _ = self.cached().await;
     }
 
-    /// Announcements are login-screen notices, not game state, so a read
-    /// failure deliberately serves an empty list instead of refusing startup.
-    /// The failure is not cached: the next request retries the load.
-    async fn body(&self) -> Bytes {
-        let dir = self.dir.clone();
-        self.body
-            .get_or_try_init(|| async move {
+    async fn cached(&self) -> Option<&CachedAnnouncements> {
+        match self
+            .cached
+            .get_or_try_init(|| async {
+                let dir = self.dir.clone();
                 let list = tokio::task::spawn_blocking(move || load_announcements(&dir))
                     .await
                     .map_err(|e| {
                         std::io::Error::other(format!("announcement load task panicked: {e}"))
                     })??;
                 let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
-                Ok::<_, std::io::Error>(Bytes::from(json))
+                let etag = HeaderValue::try_from(body_etag(json.as_bytes()))
+                    .map_err(std::io::Error::other)?;
+                Ok::<_, std::io::Error>(CachedAnnouncements {
+                    body: Bytes::from(json),
+                    etag,
+                })
             })
             .await
-            .cloned()
-            .unwrap_or_else(|e| {
+        {
+            Ok(cached) => Some(cached),
+            Err(e) => {
                 error!("Failed to load announcements, serving none: {e}");
-                Bytes::from_static(b"[]")
-            })
+                None
+            }
+        }
     }
 }
 
@@ -88,9 +99,68 @@ pub fn announcements_router(store: Arc<AnnouncementStore>) -> Router {
         .with_state(store)
 }
 
-async fn list_announcements(State(store): State<Arc<AnnouncementStore>>) -> Response {
-    let body = store.body().await;
-    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+async fn list_announcements(
+    State(store): State<Arc<AnnouncementStore>>,
+    request: Request,
+) -> Response {
+    const JSON: HeaderValue = HeaderValue::from_static("application/json");
+    const CACHE: HeaderValue = HeaderValue::from_static("public, max-age=300");
+    const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
+
+    let Some(cached) = store.cached().await else {
+        return (
+            [
+                (header::CONTENT_TYPE, JSON),
+                (header::CACHE_CONTROL, NO_STORE),
+            ],
+            Bytes::from_static(b"[]"),
+        )
+            .into_response();
+    };
+    if cached
+        .etag
+        .to_str()
+        .is_ok_and(|etag| if_none_match_matches(request.headers(), etag))
+    {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, cached.etag.clone()),
+                (header::CACHE_CONTROL, CACHE),
+            ],
+        )
+            .into_response();
+    }
+    (
+        [
+            (header::CONTENT_TYPE, JSON),
+            (header::ETAG, cached.etag.clone()),
+            (header::CACHE_CONTROL, CACHE),
+        ],
+        cached.body.clone(),
+    )
+        .into_response()
+}
+
+fn body_etag(bytes: &[u8]) -> String {
+    let digest = sha2::Sha256::digest(bytes);
+    let tag = digest
+        .iter()
+        .take(8)
+        .fold(0u64, |acc, byte| (acc << 8) | u64::from(*byte));
+    format!("\"{tag:016x}\"")
+}
+
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|raw| raw.split(','))
+        .any(|part| {
+            let candidate = part.trim();
+            candidate == "*" || candidate == etag || candidate.strip_prefix("W/") == Some(etag)
+        })
 }
 
 /// Individual unreadable files are skipped so one bad file doesn't hide the
@@ -436,6 +506,14 @@ mod tests {
         assert_eq!(list[0].id, "2026-07-22-a");
     }
 
+    fn request_with_inm(values: &[&str]) -> Request {
+        let mut builder = Request::builder().uri("/api/announcements");
+        for value in values {
+            builder = builder.header(header::IF_NONE_MATCH, *value);
+        }
+        builder.body(axum::body::Body::empty()).unwrap()
+    }
+
     #[tokio::test]
     async fn store_loads_announcements_only_once() {
         let dir = crate::test_util::unique_temp_dir("announcements");
@@ -445,9 +523,9 @@ mod tests {
         let store = AnnouncementStore::new(dir.clone());
 
         store.warm().await;
-        let first = store.body().await;
+        let first = store.cached().await.expect("loaded").body.clone();
         std::fs::write(&path, "second body").expect("updated announcement");
-        let second = store.body().await;
+        let second = store.cached().await.expect("loaded").body.clone();
 
         std::fs::remove_dir_all(dir).expect("removed temp directory");
         assert_eq!(first, second);
@@ -460,18 +538,55 @@ mod tests {
         std::fs::create_dir(&base).expect("created temp directory");
         let dir = base.join("announcements");
         std::fs::write(&dir, "not a directory").expect("wrote blocking file");
-        let store = AnnouncementStore::new(dir.clone());
+        let store = Arc::new(AnnouncementStore::new(dir.clone()));
 
-        store.warm().await;
-        let failed = store.body().await;
+        let failed = list_announcements(State(store.clone()), request_with_inm(&[])).await;
+        assert_eq!(failed.status(), StatusCode::OK);
+        assert_eq!(failed.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(!failed.headers().contains_key(header::ETAG));
+
         std::fs::remove_file(&dir).expect("removed blocking file");
         std::fs::create_dir(&dir).expect("created announcements dir");
         std::fs::write(dir.join("2026-07-30-notice.md"), "hello").expect("wrote announcement");
-        let recovered = store.body().await;
+        let recovered = store.cached().await.expect("recovered").body.clone();
 
         std::fs::remove_dir_all(base).expect("removed temp directory");
-        assert_eq!(&failed[..], b"[]");
         assert!(String::from_utf8_lossy(&recovered).contains("hello"));
+    }
+
+    #[tokio::test]
+    async fn announcements_revalidation_returns_304() {
+        let dir = crate::test_util::unique_temp_dir("ann_etag");
+        std::fs::create_dir(&dir).expect("created temp directory");
+        std::fs::write(dir.join("2026-12-06-notice.md"), "hello").expect("wrote announcement");
+        let store = Arc::new(AnnouncementStore::new(dir.clone()));
+
+        let first = list_announcements(State(store.clone()), request_with_inm(&[])).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(
+            first.headers()[header::CACHE_CONTROL],
+            "public, max-age=300"
+        );
+        let etag = first.headers()[header::ETAG].to_str().unwrap().to_string();
+
+        let hit = list_announcements(State(store.clone()), request_with_inm(&[&etag])).await;
+        assert_eq!(hit.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(hit.headers()[header::ETAG], etag);
+        assert_eq!(hit.headers()[header::CACHE_CONTROL], "public, max-age=300");
+
+        let weak = format!("W/{etag}");
+        let multi_hit = list_announcements(
+            State(store.clone()),
+            request_with_inm(&["\"other\"", &weak]),
+        )
+        .await;
+        assert_eq!(multi_hit.status(), StatusCode::NOT_MODIFIED);
+
+        let miss =
+            list_announcements(State(store), request_with_inm(&["\"0000000000000000\""])).await;
+        assert_eq!(miss.status(), StatusCode::OK);
+
+        std::fs::remove_dir_all(dir).expect("removed temp directory");
     }
 
     #[test]

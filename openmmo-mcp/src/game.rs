@@ -355,52 +355,67 @@ impl Game {
             changed
         };
         if switched {
-            *self.session.lock().await = None;
+            self.leave().await;
             self.shown.lock().await.clear();
         }
         let lobby = self.lobby().await?;
-        if lobby.characters.is_empty() {
-            return Ok(
-                "Signed in. This account has no characters; create one in the web client first."
-                    .to_string(),
-            );
-        }
-        let mut out = String::from("Signed in. Characters:\n");
-        for c in &lobby.characters {
-            let _ = writeln!(out, "- {} (Lv.{} {:?})", c.name, c.level, c.class);
-        }
+        let out = if lobby.characters.is_empty() {
+            "Signed in. This account has no characters; create one in the web client first."
+                .to_string()
+        } else {
+            let mut out = String::from("Signed in. Characters:\n");
+            for c in &lobby.characters {
+                let _ = writeln!(out, "- {} (Lv.{} {:?})", c.name, c.level, c.class);
+            }
+            out
+        };
+        lobby.close().await;
         Ok(out)
     }
 
     pub async fn enter(&self, wanted: Option<&str>) -> anyhow::Result<String> {
         let started = Instant::now();
-        let mut slot = self.session.lock().await;
-        *slot = None;
+        let prev = self.session.lock().await.take();
+        if let Some(prev) = prev {
+            prev.close().await;
+        }
         let mut lobby = self.lobby().await?;
-        let character = lobby
-            .characters
-            .iter()
-            .find(|c| wanted.is_none_or(|name| c.name == name))
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("no matching character on this account"))?;
-        let entering = session::enter_game(
-            &mut lobby.tx,
-            &mut lobby.rx,
-            LABEL,
-            character.id,
-            &character.name,
-            None,
-        );
-        let buffered = tokio::time::timeout(ENTRY_TIMEOUT, entering)
-            .await
-            .map_err(|_| anyhow::anyhow!("the server did not answer the entry request"))??;
+        let buffered = async {
+            let character = lobby
+                .characters
+                .iter()
+                .find(|c| wanted.is_none_or(|name| c.name == name))
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("no matching character on this account"))?;
+            let entering = session::enter_game(
+                &mut lobby.tx,
+                &mut lobby.rx,
+                LABEL,
+                character.id,
+                &character.name,
+                None,
+            );
+            tokio::time::timeout(ENTRY_TIMEOUT, entering)
+                .await
+                .map_err(|_| anyhow::anyhow!("the server did not answer the entry request"))?
+        }
+        .await;
+        let buffered = match buffered {
+            Ok(buffered) => buffered,
+            Err(e) => {
+                lobby.close().await;
+                return Err(e);
+            }
+        };
         let session = Session::start(lobby, buffered, &self.world, LABEL, None, |s| {
             s.quote_player_text = true;
         })
         .await;
         let state = Arc::clone(&session.state);
-        *slot = Some(session);
-        drop(slot);
+        let replaced = self.session.lock().await.replace(session);
+        if let Some(replaced) = replaced {
+            replaced.close().await;
+        }
 
         let deadline = Instant::now() + ENTRY_TIMEOUT;
         let mut joined_at: Option<Instant> = None;
@@ -713,8 +728,12 @@ impl Game {
     }
 
     pub async fn leave(&self) -> String {
-        match self.session.lock().await.take() {
-            Some(_) => "Left the game.".to_string(),
+        let session = self.session.lock().await.take();
+        match session {
+            Some(session) => {
+                session.close().await;
+                "Left the game.".to_string()
+            }
             None => "Was not in the game.".to_string(),
         }
     }

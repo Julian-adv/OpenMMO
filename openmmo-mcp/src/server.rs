@@ -3,14 +3,16 @@ use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabiliti
 use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler};
 use serde::Deserialize;
 
+use std::sync::Arc;
+
 use crate::game::Game;
 
 pub struct Server {
-    game: Game,
+    game: Arc<Game>,
 }
 
 impl Server {
-    pub fn new(game: Game) -> Self {
+    pub fn new(game: Arc<Game>) -> Self {
         Self { game }
     }
 }

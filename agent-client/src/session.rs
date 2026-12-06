@@ -107,11 +107,16 @@ impl AuthSource {
     }
 }
 
-/// An authenticated connection that has not entered the game yet.
 pub struct Lobby {
     pub tx: ws::WsTx,
     pub rx: ws::WsRx,
     pub characters: Vec<Character>,
+}
+
+impl Lobby {
+    pub async fn close(mut self) {
+        ws::close(&mut self.tx).await;
+    }
 }
 
 pub async fn login(
@@ -122,25 +127,37 @@ pub async fn login(
     account: Option<&str>,
 ) -> anyhow::Result<Lobby> {
     let (mut tx, mut rx) = ws::connect_ws(server_url, label).await.split();
-    ws::send_client_info(&mut tx, client).await?;
-    let auth = auth.authenticate_message(account).await?;
+    let result: anyhow::Result<Vec<Character>> = async {
+        ws::send_client_info(&mut tx, client).await?;
+        let auth = auth.authenticate_message(account).await?;
 
-    // Not fatal on its own: a refused handshake may already have closed us,
-    // and then the reason is waiting on the read side for `wait_for_auth`.
-    if let Err(e) = ws::send(&mut tx, &auth).await {
-        warn!("[{label}] Auth send failed ({e}); reading the server's reason");
+        // Not fatal on its own: a refused handshake may already have closed us,
+        // and then the reason is waiting on the read side for `wait_for_auth`.
+        if let Err(e) = ws::send(&mut tx, &auth).await {
+            warn!("[{label}] Auth send failed ({e}); reading the server's reason");
+        }
+
+        ws::wait_for_auth(&mut rx, label).await
     }
-
-    let characters = ws::wait_for_auth(&mut rx, label).await?;
-    Ok(Lobby { tx, rx, characters })
+    .await;
+    match result {
+        Ok(characters) => Ok(Lobby { tx, rx, characters }),
+        Err(e) => {
+            ws::close(&mut tx).await;
+            Err(e)
+        }
+    }
 }
 
 pub struct Session {
     pub state: Arc<Mutex<SharedState>>,
     started: Instant,
     reader: JoinHandle<()>,
+    tx_task: Option<JoinHandle<()>>,
+    close_tx: Option<tokio::sync::oneshot::Sender<()>>,
     tasks: Vec<JoinHandle<()>>,
     watch: Option<Arc<crate::watch::NpcWatch>>,
+    closed: bool,
 }
 
 impl Session {
@@ -176,12 +193,28 @@ impl Session {
             w.push("system", "Session connected".to_string());
         }
 
+        let (close_tx, mut close_rx) = tokio::sync::oneshot::channel::<()>();
         let tx_label = label.to_string();
         let tx_task = tokio::spawn(async move {
-            while let Some(msg) = cmd_rx.recv().await {
-                if let Err(e) = ws::send(&mut ws_tx, &msg).await {
-                    error!("[{tx_label}] Failed to send command: {e}");
-                    break;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut close_rx => {
+                        ws::close(&mut ws_tx).await;
+                        break;
+                    }
+                    msg = cmd_rx.recv() => match msg {
+                        Some(msg) => {
+                            if let Err(e) = ws::send(&mut ws_tx, &msg).await {
+                                error!("[{tx_label}] Failed to send command: {e}");
+                                break;
+                            }
+                        }
+                        None => {
+                            ws::close(&mut ws_tx).await;
+                            break;
+                        }
+                    }
                 }
             }
         });
@@ -252,8 +285,11 @@ impl Session {
             state,
             started,
             reader,
-            tasks: vec![tx_task, maintenance_task, terrain_task, furniture_task],
+            tx_task: Some(tx_task),
+            close_tx: Some(close_tx),
+            tasks: vec![maintenance_task, terrain_task, furniture_task],
             watch,
+            closed: false,
         }
     }
 
@@ -266,25 +302,86 @@ impl Session {
         self.tasks.push(task);
     }
 
-    /// Wait for the connection to end; returns the in-game uptime.
-    pub async fn closed(mut self) -> Duration {
-        let _ = (&mut self.reader).await;
+    async fn finish_close(&mut self) {
+        self.reader.abort();
         for task in &self.tasks {
             task.abort();
+        }
+        if let Some(close_tx) = self.close_tx.take() {
+            let _ = close_tx.send(());
+        }
+        if let Some(tx_task) = self.tx_task.take() {
+            let abort = tx_task.abort_handle();
+            if tokio::time::timeout(ws::CLOSE_TIMEOUT, tx_task)
+                .await
+                .is_err()
+            {
+                abort.abort();
+            }
         }
         self.state.lock().await.cancel_follow();
         if let Some(w) = &self.watch {
             w.set_disconnected();
         }
+        self.closed = true;
+    }
+
+    pub async fn close(mut self) {
+        self.finish_close().await;
+    }
+
+    pub async fn closed(mut self) -> Duration {
+        let _ = (&mut self.reader).await;
+        self.finish_close().await;
         self.started.elapsed()
+    }
+
+    pub async fn closed_or_shutdown(
+        mut self,
+        shutdown: &mut tokio::sync::watch::Receiver<bool>,
+    ) -> Duration {
+        tokio::select! {
+            _ = &mut self.reader => {}
+            _ = shutdown.wait_for(|v| *v) => {}
+        }
+        self.finish_close().await;
+        self.started.elapsed()
+    }
+}
+
+pub async fn wait_for_termination() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if self.closed {
+            return;
+        }
         self.reader.abort();
         for task in &self.tasks {
             task.abort();
+        }
+        if let Some(close_tx) = self.close_tx.take() {
+            let _ = close_tx.send(());
         }
         // The follow loop holds the state, so nothing else would end it.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -782,19 +879,7 @@ mod tests {
             ]
         ));
 
-        let dir = std::env::temp_dir().join(format!("session_test_{}", rand::random::<u64>()));
-        let world = World {
-            terrain_snapshots: Arc::new(crate::terrain_snapshots::TerrainSnapshots::new(
-                "http://127.0.0.1:1",
-                dir.to_str().unwrap(),
-            )),
-            height_sampler: Arc::new(HeightSampler::new(crate::state::tests::NoTiles)),
-            splat_sampler: Arc::new(crate::splat::SplatSampler::new(
-                crate::state::tests::NoTiles,
-            )),
-            world_cache: Arc::new(std::sync::RwLock::new(WorldCache::new())),
-            api_base_url: "http://127.0.0.1:1".into(),
-        };
+        let world = test_world("session_test");
         let mut configured = false;
         let session = Session::start(lobby, buffered, &world, "test", None, |s| {
             configured = s.self_player_id.is_none();
@@ -817,5 +902,56 @@ mod tests {
                 ClientMessage::WorldReady
             ]
         ));
+    }
+
+    fn test_world(tag: &str) -> World {
+        let dir = std::env::temp_dir().join(format!("{tag}_{}", rand::random::<u64>()));
+        World {
+            terrain_snapshots: Arc::new(crate::terrain_snapshots::TerrainSnapshots::new(
+                "http://127.0.0.1:1",
+                dir.to_str().unwrap(),
+            )),
+            height_sampler: Arc::new(HeightSampler::new(crate::state::tests::NoTiles)),
+            splat_sampler: Arc::new(crate::splat::SplatSampler::new(
+                crate::state::tests::NoTiles,
+            )),
+            world_cache: Arc::new(std::sync::RwLock::new(WorldCache::new())),
+            api_base_url: "http://127.0.0.1:1".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn session_close_sends_ws_close_frame_to_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            ws.next().await
+        });
+
+        let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+            .await
+            .unwrap();
+        let (tx, rx) = ws.split();
+        let lobby = Lobby {
+            tx,
+            rx,
+            characters: Vec::new(),
+        };
+        let world = test_world("session_close");
+        let session = Session::start(lobby, Vec::new(), &world, "test", None, |_| {}).await;
+        tokio::time::timeout(Duration::from_secs(3), session.close())
+            .await
+            .expect("session close finishes promptly");
+
+        let frame = server.await.unwrap();
+        assert!(
+            matches!(
+                frame,
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_)))
+            ),
+            "expected Close frame, got {frame:?}"
+        );
     }
 }

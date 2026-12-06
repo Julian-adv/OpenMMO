@@ -277,13 +277,21 @@ pub async fn run_orchestrator(
         npcs.len()
     );
 
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        session::wait_for_termination().await;
+        info!("Shutdown signal received; closing connections");
+        let _ = shutdown_tx.send(true);
+    });
+
     let mut handles = Vec::new();
     for (i, npc) in npcs.into_iter().enumerate() {
         let url = server_url.clone();
         let shared = Arc::clone(&shared);
+        let shutdown = shutdown_rx.clone();
         let handle = tokio::spawn(async move {
             info!("[NPC {}] Starting session loop for '{}'", i, npc.label());
-            run_npc_loop(&url, i, &npc, &shared).await;
+            run_npc_loop(&url, i, &npc, &shared, shutdown).await;
         });
         handles.push(handle);
     }
@@ -297,13 +305,26 @@ pub async fn run_orchestrator(
 
 /// Reconnect loop for a single NPC. `index` is its position in the config,
 /// which is how the spectator panel keys feeds — labels can collide.
-async fn run_npc_loop(server_url: &str, index: usize, npc: &NpcConfig, shared: &SharedResources) {
+async fn run_npc_loop(
+    server_url: &str,
+    index: usize,
+    npc: &NpcConfig,
+    shared: &SharedResources,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
     let label = npc.label();
     let watch = shared.watch.as_ref().and_then(|h| h.handle_at(index));
     let mut attempt = 0u32;
     loop {
-        match run_npc_session(server_url, npc, shared, watch.as_ref()).await {
+        if *shutdown.borrow() {
+            return;
+        }
+        match run_npc_session(server_url, npc, shared, watch.as_ref(), &mut shutdown).await {
             Ok(uptime) => {
+                if *shutdown.borrow() {
+                    info!("[{label}] Session closed for shutdown.");
+                    return;
+                }
                 // A kicked session (duplicate login) ends "cleanly" seconds
                 // after entry; resetting on it pins the delay at the base and
                 // two clients on one account kick each other forever.
@@ -313,6 +334,9 @@ async fn run_npc_loop(server_url: &str, index: usize, npc: &NpcConfig, shared: &
                 info!("[{label}] Session ended cleanly.");
             }
             Err(e) => {
+                if *shutdown.borrow() {
+                    return;
+                }
                 // A refused login stays refused: reconnecting would just spin
                 // and bury the reason (e.g. "protocol vN required, update").
                 let refusal = e
@@ -354,7 +378,10 @@ async fn run_npc_loop(server_url: &str, index: usize, npc: &NpcConfig, shared: &
                 ),
             );
         }
-        tokio::time::sleep(delay).await;
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => {}
+            _ = shutdown.wait_for(|v| *v) => return,
+        }
     }
 }
 
@@ -366,23 +393,74 @@ async fn run_npc_session(
     npc: &NpcConfig,
     shared: &SharedResources,
     watch: Option<&Arc<crate::watch::NpcWatch>>,
+    shutdown: &mut tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<Duration> {
     let label = npc.label();
     let watch = watch.cloned();
-    let session::Lobby {
-        tx: mut ws_tx,
-        rx: mut ws_rx,
-        characters,
-    } = session::login(
-        server_url,
-        label,
-        &ws::ClientIdentity::AGENT_CLIENT,
-        &shared.auth,
-        npc.account.as_deref(),
-    )
-    .await?;
+    let mut lobby = tokio::select! {
+        res = session::login(
+            server_url,
+            label,
+            &ws::ClientIdentity::AGENT_CLIENT,
+            &shared.auth,
+            npc.account.as_deref(),
+        ) => res?,
+        _ = shutdown.wait_for(|v| *v) => return Ok(Duration::ZERO),
+    };
 
-    // --- Resolve which of the account's characters this NPC entry owns ---
+    let prepared = tokio::select! {
+        res = prepare_lobby(&mut lobby, npc, shared, watch.clone()) => Some(res),
+        _ = shutdown.wait_for(|v| *v) => None,
+    };
+    let buffered = match prepared {
+        Some(Ok(buffered)) => buffered,
+        Some(Err(e)) => {
+            lobby.close().await;
+            return Err(e);
+        }
+        None => {
+            lobby.close().await;
+            return Ok(Duration::ZERO);
+        }
+    };
+
+    let llm_enabled = npc.llm != LlmType::None;
+    let mut session = Session::start(lobby, buffered, &shared.world, label, watch.clone(), |s| {
+        s.always_sprint = npc.always_sprint();
+        s.plays_music = npc.plays_music();
+        s.keepsake_ids = npc
+            .id
+            .as_deref()
+            .and_then(crate::shop_info::npc_by_id)
+            .map(|row| row.offerable_keepsake_ids().map(String::from).collect())
+            .unwrap_or_default();
+    })
+    .await;
+
+    if let Some(task) = spawn_llm_task(npc, &session.state, shared, server_url, watch.clone()) {
+        session.attach(task);
+    }
+
+    if llm_enabled {
+        info!("[{}] Running in LLM-driven mode", label);
+    } else {
+        info!("[{}] Running in direct mode", label);
+    }
+
+    Ok(session.closed_or_shutdown(shutdown).await)
+}
+
+async fn prepare_lobby(
+    lobby: &mut session::Lobby,
+    npc: &NpcConfig,
+    shared: &SharedResources,
+    watch: Option<Arc<crate::watch::NpcWatch>>,
+) -> anyhow::Result<Vec<ServerMessage>> {
+    let label = npc.label();
+    let ws_tx = &mut lobby.tx;
+    let ws_rx = &mut lobby.rx;
+    let characters = std::mem::take(&mut lobby.characters);
+
     let desired = Desired {
         name: npc.character_name.clone(),
         class: npc
@@ -407,19 +485,18 @@ async fn run_npc_session(
                 label, c.name, c.id, c.class, c.gender, desired.name, desired.class, desired.gender
             );
             ws::send(
-                &mut ws_tx,
+                ws_tx,
                 &ClientMessage::DeleteCharacter { character_id: c.id },
             )
             .await?;
-            let response =
-                ws::wait_for_msg(&mut ws_rx, label, "CharacterDeletionScheduled", |msg| {
-                    matches!(
-                        msg,
-                        ServerMessage::CharacterDeletionScheduled { .. }
-                            | ServerMessage::CharacterError { .. }
-                    )
-                })
-                .await?;
+            let response = ws::wait_for_msg(ws_rx, label, "CharacterDeletionScheduled", |msg| {
+                matches!(
+                    msg,
+                    ServerMessage::CharacterDeletionScheduled { .. }
+                        | ServerMessage::CharacterError { .. }
+                )
+            })
+            .await?;
             match response {
                 ServerMessage::CharacterDeletionScheduled {
                     deletion_due_at, ..
@@ -456,7 +533,6 @@ async fn run_npc_session(
         others
     };
 
-    // --- Auto-create character if needed ---
     if characters.is_empty() {
         if let Some(ref char_name) = npc.character_name {
             let class = desired.class.unwrap_or(CharacterClass::Knight);
@@ -467,18 +543,14 @@ async fn run_npc_session(
                 label, char_name, class, gender
             );
 
-            // Registry NPCs reroll by a fixed class heuristic instead of
-            // asking their LLM; only a user's own character shops around
-            // by taste. Either way it is the same reroll button a player
-            // gets — the server never hands out custom numbers.
             let agent = npc
                 .id
                 .is_none()
                 .then(|| build_llm_backend(npc, watch.clone(), shared))
                 .flatten();
             roll_stats_with_agent(
-                &mut ws_tx,
-                &mut ws_rx,
+                ws_tx,
+                ws_rx,
                 label,
                 &class,
                 gender,
@@ -487,9 +559,8 @@ async fn run_npc_session(
             )
             .await?;
 
-            // Create character
             ws::send(
-                &mut ws_tx,
+                ws_tx,
                 &ClientMessage::CreateCharacter {
                     character_name: char_name.clone(),
                     character_class: class,
@@ -498,7 +569,7 @@ async fn run_npc_session(
                 },
             )
             .await?;
-            let created = ws::wait_for_msg(&mut ws_rx, label, "CharacterCreated", |msg| {
+            let created = ws::wait_for_msg(ws_rx, label, "CharacterCreated", |msg| {
                 matches!(
                     msg,
                     ServerMessage::CharacterCreated { .. } | ServerMessage::CharacterError { .. }
@@ -530,8 +601,8 @@ async fn run_npc_session(
     let buffered = match entering {
         Some((char_id, name)) => {
             enter_game(
-                &mut ws_tx,
-                &mut ws_rx,
+                ws_tx,
+                ws_rx,
                 label,
                 char_id,
                 &name,
@@ -542,34 +613,8 @@ async fn run_npc_session(
         None => Vec::new(),
     };
 
-    let lobby = session::Lobby {
-        tx: ws_tx,
-        rx: ws_rx,
-        characters,
-    };
-    let mut session = Session::start(lobby, buffered, &shared.world, label, watch.clone(), |s| {
-        s.always_sprint = npc.always_sprint();
-        s.plays_music = npc.plays_music();
-        s.keepsake_ids = npc
-            .id
-            .as_deref()
-            .and_then(crate::shop_info::npc_by_id)
-            .map(|row| row.offerable_keepsake_ids().map(String::from).collect())
-            .unwrap_or_default();
-    })
-    .await;
-
-    if let Some(task) = spawn_llm_task(npc, &session.state, shared, server_url, watch.clone()) {
-        session.attach(task);
-    }
-
-    if llm_enabled {
-        info!("[{}] Running in LLM-driven mode", label);
-    } else {
-        info!("[{}] Running in direct mode", label);
-    }
-
-    Ok(session.closed().await)
+    lobby.characters = characters;
+    Ok(buffered)
 }
 
 impl NpcConfig {
