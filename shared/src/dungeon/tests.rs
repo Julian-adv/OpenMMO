@@ -1151,9 +1151,9 @@ fn walkable_drop_never_lands_in_a_wall() {
 
                     let (dcx, dcz) = world_to_cell(&entrance, drop.x, drop.z);
                     assert!(
-                        layout.is_carved(dcx, dcz),
+                        layout.is_carved(dcx, dcz) && !layout.in_shaft(dcx, dcz),
                         "seed {seed} depth {} cell ({x},{z}) -> wall ({wx},{wz}) \
-                         dropped into uncarved cell ({dcx},{dcz})",
+                         dropped into invalid cell ({dcx},{dcz})",
                         layout.depth,
                     );
                     checked += 1;
@@ -1162,6 +1162,224 @@ fn walkable_drop_never_lands_in_a_wall() {
         }
     }
     assert!(checked > 0, "test never exercised a wall-bordering cell");
+}
+
+#[test]
+fn walkable_drop_never_lands_on_a_stair_shaft() {
+    let entrance = test_entrance();
+    let dungeon_sets = [
+        generate_dungeon_for("old_crypt"),
+        gen::generate_dungeon_with(7, 7, None, BOSS_MONSTER_TYPE, None, "", LayoutStyle::Mine),
+        gen::generate_dungeon_with(
+            11,
+            11,
+            None,
+            BOSS_MONSTER_TYPE,
+            None,
+            "",
+            LayoutStyle::Temple,
+        ),
+    ];
+
+    let mut side_wall_checks = 0u32;
+    let mut mouth_checks = 0u32;
+    let mut mid_shaft_checks = 0u32;
+
+    for floors in &dungeon_sets {
+        for layout in floors {
+            let cells =
+                floor_passability_cells_full(layout, &[], &closed_door_segs(layout, None), &[]);
+            let shafts: Vec<(StairShaft, i32)> = std::iter::once((layout.up_shaft, SHAFT_LEN - 1))
+                .chain(layout.down_shaft.map(|d| (d, 0)))
+                .collect();
+
+            for &(shaft, own_i) in &shafts {
+                // Mid-shaft origin must snap to flat floor outside the shaft.
+                let mid = shaft.step_cell(SHAFT_LEN / 2, 0);
+                let origin = cell_center(&entrance, layout.depth, mid);
+                let preferred = cell_center(
+                    &entrance,
+                    layout.depth,
+                    shaft.step_cell(SHAFT_LEN / 2 + 1, 0),
+                );
+                let drop = layout.walkable_drop_position_with_cells(
+                    &entrance,
+                    &origin,
+                    &preferred,
+                    Some(&cells),
+                );
+                let (dx, dz) = world_to_cell(&entrance, drop.x, drop.z);
+                assert!(
+                    layout.is_carved(dx, dz) && !layout.in_shaft(dx, dz),
+                    "mid-shaft drop at depth {} landed on ({dx},{dz})",
+                    layout.depth
+                );
+                mid_shaft_checks += 1;
+
+                // Scattering across a shaft side wall or into the shaft mouth must stay off-shaft.
+                for i in 0..SHAFT_LEN {
+                    for w in 0..SHAFT_W {
+                        let (sx, sz) = shaft.step_cell(i, w);
+                        let into_shaft = cell_center(&entrance, layout.depth, (sx, sz));
+                        for (ox_d, oz_d) in DIRS {
+                            let (ax, az) = (sx + ox_d, sz + oz_d);
+                            if !layout.is_carved(ax, az) || layout.in_shaft(ax, az) {
+                                continue;
+                            }
+                            let from = cell_center(&entrance, layout.depth, (ax, az));
+                            let drop = layout.walkable_drop_position_with_cells(
+                                &entrance,
+                                &from,
+                                &into_shaft,
+                                Some(&cells),
+                            );
+                            let (rx, rz) = world_to_cell(&entrance, drop.x, drop.z);
+                            assert!(
+                                layout.is_carved(rx, rz) && !layout.in_shaft(rx, rz),
+                                "depth {} ({ax},{az}) -> shaft ({sx},{sz}) landed in ({rx},{rz})",
+                                layout.depth
+                            );
+                            if i == own_i {
+                                mouth_checks += 1;
+                            } else {
+                                side_wall_checks += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(side_wall_checks > 0 && mouth_checks > 0 && mid_shaft_checks > 0);
+}
+
+#[test]
+fn walkable_drop_does_not_cross_thin_wall_or_closed_door() {
+    let entrance = test_entrance();
+
+    // Temple thin room wall (0-cell wall with no doorway).
+    let temple = gen::generate_dungeon_with(
+        11,
+        11,
+        None,
+        BOSS_MONSTER_TYPE,
+        None,
+        "",
+        LayoutStyle::Temple,
+    );
+    let mut thin_wall_checked = 0u32;
+    for layout in &temple {
+        let cells = floor_passability_cells(layout);
+        for z in 1..GRID - 1 {
+            for x in 1..GRID - 1 {
+                let Some(ra) = layout.rooms.iter().position(|r| r.contains(x, z)) else {
+                    continue;
+                };
+                if layout.in_shaft(x, z) || (cells[(x + z * GRID) as usize] & EDGE_ALL) == EDGE_ALL
+                {
+                    continue;
+                }
+                for (dx, dz) in [(1, 0), (0, 1)] {
+                    let (nx, nz) = (x + dx, z + dz);
+                    let Some(rb) = layout.rooms.iter().position(|r| r.contains(nx, nz)) else {
+                        continue;
+                    };
+                    if ra == rb || layout.in_shaft(nx, nz) {
+                        continue;
+                    }
+                    let bit = if dx == 1 { EDGE_E } else { EDGE_S };
+                    if (cells[(x + z * GRID) as usize] & bit) == 0 {
+                        continue;
+                    }
+                    let from = cell_center(&entrance, layout.depth, (x, z));
+                    let across = cell_center(&entrance, layout.depth, (nx, nz));
+                    let drop = layout.walkable_drop_position(&entrance, &from, &across);
+                    let (rx, rz) = world_to_cell(&entrance, drop.x, drop.z);
+                    assert_eq!(
+                        layout.rooms.iter().position(|r| r.contains(rx, rz)),
+                        Some(ra),
+                        "drop crossed thin room wall from ({x},{z}) to ({rx},{rz})"
+                    );
+                    thin_wall_checked += 1;
+                }
+            }
+        }
+    }
+    assert!(thin_wall_checked > 0, "expected temple thin room walls");
+
+    // Closed interior door blocks scatter; opening it allows scatter through.
+    let crypt = generate_dungeon_for("old_crypt");
+    let mut door_checked = 0u32;
+    for layout in &crypt {
+        let closed_segs = closed_door_segs(layout, None);
+        if closed_segs.is_empty() {
+            continue;
+        }
+        let closed_cells = floor_passability_cells_full(layout, &[], &closed_segs, &[]);
+        let open_cells = floor_passability_cells(layout);
+        for q in closed_segs.as_chunks::<4>().0 {
+            let (ax, az, _, bz) = (q[0], q[1], q[2], q[3]);
+            let (c1, c2) = if az == bz {
+                ((ax, az), (ax, az - 1))
+            } else {
+                ((ax - 1, az), (ax, az))
+            };
+            if layout.in_shaft(c1.0, c1.1)
+                || layout.in_shaft(c2.0, c2.1)
+                || (closed_cells[(c1.0 + c1.1 * GRID) as usize] & EDGE_ALL) == EDGE_ALL
+                || (closed_cells[(c2.0 + c2.1 * GRID) as usize] & EDGE_ALL) == EDGE_ALL
+            {
+                continue;
+            }
+            let from = cell_center(&entrance, layout.depth, c1);
+            let across = cell_center(&entrance, layout.depth, c2);
+            let closed_drop = layout.walkable_drop_position_with_cells(
+                &entrance,
+                &from,
+                &across,
+                Some(&closed_cells),
+            );
+            assert_ne!(
+                world_to_cell(&entrance, closed_drop.x, closed_drop.z),
+                c2,
+                "drop crossed closed door from {c1:?} to {c2:?}"
+            );
+            let open_drop = layout.walkable_drop_position_with_cells(
+                &entrance,
+                &from,
+                &across,
+                Some(&open_cells),
+            );
+            assert_eq!(
+                world_to_cell(&entrance, open_drop.x, open_drop.z),
+                c2,
+                "drop should cross open doorway from {c1:?} to {c2:?}"
+            );
+            door_checked += 1;
+        }
+    }
+    assert!(door_checked > 0, "expected interior doors in old_crypt");
+}
+
+#[test]
+fn surface_drop_avoids_entrance_shaft() {
+    let entrance = test_entrance();
+    let floors = generate_dungeon_for("old_crypt");
+    let first = &floors[0];
+    let shaft = first.up_shaft;
+
+    let outside = cell_center(&entrance, 0, shaft.step_cell(-1, 0));
+    let on_stairs = cell_center(&entrance, 0, shaft.step_cell(3, 0));
+    let clamped = shaft.surface_drop_position(&entrance, &outside, &on_stairs);
+    assert_eq!(clamped, outside);
+
+    let from_stairs = cell_center(&entrance, 0, shaft.step_cell(1, 0));
+    let pushed = shaft.surface_drop_position(&entrance, &from_stairs, &on_stairs);
+    let (px, pz) = world_to_cell(&entrance, pushed.x, pushed.z);
+    assert!(
+        !shaft.contains(px, pz),
+        "surface drop stayed in shaft ({px},{pz})"
+    );
 }
 
 /// Decorative props honour every placement rule across many seeds: on carved

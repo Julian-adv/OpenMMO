@@ -50,26 +50,15 @@ pub fn dungeon_depth(seed: u64) -> u8 {
     rng.gen_range(MIN_DRAWN_FLOORS..=MAX_DRAWN_FLOORS)
 }
 
-/// `seed` fixes the entrance shaft and drawn depth; `layout_seed` draws the
-/// floors, so a rotated maze keeps its surface door.
-pub fn generate_dungeon_with(
-    seed: u64,
-    layout_seed: u64,
-    floors_override: Option<u8>,
-    boss: &str,
-    entrance_dir: Option<WallDirection>,
-    spawn_group: &str,
-    style: LayoutStyle,
-) -> Vec<FloorLayout> {
+pub(super) fn entrance_shaft(seed: u64, entrance_dir: Option<WallDirection>) -> StairShaft {
+    entrance_meta(seed, entrance_dir).1
+}
+
+fn entrance_meta(seed: u64, entrance_dir: Option<WallDirection>) -> (u8, StairShaft) {
     let mut meta = ChaCha8Rng::seed_from_u64(seed);
-    // Always draw every seed-derived value so the meta stream is identical
-    // with and without overrides.
     let drawn = meta.gen_range(MIN_DRAWN_FLOORS..=MAX_DRAWN_FLOORS);
-    let total = floors_override.map_or(drawn, |f| f.clamp(1, MAX_FLOORS));
     let drawn_along_z = meta.gen_range(0..2) == 1;
     let drawn_reversed = meta.gen_range(0..2) == 1;
-    // Compass → shaft: the door opens outward from the entry landing, so the
-    // entry sits at the max end (`reversed`) for the positive directions.
     let (along_z, reversed) = match entrance_dir {
         None => (drawn_along_z, drawn_reversed),
         Some(WallDirection::North) => (true, false),
@@ -77,11 +66,8 @@ pub fn generate_dungeon_with(
         Some(WallDirection::West) => (false, false),
         Some(WallDirection::East) => (false, true),
     };
-
-    // Entrance shaft: entry landing straddles the grid center so the
-    // world-space entrance position sits on the top landing.
     let half = GRID / 2;
-    let entrance_shaft = if along_z {
+    let shaft = if along_z {
         StairShaft {
             x: half - 1,
             z: if reversed { half - SHAFT_LEN + 1 } else { half },
@@ -96,6 +82,22 @@ pub fn generate_dungeon_with(
             reversed,
         }
     };
+    (drawn, shaft)
+}
+
+/// `seed` fixes the entrance shaft and drawn depth; `layout_seed` draws the
+/// floors, so a rotated maze keeps its surface door.
+pub fn generate_dungeon_with(
+    seed: u64,
+    layout_seed: u64,
+    floors_override: Option<u8>,
+    boss: &str,
+    entrance_dir: Option<WallDirection>,
+    spawn_group: &str,
+    style: LayoutStyle,
+) -> Vec<FloorLayout> {
+    let (drawn, entrance_shaft) = entrance_meta(seed, entrance_dir);
+    let total = floors_override.map_or(drawn, |f| f.clamp(1, MAX_FLOORS));
 
     let mut floors = Vec::with_capacity(total as usize);
     let mut up = entrance_shaft;

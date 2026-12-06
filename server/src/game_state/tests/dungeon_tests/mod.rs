@@ -187,3 +187,88 @@ async fn give_bag(game_state: &GameState, player_id: &PlayerId, item_def_id: Opt
         assert!(game_state.give_item(player_id, id).await);
     }
 }
+
+#[tokio::test]
+async fn dungeon_drops_avoid_stair_shafts_closed_doors_and_surface_entrance() {
+    use onlinerpg_shared::dungeon::{
+        closed_door_segs, dungeon_cache_key, dungeon_passability, world_to_cell, SHAFT_LEN,
+    };
+    use onlinerpg_shared::messages::BagLineItem;
+
+    let game_state = make_test_game_state("dungeon_drop_shaft_and_door");
+    let entrance = game_state.dungeon_defs.get("old_crypt").unwrap().clone();
+    let epos = entrance.position();
+    game_state.ensure_dungeon_runtime(&entrance.id).await;
+
+    let layouts = {
+        let dungeons = game_state.dungeons.read().await;
+        dungeons[&entrance.id].layouts.clone()
+    };
+    game_state.passability_write().insert(
+        dungeon_cache_key(&entrance.id),
+        dungeon_passability(&epos, &layouts),
+    );
+    let layout = &layouts[0];
+
+    // Underground drop from mid-shaft lands off-shaft on flat floor.
+    let down = layout.down_shaft.expect("depth 1 has a down shaft");
+    let on_down_stairs = cell_center(&epos, 1, down.step_cell(1, 0));
+    let deeper_on_stairs = cell_center(&epos, 1, down.step_cell(SHAFT_LEN / 2, 0));
+    let landed = game_state
+        .loot_drop_position(on_down_stairs, -1, deeper_on_stairs)
+        .await;
+    let (lx, lz) = world_to_cell(&epos, landed.x, landed.z);
+    assert!(layout.is_carved(lx, lz) && !layout.in_shaft(lx, lz));
+
+    // Player drop while standing on down_shaft spawns off-shaft on floor -1.
+    let mut player = make_player("stair_dropper", on_down_stairs.x, on_down_stairs.z);
+    player.position = on_down_stairs;
+    player.floor_level = -1;
+    let pid = player.id;
+    game_state.add_player(player).await;
+    give_bag(&game_state, &pid, Some("apple")).await;
+    let apple_id = game_state.inventories.read().await[&pid].bag[0].instance_id;
+    game_state
+        .drop_items(
+            &pid,
+            vec![BagLineItem {
+                instance_id: apple_id,
+                qty: 1,
+            }],
+        )
+        .await;
+    let dropped_pos = game_state
+        .ground_items
+        .read()
+        .await
+        .values()
+        .find(|g| g.item.item_def_id == "apple")
+        .expect("apple dropped")
+        .item
+        .position;
+    let (dx, dz) = world_to_cell(&epos, dropped_pos.x, dropped_pos.z);
+    assert!(layout.is_carved(dx, dz) && !layout.in_shaft(dx, dz));
+
+    // Closed interior door blocks loot scatter on depth 1.
+    let closed_segs = closed_door_segs(layout, None);
+    let q = closed_segs
+        .as_chunks::<4>()
+        .0
+        .first()
+        .expect("old_crypt depth 1 has an interior door");
+    let (c1, c2) = if q[1] == q[3] {
+        ((q[0], q[1]), (q[0], q[1] - 1))
+    } else {
+        ((q[0] - 1, q[1]), (q[0], q[1]))
+    };
+    let from = cell_center(&epos, 1, c1);
+    let across = cell_center(&epos, 1, c2);
+    let door_drop = game_state.loot_drop_position(from, -1, across).await;
+    assert_ne!(world_to_cell(&epos, door_drop.x, door_drop.z), c2);
+
+    // Surface drop into entrance shaft stays outside the shaft.
+    let on_entry = cell_center(&epos, 0, layout.up_shaft.step_cell(2, 0));
+    let surf_drop = game_state.loot_drop_position(on_entry, 0, on_entry).await;
+    let (sx, sz) = world_to_cell(&epos, surf_drop.x, surf_drop.z);
+    assert!(!layout.up_shaft.contains(sx, sz));
+}

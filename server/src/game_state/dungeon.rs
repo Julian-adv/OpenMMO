@@ -222,6 +222,20 @@ fn dungeon_depth_band(depth: u8) -> std::ops::RangeInclusive<u8> {
     start..=start + crate::dungeon_defs::DEPTH_BAND_FLOORS - 1
 }
 
+fn dungeon_floor_cells<'a>(
+    cache: &'a onlinerpg_shared::pathfinding::PassabilityCache,
+    cache_key: &str,
+    depth: u8,
+) -> Option<&'a [u8]> {
+    let floor_idx = onlinerpg_shared::dungeon::passability_floor_for_depth(depth);
+    let rp = cache.get(cache_key)?;
+    rp.floors
+        .get(depth as usize - 1)
+        .filter(|f| f.floor_level == floor_idx)
+        .or_else(|| rp.floors.iter().find(|f| f.floor_level == floor_idx))
+        .map(|f| f.cells.as_slice())
+}
+
 fn prop_wall_opposite_dir(layout: &FloorLayout, x: i32, z: i32) -> (i32, i32) {
     // Pick the adjacent wall the same way the client orients chest props
     // (N, S, W, E), then step toward the opposite/open side.
@@ -1182,11 +1196,6 @@ impl GameState {
         .await;
     }
 
-    /// Where a dungeon prop drops its coin pile: a short step away from the
-    /// prop cell toward the carved side opposite the wall it was placed
-    /// against. This matches the way chests face into the room and keeps coins
-    /// out from under broken debris. Falls back to the prop cell center when
-    /// the facing can't be read or the opening cell isn't floor.
     async fn prop_wall_opposite_drop_position(
         &self,
         entrance_id: &str,
@@ -1194,32 +1203,40 @@ impl GameState {
         prop_id: u32,
         cell_center_pos: Position,
     ) -> Position {
-        /// How far out from the prop cell center the coins land.
         const DROP_DIST: f32 = 0.85;
-
+        let Some(entrance) = self.dungeon_defs.get(entrance_id) else {
+            return cell_center_pos;
+        };
         let dungeons = self.dungeons.read().await;
-        let dir = dungeons
+        let Some(layout) = dungeons
             .get(entrance_id)
             .and_then(|rt| rt.layouts.get((depth - 1) as usize))
-            .and_then(|layout| {
-                let prop = layout.props.get(prop_id as usize)?;
-                let (x, z) = (prop.x, prop.z);
-                let (cdx, cdz) = prop_wall_opposite_dir(layout, x, z);
-                if (cdx, cdz) != (0, 0) && layout.is_carved(x + cdx, z + cdz) {
-                    Some((cdx as f32, cdz as f32))
-                } else {
-                    None
-                }
-            });
-
-        match dir {
-            Some((dx, dz)) => Position {
-                x: cell_center_pos.x + dx * DROP_DIST,
-                y: cell_center_pos.y,
-                z: cell_center_pos.z + dz * DROP_DIST,
-            },
-            None => cell_center_pos,
-        }
+        else {
+            return cell_center_pos;
+        };
+        let preferred = layout
+            .props
+            .get(prop_id as usize)
+            .and_then(|prop| {
+                let (cdx, cdz) = prop_wall_opposite_dir(layout, prop.x, prop.z);
+                ((cdx, cdz) != (0, 0)
+                    && layout.is_carved(prop.x + cdx, prop.z + cdz)
+                    && !layout.in_shaft(prop.x + cdx, prop.z + cdz))
+                .then(|| Position {
+                    x: cell_center_pos.x + cdx as f32 * DROP_DIST,
+                    y: cell_center_pos.y,
+                    z: cell_center_pos.z + cdz as f32 * DROP_DIST,
+                })
+            })
+            .unwrap_or(cell_center_pos);
+        let cache = self.passability_read();
+        let cells = dungeon_floor_cells(&cache, &entrance.cache_key, depth);
+        layout.walkable_drop_position_with_cells(
+            &entrance.position(),
+            &cell_center_pos,
+            &preferred,
+            cells,
+        )
     }
 
     /// Shared handler for a click-to-interact dungeon prop (break a barrel/crate
@@ -1658,34 +1675,62 @@ impl GameState {
         }
     }
 
-    /// Pick where a slain monster's loot lands. On a dungeon floor the
-    /// random scatter is clamped onto walkable floor so the item never ends
-    /// up inside a wall, where the proximity-only pickup could never reach
-    /// it. On the surface (floor >= 0) the scatter is used unchanged.
+    /// Clamp loot drops onto reachable non-shaft floor, respecting walls and closed doors.
     pub(super) async fn loot_drop_position(
         &self,
-        monster_position: Position,
+        origin: Position,
         floor_level: i8,
         preferred: Position,
     ) -> Position {
-        if floor_level >= 0 {
-            return preferred;
+        let mut batch = [preferred];
+        self.loot_drop_positions(origin, floor_level, &mut batch)
+            .await;
+        batch[0]
+    }
+
+    pub(super) async fn loot_drop_positions(
+        &self,
+        origin: Position,
+        floor_level: i8,
+        positions: &mut [Position],
+    ) {
+        if positions.is_empty() || floor_level > 0 {
+            return;
         }
-        let Some(entrance) = self
-            .dungeon_defs
-            .entrance_at(monster_position.x, monster_position.z)
-        else {
-            return preferred;
+        if floor_level == 0 {
+            for pos in positions {
+                if let Some(entrance) = self.dungeon_defs.entrance_at(pos.x, pos.z) {
+                    *pos = entrance.entrance_shaft.surface_drop_position(
+                        &entrance.position(),
+                        &origin,
+                        pos,
+                    );
+                }
+            }
+            return;
+        }
+        let Some(entrance) = self.dungeon_defs.entrance_at(origin.x, origin.z) else {
+            return;
         };
-        let depth = (-floor_level) as usize;
-        let dungeons = self.dungeons.read().await;
+        let depth = floor_level.unsigned_abs();
+        let mut dungeons = self.dungeons.read().await;
+        if !dungeons.contains_key(&entrance.id) {
+            drop(dungeons);
+            self.ensure_dungeon_runtime(&entrance.id).await;
+            dungeons = self.dungeons.read().await;
+        }
         let Some(layout) = dungeons
             .get(&entrance.id)
-            .and_then(|rt| rt.layouts.get(depth - 1))
+            .and_then(|rt| rt.layouts.get(depth as usize - 1))
         else {
-            return preferred;
+            return;
         };
-        layout.walkable_drop_position(&entrance.position(), &monster_position, &preferred)
+        let cache = self.passability_read();
+        let cells = dungeon_floor_cells(&cache, &entrance.cache_key, depth);
+        let entrance_pos = entrance.position();
+        for pos in positions {
+            *pos = layout.walkable_drop_position_with_cells(&entrance_pos, &origin, pos, cells);
+        }
     }
 
     /// Mark a dungeon monster's slot for respawn and roll its floor key for
