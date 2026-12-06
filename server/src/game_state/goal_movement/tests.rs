@@ -592,9 +592,7 @@ async fn off_center_stair_landing_ascends_every_crypt_floor() {
         let id = player.id;
         game.add_player(player).await;
         let mut rx = game.register_connection_channel(&id).await;
-        let mut req_id = 1u32;
-
-        for depth in 2..=(layouts.len() as u8) {
+        for (req_id, depth) in (1u32..).zip(2..=(layouts.len() as u8)) {
             let layout = &layouts[depth as usize - 1];
             let exit = dungeon::cell_center(&entrance, depth, layout.up_shaft.exit_cell());
             let entry = dungeon::cell_center(&entrance, depth - 1, layout.up_shaft.entry_cell());
@@ -618,7 +616,6 @@ async fn off_center_stair_landing_ascends_every_crypt_floor() {
             while rx.try_recv().is_ok() {}
             game.request_move_goal(id, req_id, entry.x, entry.z, false)
                 .await;
-            req_id += 1;
             next_path(&mut rx).await;
             advance(&game, id, 10.0).await;
             let after = game.players.read().await[&id].clone();

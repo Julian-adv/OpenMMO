@@ -1324,12 +1324,7 @@ impl GameState {
         if tracked.is_empty() {
             return;
         }
-        let presence: Vec<(
-            i64,
-            PlayerId,
-            Option<(i32, i32, u8)>,
-            Option<Vec<EquipSlot>>,
-        )> = {
+        let presence: Vec<_> = {
             let players = self.players.read().await;
             tracked
                 .into_iter()

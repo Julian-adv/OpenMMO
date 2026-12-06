@@ -12,6 +12,16 @@ use onlinerpg_shared::maid::{
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::HashMap;
 
+type WardrobeItemRecord = (
+    i64,
+    Option<u64>,
+    String,
+    i32,
+    Option<String>,
+    Option<String>,
+    bool,
+);
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MaidContractRow {
     pub id: i64,
@@ -734,6 +744,7 @@ impl AuthService {
         Ok(rows)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn borrow_uniform_item(
         &self,
         wardrobe_id: i64,
@@ -747,15 +758,7 @@ impl AuthService {
     ) -> Result<Result<(u64, EquipSlot, ItemRow), &'static str>, AuthError> {
         let mut conn = self.open_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let found: Option<(
-            i64,
-            Option<u64>,
-            String,
-            i32,
-            Option<String>,
-            Option<String>,
-            bool,
-        )> = tx
+        let found: Option<WardrobeItemRecord> = tx
             .query_row(
                 "SELECT id, item_id, item_def_id, enchant, cape_color, cape_texture, locked
                  FROM items
@@ -847,15 +850,7 @@ impl AuthService {
         }
         let mut conn = self.open_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let rows: Vec<(
-            i64,
-            Option<u64>,
-            String,
-            i32,
-            Option<String>,
-            Option<String>,
-            bool,
-        )> = {
+        let rows: Vec<WardrobeItemRecord> = {
             let mut stmt = tx.prepare(
                 "SELECT id, item_id, item_def_id, enchant, cape_color, cape_texture, locked
                  FROM items

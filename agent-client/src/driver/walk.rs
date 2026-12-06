@@ -95,7 +95,7 @@ struct Tuning {
 impl WalkTo<'_> {
     fn position(&self, s: &SharedState) -> Option<Position> {
         match self {
-            Self::Monster(id) => s.live_monster(*id).map(|m| m.position),
+            Self::Monster(id) => s.live_monster(id).map(|m| m.position),
             Self::Character(id) => s.nearby_players.get(*id).map(|p| p.position),
             Self::GroundItem(id) => s.ground_item(*id).map(|i| i.position),
             Self::Point { pos, .. } => Some(*pos),
