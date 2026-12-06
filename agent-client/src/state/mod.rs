@@ -270,6 +270,29 @@ pub(crate) struct PickupOutcome {
     pub remaining: u32,
 }
 
+pub const WATCH_MARKER_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+
+#[derive(Debug, Clone, Copy)]
+pub struct WatchMarker {
+    pub x: f32,
+    pub z: f32,
+    pub floor_level: i8,
+    pub placed_at: tokio::time::Instant,
+}
+
+fn format_marker_floor(floor_level: i8) -> String {
+    if floor_level < 0 {
+        format!(
+            "floor {floor_level} (dungeon depth {})",
+            floor_level.unsigned_abs()
+        )
+    } else if floor_level > 0 {
+        format!("floor {floor_level} (storey {floor_level})")
+    } else {
+        "floor 0".to_string()
+    }
+}
+
 pub struct SharedState {
     pub characters: Vec<Character>,
     pub in_game: bool,
@@ -552,6 +575,7 @@ pub struct SharedState {
     /// the passability cache's so it can be put straight into move packets;
     /// `passability_floor()` converts for path queries.
     pub self_floor_level: i8,
+    pub watch_marker: Option<WatchMarker>,
     /// Invalidates walks when a teleport starts or the server relocates us.
     pub relocations: u32,
     teleport_pending_until: Option<tokio::time::Instant>,
@@ -755,6 +779,7 @@ impl SharedState {
             game_hour: None,
             game_minute: None,
             self_floor_level: 0,
+            watch_marker: None,
             relocations: 0,
             teleport_pending_until: None,
             move_request_id: 0,
@@ -780,5 +805,22 @@ impl SharedState {
             wake_urgency: EventUrgency::Noise,
             live_wake: false,
         }
+    }
+
+    pub fn active_watch_marker(&self) -> Option<&WatchMarker> {
+        self.watch_marker
+            .as_ref()
+            .filter(|m| m.placed_at.elapsed() < WATCH_MARKER_TTL)
+    }
+
+    pub fn format_marker_location(&self, x: f32, z: f32, floor_level: i8) -> String {
+        let floor = format_marker_floor(floor_level);
+        if let Some(p) = &self.self_player {
+            if self.self_floor_level == floor_level {
+                let dist = p.position.dist_xz_sq(&Position { x, y: 0.0, z }).sqrt();
+                return format!("({x:.1}, {z:.1}) {floor} ({dist:.1}m away)");
+            }
+        }
+        format!("({x:.1}, {z:.1}) {floor}")
     }
 }

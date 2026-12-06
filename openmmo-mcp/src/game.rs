@@ -32,10 +32,11 @@ const ATTACK_TURN: Duration = Duration::from_secs(20);
 const DEFAULT_RETREAT_HP_PERCENT: u32 = 30;
 
 /// Lines `look` always repeats: what can change under the character.
-const LIVE_PREFIXES: [&str; 11] = [
+const LIVE_PREFIXES: [&str; 12] = [
     "You:",
     "You are DEFEATED",
     "You are indoors",
+    "[Marker]",
     "MP:",
     "Hunger:",
     "Player:",
@@ -1192,5 +1193,35 @@ mod tests {
         assert_eq!(outcome, "Still fighting m2; call attack again to continue.");
         assert_eq!(started_attacks(&mut rx), ["m1", "m2"]);
         assert!(state.lock().await.is_auto_attacking("m2"));
+    }
+
+    #[tokio::test]
+    async fn watch_marker_appears_in_world_state_and_events() {
+        use super::Game;
+        use onlinerpg_shared::ServerMessage;
+
+        let (mut s, _rx) = test_state();
+        s.self_player_id = Some(1.into());
+        s.self_player = Some(test_player(1));
+        s.self_floor_level = -2;
+        s.push_event(ServerMessage::WatchMarker {
+            x: 3.0,
+            y: -10.0,
+            z: 4.0,
+            floor_level: -2,
+        });
+
+        let view = s.format_world_state();
+        assert!(
+            view.contains("[Marker] (3.0, 4.0) floor -2 (dungeon depth 2) (5.0m away)"),
+            "{view}"
+        );
+        let events = Game::take_events(&mut s);
+        assert!(
+            events.contains(
+                "[Marker] director marked (3.0, 4.0) floor -2 (dungeon depth 2) (5.0m away)"
+            ),
+            "{events}"
+        );
     }
 }

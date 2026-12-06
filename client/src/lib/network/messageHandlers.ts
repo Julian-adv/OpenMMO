@@ -53,8 +53,10 @@ import {
 import { get } from 'svelte/store'
 import {
   WATCHER_SELF_ID,
+  clearWatchMarker,
   closeWatchAutoPanel,
   openWatchAutoPanel,
+  setWatchMarker,
   watchMode,
   watchWaiting,
   watchedPlayerId,
@@ -951,6 +953,7 @@ export function handleServerMessage(
 
     case 'WatchWaiting': {
       watchWaiting.set(true)
+      clearWatchMarker()
       closeInteractionWindows()
       resetBookmarks()
       resetTeleportEffects()
@@ -966,6 +969,11 @@ export function handleServerMessage(
       break
     }
 
+    case 'WatchMarker': {
+      setWatchMarker(data.x, data.y, data.z, data.floor_level)
+      break
+    }
+
     case 'JoinSuccess': {
       if (watchMode) {
         closeInteractionWindows()
@@ -974,6 +982,7 @@ export function handleServerMessage(
         watchedPlayerId.set(data.player.id)
       }
       watchWaiting.set(false)
+      clearWatchMarker()
       resetTeleportEffects()
       remoteObjectInteractions.clear()
       worldView.synchronized = false

@@ -12,6 +12,7 @@ const WATCHER_BACKLOG: usize = 4096;
 /// A watcher resync resets the player's own view too, so the account's
 /// watchers share one allowance.
 const RESYNC_MIN_INTERVAL: Duration = Duration::from_secs(2);
+const MARKER_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Copies one account's private stream to the browsers watching it. Bound to
 /// the account, not a player id, so it outlives re-entry and re-login.
@@ -22,6 +23,7 @@ pub(crate) struct AccountWatch {
     count: AtomicUsize,
     player: Mutex<Option<PlayerId>>,
     last_resync: Mutex<Option<Instant>>,
+    last_marker: Mutex<Option<Instant>>,
 }
 
 impl AccountWatch {
@@ -64,14 +66,22 @@ impl AccountWatch {
         *self.player.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// True at most once per `RESYNC_MIN_INTERVAL` across all watchers.
-    pub(crate) fn resync_due(&self) -> bool {
-        let mut last = self.last_resync.lock().unwrap_or_else(|e| e.into_inner());
-        if last.is_some_and(|at| at.elapsed() < RESYNC_MIN_INTERVAL) {
+    fn interval_due(slot: &Mutex<Option<Instant>>, min_interval: Duration) -> bool {
+        let mut last = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|at| at.elapsed() < min_interval) {
             return false;
         }
         *last = Some(Instant::now());
         true
+    }
+
+    /// True at most once per `RESYNC_MIN_INTERVAL` across all watchers.
+    pub(crate) fn resync_due(&self) -> bool {
+        Self::interval_due(&self.last_resync, RESYNC_MIN_INTERVAL)
+    }
+
+    pub(crate) fn marker_due(&self) -> bool {
+        Self::interval_due(&self.last_marker, MARKER_MIN_INTERVAL)
     }
 
     pub(crate) fn entered(&self, id: PlayerId) {

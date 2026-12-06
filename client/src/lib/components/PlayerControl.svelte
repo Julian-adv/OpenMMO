@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { PlayerCharge, PlayerInteraction } from '../network/networkTypes'
   import { ServerMovement } from './player-control/server-movement'
-  import { watchMode, watchedPlayerId } from '../stores/watchStore'
+  import {
+    registerWatchClickHandler,
+    setWatchMarker,
+    watchMode,
+    watchedPlayerId,
+  } from '../stores/watchStore'
   import { syncOwnFloor, ownPlayerFloor } from '../network/ownFloor'
   import { translate } from '../i18n'
   import { onDestroy, onMount } from 'svelte'
@@ -2331,6 +2336,27 @@
     })
   }
 
+  let lastWatchMarkerAt = -Infinity
+
+  function placeWatchMarker(event: MouseEvent) {
+    if (!currentPlayer) return
+    const now = performance.now()
+    if (now - lastWatchMarkerAt < 1000) return
+    const intent = processClickIntent(event, true)
+    if (intent.type !== 'move_to_ground') return
+    const { x, y, z } = intent.position
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z))
+      return
+    const currentFloor = get(ownPlayerFloor)
+    const floorLevel =
+      currentFloor < 0
+        ? currentFloor
+        : passability_goal_floor_at(x, z, y, y, currentFloor)
+    if (!networkManager.sendWatchMarker(x, y, z, floorLevel)) return
+    lastWatchMarkerAt = now
+    setWatchMarker(x, y, z, floorLevel)
+  }
+
   function handleCanvasClickIntent(event: MouseEvent) {
     if (serverHoldsPosition()) return
     if (get(inspectionTargeting)) {
@@ -2823,6 +2849,9 @@
     preloadBowSounds()
     preloadFishingSounds()
 
+    const removeWatchClickHandler = watchMode
+      ? registerWatchClickHandler(placeWatchMarker)
+      : () => {}
     const removeInputListeners = inputHandler.setupEventListeners(
       renderer.domElement,
       handleCanvasClickIntent,
@@ -2970,6 +2999,7 @@
       unsubscribeHeldInPlace()
       unsubscribeTravelPlayer()
       travelDestination.set(null)
+      removeWatchClickHandler()
       removeInputListeners()
       unsubscribeLandscapingMode()
       unsubscribeFurnitureMode()

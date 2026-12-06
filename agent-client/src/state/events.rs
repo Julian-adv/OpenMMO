@@ -174,7 +174,8 @@ impl SharedState {
             ServerMessage::TradeNotice { .. }
             | ServerMessage::FurnitureSelectionNotice { .. }
             | ServerMessage::MergerRiteCue { .. }
-            | ServerMessage::TradeError { .. } => EventUrgency::Urgent,
+            | ServerMessage::TradeError { .. }
+            | ServerMessage::WatchMarker { .. } => EventUrgency::Urgent,
 
             // State-only: tracked on SharedState, shown in the world state.
             ServerMessage::GoldUpdate { .. }
@@ -613,6 +614,7 @@ impl SharedState {
                 self.player_trade = Default::default();
                 self.set_self_fishing(false);
                 self.fishing_retry_at = None;
+                self.watch_marker = None;
                 // A character saved underground rejoins there (the server
                 // rehydrates it), so adopt the floor instead of assuming 0.
                 self.adopt_floor_level(player.floor_level);
@@ -1919,6 +1921,16 @@ impl SharedState {
                 {
                     self.fishing_stance = Some(stance);
                 }
+            }
+            ServerMessage::WatchMarker {
+                x, z, floor_level, ..
+            } => {
+                self.watch_marker = Some(WatchMarker {
+                    x: *x,
+                    z: *z,
+                    floor_level: *floor_level,
+                    placed_at: tokio::time::Instant::now(),
+                });
             }
             _ => {}
         }

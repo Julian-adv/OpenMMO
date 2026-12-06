@@ -326,6 +326,12 @@ impl SharedState {
         if let Some(line) = self.format_dungeon_state() {
             lines.push(line);
         }
+        if let Some(marker) = self.active_watch_marker() {
+            lines.push(format!(
+                "[Marker] {}",
+                self.format_marker_location(marker.x, marker.z, marker.floor_level)
+            ));
+        }
         if let Some((mana, max_mana)) = self.self_mana {
             lines.push(format!("MP: {mana}/{max_mana}"));
         }

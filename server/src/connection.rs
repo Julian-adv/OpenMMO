@@ -463,8 +463,8 @@ async fn send_due_ip_notices<S>(
     }
 }
 
-/// A watcher may only keep its socket alive and ask for a fresh snapshot;
-/// everything else is dropped, as the web client sends plenty on its own.
+/// A watcher may keep its socket alive, resync, or place a marker;
+/// everything else is dropped.
 async fn watcher_message(game_state: &GameState, state: &mut ConnectionState, msg: ClientMessage) {
     let Some(watcher) = &state.watcher else {
         return;
@@ -475,6 +475,30 @@ async fn watcher_message(game_state: &GameState, state: &mut ConnectionState, ms
             let watched = watcher.watch.player();
             if let Some(id) = watched.filter(|_| watcher.watch.resync_due()) {
                 game_state.reset_world_view(&id).await;
+            }
+        }
+        ClientMessage::WatchMarker {
+            x,
+            y,
+            z,
+            floor_level,
+        } if x.is_finite() && y.is_finite() && z.is_finite() => {
+            if let Some(id) = watcher
+                .watch
+                .player()
+                .filter(|_| watcher.watch.marker_due())
+            {
+                game_state
+                    .send_direct_message(
+                        &id,
+                        ServerMessage::WatchMarker {
+                            x,
+                            y,
+                            z,
+                            floor_level,
+                        },
+                    )
+                    .await;
             }
         }
         _ => {}
@@ -573,6 +597,8 @@ async fn handle_client_message(
         ClientMessage::WatchPlaying => {
             return Ok(account::watch_playing(game_state, auth_service, state).await);
         }
+
+        ClientMessage::WatchMarker { .. } => {}
 
         ClientMessage::AuthenticateNpc {
             account_name,

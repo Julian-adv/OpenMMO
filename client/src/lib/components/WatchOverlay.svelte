@@ -2,7 +2,11 @@
   import { onMount } from 'svelte'
   import { t } from '../i18n'
   import { gameStore } from '../stores/gameStore'
-  import { watchWaiting } from '../stores/watchStore'
+  import {
+    dispatchWatchCanvasClick,
+    watchMarker,
+    watchWaiting,
+  } from '../stores/watchStore'
 
   const POINTER = [
     'pointerdown',
@@ -19,6 +23,14 @@
     if (!(event.target instanceof HTMLCanvasElement)) return
     event.stopPropagation()
     event.preventDefault()
+    if (
+      event.type === 'pointerdown' &&
+      event instanceof PointerEvent &&
+      event.button === 0 &&
+      !$watchWaiting
+    ) {
+      dispatchWatchCanvasClick(event)
+    }
   }
 
   function swallowKey(event: Event) {
@@ -44,6 +56,12 @@
   {/if}
   {#if $watchWaiting}
     <div class="waiting">{$t('watch.waiting')}</div>
+  {:else if $watchMarker}
+    <div class="marker-coords">
+      ⌖ ({$watchMarker.x.toFixed(1)}, {$watchMarker.z.toFixed(
+        1
+      )}){$watchMarker.floorLevel !== 0 ? ` · F${$watchMarker.floorLevel}` : ''}
+    </div>
   {/if}
 </div>
 
@@ -72,5 +90,12 @@
   .waiting {
     margin-top: 4px;
     color: #ecc94b;
+  }
+
+  .marker-coords {
+    margin-top: 3px;
+    font-size: 11px;
+    color: #7dd3fc;
+    font-variant-numeric: tabular-nums;
   }
 </style>

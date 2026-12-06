@@ -410,6 +410,12 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         ServerMessage::DungeonPropOpened { depth, prop_id, .. } => Some(format!(
             "[Prop] Chest prop {prop_id} on floor {depth} swung open."
         )),
+        ServerMessage::WatchMarker {
+            x, z, floor_level, ..
+        } => Some(format!(
+            "[Marker] director marked {}",
+            state.format_marker_location(*x, *z, *floor_level)
+        )),
         ServerMessage::BuybackUpdated {
             merchant_player_id,
             buyback,
