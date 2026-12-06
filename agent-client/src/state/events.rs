@@ -1377,7 +1377,12 @@ impl SharedState {
             } => {
                 let removed = self.ground_items.remove(instance_id);
                 self.pending_tips.retain(|(id, _)| id != instance_id);
-                // Only player-dropped items are worth a line — see note_pickup.
+                self.record_self_pickup(
+                    *picked_up_by,
+                    *instance_id,
+                    removed.as_ref().map_or(1, |item| item.quantity),
+                    0,
+                );
                 if let Some(item) = removed.filter(|item| item.dropped_by.is_some()) {
                     if let Some(picker) = picked_up_by.filter(|id| self.self_player_id != Some(*id))
                     {
@@ -1388,11 +1393,16 @@ impl SharedState {
             ServerMessage::GroundItemQuantityChanged {
                 instance_id,
                 quantity,
-                ..
+                picked_up_by,
             } => {
-                if let Some(item) = self.ground_items.get_mut(instance_id) {
+                let taken = if let Some(item) = self.ground_items.get_mut(instance_id) {
+                    let taken = item.quantity.saturating_sub(*quantity);
                     item.quantity = *quantity;
-                }
+                    taken
+                } else {
+                    0
+                };
+                self.record_self_pickup(*picked_up_by, *instance_id, taken, *quantity);
             }
             ServerMessage::GroundItemClaimEnded { instance_id } => {
                 if let Some(item) = self.ground_items.get_mut(instance_id) {
@@ -1404,6 +1414,7 @@ impl SharedState {
             }
             ServerMessage::GoldUpdate { gold } => {
                 self.self_gold = Some(*gold);
+                self.gold_replies += 1;
             }
             ServerMessage::ManaUpdate { mana, max_mana } => {
                 self.self_mana = Some((*mana, *max_mana));
@@ -1767,8 +1778,11 @@ impl SharedState {
                 // The join snapshot only — mid-session hands are the agent's.
                 if matches!(msg, ServerMessage::InventoryState { .. }) {
                     self.take_up_instrument();
-                } else if self.active_auto_attack.is_some() && self.missing_ammo().is_some() {
-                    self.combat_notify.notify_one();
+                } else {
+                    self.inventory_replies += 1;
+                    if self.active_auto_attack.is_some() && self.missing_ammo().is_some() {
+                        self.combat_notify.notify_one();
+                    }
                 }
             }
             // A player sold to us = we bought a wishlist item (the server
@@ -2211,6 +2225,22 @@ impl SharedState {
     /// Take the urgency accumulated since the last wake-up, resetting it.
     pub fn take_wake_urgency(&mut self) -> EventUrgency {
         std::mem::replace(&mut self.wake_urgency, EventUrgency::Noise)
+    }
+
+    fn record_self_pickup(
+        &mut self,
+        picked_up_by: Option<PlayerId>,
+        instance_id: u64,
+        taken: u32,
+        remaining: u32,
+    ) {
+        if self.self_player_id.is_some() && picked_up_by == self.self_player_id {
+            self.last_pickup = Some(super::PickupOutcome {
+                instance_id,
+                taken: taken.max(1),
+                remaining,
+            });
+        }
     }
 
     pub fn take_live_wake(&mut self) -> bool {

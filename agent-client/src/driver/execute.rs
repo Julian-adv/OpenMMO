@@ -2007,35 +2007,38 @@ pub(super) async fn run_turn(
             continue;
         }
 
-        // Pick up a ground item: resolve the reference, walk into pickup
-        // range, and send the pickup. The server owns the range, floor and
-        // weight checks and answers with InventoryUpdated or a SystemMessage.
         if let AgentAction::Pickup { item, sprint } = action {
-            let resolved = {
-                let s = state.lock().await;
-                resolve_ground_item(&s, item)
-            };
-            let Some((instance_id, def_id)) = resolved else {
-                warn!("pickup: nothing in sight matches '{item}'");
+            let (instance_id, def_id) = {
                 let mut s = state.lock().await;
-                s.push_agent_event(format!(
-                    "[PickupFailed] No item matching '{item}' is on the ground nearby."
-                ));
-                continue;
-            };
-            {
-                let mut s = state.lock().await;
+                let Some((instance_id, def_id)) = resolve_ground_item(&s, item) else {
+                    warn!("pickup: nothing in sight matches '{item}'");
+                    let note = match item.as_id().and_then(|id| {
+                        s.self_bag
+                            .iter()
+                            .find(|bag_item| bag_item.instance_id == id)
+                    }) {
+                        Some(bag_item) => format!(
+                            "[PickupFailed] Item [id {}] ({}) is already in your bag.",
+                            bag_item.instance_id, bag_item.item_def_id
+                        ),
+                        None => format!(
+                            "[PickupFailed] No item matching '{item}' is on the ground nearby."
+                        ),
+                    };
+                    s.push_agent_event(note);
+                    continue;
+                };
                 if let Some(owner) = s.ground_item(instance_id).and_then(|i| s.loot_claimant(i)) {
                     s.push_agent_event(format!(
                         "[PickupFailed] The {def_id} is {owner}'s loot for now."
                     ));
                     continue;
                 }
-            }
+                (instance_id, def_id)
+            };
             match walk_to_ground_item(state, instance_id, *sprint).await {
                 ChaseResult::InRange => {
                     let mut s = state.lock().await;
-                    // The crouch nearby players see from a web client.
                     if let Err(e) = s
                         .send_command(onlinerpg_shared::ClientMessage::PickupStarted)
                         .await
@@ -2046,13 +2049,65 @@ pub(super) async fn run_turn(
                     tokio::time::sleep(std::time::Duration::from_millis(PICKUP_GRAB_DELAY_MS))
                         .await;
                     let mut s = state.lock().await;
+                    if s.is_dead() {
+                        continue;
+                    }
+                    s.last_pickup = None;
+                    let is_coin_pile = def_id == onlinerpg_shared::inventory::COIN_PILE_ITEM_ID;
+                    let reward_replies = |s: &SharedState| {
+                        if is_coin_pile {
+                            s.gold_replies
+                        } else {
+                            s.inventory_replies
+                        }
+                    };
+                    let seen_sys = s.system_message_replies;
+                    let seen_reward = reward_replies(&s);
                     if let Err(e) = s
                         .send_command(onlinerpg_shared::ClientMessage::PickupItem { instance_id })
                         .await
                     {
                         error!("Failed to send pickup: {e}");
-                    } else {
+                        continue;
+                    }
+                    drop(s);
+                    wait_for_answer(state, 0, |s| {
+                        u64::from(
+                            s.last_pickup
+                                .as_ref()
+                                .is_some_and(|o| o.instance_id == instance_id)
+                                || (s.system_message_replies != seen_sys
+                                    && reward_replies(s) == seen_reward)
+                                || s.is_dead(),
+                        )
+                    })
+                    .await;
+                    let mut s = state.lock().await;
+                    if let Some(outcome) = s
+                        .last_pickup
+                        .take()
+                        .filter(|o| o.instance_id == instance_id)
+                    {
                         info!("Agent picked up {def_id} [id {instance_id}]");
+                        if !is_coin_pile {
+                            use std::fmt::Write as _;
+                            let mut msg = format!("[Pickup] You picked up {def_id}");
+                            if outcome.taken > 1 {
+                                let _ = write!(msg, " x{}", outcome.taken);
+                            }
+                            if outcome.remaining > 0 {
+                                let _ = write!(msg, " ({} left on the ground)", outcome.remaining);
+                            }
+                            msg.push('.');
+                            s.push_agent_event(msg);
+                        }
+                    } else if s.system_message_replies == seen_sys && !s.is_dead() {
+                        warn!(
+                            "pickup: timed out waiting for server reply for {def_id} [id {instance_id}]"
+                        );
+                        s.push_agent_event(format!(
+                            "[PickupFailed] No response when picking up {def_id}."
+                        ));
                     }
                 }
                 ChaseResult::Lost(loss) => {
@@ -2979,6 +3034,201 @@ mod tests {
             raw.iter().filter_map(|e| format_event(&s, e)).collect()
         };
         assert_eq!(events, vec!["[System] You cannot mount while in combat."]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pickup_waits_for_server_result_and_reports_actual_outcome() {
+        use crate::driver::format_event;
+        use crate::state::tests::{bag_item, synchronize_view, teleport_state};
+        use onlinerpg_shared::inventory::{PlayerInventory, COIN_PILE_ITEM_ID};
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        async fn start_pickup(
+            state: &Arc<Mutex<SharedState>>,
+            rx: &mut tokio::sync::mpsc::Receiver<ClientMessage>,
+            id: u64,
+        ) -> tokio::task::JoinHandle<Option<(String, Option<bool>)>> {
+            let runner_state = state.clone();
+            let response =
+                serde_json::json!({"actions":[{"type":"pickup","target":id}]}).to_string();
+            let runner = tokio::spawn(async move {
+                handle_response(&runner_state, &response, &None, &None, false).await
+            });
+            assert!(matches!(
+                rx.recv().await,
+                Some(ClientMessage::PickupStarted)
+            ));
+            assert!(matches!(
+                rx.recv().await,
+                Some(ClientMessage::PickupItem { instance_id }) if instance_id == id
+            ));
+            runner
+        }
+
+        fn drain_formatted(s: &mut SharedState) -> Vec<String> {
+            s.drain_events()
+                .iter()
+                .filter_map(|e| format_event(s, e))
+                .collect()
+        }
+
+        let (mut s, mut rx) = teleport_state("apple");
+        synchronize_view(&mut s);
+        s.push_event(ServerMessage::GroundItemSpawned {
+            item: ground_item(501, "scroll_of_enchant_armor", 0.5, 0.0, 0),
+        });
+        let mut ore = ground_item(502, "iron_ore", 0.5, 0.0, 0);
+        ore.quantity = 5;
+        s.push_event(ServerMessage::GroundItemSpawned { item: ore });
+        s.push_event(ServerMessage::GroundItemSpawned {
+            item: ground_item(503, "iron_sword", 0.5, 0.0, 0),
+        });
+        s.push_event(ServerMessage::GroundItemSpawned {
+            item: ground_item(504, COIN_PILE_ITEM_ID, 0.5, 0.0, 0),
+        });
+        s.drain_events();
+        s.drain_agent_events();
+        let state = Arc::new(Mutex::new(s));
+
+        // 1. Full normal pickup ignores unrelated item removals and waits for GroundItemRemoved.
+        let runner = start_pickup(&state, &mut rx, 501).await;
+        assert!(!runner.is_finished());
+
+        {
+            let mut s = state.lock().await;
+            s.push_event(ServerMessage::GroundItemRemoved {
+                instance_id: 999,
+                picked_up_by: Some(1.into()),
+            });
+            s.push_event(ServerMessage::InventoryUpdated {
+                inventory: PlayerInventory {
+                    bag: vec![bag_item(501, "scroll_of_enchant_armor", 1)],
+                    ..Default::default()
+                },
+            });
+        }
+        tokio::time::advance(std::time::Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
+        assert!(!runner.is_finished());
+
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::GroundItemRemoved {
+                instance_id: 501,
+                picked_up_by: Some(1.into()),
+            });
+        assert!(runner.await.unwrap().is_none());
+        {
+            let mut s = state.lock().await;
+            assert!(s.ground_item(501).is_none());
+            assert_eq!(
+                s.drain_agent_events(),
+                vec!["[Pickup] You picked up scroll_of_enchant_armor."]
+            );
+        }
+
+        // 2. Re-requesting the same id reports it is already in the bag.
+        let response = serde_json::json!({"actions":[{"type":"pickup","target":501}]}).to_string();
+        handle_response(&state, &response, &None, &None, false).await;
+        {
+            let mut s = state.lock().await;
+            assert_eq!(
+                s.drain_agent_events(),
+                vec!["[PickupFailed] Item [id 501] (scroll_of_enchant_armor) is already in your bag."]
+            );
+        }
+
+        // 3. Partial pickup waits through InventoryUpdated + SystemMessage until GroundItemQuantityChanged.
+        let runner = start_pickup(&state, &mut rx, 502).await;
+        {
+            let mut s = state.lock().await;
+            s.push_event(ServerMessage::InventoryUpdated {
+                inventory: PlayerInventory {
+                    bag: vec![
+                        bag_item(501, "scroll_of_enchant_armor", 1),
+                        bag_item(502, "iron_ore", 2),
+                    ],
+                    ..Default::default()
+                },
+            });
+            s.push_event(ServerMessage::SystemMessage {
+                message: "Too heavy to carry it all — took 2, left 3.".into(),
+                localization: None,
+            });
+        }
+        tokio::time::advance(std::time::Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
+        assert!(!runner.is_finished());
+
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::GroundItemQuantityChanged {
+                instance_id: 502,
+                quantity: 3,
+                picked_up_by: Some(1.into()),
+            });
+        assert!(runner.await.unwrap().is_none());
+        {
+            let mut s = state.lock().await;
+            assert_eq!(s.ground_item(502).map(|i| i.quantity), Some(3));
+            assert_eq!(
+                drain_formatted(&mut s),
+                vec!["[System] Too heavy to carry it all — took 2, left 3."]
+            );
+            assert_eq!(
+                s.drain_agent_events(),
+                vec!["[Pickup] You picked up iron_ore x2 (3 left on the ground)."]
+            );
+        }
+
+        // 4. Server refusal wakes immediately without a false [Pickup] event.
+        let runner = start_pickup(&state, &mut rx, 503).await;
+        let started = tokio::time::Instant::now();
+        state.lock().await.push_event(ServerMessage::SystemMessage {
+            message: "Too heavy to carry".into(),
+            localization: None,
+        });
+        assert!(runner.await.unwrap().is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        {
+            let mut s = state.lock().await;
+            assert_eq!(drain_formatted(&mut s), vec!["[System] Too heavy to carry"]);
+            assert!(s.drain_agent_events().is_empty());
+        }
+
+        // 5. Coin pile waits through GoldUpdate + SystemMessage until GroundItemRemoved.
+        let runner = start_pickup(&state, &mut rx, 504).await;
+        {
+            let mut s = state.lock().await;
+            s.push_event(ServerMessage::GoldUpdate { gold: 12 });
+            s.push_event(ServerMessage::SystemMessage {
+                message: "You picked up 12 copper.".into(),
+                localization: None,
+            });
+        }
+        tokio::time::advance(std::time::Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
+        assert!(!runner.is_finished());
+
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::GroundItemRemoved {
+                instance_id: 504,
+                picked_up_by: Some(1.into()),
+            });
+        assert!(runner.await.unwrap().is_none());
+        {
+            let mut s = state.lock().await;
+            assert!(s.ground_item(504).is_none());
+            assert_eq!(
+                drain_formatted(&mut s),
+                vec!["[System] You picked up 12 copper."]
+            );
+            assert!(s.drain_agent_events().is_empty());
+        }
     }
 
     #[tokio::test(start_paused = true)]

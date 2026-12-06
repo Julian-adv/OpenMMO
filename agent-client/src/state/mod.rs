@@ -262,6 +262,13 @@ pub enum WatchCall {
     Home,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct PickupOutcome {
+    pub instance_id: u64,
+    pub taken: u32,
+    pub remaining: u32,
+}
+
 pub struct SharedState {
     pub characters: Vec<Character>,
     pub in_game: bool,
@@ -500,6 +507,9 @@ pub struct SharedState {
     pub self_pose_echoes: u64,
     pub(crate) mount_replies: u64,
     pub(crate) system_message_replies: u64,
+    pub(crate) last_pickup: Option<PickupOutcome>,
+    pub(crate) inventory_replies: u64,
+    pub(crate) gold_replies: u64,
     /// Commands an agent action put on the wire, ever. Read only as a
     /// difference, so background traffic must stay out of it — see
     /// [`Self::send_background_command`].
@@ -718,6 +728,9 @@ impl SharedState {
             self_pose_echoes: 0,
             mount_replies: 0,
             system_message_replies: 0,
+            last_pickup: None,
+            inventory_replies: 0,
+            gold_replies: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
             action_result_waiting: false,

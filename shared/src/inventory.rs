@@ -191,6 +191,8 @@ impl PlayerInventory {
 /// Item defs that act as a carried light source.
 pub const TORCH_ITEM_IDS: &[&str] = &["torch", "worn_torch"];
 
+pub const COIN_PILE_ITEM_ID: &str = "coin_pile";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroundItem {
     pub instance_id: u64,

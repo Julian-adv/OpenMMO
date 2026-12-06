@@ -2674,6 +2674,13 @@ impl super::GameState {
             take,
             received_id,
         );
+        if remaining > 0 {
+            self.send_system_message(
+                player_id,
+                &format!("Too heavy to carry it all — took {take}, left {remaining}."),
+            )
+            .await;
+        }
         let update = if remaining == 0 {
             ServerMessage::GroundItemRemoved {
                 instance_id,
@@ -2688,13 +2695,6 @@ impl super::GameState {
         };
         self.publish_nearby(&item_position, player_floor, update, None)
             .await;
-        if remaining > 0 {
-            self.send_system_message(
-                player_id,
-                &format!("Too heavy to carry it all — took {take}, left {remaining}."),
-            )
-            .await;
-        }
     }
 
     /// Names whose loot it is; an owner who has left goes unnamed.

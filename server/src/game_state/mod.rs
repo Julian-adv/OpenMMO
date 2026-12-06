@@ -300,10 +300,7 @@ pub(crate) const EVENT_DELIVERY_RADIUS: f32 = onlinerpg_shared::EVENT_DELIVERY_R
 /// regeneration and `/escape` alike, so escaping can't cut a fight short.
 pub(crate) const OUT_OF_COMBAT_MS: u64 = 10_000;
 
-/// Item def id for the loose-coin pickup spilled by an opened dungeon chest
-/// prop. It never enters a bag — picking it up credits a few copper straight
-/// to the player's wallet (see `pickup_item`).
-pub(crate) const COIN_PILE_ITEM_ID: &str = "coin_pile";
+pub(crate) const COIN_PILE_ITEM_ID: &str = onlinerpg_shared::inventory::COIN_PILE_ITEM_ID;
 
 /// Sum a client's batch lines by key, or `None` on overflow — repeating one
 /// key is legal, and a wrapped total would validate as a quantity nobody
