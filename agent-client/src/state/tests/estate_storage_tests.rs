@@ -407,8 +407,13 @@ fn family_chests_of_our_family_are_listed_and_an_open_one_shows_its_contents() {
         "another family's: {world}"
     );
     assert!(
-        !world.contains("[chest_id 33]"),
-        "a personal chest: {world}"
+        !world.contains("Family chest [chest_id 33]"),
+        "a personal chest is not listed as a family chest: {world}"
+    );
+    assert!(
+        world
+            .contains("Storage chest [chest_id 33] at (6.5, 10.5), 1.0m away — open_storage_chest"),
+        "{world}"
     );
     assert_eq!(
         state.family_chest_target(None, 64.0).map(|c| c.id),
@@ -477,4 +482,97 @@ fn a_metadata_only_update_keeps_family_furniture_fresh() {
         removed: vec![],
     });
     assert_eq!(state.family_chests_near(30.0).len(), 1);
+}
+
+#[test]
+fn personal_storage_chests_are_listed_and_open_contents_are_shown() {
+    let mut state = state(1);
+    let mut own = chest(7.5, 10.5);
+    own.id = 41;
+    own.owner_id = 1;
+    let mut stranger = chest(8.5, 10.5);
+    stranger.id = 42;
+    stranger.owner_id = 999;
+    let mut overdue = chest(6.5, 10.5);
+    overdue.id = 43;
+    overdue.owner_id = 888;
+    overdue.overdue = true;
+    state.push_event(ServerMessage::EstateChestVisibility {
+        added: vec![own, stranger, overdue, family_chest(44, 11, 6.5)],
+        removed: vec![],
+    });
+    let world = state.format_world_state();
+    assert!(
+        world
+            .contains("Storage chest [chest_id 41] at (7.5, 10.5), 2.0m away — open_storage_chest"),
+        "{world}"
+    );
+    assert!(
+        world.contains("Storage chest [chest_id 43] (overdue)"),
+        "overdue chests are marked: {world}"
+    );
+    assert!(
+        !world.contains("chest_id 42"),
+        "stranger's active chest stays hidden: {world}"
+    );
+    assert_eq!(
+        state.storage_chest_target(None, 64.0).map(|c| c.id),
+        Some(41),
+        "owned chest wins over a closer foreign overdue chest"
+    );
+    assert_eq!(
+        state.storage_chest_target(Some(42), 64.0).map(|c| c.id),
+        Some(42),
+        "explicit storage chest_id reaches server authority"
+    );
+    assert_eq!(
+        state.storage_chest_target(Some(44), 64.0).map(|c| c.id),
+        None,
+        "family chest is not targeted by storage_chest actions"
+    );
+
+    state.push_event(ServerMessage::EstateChestState {
+        state: Some(onlinerpg_shared::estate_storage::EstateChestState {
+            chest_id: 41,
+            item_def_id: "storage_chest".into(),
+            revision: 2,
+            max_weight: 500.0,
+            can_deposit: true,
+            can_withdraw: true,
+            family: false,
+            items: vec![bag_item(801, "scroll_of_enchant_armor", 2)],
+            item_ids: vec![],
+        }),
+        error: None,
+    });
+    assert!(state.drain_agent_events().iter().any(|e| e
+        == "[StorageChest] Storage chest [chest_id 41] holds 1 stacks; you may store and take items."));
+    let open = state.format_world_state();
+    assert!(
+        open.contains("Open storage chest [chest_id 41] — you may store and take items:"),
+        "{open}"
+    );
+    assert!(
+        open.contains("scroll_of_enchant_armor x2 [id 801]"),
+        "{open}"
+    );
+
+    state.last_estate_chest_kind = Some(crate::state::EstateChestKind::Storage);
+    state.push_event(ServerMessage::EstateChestState {
+        state: None,
+        error: Some("The chest is full.".into()),
+    });
+    assert!(state
+        .drain_agent_events()
+        .iter()
+        .any(|e| e == "[StorageChestFailed] The chest is full."));
+
+    state.self_floor_level = 1;
+    assert!(
+        !state.format_world_state().contains("Open storage chest"),
+        "open chest panel hides on another storey"
+    );
+    state.self_floor_level = -1;
+    assert!(state.storage_chests_near(30.0).is_empty());
+    assert!(state.storage_chest_target(None, 64.0).is_none());
 }

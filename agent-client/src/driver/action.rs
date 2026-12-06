@@ -520,6 +520,54 @@ pub(super) enum AgentAction {
         qty: Option<Qty>,
         sprint: Option<bool>,
     },
+    #[serde(
+        rename = "open_storage_chest",
+        alias = "open_estate_chest",
+        alias = "open_estate_storage",
+        alias = "open_storage"
+    )]
+    OpenStorageChest {
+        #[serde(default, alias = "id", alias = "target")]
+        chest_id: Option<i64>,
+        sprint: Option<bool>,
+    },
+    #[serde(
+        rename = "storage_chest_deposit",
+        alias = "deposit_storage_chest",
+        alias = "estate_chest_deposit",
+        alias = "deposit_estate_chest",
+        alias = "deposit_storage"
+    )]
+    StorageChestDeposit {
+        #[serde(default)]
+        chest_id: Option<i64>,
+        #[serde(alias = "item_def_id", alias = "item_id", alias = "name")]
+        item: String,
+        #[serde(default, alias = "amount", alias = "count")]
+        qty: Option<Qty>,
+        sprint: Option<bool>,
+    },
+    #[serde(
+        rename = "storage_chest_withdraw",
+        alias = "withdraw_storage_chest",
+        alias = "estate_chest_withdraw",
+        alias = "withdraw_estate_chest",
+        alias = "withdraw_storage"
+    )]
+    StorageChestWithdraw {
+        #[serde(default)]
+        chest_id: Option<i64>,
+        #[serde(
+            alias = "item_def_id",
+            alias = "item_id",
+            alias = "instance_id",
+            alias = "name"
+        )]
+        item: PickupRef,
+        #[serde(default, alias = "amount", alias = "count")]
+        qty: Option<Qty>,
+        sprint: Option<bool>,
+    },
     /// Use an item from the bag: gear is equipped (or taken off if already
     /// worn), consumables are drunk, eaten or read. Mirrors the web quickslot.
     #[serde(rename = "use", alias = "use_item", alias = "equip", alias = "eat")]
@@ -773,9 +821,20 @@ impl Roles {
             "offer_pledge" | "offer_blessing" => Some(self.officiant),
             "open_impound" | "watch_shift" => Some(self.guard_captain),
             "maid_desk" => Some(self.maid_manager),
-            "maid_office" | "maid_apply" | "maid_hire" | "maid_accept" | "maid_quit"
-            | "take_soup" | "serve_soup" | "uniform" | "wardrobe_store" | "buy_furniture"
-            | "place_furniture" => Some(self.adventurer),
+            "maid_office"
+            | "maid_apply"
+            | "maid_hire"
+            | "maid_accept"
+            | "maid_quit"
+            | "take_soup"
+            | "serve_soup"
+            | "uniform"
+            | "wardrobe_store"
+            | "buy_furniture"
+            | "place_furniture"
+            | "open_storage_chest"
+            | "storage_chest_deposit"
+            | "storage_chest_withdraw" => Some(self.adventurer),
             "watch_work" | "watch_accept" | "watch_rack" | "clear_road" | "shovel_snow"
             | "bookmark" | "delete_bookmark" | "bless_scrolls" | "sit" | "stand" | "eat_meal" => {
                 Some(self.adventurer)
@@ -1460,6 +1519,35 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   log of every item stored or taken."#,
     },
     ActionSpec {
+        names: &[
+            "open_storage_chest",
+            "storage_chest_deposit",
+            "storage_chest_withdraw",
+        ],
+        aliases: &[
+            "open_estate_chest",
+            "open_estate_storage",
+            "open_storage",
+            "deposit_storage_chest",
+            "estate_chest_deposit",
+            "deposit_estate_chest",
+            "deposit_storage",
+            "withdraw_storage_chest",
+            "estate_chest_withdraw",
+            "withdraw_estate_chest",
+            "withdraw_storage",
+        ],
+        doc: r#"- Personal storage chests stand on your estate; the world state lists them
+  with their chest_id. You walk to the chest on your own. Open it to see
+  what it holds:
+  {"type": "open_storage_chest", "chest_id": 12}
+  Then store bag items, or take chest items by the id the open chest lists
+  or by name. "qty" works as for sell; without a chest_id these act on the
+  open chest:
+  {"type": "storage_chest_deposit", "item": "iron_ore", "qty": 10}
+  {"type": "storage_chest_withdraw", "item": 991, "qty": "all"}"#,
+    },
+    ActionSpec {
         names: &["tip_hat"],
         aliases: &["tip"],
         doc: r#"- Drop copper into a performer's tip hat (the world state lists hats
@@ -1554,6 +1642,9 @@ impl AgentAction {
             | Self::OpenFamilyChest { .. }
             | Self::FamilyChestDeposit { .. }
             | Self::FamilyChestWithdraw { .. }
+            | Self::OpenStorageChest { .. }
+            | Self::StorageChestDeposit { .. }
+            | Self::StorageChestWithdraw { .. }
             | Self::Sell { .. }
             | Self::BlessScrolls { .. }
             | Self::Buy { .. }
@@ -1689,12 +1780,34 @@ impl AgentAction {
         Some((board, *sprint))
     }
 
-    /// The sprint choice of a family chest action.
-    pub(super) fn family_chest(&self) -> Option<Option<bool>> {
+    pub(super) fn estate_chest(
+        &self,
+    ) -> Option<(
+        crate::state::EstateChestKind,
+        Option<i64>,
+        bool,
+        Option<bool>,
+    )> {
+        use crate::state::EstateChestKind;
         match self {
-            Self::OpenFamilyChest { sprint, .. }
-            | Self::FamilyChestDeposit { sprint, .. }
-            | Self::FamilyChestWithdraw { sprint, .. } => Some(*sprint),
+            Self::OpenFamilyChest { chest_id, sprint } => {
+                Some((EstateChestKind::Family, *chest_id, false, *sprint))
+            }
+            Self::FamilyChestDeposit {
+                chest_id, sprint, ..
+            }
+            | Self::FamilyChestWithdraw {
+                chest_id, sprint, ..
+            } => Some((EstateChestKind::Family, *chest_id, true, *sprint)),
+            Self::OpenStorageChest { chest_id, sprint } => {
+                Some((EstateChestKind::Storage, *chest_id, false, *sprint))
+            }
+            Self::StorageChestDeposit {
+                chest_id, sprint, ..
+            }
+            | Self::StorageChestWithdraw {
+                chest_id, sprint, ..
+            } => Some((EstateChestKind::Storage, *chest_id, true, *sprint)),
             _ => None,
         }
     }
@@ -1832,6 +1945,9 @@ impl AgentAction {
             | Self::OpenFamilyChest { .. }
             | Self::FamilyChestDeposit { .. }
             | Self::FamilyChestWithdraw { .. }
+            | Self::OpenStorageChest { .. }
+            | Self::StorageChestDeposit { .. }
+            | Self::StorageChestWithdraw { .. }
             | Self::TipHat { .. }
             | Self::Serve { .. }
             | Self::DeclineTrade
@@ -1917,6 +2033,9 @@ impl AgentAction {
             Self::OpenFamilyChest { .. } => "open_family_chest",
             Self::FamilyChestDeposit { .. } => "family_chest_deposit",
             Self::FamilyChestWithdraw { .. } => "family_chest_withdraw",
+            Self::OpenStorageChest { .. } => "open_storage_chest",
+            Self::StorageChestDeposit { .. } => "storage_chest_deposit",
+            Self::StorageChestWithdraw { .. } => "storage_chest_withdraw",
             Self::TipHat { .. } => "tip_hat",
             Self::Serve { .. } => "serve",
             Self::DeclineTrade => "decline_trade",
@@ -2176,15 +2295,8 @@ fn normalize_targets(value: &mut serde_json::Value) {
         .any(|c| action_is(tag, c))
         {
             coerce_id_fields(action, &["board_id", "family_board_id", "post_id"]);
-        } else if [
-            "open_family_chest",
-            "family_chest_deposit",
-            "family_chest_withdraw",
-        ]
-        .iter()
-        .any(|c| action_is(tag, c))
-        {
-            let withdraw = action_is(tag, "family_chest_withdraw");
+        } else if action_is(tag, "open_family_chest") || action_is(tag, "open_storage_chest") {
+            let withdraw = tag.contains("withdraw");
             coerce_id_fields(action, &["chest_id", "id", "target"]);
             if withdraw {
                 coerce_id_fields(
@@ -2541,7 +2653,10 @@ pub(super) fn action_to_command(
         AgentAction::FamilyInvite { .. } | AgentAction::FamilyMergePropose { .. } => None,
         AgentAction::OpenFamilyChest { .. }
         | AgentAction::FamilyChestDeposit { .. }
-        | AgentAction::FamilyChestWithdraw { .. } => None,
+        | AgentAction::FamilyChestWithdraw { .. }
+        | AgentAction::OpenStorageChest { .. }
+        | AgentAction::StorageChestDeposit { .. }
+        | AgentAction::StorageChestWithdraw { .. } => None,
         // Need pending-request, roster or nearby-hat state from SharedState;
         // handled in `execute::handle_response`.
         AgentAction::PartyKick { .. }
@@ -2717,6 +2832,9 @@ mod tests {
             | AgentAction::OpenFamilyChest { sprint, .. }
             | AgentAction::FamilyChestDeposit { sprint, .. }
             | AgentAction::FamilyChestWithdraw { sprint, .. }
+            | AgentAction::OpenStorageChest { sprint, .. }
+            | AgentAction::StorageChestDeposit { sprint, .. }
+            | AgentAction::StorageChestWithdraw { sprint, .. }
             | AgentAction::Sell { sprint, .. }
             | AgentAction::Buy { sprint, .. }
             | AgentAction::Buyback { sprint, .. } => sprint,
@@ -2775,6 +2893,18 @@ mod tests {
             (
                 r#"{"actions": [{"type": "family_chest_withdraw", "item": 991}]}"#,
                 r#"{"actions": [{"type": "family_chest_withdraw", "item": 991, "sprint": false}]}"#,
+            ),
+            (
+                r#"{"actions": [{"type": "open_storage_chest"}]}"#,
+                r#"{"actions": [{"type": "open_storage_chest", "sprint": false}]}"#,
+            ),
+            (
+                r#"{"actions": [{"type": "storage_chest_deposit", "item": "apple"}]}"#,
+                r#"{"actions": [{"type": "storage_chest_deposit", "item": "apple", "sprint": false}]}"#,
+            ),
+            (
+                r#"{"actions": [{"type": "storage_chest_withdraw", "item": 991}]}"#,
+                r#"{"actions": [{"type": "storage_chest_withdraw", "item": 991, "sprint": false}]}"#,
             ),
         ] {
             assert_eq!(sprint_of(bare), None, "{bare}");
@@ -3176,6 +3306,64 @@ mod tests {
             ),
         ] {
             let AgentAction::FamilyChestWithdraw { item, .. } = parse_single_action(json) else {
+                panic!("{json}");
+            };
+            assert_eq!(item.as_id(), id, "{json}");
+        }
+    }
+
+    #[test]
+    fn storage_chest_actions_parse_ids_and_names() {
+        for json in [
+            r#"{"actions": [{"type": "open_storage_chest", "chest_id": 12}]}"#,
+            r#"{"actions": [{"type": "open_estate_chest", "id": 12.0}]}"#,
+            r#"{"actions": [{"type": "open_estate_storage", "target": "12"}]}"#,
+            r#"{"actions": [{"type": "open_storage", "chest_id": 12}]}"#,
+        ] {
+            assert!(
+                matches!(
+                    parse_single_action(json),
+                    AgentAction::OpenStorageChest {
+                        chest_id: Some(12),
+                        ..
+                    }
+                ),
+                "{json}"
+            );
+        }
+        for json in [
+            r#"{"actions": [{"type": "storage_chest_deposit", "item": "iron_ore", "qty": 10}]}"#,
+            r#"{"actions": [{"type": "deposit_storage_chest", "name": "iron_ore", "amount": 10}]}"#,
+            r#"{"actions": [{"type": "estate_chest_deposit", "item_def_id": "iron_ore", "count": 10}]}"#,
+            r#"{"actions": [{"type": "deposit_storage", "item": "iron_ore", "qty": 10}]}"#,
+        ] {
+            let AgentAction::StorageChestDeposit {
+                chest_id,
+                item,
+                qty,
+                ..
+            } = parse_single_action(json)
+            else {
+                panic!("{json}");
+            };
+            assert_eq!((chest_id, item.as_str()), (None, "iron_ore"));
+            assert_eq!(qty.and_then(|q| q.resolve(99)), Some(10));
+        }
+        for (json, id) in [
+            (
+                r#"{"actions": [{"type": "storage_chest_withdraw", "item": 991.0, "qty": "all"}]}"#,
+                Some(991),
+            ),
+            (
+                r#"{"actions": [{"type": "withdraw_estate_chest", "instance_id": "991"}]}"#,
+                Some(991),
+            ),
+            (
+                r#"{"actions": [{"type": "withdraw_storage", "item": "healing_potion", "chest_id": 12}]}"#,
+                None,
+            ),
+        ] {
+            let AgentAction::StorageChestWithdraw { item, .. } = parse_single_action(json) else {
                 panic!("{json}");
             };
             assert_eq!(item.as_id(), id, "{json}");

@@ -194,6 +194,7 @@ mod dungeon;
 mod events;
 mod family;
 mod family_chest;
+pub(crate) use family_chest::EstateChestKind;
 mod inventory;
 mod mail;
 pub use mail::refusal_text as mail_refusal_text;
@@ -410,6 +411,7 @@ pub struct SharedState {
     /// Unanswered merge offers (heads only), one per proposer.
     pub pending_family_merges: Vec<PendingFamilyMerge>,
     pub open_family_chest: Option<family_chest::FamilyChestPanel>,
+    pub(crate) last_estate_chest_kind: Option<EstateChestKind>,
     /// Counts chest contents received, so a transfer can wait for its refresh.
     pub family_chest_updates: u64,
     /// Counts every chest answer, refusals included, so an open can wait for it.
@@ -685,6 +687,7 @@ impl SharedState {
             pending_family_invites: Vec::new(),
             pending_family_merges: Vec::new(),
             open_family_chest: None,
+            last_estate_chest_kind: None,
             family_chest_updates: 0,
             family_chest_replies: 0,
             nearby_players: HashMap::new(),

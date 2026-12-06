@@ -746,13 +746,15 @@ pub(super) async fn run_turn(
                 s.open_family_chest.as_ref().map(|p| p.state.chest_id) != Some(chest_id)
             };
             if need_open {
-                let seen = state.lock().await.family_chest_replies;
+                let mut s = state.lock().await;
+                s.last_estate_chest_kind = None;
+                let seen = s.family_chest_replies;
                 let cmd = onlinerpg_shared::ClientMessage::OpenEstateChest { chest_id };
-                let sent = state.lock().await.send_command(cmd).await;
-                if let Err(e) = sent {
+                if let Err(e) = s.send_command(cmd).await {
                     error!("Failed to open uniform wardrobe: {e}");
                     continue;
                 }
+                drop(s);
                 wait_for_answer(state, seen, |s| s.family_chest_replies).await;
             }
             let cmd = {
@@ -763,17 +765,19 @@ pub(super) async fn run_turn(
                     item,
                     None,
                     &spent_units,
-                    "Could not open the uniform wardrobe.",
-                    "You may not store items in this uniform wardrobe.",
+                    || "Could not open the uniform wardrobe.".to_string(),
+                    || "You may not store items in this uniform wardrobe.".to_string(),
                 )
             };
             match cmd {
                 Ok((lines, transfer)) => {
-                    let seen = state.lock().await.family_chest_replies;
-                    let sent = state.lock().await.send_command(transfer).await;
-                    if let Err(e) = sent {
+                    let mut s = state.lock().await;
+                    s.last_estate_chest_kind = None;
+                    let seen = s.family_chest_replies;
+                    if let Err(e) = s.send_command(transfer).await {
                         error!("Failed to store in uniform wardrobe: {e}");
                     } else {
+                        drop(s);
                         for line in lines {
                             *spent_units.entry(line.instance_id).or_default() += line.qty;
                         }
@@ -1771,35 +1775,33 @@ pub(super) async fn run_turn(
             continue;
         }
 
-        if let Some(sprint) = action.family_chest() {
-            let (asked, transfer) = match action {
-                AgentAction::OpenFamilyChest { chest_id, .. } => (*chest_id, false),
-                AgentAction::FamilyChestDeposit { chest_id, .. }
-                | AgentAction::FamilyChestWithdraw { chest_id, .. } => (*chest_id, true),
-                _ => (None, false),
-            };
-            let target = {
-                let s = state.lock().await;
+        if let Some((kind, asked, transfer, sprint)) = action.estate_chest() {
+            let tag = kind.fail_tag();
+            let noun = kind.noun();
+            let chest = {
+                let mut s = state.lock().await;
                 let opened = s.open_family_chest.as_ref().map(|p| p.state.chest_id);
-                match s.family_chest_target(asked, BOARD_REACH_SEARCH_M) {
-                    None => Err("There is no family chest of your family nearby — use a \
-                                 chest_id the world state lists"
-                        .to_string()),
-                    Some(c) if transfer && opened != Some(c.id) => Err(format!(
-                        "Open family chest {} first to see what it holds",
-                        c.id
-                    )),
-                    Some(c) => Ok(c),
-                }
-            };
-            let chest = match target {
-                Ok(chest) => chest,
-                Err(reason) => {
-                    state
-                        .lock()
-                        .await
-                        .push_agent_event(format!("[FamilyChestFailed] {reason}."));
-                    continue;
+                match s.estate_chest_target(kind, asked, BOARD_REACH_SEARCH_M) {
+                    None => {
+                        let reason = match kind {
+                            crate::state::EstateChestKind::Family => {
+                                "There is no family chest of your family nearby — use a chest_id the world state lists"
+                            }
+                            crate::state::EstateChestKind::Storage => {
+                                "There is no storage chest nearby — use a chest_id the world state lists"
+                            }
+                        };
+                        s.push_agent_event(format!("[{tag}] {reason}."));
+                        continue;
+                    }
+                    Some(c) if transfer && opened != Some(c.id) => {
+                        s.push_agent_event(format!(
+                            "[{tag}] Open {noun} {} first to see what it holds.",
+                            c.id
+                        ));
+                        continue;
+                    }
+                    Some(c) => c,
                 }
             };
             let reached = walk_to_point(
@@ -1814,18 +1816,19 @@ pub(super) async fn run_turn(
             let mut s = state.lock().await;
             if let Some(why) = reached {
                 s.push_agent_event(format!(
-                    "[FamilyChestFailed] You could not get to family chest {}{why}.",
+                    "[{tag}] You could not get to {noun} {}{why}.",
                     chest.id
                 ));
                 continue;
             }
-            let cmd = match family_chest_command(&s, action, chest.id, &spent_units) {
+            let cmd = match estate_chest_command(&s, action, chest.id, &spent_units) {
                 Ok(cmd) => cmd,
                 Err(reason) => {
-                    s.push_agent_event(format!("[FamilyChestFailed] {reason}."));
+                    s.push_agent_event(format!("[{tag}] {reason}."));
                     continue;
                 }
             };
+            s.last_estate_chest_kind = Some(kind);
             let answered = move |s: &SharedState| {
                 if transfer {
                     s.family_chest_updates
@@ -1835,12 +1838,10 @@ pub(super) async fn run_turn(
             };
             let seen = answered(&s);
             if let Err(e) = s.send_command(cmd).await {
-                error!("Failed to send family chest action: {e}");
+                error!("Failed to send {noun} action: {e}");
                 continue;
             }
             drop(s);
-            // A later store or take in the same reply must see the open chest
-            // and its current revision.
             wait_for_answer(state, seen, answered).await;
             continue;
         }
@@ -4053,17 +4054,17 @@ fn estate_chest_deposit_command(
     item: &str,
     qty: Option<&Qty>,
     spent: &HashMap<u64, u32>,
-    not_open_err: &str,
-    blocked_err: &str,
+    not_open_err: impl FnOnce() -> String,
+    blocked_err: impl FnOnce() -> String,
 ) -> Result<(Vec<BagLineItem>, onlinerpg_shared::ClientMessage), String> {
     let open = s
         .open_family_chest
         .as_ref()
         .map(|p| &p.state)
         .filter(|state| state.chest_id == chest_id)
-        .ok_or_else(|| not_open_err.to_string())?;
+        .ok_or_else(not_open_err)?;
     if !open.can_deposit {
-        return Err(blocked_err.to_string());
+        return Err(blocked_err());
     }
     match s.find_carried_bag_copies(item, spent) {
         Some(CarriedBagCopies::InBag { def_id, copies }) => {
@@ -4084,29 +4085,34 @@ fn estate_chest_deposit_command(
     }
 }
 
-/// The server message for a family chest action at `chest_id`, or why it
-/// would be refused.
-fn family_chest_command(
+fn estate_chest_command(
     s: &SharedState,
     action: &AgentAction,
     chest_id: i64,
     spent: &HashMap<u64, u32>,
 ) -> Result<onlinerpg_shared::ClientMessage, String> {
     use onlinerpg_shared::ClientMessage;
-    if let AgentAction::OpenFamilyChest { .. } = action {
+    let Some((kind, ..)) = action.estate_chest() else {
+        return Err("not an estate chest action".into());
+    };
+    let noun = kind.noun();
+    if matches!(
+        action,
+        AgentAction::OpenFamilyChest { .. } | AgentAction::OpenStorageChest { .. }
+    ) {
         return Ok(ClientMessage::OpenEstateChest { chest_id });
     }
-    if let AgentAction::FamilyChestDeposit { item, qty, .. } = action {
-        let not_open = format!("Open family chest {chest_id} first to see what it holds");
-        let blocked = format!("You may not store items in family chest {chest_id}");
+    if let AgentAction::FamilyChestDeposit { item, qty, .. }
+    | AgentAction::StorageChestDeposit { item, qty, .. } = action
+    {
         return estate_chest_deposit_command(
             s,
             chest_id,
             item,
             qty.as_ref(),
             spent,
-            &not_open,
-            &blocked,
+            || format!("Open {noun} {chest_id} first to see what it holds"),
+            || format!("You may not store items in {noun} {chest_id}"),
         )
         .map(|(_, msg)| msg);
     }
@@ -4115,7 +4121,7 @@ fn family_chest_command(
         .as_ref()
         .map(|p| &p.state)
         .filter(|state| state.chest_id == chest_id)
-        .ok_or_else(|| format!("Open family chest {chest_id} first to see what it holds"))?;
+        .ok_or_else(|| format!("Open {noun} {chest_id} first to see what it holds"))?;
     let transfer = |deposits, withdrawals| ClientMessage::TransferEstateItems {
         chest_id,
         deposits,
@@ -4123,11 +4129,17 @@ fn family_chest_command(
         expected_revision: open.revision,
     };
     match action {
-        AgentAction::FamilyChestWithdraw { item, qty, .. } => {
+        AgentAction::FamilyChestWithdraw { item, qty, .. }
+        | AgentAction::StorageChestWithdraw { item, qty, .. } => {
             if !open.can_withdraw {
-                return Err(format!(
-                    "Your family rank may not take items from family chest {chest_id}"
-                ));
+                return Err(match kind {
+                    crate::state::EstateChestKind::Family => {
+                        format!("Your family rank may not take items from family chest {chest_id}")
+                    }
+                    crate::state::EstateChestKind::Storage => {
+                        format!("You may not take items from storage chest {chest_id}")
+                    }
+                });
             }
             let def = match item {
                 PickupRef::Name(name) if item.as_id().is_none() => {
@@ -4148,14 +4160,15 @@ fn family_chest_command(
                 .collect();
             if copies.is_empty() {
                 return Err(format!(
-                    "Family chest {chest_id} holds no '{item}' — use an id the open chest lists"
+                    "{} {chest_id} holds no '{item}' — use an id the open chest lists",
+                    kind.label()
                 ));
             }
             let lines =
                 resolve_qty_lines(&copies, qty.as_ref()).map_err(|r| format!("{item}: {r}"))?;
             Ok(transfer(Vec::new(), lines))
         }
-        _ => Err("not a family chest action".into()),
+        _ => Err(format!("not a {noun} action")),
     }
 }
 
@@ -4367,7 +4380,7 @@ mod family_chest_command_tests {
             qty: Some(Qty::Count(6)),
             sprint: None,
         };
-        let cmd = family_chest_command(&s, &deposit, 31, &HashMap::new()).unwrap();
+        let cmd = estate_chest_command(&s, &deposit, 31, &HashMap::new()).unwrap();
         let ClientMessage::TransferEstateItems {
             chest_id: 31,
             deposits,
@@ -4386,10 +4399,10 @@ mod family_chest_command_tests {
             qty: None,
             sprint: None,
         };
-        assert!(family_chest_command(&s, &withdraw, 31, &HashMap::new())
+        assert!(estate_chest_command(&s, &withdraw, 31, &HashMap::new())
             .unwrap_err()
             .contains("may not take"));
-        assert!(family_chest_command(&s, &deposit, 32, &HashMap::new())
+        assert!(estate_chest_command(&s, &deposit, 32, &HashMap::new())
             .unwrap_err()
             .starts_with("Open family chest 32 first"));
     }
@@ -4398,7 +4411,7 @@ mod family_chest_command_tests {
     fn a_withdrawal_takes_chest_items_by_id_or_name() {
         let s = opened(false, true);
         let withdraw = |item: PickupRef, qty: Option<Qty>| {
-            family_chest_command(
+            estate_chest_command(
                 &s,
                 &AgentAction::FamilyChestWithdraw {
                     chest_id: Some(31),
@@ -4435,7 +4448,7 @@ mod family_chest_command_tests {
         assert!(withdraw(PickupRef::Id(992), Some(Qty::Count(3)))
             .unwrap_err()
             .contains("only 2 left"));
-        assert!(family_chest_command(
+        assert!(estate_chest_command(
             &s,
             &AgentAction::FamilyChestDeposit {
                 chest_id: None,
@@ -4454,7 +4467,7 @@ mod family_chest_command_tests {
     fn opening_needs_no_open_panel() {
         let (s, _rx) = test_state();
         assert!(matches!(
-            family_chest_command(
+            estate_chest_command(
                 &s,
                 &AgentAction::OpenFamilyChest {
                     chest_id: Some(31),
@@ -4465,6 +4478,86 @@ mod family_chest_command_tests {
             ),
             Ok(ClientMessage::OpenEstateChest { chest_id: 31 })
         ));
+        assert!(matches!(
+            estate_chest_command(
+                &s,
+                &AgentAction::OpenStorageChest {
+                    chest_id: Some(12),
+                    sprint: None
+                },
+                12,
+                &HashMap::new()
+            ),
+            Ok(ClientMessage::OpenEstateChest { chest_id: 12 })
+        ));
+    }
+
+    #[test]
+    fn storage_chest_commands_deposit_and_withdraw_personal_storage() {
+        let (mut s, _rx) = test_state();
+        s.self_player = Some(test_player(0.0, 0.0));
+        s.self_bag = vec![bag_item(5, "iron_ore", 4)];
+        s.push_event(ServerMessage::EstateChestState {
+            state: Some(EstateChestState {
+                chest_id: 12,
+                item_def_id: "storage_chest".into(),
+                revision: 3,
+                max_weight: 500.0,
+                can_deposit: true,
+                can_withdraw: true,
+                family: false,
+                items: vec![bag_item(777, "bread", 5)],
+                item_ids: vec![],
+            }),
+            error: None,
+        });
+        let deposit = estate_chest_command(
+            &s,
+            &AgentAction::StorageChestDeposit {
+                chest_id: None,
+                item: "iron_ore".into(),
+                qty: Some(Qty::Count(2)),
+                sprint: None,
+            },
+            12,
+            &HashMap::new(),
+        )
+        .unwrap();
+        let ClientMessage::TransferEstateItems {
+            chest_id: 12,
+            deposits,
+            withdrawals,
+            expected_revision: 3,
+        } = deposit
+        else {
+            panic!("{deposit:?}");
+        };
+        assert_eq!(lines(&deposits), vec![(5, 2)]);
+        assert!(withdrawals.is_empty());
+
+        let withdraw = estate_chest_command(
+            &s,
+            &AgentAction::StorageChestWithdraw {
+                chest_id: None,
+                item: PickupRef::Name("bread".into()),
+                qty: Some(Qty::Count(3)),
+                sprint: None,
+            },
+            12,
+            &HashMap::new(),
+        )
+        .unwrap();
+        let ClientMessage::TransferEstateItems {
+            chest_id: 12,
+            deposits,
+            withdrawals,
+            expected_revision: 3,
+        } = withdraw
+        else {
+            panic!("{withdraw:?}");
+        };
+        assert!(deposits.is_empty());
+        assert_eq!(lines(&withdrawals), vec![(777, 3)]);
     }
 
     #[tokio::test]

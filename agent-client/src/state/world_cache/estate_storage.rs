@@ -77,24 +77,53 @@ impl WorldCache {
         self.estate_chests.get(&id)
     }
 
-    /// Estate furniture of one kind within `max_dist` of `from`, nearest first.
     pub fn estate_furniture_near(
         &self,
         from: &Position,
         max_dist: f32,
         item_def_id: &str,
     ) -> Vec<(f32, EstateChest)> {
+        self.estate_furniture_near_matching(from, max_dist, |c| c.item_def_id == item_def_id)
+    }
+
+    pub fn estate_furniture_near_matching(
+        &self,
+        from: &Position,
+        max_dist: f32,
+        matches: impl Fn(&EstateChest) -> bool,
+    ) -> Vec<(f32, EstateChest)> {
+        let max_sq = max_dist * max_dist;
         let mut near: Vec<_> = self
             .estate_chests
             .values()
-            .filter(|c| c.item_def_id == item_def_id)
             .filter_map(|c| {
-                let dist = from.dist_xz_sq(&c.position).sqrt();
-                (dist <= max_dist).then(|| (dist, c.clone()))
+                let dist_sq = from.dist_xz_sq(&c.position);
+                (dist_sq <= max_sq && matches(c)).then(|| (dist_sq.sqrt(), c.clone()))
             })
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near
+    }
+
+    pub fn nearest_estate_furniture_matching(
+        &self,
+        from: &Position,
+        max_dist: f32,
+        matches: impl Fn(&EstateChest) -> bool,
+    ) -> Option<&EstateChest> {
+        let max_sq = max_dist * max_dist;
+        self.estate_chests
+            .values()
+            .filter_map(|c| {
+                let dist_sq = from.dist_xz_sq(&c.position);
+                (dist_sq <= max_sq && matches(c)).then_some((dist_sq, c))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, c)| c)
+    }
+
+    pub(crate) fn estate_chests_iter(&self) -> impl Iterator<Item = &EstateChest> {
+        self.estate_chests.values()
     }
 
     pub fn remove_estate_chest_view(&mut self, viewer: PlayerId) {

@@ -482,6 +482,7 @@ impl SharedState {
                     self.open_notice_board = None;
                     self.open_mailbox = None;
                     self.open_family_chest = None;
+                    self.last_estate_chest_kind = None;
                     self.tip_hats.clear();
                     self.meals.clear();
                     self.sighted_pois.clear();

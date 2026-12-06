@@ -103,6 +103,12 @@ pub fn is_estate_storage_item(item_def_id: &str) -> bool {
     estate_storage_def(item_def_id).is_some()
 }
 
+pub fn is_personal_storage_item(item_def_id: &str) -> bool {
+    item_def_id != crate::family::FAMILY_CHEST_ITEM
+        && item_def_id != crate::maid::UNIFORM_WARDROBE
+        && estate_storage_def(item_def_id).is_some_and(|d| d.capacity_kg > 0.0)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EstateChest {
     pub id: i64,
