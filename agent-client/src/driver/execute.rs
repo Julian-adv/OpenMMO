@@ -1405,10 +1405,10 @@ pub(super) async fn run_turn(
                 ));
                 continue;
             };
+            let def = crate::item_defs::get(&def_id);
             let cmd = match placed {
                 Carried::Worn(slot) => onlinerpg_shared::ClientMessage::UnequipItem { slot },
                 Carried::InBag(instance_id) => {
-                    let def = crate::item_defs::get(&def_id);
                     if def.is_some_and(|d| d.equip_slot.is_some()) {
                         onlinerpg_shared::ClientMessage::EquipItem { instance_id }
                     } else if let Some(target) = bookmark {
@@ -1453,11 +1453,21 @@ pub(super) async fn run_turn(
                     }
                 }
             };
+            let is_use_item = matches!(cmd, onlinerpg_shared::ClientMessage::UseItem { .. });
             let mount_answered =
                 |s: &SharedState| s.mount_replies.wrapping_add(s.system_message_replies);
-            let mount_seen = (matches!(cmd, onlinerpg_shared::ClientMessage::UseItem { .. })
+            let mount_seen = (is_use_item
                 && onlinerpg_shared::mount::MountKind::from_item_id(&def_id).is_some())
             .then(|| mount_answered(&s));
+            let potion_seen =
+                (mount_seen.is_none() && is_use_item && def.is_some_and(|d| d.is_healing_potion()))
+                    .then(|| {
+                        (
+                            s.inventory_replies,
+                            s.health_replies,
+                            s.system_message_replies,
+                        )
+                    });
             if let Err(e) = s.send_command(cmd).await {
                 error!("Failed to send use action: {e}");
             } else if s.teleport_pending() {
@@ -1467,6 +1477,14 @@ pub(super) async fn run_turn(
             } else if let Some(seen) = mount_seen {
                 drop(s);
                 wait_for_answer(state, seen, mount_answered).await;
+            } else if let Some((seen_inv, seen_hp, seen_sys)) = potion_seen {
+                drop(s);
+                wait_until(state, |s| {
+                    (s.inventory_replies != seen_inv && s.health_replies != seen_hp)
+                        || s.system_message_replies != seen_sys
+                        || s.is_dead()
+                })
+                .await;
             }
             continue;
         }
@@ -2071,15 +2089,13 @@ pub(super) async fn run_turn(
                         continue;
                     }
                     drop(s);
-                    wait_for_answer(state, 0, |s| {
-                        u64::from(
-                            s.last_pickup
-                                .as_ref()
-                                .is_some_and(|o| o.instance_id == instance_id)
-                                || (s.system_message_replies != seen_sys
-                                    && reward_replies(s) == seen_reward)
-                                || s.is_dead(),
-                        )
+                    wait_until(state, |s| {
+                        s.last_pickup
+                            .as_ref()
+                            .is_some_and(|o| o.instance_id == instance_id)
+                            || (s.system_message_replies != seen_sys
+                                && reward_replies(s) == seen_reward)
+                            || s.is_dead()
                     })
                     .await;
                     let mut s = state.lock().await;
@@ -3037,6 +3053,83 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn potion_use_waits_for_heal_or_cooldown_refusal() {
+        use crate::driver::format_event;
+        use crate::state::tests::{synchronize_view, teleport_state};
+        use onlinerpg_shared::inventory::PlayerInventory;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        let (mut s, mut rx) = teleport_state("healing_potion");
+        synchronize_view(&mut s);
+        let state = Arc::new(Mutex::new(s));
+
+        let runner_state = state.clone();
+        let response =
+            serde_json::json!({"actions":[{"type":"use","target":"healing_potion"}]}).to_string();
+        let runner = tokio::spawn(async move {
+            handle_response(&runner_state, &response, &None, &None, false).await
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::UseItem { instance_id: 100 })
+        ));
+        assert!(!runner.is_finished());
+
+        let started = tokio::time::Instant::now();
+        state.lock().await.push_event(ServerMessage::SystemMessage {
+            message: "You can't drink another potion yet (ready in 0.8s)".into(),
+            localization: None,
+        });
+        assert!(runner.await.unwrap().is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        {
+            let mut s = state.lock().await;
+            let events: Vec<String> = s
+                .drain_events()
+                .iter()
+                .filter_map(|e| format_event(&s, e))
+                .collect();
+            assert_eq!(
+                events,
+                vec!["[System] You can't drink another potion yet (ready in 0.8s)"]
+            );
+        }
+
+        let runner_state = state.clone();
+        let response =
+            serde_json::json!({"actions":[{"type":"use","target":"healing_potion"}]}).to_string();
+        let runner = tokio::spawn(async move {
+            handle_response(&runner_state, &response, &None, &None, false).await
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::UseItem { instance_id: 100 })
+        ));
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::InventoryUpdated {
+                inventory: PlayerInventory::default(),
+            });
+        tokio::time::advance(std::time::Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
+        assert!(!runner.is_finished());
+
+        let started = tokio::time::Instant::now();
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::PlayerHealthUpdate {
+                player_id: 1.into(),
+                health: 80,
+                max_health: 100,
+            });
+        assert!(runner.await.unwrap().is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(state.lock().await.self_player.as_ref().unwrap().health, 80);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn pickup_waits_for_server_result_and_reports_actual_outcome() {
         use crate::driver::format_event;
         use crate::state::tests::{bag_item, synchronize_view, teleport_state};
@@ -3935,19 +4028,23 @@ async fn walk_then_send(
     }
 }
 
+async fn wait_until(state: &Arc<Mutex<SharedState>>, ready: impl Fn(&SharedState) -> bool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        if ready(&*state.lock().await) {
+            return;
+        }
+    }
+}
+
 /// Until a server answer moves the `answered` counter off `seen`, or 3 s pass.
 pub(super) async fn wait_for_answer(
     state: &Arc<Mutex<SharedState>>,
     seen: u64,
     answered: impl Fn(&SharedState) -> u64,
 ) {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-    while tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        if answered(&*state.lock().await) != seen {
-            return;
-        }
-    }
+    wait_until(state, |s| answered(s) != seen).await;
 }
 
 fn estate_chest_deposit_command(

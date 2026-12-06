@@ -285,6 +285,7 @@ async fn healing_potions_share_a_cooldown() {
     let game = make_test_game_state("potion_cooldown");
     let id = pid("drinker");
     game.add_player(make_player("drinker", 0.0, 0.0)).await;
+    let mut rx = game.register_direct_channel(&id).await;
     {
         let mut players = game.players.write().await;
         let player = players.get_mut(&id).unwrap();
@@ -303,7 +304,29 @@ async fn healing_potions_share_a_cooldown() {
     );
 
     game.use_item(&id, 20).await;
+    let _ = drain(&mut rx);
     game.use_item(&id, 21).await;
+    let refusal = drain(&mut rx)
+        .into_iter()
+        .find_map(|msg| match msg {
+            ServerMessage::SystemMessage {
+                message,
+                localization,
+            } => Some((message, localization)),
+            _ => None,
+        })
+        .expect("cooldown refusal message");
+    let loc = refusal.1.expect("localized drinkCooldown");
+    assert_eq!(loc.code, "server.drinkCooldown");
+    let seconds = loc.params.get("seconds").expect("seconds param");
+    assert!(
+        seconds.parse::<f32>().is_ok_and(|s| s > 0.0),
+        "expected positive seconds param, got {seconds}"
+    );
+    assert_eq!(
+        refusal.0,
+        format!("You can't drink another potion yet (ready in {seconds}s)")
+    );
     let bag = game.get_player_inventory(&id).await.unwrap().bag;
     assert_eq!(bag.len(), 1);
     assert_eq!(bag[0].item_def_id, "greater_healing_potion");

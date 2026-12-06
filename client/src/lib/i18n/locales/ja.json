@@ -738,7 +738,7 @@
   "server.tooFull": "満腹でこれ以上食べられません",
   "server.learnedTelepathy": "精神が開かれた。目を覆っていても、周りの生き物を感じ取れる。",
   "server.drinkDefeated": "倒れている間は飲めません",
-  "server.drinkCooldown": "まだ次のポーションは飲めません",
+  "server.drinkCooldown": "まだ次のポーションは飲めません（あと{{seconds}}秒）",
   "server.readCombat": "戦闘中は読めません",
   "server.talismanAlive": "護符は倒れた者にのみ応えます",
   "server.campfire": "焚き火を起こしました。",

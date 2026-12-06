@@ -902,6 +902,7 @@ impl SharedState {
                 max_health,
             } => {
                 if self.self_player_id.as_ref() == Some(player_id) {
+                    self.health_replies += 1;
                     let dropped = self
                         .self_player
                         .as_ref()

@@ -118,6 +118,10 @@ impl ItemDef {
     pub fn is_ammo(&self) -> bool {
         self.category.as_deref() == Some("ammo")
     }
+
+    pub fn is_healing_potion(&self) -> bool {
+        self.category.as_deref() == Some("healing_potion")
+    }
 }
 
 fn defs() -> &'static HashMap<String, ItemDef> {

@@ -1535,28 +1535,38 @@ impl super::GameState {
     /// Refuses (keeping the potion) if the player is defeated, already full,
     /// or drank within the shared cooldown.
     async fn use_healing_item(&self, player_id: &PlayerId, instance_id: u64, heal_dice: &str) {
-        let refusal = {
-            let players = self.players.read().await;
-            let Some(player) = players.get(player_id) else {
-                return;
-            };
-            if player.health == 0 {
-                Some(localized(
-                    "server.drinkDefeated",
-                    "You can't drink while defeated",
-                ))
-            } else if player.health >= player.max_health {
-                Some(localized(
-                    "server.fullHealth",
-                    "You are already at full health",
-                ))
-            } else if Self::now_ms().saturating_sub(player.drank_at)
-                < *super::combat::HEALING_POTION_COOLDOWN_MS
-            {
-                Some(localized(
-                    "server.drinkCooldown",
-                    "You can't drink another potion yet",
-                ))
+        let Some((health, max_health, drank_at)) = self
+            .players
+            .read()
+            .await
+            .get(player_id)
+            .map(|p| (p.health, p.max_health, p.drank_at))
+        else {
+            return;
+        };
+        let refusal = if health == 0 {
+            Some(localized(
+                "server.drinkDefeated",
+                "You can't drink while defeated",
+            ))
+        } else if health >= max_health {
+            Some(localized(
+                "server.fullHealth",
+                "You are already at full health",
+            ))
+        } else {
+            let elapsed = Self::now_ms().saturating_sub(drank_at);
+            let cooldown = *super::combat::HEALING_POTION_COOLDOWN_MS;
+            if elapsed < cooldown {
+                let remaining_tenths = (cooldown - elapsed).div_ceil(100);
+                let seconds = format!("{}.{}", remaining_tenths / 10, remaining_tenths % 10);
+                Some(
+                    localized(
+                        "server.drinkCooldown",
+                        format!("You can't drink another potion yet (ready in {seconds}s)"),
+                    )
+                    .with_param("seconds", seconds),
+                )
             } else {
                 None
             }

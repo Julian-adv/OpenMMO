@@ -510,6 +510,7 @@ pub struct SharedState {
     pub(crate) last_pickup: Option<PickupOutcome>,
     pub(crate) inventory_replies: u64,
     pub(crate) gold_replies: u64,
+    pub(crate) health_replies: u64,
     /// Commands an agent action put on the wire, ever. Read only as a
     /// difference, so background traffic must stay out of it — see
     /// [`Self::send_background_command`].
@@ -731,6 +732,7 @@ impl SharedState {
             last_pickup: None,
             inventory_replies: 0,
             gold_replies: 0,
+            health_replies: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
             action_result_waiting: false,
