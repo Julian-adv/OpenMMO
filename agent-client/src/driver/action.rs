@@ -2450,6 +2450,13 @@ fn extract_json(text: &str) -> &str {
     trimmed
 }
 
+pub fn attack_target(value: &serde_json::Value) -> Option<String> {
+    match serde_json::from_value::<AgentAction>(value.clone()).ok()? {
+        AgentAction::Attack { monster_id, .. } => Some(monster_id),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct MoveBasis {
     pub heading: f32,

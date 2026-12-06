@@ -1533,21 +1533,67 @@ pub(super) async fn run_turn(
                 }
             };
             let total: u32 = lines.iter().map(|l| l.qty).sum();
+            let before_gold = s.self_gold;
+            let seen_inv = s.inventory_replies;
+            let seen_gold = s.gold_replies;
+            let seen_trade_err = s.trade_error_replies;
+            let seen_sys = s.system_message_replies;
             let cmd = onlinerpg_shared::ClientMessage::SellItems {
                 merchant_player_id: merchant_id,
                 items: lines.clone(),
             };
             if let Err(e) = s.send_command(cmd).await {
                 error!("Failed to send sell: {e}");
-            } else {
+                continue;
+            }
+            s.clear_pushed_trade(&merchant_id);
+            info!(
+                "Agent selling {total}x {def_id} [{} instance(s)] to {merchant_name}",
+                lines.len()
+            );
+            drop(s);
+            let sold =
+                |s: &SharedState| s.inventory_replies != seen_inv && s.gold_replies != seen_gold;
+            wait_until(state, |s| {
+                sold(s)
+                    || s.trade_error_replies != seen_trade_err
+                    || s.system_message_replies != seen_sys
+                    || s.is_dead()
+            })
+            .await;
+            let mut s = state.lock().await;
+            if s.inventory_replies != seen_inv {
+                spent_units.clear();
+            }
+            if sold(&s) {
+                let item_label = if total > 1 {
+                    format!("{def_id} x{total}")
+                } else {
+                    def_id
+                };
+                let payout = match (before_gold, s.self_gold) {
+                    (Some(before), Some(after)) if after > before => format!(
+                        "+{}, gold: {}",
+                        crate::shop_info::format_price(after - before),
+                        crate::shop_info::format_price(after)
+                    ),
+                    (_, Some(after)) => {
+                        format!("gold: {}", crate::shop_info::format_price(after))
+                    }
+                    _ => String::new(),
+                };
+                let note = if payout.is_empty() {
+                    format!("[Sold] {item_label} → {merchant_name}")
+                } else {
+                    format!("[Sold] {item_label} → {merchant_name} ({payout})")
+                };
+                s.push_agent_event(note);
+            } else if s.trade_error_replies == seen_trade_err
+                && s.system_message_replies == seen_sys
+            {
                 for line in &lines {
                     *spent_units.entry(line.instance_id).or_default() += line.qty;
                 }
-                s.clear_pushed_trade(&merchant_id);
-                info!(
-                    "Agent selling {total}x {def_id} [{} instance(s)] to {merchant_name}",
-                    lines.len()
-                );
             }
             continue;
         }
@@ -3139,6 +3185,54 @@ mod tests {
         assert!(runner.await.unwrap().is_none());
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
         assert_eq!(state.lock().await.self_player.as_ref().unwrap().health, 80);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sell_waits_for_server_reply_and_reports_payout() {
+        use crate::state::tests::{synchronize_view, teleport_state};
+        use onlinerpg_shared::inventory::PlayerInventory;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        let (mut s, mut rx) = teleport_state("breastplate");
+        synchronize_view(&mut s);
+        s.self_gold = Some(500);
+        let mut rica = s.self_player.clone().unwrap();
+        rica.id = 99.into();
+        rica.name = "Rica".into();
+        rica.is_official_npc = true;
+        rica.position.x += 1.0;
+        s.nearby_players.insert(rica.id, rica);
+        s.drain_events();
+        s.drain_agent_events();
+        let state = Arc::new(Mutex::new(s));
+
+        let runner_state = state.clone();
+        let response = serde_json::json!({
+            "actions": [{"type": "sell", "item": "breastplate", "merchant": "Rica"}]
+        })
+        .to_string();
+        let runner = tokio::spawn(async move {
+            handle_response(&runner_state, &response, &None, &None, false).await
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::SellItems {
+                merchant_player_id,
+                ..
+            }) if merchant_player_id == 99.into()
+        ));
+        assert!(!runner.is_finished());
+
+        {
+            let mut s = state.lock().await;
+            s.push_event(ServerMessage::InventoryUpdated {
+                inventory: PlayerInventory::default(),
+            });
+            s.push_event(ServerMessage::GoldUpdate { gold: 10500 });
+        }
+        runner.await.unwrap();
+        let notes = state.lock().await.drain_agent_events();
+        assert_eq!(notes, ["[Sold] breastplate → Rica (+1g, gold: 1g 5s)"]);
     }
 
     #[tokio::test(start_paused = true)]

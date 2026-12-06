@@ -15,6 +15,9 @@ pub const FOOD_REGEN_DURATION_SECS: u8 = 10;
 /// Satiation drain while wearing a `sustenance` item (items.csv `effects`).
 pub const SUSTENANCE_DRAIN_MULT: f32 = 0.75;
 
+pub const SPRINT_WARN_SATIATION: u32 = 400;
+/// Satiation step between periodic HUD syncs while draining (~10s sprinting).
+pub const SATIATION_SYNC_STEP: u32 = 10;
 pub const NORMAL_MIN: u32 = 300;
 pub const HUNGRY_MIN: u32 = 100;
 

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent_client::driver::{
-    adventurer_actions, format_event, run_actions, tick_combat, walk_stopping_on_attack,
-    LostReason, WalkTo, Walked,
+    adventurer_actions, attack_target, format_event, run_actions, tick_combat,
+    walk_stopping_on_attack, LostReason, WalkTo, Walked,
 };
 use agent_client::google_auth::{
     home_dir, resolve_cache_path, DeviceSignIn, GoogleAuth, GoogleAuthConfig,
@@ -248,6 +248,20 @@ pub struct Game {
     accounts: Mutex<Accounts>,
     session: Mutex<Option<Session>>,
     shown: Mutex<HashSet<String>>,
+}
+
+enum FightOutcome {
+    Cleared,
+    Stopped(String),
+}
+
+impl FightOutcome {
+    fn into_message(self) -> String {
+        match self {
+            Self::Cleared => "The fight is over.".to_string(),
+            Self::Stopped(reason) => reason,
+        }
+    }
 }
 
 impl Game {
@@ -514,10 +528,31 @@ impl Game {
         retreat_hp_percent: Option<u32>,
         continue_attackers: bool,
     ) -> String {
+        Self::fight_until(
+            state,
+            monster_id,
+            sprint,
+            retreat_hp_percent,
+            continue_attackers,
+            tokio::time::Instant::now() + ATTACK_TURN,
+            &mut HashSet::new(),
+        )
+        .await
+        .into_message()
+    }
+
+    async fn fight_until(
+        state: &Arc<Mutex<SharedState>>,
+        monster_id: &str,
+        sprint: Option<bool>,
+        retreat_hp_percent: Option<u32>,
+        continue_attackers: bool,
+        deadline: tokio::time::Instant,
+        cleared: &mut HashSet<String>,
+    ) -> FightOutcome {
         let retreat = retreat_hp_percent
             .unwrap_or(DEFAULT_RETREAT_HP_PERCENT)
             .min(100);
-        let started = tokio::time::Instant::now();
         let combat_notify = state.lock().await.combat_notify.clone();
         let mut target = monster_id.to_string();
         loop {
@@ -536,25 +571,30 @@ impl Game {
                 };
                 if let Some(reason) = stop_reason {
                     let _ = s.stop_auto_attack().await;
-                    return reason.to_string();
+                    return FightOutcome::Stopped(reason.to_string());
                 }
             }
             if !tick_combat(state, &target, sprint).await {
                 let mut s = state.lock().await;
                 if s.monster_alive(&target) {
                     s.forget_combat(&target);
-                } else if continue_attackers {
-                    if let Some(next_id) = s.next_attacker() {
-                        drop(s);
-                        target = next_id;
-                        continue;
+                } else {
+                    cleared.insert(target.clone());
+                    if continue_attackers {
+                        if let Some(next_id) = s.next_attacker() {
+                            drop(s);
+                            target = next_id;
+                            continue;
+                        }
                     }
                 }
-                return "The fight is over.".to_string();
+                return FightOutcome::Cleared;
             }
-            let remaining = ATTACK_TURN.saturating_sub(started.elapsed());
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return format!("Still fighting {target}; call attack again to continue.");
+                return FightOutcome::Stopped(format!(
+                    "Still fighting {target}; call attack again to continue."
+                ));
             }
             tokio::select! {
                 _ = combat_notify.notified() => {},
@@ -589,16 +629,55 @@ impl Game {
         Ok(Self::report(&state, &outcome).await)
     }
 
-    /// A final attack is fought like `attack`.
+    /// Attacks in an `act` batch run sequentially within one turn budget.
     pub async fn act(&self, actions: &[serde_json::Value]) -> anyhow::Result<String> {
         let state = self.state().await?;
-        let outcome = match run_actions(&state, actions, may_say).await {
-            Some((monster_id, sprint)) => {
-                Self::fight(&state, &monster_id, sprint, None, true).await
-            }
-            None => String::new(),
-        };
+        let outcome = Self::run_act_sequence(&state, actions).await;
         Ok(Self::report(&state, &outcome).await)
+    }
+
+    async fn run_act_sequence(
+        state: &Arc<Mutex<SharedState>>,
+        actions: &[serde_json::Value],
+    ) -> String {
+        let mut deadline: Option<tokio::time::Instant> = None;
+        let mut cleared = HashSet::new();
+        let mut outcome = String::new();
+        let mut start = 0;
+        while start < actions.len() {
+            let next_attack = actions[start..]
+                .iter()
+                .enumerate()
+                .find_map(|(offset, action)| {
+                    attack_target(action).map(|id| (start + offset + 1, id))
+                });
+            let (end, trailing_target) = match next_attack {
+                Some((end, id)) => (end, Some(id)),
+                None => (actions.len(), None),
+            };
+            let mut chunk = &actions[start..end];
+            start = end;
+            if trailing_target
+                .as_deref()
+                .is_some_and(|id| cleared.contains(id))
+            {
+                chunk = &chunk[..chunk.len() - 1];
+            }
+            if chunk.is_empty() {
+                continue;
+            }
+            if let Some((monster_id, sprint)) = run_actions(state, chunk, may_say).await {
+                let limit =
+                    *deadline.get_or_insert_with(|| tokio::time::Instant::now() + ATTACK_TURN);
+                match Self::fight_until(state, &monster_id, sprint, None, true, limit, &mut cleared)
+                    .await
+                {
+                    res @ FightOutcome::Cleared => outcome = res.into_message(),
+                    FightOutcome::Stopped(reason) => return reason,
+                }
+            }
+        }
+        outcome
     }
 
     /// One line per action, or the full text of those mentioning `about`.
@@ -1248,5 +1327,64 @@ mod tests {
             after.contains("Facing: E (90°) | Screen: up=N, right=E, down=S, left=W"),
             "{after}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn act_runs_multiple_attacks_sequentially() {
+        use super::Game;
+
+        let (state, mut rx) = fight_test_state();
+        state
+            .lock()
+            .await
+            .nearby_monsters
+            .insert("m2".into(), test_monster("m2", 1.2));
+        spawn_kills(&state, &["m1", "m2"]);
+
+        let actions = [
+            serde_json::json!({"type": "attack", "target": "m1"}),
+            serde_json::json!({"type": "attack", "target": "m2"}),
+        ];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        assert_eq!(outcome, "The fight is over.");
+        assert_eq!(started_attacks(&mut rx), ["m1", "m2"]);
+    }
+
+    #[tokio::test]
+    async fn hunger_sync_steps_update_state_without_event_spam() {
+        use super::Game;
+        use onlinerpg_shared::hunger::HungerState;
+        use onlinerpg_shared::ServerMessage;
+
+        let (mut s, _rx) = test_state();
+        s.self_player_id = Some(1.into());
+        s.self_player = Some(test_player(1));
+        let hunger_msg = |satiation: u32, state: HungerState| ServerMessage::HungerUpdate {
+            satiation,
+            state,
+            move_mult: 1.0,
+            attack_mult: 1.0,
+            carry_mult: 1.0,
+        };
+
+        s.push_event(hunger_msg(420, HungerState::Normal));
+        let _ = Game::take_events(&mut s);
+
+        // 420 -> 410 is a routine HUD sync tick: updates state silently.
+        s.push_event(hunger_msg(410, HungerState::Normal));
+        assert_eq!(s.self_hunger, Some((410, HungerState::Normal)));
+        assert!(Game::take_events(&mut s).is_empty());
+
+        // 410 -> 400 crosses SPRINT_WARN_SATIATION: warns once.
+        s.push_event(hunger_msg(400, HungerState::Normal));
+        assert!(Game::take_events(&mut s).contains("Satiation is getting low (400/1000)"));
+
+        // 400 -> 390 stays quiet until 300.
+        s.push_event(hunger_msg(390, HungerState::Normal));
+        assert!(Game::take_events(&mut s).is_empty());
+
+        // 390 -> 300 transitions to Hungry: warns again.
+        s.push_event(hunger_msg(300, HungerState::Hungry));
+        assert!(Game::take_events(&mut s).contains("getting hungry (300/1000)"));
     }
 }

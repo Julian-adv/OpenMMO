@@ -594,6 +594,7 @@ impl SharedState {
 
         // Update tracked state from certain messages
         let mut slipped: Option<String> = None;
+        let mut quiet_hunger_tick = false;
         match &msg {
             ServerMessage::JoinSuccess { player, is_admin } => {
                 if let Some(id) = self.self_player_id {
@@ -1422,6 +1423,9 @@ impl SharedState {
                 self.self_gold = Some(*gold);
                 self.gold_replies += 1;
             }
+            ServerMessage::TradeError { .. } => {
+                self.trade_error_replies += 1;
+            }
             ServerMessage::ManaUpdate { mana, max_mana } => {
                 self.self_mana = Some((*mana, *max_mana));
             }
@@ -1434,8 +1438,19 @@ impl SharedState {
                 carry_mult,
                 ..
             } => {
+                use onlinerpg_shared::hunger::SPRINT_WARN_SATIATION;
+                let prev = self.self_hunger;
                 self.self_hunger = Some((*satiation, *state));
                 self.self_carry_mult = *carry_mult;
+                if let Some((prev_sat, prev_state)) = prev {
+                    let band_changed = prev_state != *state;
+                    let crossed_warn =
+                        prev_sat > SPRINT_WARN_SATIATION && *satiation <= SPRINT_WARN_SATIATION;
+                    let gained = *satiation > prev_sat;
+                    if !band_changed && !crossed_warn && !gained {
+                        quiet_hunger_tick = true;
+                    }
+                }
             }
             ServerMessage::DebuffUpdate { ref debuffs } => {
                 self.self_debuffs = debuffs.iter().map(|d| d.id.clone()).collect();
@@ -2006,6 +2021,7 @@ impl SharedState {
             // event in its own right.
             ServerMessage::TradeBusy { .. } => return urgency,
             ServerMessage::WatchCamera { .. } => return urgency,
+            ServerMessage::HungerUpdate { .. } if quiet_hunger_tick => return EventUrgency::Noise,
             ServerMessage::PartyPositions { .. } => return urgency,
             // Only a browser seeks a clip to the beat.
             ServerMessage::PlayerDanceSync { .. } => return urgency,
