@@ -14,8 +14,8 @@ use std::collections::HashSet;
 
 use onlinerpg_shared::dungeon::{
     cell_center, dungeon_origin, entrances, generate_dungeon_variant, interior_doors,
-    passability_floor_for_depth, world_to_cell, DungeonEntranceDef, FloorLayout, InteriorDoorSpec,
-    PropKind, Room,
+    passability_floor_for_depth, shaft_run_pos, world_to_cell, DungeonEntranceDef, FloorLayout,
+    InteriorDoorSpec, PropKind, Room, LANDING_CELLS, SHAFT_LEN,
 };
 use onlinerpg_shared::pathfinding::RuntimePassability;
 use onlinerpg_shared::Position;
@@ -161,6 +161,26 @@ impl Dungeon {
         };
         let floor = onlinerpg_shared::dungeon::passability_floor_for_level(-(next as i8));
         Some((next, pos, floor))
+    }
+
+    /// Snap floor-changing stair steps on `depth` back to this floor's own landing.
+    pub fn clamp_to_floor(&self, depth: u8, x: f32, z: f32) -> (f32, f32) {
+        let Some(layout) = self.layout_at(depth) else {
+            return (x, z);
+        };
+        let cell = if shaft_run_pos(&self.entrance, &layout.up_shaft, x, z)
+            .is_some_and(|t| t < SHAFT_LEN as f32 - LANDING_CELLS)
+        {
+            layout.up_shaft.exit_cell()
+        } else if let Some(down) = layout.down_shaft.as_ref().filter(|down| {
+            shaft_run_pos(&self.entrance, down, x, z).is_some_and(|t| t >= LANDING_CELLS)
+        }) {
+            down.entry_cell()
+        } else {
+            return (x, z);
+        };
+        let landing = cell_center(&self.entrance, depth, cell);
+        (landing.x, landing.z)
     }
 
     /// Every chest someone at `pos` on `depth` can see: the ones sharing their

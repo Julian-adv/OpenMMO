@@ -253,21 +253,18 @@ impl<'a> Moves<'a> {
             start_key,
         };
         // A same-floor goal never needs the stairs, unless either end stands
-        // in a stairwell: mid-stair cells are keyed to the shallower floor.
+        // inside a stairwell: mid-stair cells are keyed to the shallower floor.
         moves.confine_to_floor = start_key.2 == goal_key.2
             && !moves.stair_interior(start_key)
-            && !moves.on_stairs(goal_key);
+            && !moves.stair_interior(goal_key);
         moves
-    }
-
-    fn on_stairs(&self, key: AStarKey) -> bool {
-        self.stair_positions
-            .contains(&(key.0, key.1, key_to_floor(key.2)))
     }
 
     /// A stairwell cell that is not a landing at this key.
     fn stair_interior(&self, key: AStarKey) -> bool {
-        self.on_stairs(key) && !self.stair_cells.contains_key(&key)
+        self.stair_positions
+            .contains(&(key.0, key.1, key_to_floor(key.2)))
+            && !self.stair_cells.contains_key(&key)
     }
 
     /// Whether a mover may come to stand here. Nobody enters the start cell,

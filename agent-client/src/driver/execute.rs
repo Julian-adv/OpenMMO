@@ -2256,19 +2256,23 @@ pub(super) async fn run_turn(
                     };
                     match goal {
                         Ok((gx, gz)) => {
-                            let path_floor = state.lock().await.resolve_goal_floor(gx, gz, *floor);
-                            let path_floor = match path_floor {
-                                Ok(f) => f,
-                                Err(why) => {
-                                    warn!(
-                                        "move: refused ({gx:.1}, {gz:.1}) floor {floor:?}: {why}"
-                                    );
-                                    let mut s = state.lock().await;
-                                    s.push_agent_event(format!(
-                                        "[MoveFailed] You cannot go to ({gx:.1}, {gz:.1}): {why}."
-                                    ));
-                                    continue;
+                            let resolved = {
+                                let mut s = state.lock().await;
+                                match s.resolve_goal(gx, gz, *floor) {
+                                    Ok(r) => Some(r),
+                                    Err(why) => {
+                                        warn!(
+                                            "move: refused ({gx:.1}, {gz:.1}) floor {floor:?}: {why}"
+                                        );
+                                        s.push_agent_event(format!(
+                                            "[MoveFailed] You cannot go to ({gx:.1}, {gz:.1}): {why}."
+                                        ));
+                                        None
+                                    }
                                 }
+                            };
+                            let Some((gx, gz, path_floor)) = resolved else {
+                                continue;
                             };
                             match execute_move(state, gx, gz, path_floor, sprint).await {
                                 MoveResult::Arrived => {

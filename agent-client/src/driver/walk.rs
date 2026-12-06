@@ -400,15 +400,19 @@ async fn walk_inner(
             let mut final_goal = true;
             let mut cross_floor_blocked = false;
             let step_dest = dungeon_step_dest(&s, target_floor);
-            if !schedule_failed && server_floor != target_floor {
-                let plan_dest = step_dest.unwrap_or((target.x, target.z, target_floor));
-                if let Some(cross_goal) =
-                    cross_floor_goal(&s, &me.position, current_floor, server_floor, plan_dest)
-                {
-                    goal = cross_goal;
-                    final_goal = false;
+            if !schedule_failed {
+                if !on_target_floor {
+                    let plan_dest = step_dest.unwrap_or((target.x, target.z, target_floor));
+                    if let Some(cross_goal) =
+                        cross_floor_goal(&s, &me.position, current_floor, server_floor, plan_dest)
+                    {
+                        goal = cross_goal;
+                        final_goal = false;
+                    } else {
+                        cross_floor_blocked = step_dest.is_some();
+                    }
                 } else {
-                    cross_floor_blocked = step_dest.is_some();
+                    goal = s.clamp_goal_to_floor(goal.0, goal.1, server_floor);
                 }
             }
             let leg_failed = terminal && status != Some(MoveStatus::Arrived);
@@ -1496,10 +1500,14 @@ mod tests {
         task.await.unwrap();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn mid_shaft_ascent_targets_stair_landing_before_upper_floor() {
-        let (mut s, dungeon, mut rx) = dungeon_state();
-        let depth = 3u8;
+    fn mid_shaft_state(
+        depth: u8,
+    ) -> (
+        SharedState,
+        Arc<Dungeon>,
+        tokio::sync::mpsc::Receiver<ClientMessage>,
+    ) {
+        let (mut s, dungeon, rx) = dungeon_state();
         let layout = &dungeon.layouts()[depth as usize - 1];
         let step = onlinerpg_shared::dungeon::cell_center(
             &dungeon.entrance,
@@ -1516,54 +1524,48 @@ mod tests {
             step.z,
         )
         .unwrap();
-        let entry = dungeon.ascent_position(depth - 1).unwrap();
-        let dest = dungeon.arrival_position(depth - 1).unwrap();
-        let target_floor = dungeon.passability_floor(depth - 1);
-
         let mut player = test_player(step.x, step.z);
         player.position.y = step_y;
         player.floor_level = -(depth as i8);
         s.self_player_id = Some(player.id);
         s.self_player = Some(player);
         s.self_floor_level = -(depth as i8);
-        assert_eq!(s.passability_floor(), target_floor);
-        let state = Arc::new(Mutex::new(s));
+        assert_eq!(s.passability_floor(), dungeon.passability_floor(depth - 1));
+        (s, dungeon, rx)
+    }
 
+    async fn assert_two_leg_walk(
+        s: SharedState,
+        mut rx: tokio::sync::mpsc::Receiver<ClientMessage>,
+        landing: Position,
+        dest: Position,
+        arrive_floor_level: i8,
+        target_floor: u8,
+    ) {
+        let state = Arc::new(Mutex::new(s));
         let driver = Arc::clone(&state);
         let task = tokio::spawn(async move {
-            let Some(ClientMessage::PlayerMoveGoal {
-                request_id, x, z, ..
-            }) = rx.recv().await
-            else {
-                panic!("expected landing PlayerMoveGoal");
-            };
-            assert!(
-                PlanarDelta::xz(x, z, entry.x, entry.z).dist < 1.1,
-                "mid-shaft ascent must target upper landing ({:.1},{:.1}), got ({x:.1},{z:.1})",
-                entry.x,
-                entry.z
-            );
-            driver.lock().await.push_event(move_progress_at(
-                request_id,
-                entry,
-                -((depth - 1) as i8),
-                MoveStatus::Arrived,
-            ));
-            let Some(ClientMessage::PlayerMoveGoal {
-                request_id, x, z, ..
-            }) = rx.recv().await
-            else {
-                panic!("expected destination PlayerMoveGoal");
-            };
-            assert!(PlanarDelta::xz(x, z, dest.x, dest.z).dist < 1.1);
-            driver.lock().await.push_event(move_progress_at(
-                request_id,
-                dest,
-                -((depth - 1) as i8),
-                MoveStatus::Arrived,
-            ));
+            for (expected, label) in [(landing, "landing"), (dest, "destination")] {
+                let Some(ClientMessage::PlayerMoveGoal {
+                    request_id, x, z, ..
+                }) = rx.recv().await
+                else {
+                    panic!("expected {label} PlayerMoveGoal");
+                };
+                assert!(
+                    PlanarDelta::xz(x, z, expected.x, expected.z).dist < 1.1,
+                    "{label}: expected ({:.1},{:.1}), got ({x:.1},{z:.1})",
+                    expected.x,
+                    expected.z
+                );
+                driver.lock().await.push_event(move_progress_at(
+                    request_id,
+                    expected,
+                    arrive_floor_level,
+                    MoveStatus::Arrived,
+                ));
+            }
         });
-
         assert_eq!(
             walk(
                 &state,
@@ -1579,6 +1581,16 @@ mod tests {
             Walked::Arrived
         );
         task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mid_shaft_ascent_targets_stair_landing_before_upper_floor() {
+        let depth = 3u8;
+        let (s, dungeon, rx) = mid_shaft_state(depth);
+        let entry = dungeon.ascent_position(depth - 1).unwrap();
+        let dest = dungeon.arrival_position(depth - 1).unwrap();
+        let target_floor = dungeon.passability_floor(depth - 1);
+        assert_two_leg_walk(s, rx, entry, dest, -((depth - 1) as i8), target_floor).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1665,5 +1677,66 @@ mod tests {
             Walked::Arrived
         );
         task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mid_shaft_same_floor_walk_stays_on_current_dungeon_floor() {
+        let depth = 3u8;
+        let (s, dungeon, rx) = mid_shaft_state(depth);
+        let exit = dungeon.arrival_position(depth).unwrap();
+        let dest = onlinerpg_shared::dungeon::cell_center(
+            &dungeon.entrance,
+            depth,
+            dungeon.layouts()[depth as usize - 1].rooms[0].center(),
+        );
+        let target_floor = s.resolve_goal_floor(dest.x, dest.z, None).unwrap();
+        assert_eq!(
+            target_floor,
+            dungeon.passability_floor(depth),
+            "omitting floor must keep the player's own dungeon floor"
+        );
+        assert_two_leg_walk(s, rx, exit, dest, -(depth as i8), target_floor).await;
+    }
+
+    #[test]
+    fn clamp_goal_to_floor_snaps_shaft_steps_to_own_floor_landings() {
+        let (mut s, dungeon, _rx) = dungeon_state();
+        let depth = 3u8;
+        let layout = &dungeon.layouts()[depth as usize - 1];
+        let floor = dungeon.passability_floor(depth);
+        let exit = dungeon.arrival_position(depth).unwrap();
+        let mut player = test_player(exit.x, exit.z);
+        player.position.y = exit.y;
+        player.floor_level = -(depth as i8);
+        s.self_player = Some(player);
+        s.self_floor_level = -(depth as i8);
+
+        let up_top = onlinerpg_shared::dungeon::cell_center(
+            &dungeon.entrance,
+            depth,
+            layout.up_shaft.entry_cell(),
+        );
+        assert_eq!(
+            s.clamp_goal_to_floor(up_top.x, up_top.z, floor),
+            (exit.x, exit.z)
+        );
+        assert_eq!(
+            s.clamp_goal_to_floor(exit.x, exit.z, floor),
+            (exit.x, exit.z)
+        );
+
+        let down = layout.down_shaft.as_ref().unwrap();
+        let down_entry =
+            onlinerpg_shared::dungeon::cell_center(&dungeon.entrance, depth, down.entry_cell());
+        let down_bottom =
+            onlinerpg_shared::dungeon::cell_center(&dungeon.entrance, depth, down.exit_cell());
+        assert_eq!(
+            s.clamp_goal_to_floor(down_bottom.x, down_bottom.z, floor),
+            (down_entry.x, down_entry.z)
+        );
+        assert_eq!(
+            s.clamp_goal_to_floor(down_entry.x, down_entry.z, floor),
+            (down_entry.x, down_entry.z)
+        );
     }
 }

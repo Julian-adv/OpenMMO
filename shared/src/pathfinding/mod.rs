@@ -1011,6 +1011,28 @@ mod tests {
     }
 
     #[test]
+    fn same_floor_query_to_stair_landing_stays_on_floor() {
+        let (id, mut rp) = make_two_floor_stairwell();
+        // Wall off cell (1, 3) on floor 1 and add a second stairwell at x=2 so
+        // an unconfined search would detour through floor 0 to reach (0.5, 3.5).
+        let floor1 = rp.floors.iter_mut().find(|f| f.floor_level == 1).unwrap();
+        floor1.cells[1] = crate::dungeon::EDGE_ALL;
+        rp.stairwells.push(StairwellInfo {
+            local_min_x: 2,
+            local_max_x: 3,
+            ..rp.stairwells[0].clone()
+        });
+        let cache = PassabilityCache::from([(id, rp)]);
+
+        let result = find_path(2.5, 3.5, 1, 0.5, 3.5, 1, &cache, 500);
+        assert!(
+            !result.found && result.waypoints.iter().all(|w| w.floor == 1),
+            "same-floor landing goal must never detour via floor 0: {:?}",
+            result.waypoints
+        );
+    }
+
+    #[test]
     fn same_floor_query_can_target_stairwell_interior() {
         let (id, rp) = make_two_floor_stairwell();
         let mut cache = PassabilityCache::new();

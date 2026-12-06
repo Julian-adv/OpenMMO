@@ -606,7 +606,12 @@ impl SharedState {
     /// named, else the floor we stand on — or why the coordinate is no goal
     /// there. Refusing up front spares a walk that could only end at the
     /// nearest wall.
-    pub fn resolve_goal_floor(&self, x: f32, z: f32, storey: Option<i32>) -> Result<u8, String> {
+    pub fn resolve_goal(
+        &self,
+        x: f32,
+        z: f32,
+        storey: Option<i32>,
+    ) -> Result<(f32, f32, u8), String> {
         let here = self.self_floor_level;
         let Some(storey) = storey else {
             if here > 0 && self.storey_at(x, z, here).is_none() {
@@ -615,17 +620,24 @@ impl SharedState {
                     storey_name(here as u8)
                 ));
             }
-            if here < 0 {
-                if let Some(d) = self.dungeon_here().filter(|d| !d.footprint_contains(x, z)) {
-                    return Err(format!(
-                        "it is not on floor {} of {} — it lies outside the dungeon. Come back \
-                         up with {{\"type\": \"move\", \"depth\": 0}} first",
-                        here.unsigned_abs(),
-                        d.name
-                    ));
+            let (cx, cz) = if here < 0 {
+                if let Some(d) = self.dungeon_here() {
+                    if !d.footprint_contains(x, z) {
+                        return Err(format!(
+                            "it is not on floor {} of {} — it lies outside the dungeon. Come back \
+                             up with {{\"type\": \"move\", \"depth\": 0}} first",
+                            here.unsigned_abs(),
+                            d.name
+                        ));
+                    }
+                    d.clamp_to_floor(here.unsigned_abs(), x, z)
+                } else {
+                    (x, z)
                 }
-            }
-            return Ok(self.passability_floor());
+            } else {
+                (x, z)
+            };
+            return Ok((cx, cz, passability_floor_for_level(here)));
         };
         if here < 0 {
             return Err(
@@ -649,7 +661,22 @@ impl SharedState {
                 storey_name(floor as u8)
             ));
         }
-        Ok(passability_floor_for_level(floor))
+        Ok((x, z, passability_floor_for_level(floor)))
+    }
+
+    pub fn resolve_goal_floor(&self, x: f32, z: f32, storey: Option<i32>) -> Result<u8, String> {
+        self.resolve_goal(x, z, storey).map(|(_, _, floor)| floor)
+    }
+
+    pub fn clamp_goal_to_floor(&self, x: f32, z: f32, floor: u8) -> (f32, f32) {
+        if self.self_floor_level >= 0 || passability_floor_for_level(self.self_floor_level) != floor
+        {
+            return (x, z);
+        }
+        match self.dungeon_here() {
+            Some(d) => d.clamp_to_floor(self.self_floor_level.unsigned_abs(), x, z),
+            None => (x, z),
+        }
     }
 
     /// Find a smoothed path from current position to the goal.
