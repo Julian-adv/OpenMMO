@@ -271,6 +271,16 @@ pub(crate) struct PickupOutcome {
 }
 
 pub const WATCH_MARKER_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+pub const DEFAULT_CAMERA_YAW: f32 = -std::f32::consts::FRAC_PI_4;
+
+const COMPASS_16: [&str; 16] = [
+    "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW",
+    "NNW",
+];
+
+fn compass_16_index(bearing_deg: f32) -> usize {
+    ((bearing_deg + 11.25) / 22.5).floor() as usize % 16
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct WatchMarker {
@@ -576,6 +586,7 @@ pub struct SharedState {
     /// `passability_floor()` converts for path queries.
     pub self_floor_level: i8,
     pub watch_marker: Option<WatchMarker>,
+    pub watch_camera_yaw: f32,
     /// Invalidates walks when a teleport starts or the server relocates us.
     pub relocations: u32,
     teleport_pending_until: Option<tokio::time::Instant>,
@@ -780,6 +791,7 @@ impl SharedState {
             game_minute: None,
             self_floor_level: 0,
             watch_marker: None,
+            watch_camera_yaw: DEFAULT_CAMERA_YAW,
             relocations: 0,
             teleport_pending_until: None,
             move_request_id: 0,
@@ -822,5 +834,21 @@ impl SharedState {
             }
         }
         format!("({x:.1}, {z:.1}) {floor}")
+    }
+
+    pub fn format_compass_line(&self, rotation: f32) -> String {
+        let rot = if rotation.is_finite() { rotation } else { 0.0 };
+        let facing_deg = (180.0 - rot.to_degrees()).rem_euclid(360.0);
+        let facing = COMPASS_16[compass_16_index(facing_deg)];
+        let facing_round = facing_deg.round() as u32 % 360;
+        let up_deg = (-self.watch_camera_yaw.to_degrees()).rem_euclid(360.0);
+        let up_idx = compass_16_index(up_deg);
+        format!(
+            "Facing: {facing} ({facing_round}°) | Screen: up={}, right={}, down={}, left={}",
+            COMPASS_16[up_idx],
+            COMPASS_16[(up_idx + 4) % 16],
+            COMPASS_16[(up_idx + 8) % 16],
+            COMPASS_16[(up_idx + 12) % 16],
+        )
     }
 }

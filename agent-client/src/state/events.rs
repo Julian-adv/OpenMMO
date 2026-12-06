@@ -192,7 +192,8 @@ impl SharedState {
             | ServerMessage::GroundItemRemoved { .. }
             | ServerMessage::GroundItemQuantityChanged { .. }
             | ServerMessage::GroundItemClaimEnded { .. }
-            | ServerMessage::TradeBusy { .. } => EventUrgency::Noise,
+            | ServerMessage::TradeBusy { .. }
+            | ServerMessage::WatchCamera { .. } => EventUrgency::Noise,
             ServerMessage::FenceVisibility { .. }
             | ServerMessage::EstateChestVisibility { .. } => EventUrgency::Noise,
 
@@ -615,6 +616,7 @@ impl SharedState {
                 self.set_self_fishing(false);
                 self.fishing_retry_at = None;
                 self.watch_marker = None;
+                self.watch_camera_yaw = DEFAULT_CAMERA_YAW;
                 // A character saved underground rejoins there (the server
                 // rehydrates it), so adopt the floor instead of assuming 0.
                 self.adopt_floor_level(player.floor_level);
@@ -1932,6 +1934,9 @@ impl SharedState {
                     placed_at: tokio::time::Instant::now(),
                 });
             }
+            ServerMessage::WatchCamera { yaw } if yaw.is_finite() => {
+                self.watch_camera_yaw = *yaw;
+            }
             _ => {}
         }
 
@@ -2000,6 +2005,7 @@ impl SharedState {
             // A pure state flag; it changes movement gating but is not an LLM
             // event in its own right.
             ServerMessage::TradeBusy { .. } => return urgency,
+            ServerMessage::WatchCamera { .. } => return urgency,
             ServerMessage::PartyPositions { .. } => return urgency,
             // Only a browser seeks a clip to the beat.
             ServerMessage::PlayerDanceSync { .. } => return urgency,

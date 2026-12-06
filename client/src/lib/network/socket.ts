@@ -1652,6 +1652,12 @@ class NetworkManager {
     })
   }
 
+  sendWatchCamera(yaw: number): boolean {
+    return this.sendAndSerialize({
+      WatchCamera: { yaw },
+    })
+  }
+
   /// Resolves once the account's character is in view; `onWaiting` fires
   /// while the account has none in the world.
   async requestWatch(
@@ -2155,6 +2161,7 @@ function allowedWhileWatching(msg: ClientMessage): boolean {
     msg === 'Heartbeat' ||
     msg === 'ResyncWorld' ||
     msg === 'WatchPlaying' ||
-    (typeof msg === 'object' && ('WatchAccount' in msg || 'WatchMarker' in msg))
+    (typeof msg === 'object' &&
+      ('WatchAccount' in msg || 'WatchMarker' in msg || 'WatchCamera' in msg))
   )
 }

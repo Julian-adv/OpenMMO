@@ -278,6 +278,9 @@ impl SharedState {
                 p.position.y,
                 p.position.z
             ));
+            if !p.is_official_npc {
+                lines.push(self.format_compass_line(p.rotation));
+            }
             if let Some(floor) = self.indoor_floor(&p.position) {
                 lines.push(format!("You are indoors ({floor})"));
             }

@@ -463,7 +463,7 @@ async fn send_due_ip_notices<S>(
     }
 }
 
-/// A watcher may keep its socket alive, resync, or place a marker;
+/// A watcher may heartbeat, resync, place a marker, or sync camera yaw;
 /// everything else is dropped.
 async fn watcher_message(game_state: &GameState, state: &mut ConnectionState, msg: ClientMessage) {
     let Some(watcher) = &state.watcher else {
@@ -498,6 +498,17 @@ async fn watcher_message(game_state: &GameState, state: &mut ConnectionState, ms
                             floor_level,
                         },
                     )
+                    .await;
+            }
+        }
+        ClientMessage::WatchCamera { yaw } if yaw.is_finite() => {
+            if let Some(id) = watcher
+                .watch
+                .player()
+                .filter(|_| watcher.watch.camera_due())
+            {
+                game_state
+                    .send_direct_message(&id, ServerMessage::WatchCamera { yaw })
                     .await;
             }
         }
@@ -598,7 +609,7 @@ async fn handle_client_message(
             return Ok(account::watch_playing(game_state, auth_service, state).await);
         }
 
-        ClientMessage::WatchMarker { .. } => {}
+        ClientMessage::WatchMarker { .. } | ClientMessage::WatchCamera { .. } => {}
 
         ClientMessage::AuthenticateNpc {
             account_name,

@@ -968,9 +968,17 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "move", "x": -1450.0, "z": 4720.0, "floor": 0}
   Or by direction and distance:
   {"type": "move", "direction": "north", "distance": 10.0}
-  Directions are exactly these eight words: north, south, east, west,
-  northeast, northwest, southeast, southwest. Any other word fails and you
-  stay where you are.
+  {"type": "move", "direction": "right", "distance": 6.0}
+  {"type": "move", "direction": "forward", "distance": 5.0}
+  World directions (16-point compass): n/north, nne, ne/northeast, ene, e/east,
+  ese, se/southeast, sse, s/south, ssw, sw/southwest, wsw, w/west, wnw,
+  nw/northwest, nnw.
+  Screen/camera directions: up, down, left, right, up-right, up-left,
+  down-right, down-left, or clock positions 1oclock..12oclock (e.g. "2oclock")
+  — matched to the viewer's camera in `Screen:` above with isometric pitch
+  compensation.
+  Facing directions: forward, back — relative to the direction you face.
+  Any other word fails and you stay where you are.
   Never copy a character's coordinates into a move — use their name, or you
   walk right into them.
 
@@ -2442,6 +2450,12 @@ fn extract_json(text: &str) -> &str {
     trimmed
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct MoveBasis {
+    pub heading: f32,
+    pub camera_yaw: f32,
+}
+
 /// Resolve move goal coordinates from an AgentAction::Move. Supports both
 /// absolute `(x, z)` and the `direction + distance` fallback some LLMs
 /// prefer; the latter requires a known player position.
@@ -2451,12 +2465,13 @@ pub(super) fn resolve_move_goal(
     direction: &Option<String>,
     distance: &Option<f32>,
     player_pos: Option<&onlinerpg_shared::Position>,
+    basis: Option<MoveBasis>,
 ) -> Result<(f32, f32), GoalError> {
     if let (Some(x), Some(z)) = (x, z) {
         Ok((*x, *z))
     } else if let (Some(dir), Some(dist), Some(pp)) = (direction.as_deref(), distance, player_pos) {
         let (dx, dz) =
-            direction_to_offset(dir).ok_or_else(|| GoalError::BadDirection(dir.into()))?;
+            direction_to_offset(dir, basis).ok_or_else(|| GoalError::BadDirection(dir.into()))?;
         Ok((pp.x + dx * dist, pp.z + dz * dist))
     } else {
         Err(GoalError::NoGoal)
@@ -2585,7 +2600,7 @@ pub(super) fn action_to_command(
             if target.is_some() || depth.is_some() || floor.is_some() {
                 return None;
             }
-            let (gx, gz) = resolve_move_goal(x, z, direction, distance, player_pos).ok()?;
+            let (gx, gz) = resolve_move_goal(x, z, direction, distance, player_pos, None).ok()?;
             Some(ClientMessage::PlayerMoveGoal {
                 request_id: 0,
                 x: gx,
@@ -2727,19 +2742,108 @@ pub(super) fn action_to_command(
     }
 }
 
-/// Convert a cardinal/ordinal direction string to a (dx, dz) unit offset.
-/// `None` for anything else: guessing north sent the agent walking the wrong
-/// way with nothing in the transcript to explain it.
-pub(super) fn direction_to_offset(dir: &str) -> Option<(f32, f32)> {
-    Some(match dir.trim().to_lowercase().as_str() {
-        "north" | "n" => (0.0, -1.0),
-        "south" | "s" => (0.0, 1.0),
-        "east" | "e" => (1.0, 0.0),
-        "west" | "w" => (-1.0, 0.0),
-        "northeast" | "ne" => (0.707, -0.707),
-        "northwest" | "nw" => (-0.707, -0.707),
-        "southeast" | "se" => (0.707, 0.707),
-        "southwest" | "sw" => (-0.707, 0.707),
+fn compass_unit(step_16: u8) -> (f32, f32) {
+    match step_16 % 16 {
+        0 => (0.0, -1.0),
+        4 => (1.0, 0.0),
+        8 => (0.0, 1.0),
+        12 => (-1.0, 0.0),
+        step => {
+            let rad = (step as f32 * 22.5).to_radians();
+            (rad.sin(), -rad.cos())
+        }
+    }
+}
+
+/// Scale screen-up by sqrt(3) to undo isometric pitch foreshortening (sin(pitch) = 1/sqrt(3)).
+fn screen_clock_offset(camera_yaw: f32, screen_angle_rad: f32) -> (f32, f32) {
+    let (up, right) = crate::geom::screen_basis(camera_yaw);
+    let u = screen_angle_rad.cos() * 3.0_f32.sqrt();
+    let r = screen_angle_rad.sin();
+    let dx = up.0 * u + right.0 * r;
+    let dz = up.1 * u + right.1 * r;
+    let len = dx.hypot(dz);
+    (dx / len, dz / len)
+}
+
+/// Convert a 16-point compass, screen-relative, or heading-relative direction
+/// word to a `(dx, dz)` unit offset. Returns `None` for unrecognized words.
+pub(super) fn direction_to_offset(dir: &str, basis: Option<MoveBasis>) -> Option<(f32, f32)> {
+    let mut buf = [0u8; 16];
+    let mut len = 0usize;
+    for ch in dir.chars() {
+        if ch.is_whitespace() || matches!(ch, '-' | '_' | '\'') {
+            continue;
+        }
+        if !ch.is_ascii() || len == buf.len() {
+            return None;
+        }
+        buf[len] = (ch as u8).to_ascii_lowercase();
+        len += 1;
+    }
+    let key = std::str::from_utf8(&buf[..len]).ok()?;
+    let world_step = match key {
+        "n" | "north" => Some(0),
+        "nne" | "northnortheast" => Some(1),
+        "ne" | "northeast" => Some(2),
+        "ene" | "eastnortheast" => Some(3),
+        "e" | "east" => Some(4),
+        "ese" | "eastsoutheast" => Some(5),
+        "se" | "southeast" => Some(6),
+        "sse" | "southsoutheast" => Some(7),
+        "s" | "south" => Some(8),
+        "ssw" | "southsouthwest" => Some(9),
+        "sw" | "southwest" => Some(10),
+        "wsw" | "westsouthwest" => Some(11),
+        "w" | "west" => Some(12),
+        "wnw" | "westnorthwest" => Some(13),
+        "nw" | "northwest" => Some(14),
+        "nnw" | "northnorthwest" => Some(15),
+        _ => None,
+    };
+    if let Some(step) = world_step {
+        return Some(compass_unit(step));
+    }
+
+    let basis = basis?;
+    if let Some(hour) = key
+        .strip_suffix("oclock")
+        .or_else(|| key.strip_suffix('h'))
+        .and_then(|n| n.parse::<u8>().ok())
+        .filter(|h| (1..=12).contains(h))
+    {
+        return basis.camera_yaw.is_finite().then(|| {
+            screen_clock_offset(basis.camera_yaw, ((hour % 12) as f32 * 30.0).to_radians())
+        });
+    }
+
+    let screen_deg = match key {
+        "up" | "screenup" => Some(0.0_f32),
+        "upright" | "ur" | "rightup" | "screenupright" => Some(45.0),
+        "right" | "screenright" => Some(90.0),
+        "downright" | "dr" | "rightdown" | "screendownright" => Some(135.0),
+        "down" | "screendown" => Some(180.0),
+        "downleft" | "dl" | "leftdown" | "screendownleft" => Some(225.0),
+        "left" | "screenleft" => Some(270.0),
+        "upleft" | "ul" | "leftup" | "screenupleft" => Some(315.0),
+        _ => None,
+    };
+    if let Some(deg) = screen_deg {
+        return basis
+            .camera_yaw
+            .is_finite()
+            .then(|| screen_clock_offset(basis.camera_yaw, deg.to_radians()));
+    }
+
+    if !basis.heading.is_finite() {
+        return None;
+    }
+    Some(match key {
+        "forward" | "ahead" => basis.heading.sin_cos(),
+        "back" | "backward" | "behind" => {
+            let (fx, fz) = basis.heading.sin_cos();
+            (-fx, -fz)
+        }
         _ => return None,
     })
 }
@@ -4162,21 +4266,82 @@ mod tests {
         }
     }
 
-    /// The eight compass words, however the LLM abbreviates or pads them.
+    /// 16-point compass, screen-relative, and heading-relative words resolve.
     #[test]
     fn the_compass_words_resolve() {
-        assert_eq!(direction_to_offset("north"), Some((0.0, -1.0)));
-        assert_eq!(direction_to_offset(" EAST "), Some((1.0, 0.0)));
-        assert_eq!(direction_to_offset("sw"), Some((-0.707, 0.707)));
+        let close = |got: Option<(f32, f32)>, (ex, ez): (f32, f32)| {
+            let (gx, gz) = got.expect("expected direction");
+            assert!(
+                (gx - ex).abs() < 1e-3 && (gz - ez).abs() < 1e-3,
+                "got ({gx}, {gz}), expected ({ex}, {ez})"
+            );
+        };
+        close(direction_to_offset("north", None), (0.0, -1.0));
+        close(direction_to_offset(" EAST ", None), (1.0, 0.0));
+        close(
+            direction_to_offset("sw", None),
+            (
+                -std::f32::consts::FRAC_1_SQRT_2,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ),
+        );
+        close(
+            direction_to_offset("north-northwest", None),
+            (
+                (-22.5f32).to_radians().sin(),
+                -(-22.5f32).to_radians().cos(),
+            ),
+        );
+
+        // Default isometric camera (-45°): up=NE, right=SE, down=SW, left=NW.
+        let iso = Some(MoveBasis {
+            heading: std::f32::consts::FRAC_PI_2, // facing East (+X)
+            camera_yaw: crate::state::DEFAULT_CAMERA_YAW,
+        });
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        close(direction_to_offset("up", iso), (s, -s));
+        close(direction_to_offset("right", iso), (s, s));
+        close(direction_to_offset("down", iso), (-s, s));
+        close(direction_to_offset("left", iso), (-s, -s));
+        // 2 o'clock (60° on screen) equals 45° world under isometric pitch → East.
+        close(direction_to_offset("2 o'clock", iso), (1.0, 0.0));
+        close(direction_to_offset("2oclock", iso), (1.0, 0.0));
+        close(direction_to_offset("10oclock", iso), (0.0, -1.0));
+        close(direction_to_offset("12oclock", iso), (s, -s));
+        close(direction_to_offset("3oclock", iso), (s, s));
+        // Isometric pitch projection of up-right lands at exact 45° on screen.
+        let (urx, urz) = direction_to_offset("up-right", iso).unwrap();
+        let up_comp = urx * s - urz * s;
+        let right_comp = urx * s + urz * s;
+        let screen_y = up_comp / 3.0_f32.sqrt();
+        assert!((screen_y - right_comp).abs() < 1e-4);
+        close(direction_to_offset("forward", iso), (1.0, 0.0));
+        close(direction_to_offset("back", iso), (-1.0, 0.0));
+
+        // North-up camera (0°): up=N, right=E.
+        let north_up = Some(MoveBasis {
+            heading: 0.0, // facing South (+Z)
+            camera_yaw: 0.0,
+        });
+        close(direction_to_offset("up", north_up), (0.0, -1.0));
+        close(direction_to_offset("right", north_up), (1.0, 0.0));
+        close(direction_to_offset("forward", north_up), (0.0, 1.0));
+        close(direction_to_offset("back", north_up), (0.0, -1.0));
     }
 
     /// Anything else stops the move. Guessing north walked the agent the
     /// wrong way with nothing in the transcript to explain it.
     #[test]
     fn a_word_that_is_not_a_direction_is_not_guessed_at() {
-        for junk in ["forward", "up", "left", "왼쪽", ""] {
-            assert_eq!(direction_to_offset(junk), None, "{junk}");
+        let basis = Some(MoveBasis {
+            heading: 0.0,
+            camera_yaw: crate::state::DEFAULT_CAMERA_YAW,
+        });
+        for junk in ["sideways", "왼쪽", "over there", ""] {
+            assert_eq!(direction_to_offset(junk, basis), None, "{junk}");
         }
+        assert_eq!(direction_to_offset("forward", None), None);
+        assert_eq!(direction_to_offset("left", None), None);
 
         let pos = onlinerpg_shared::Position {
             x: 0.0,
@@ -4187,11 +4352,12 @@ mod tests {
             resolve_move_goal(
                 &None,
                 &None,
-                &Some("forward".to_string()),
+                &Some("sideways".to_string()),
                 &Some(10.0),
-                Some(&pos)
+                Some(&pos),
+                basis,
             ),
-            Err(GoalError::BadDirection("forward".to_string()))
+            Err(GoalError::BadDirection("sideways".to_string()))
         );
     }
 

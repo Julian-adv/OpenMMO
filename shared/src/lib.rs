@@ -351,7 +351,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v193: `MaidDutyView` carries `estate_id`, `shift`, `on_shift`, `on_estate`.
 /// v194: maid uniform wardrobe lending (`ItemInstance.lent`, `MaidDutyView.uniform`, `UniformWardrobe*`).
 /// v196: `WatchMarker`: spectator clicks forward a coordinate marker to the watched session.
-pub const PROTOCOL_VERSION: u32 = 196;
+/// v197: `WatchCamera`: spectator camera yaw synced to the watched session.
+pub const PROTOCOL_VERSION: u32 = 197;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

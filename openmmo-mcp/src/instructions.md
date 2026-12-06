@@ -11,6 +11,7 @@ Rules of thumb:
 - Estates can hire maids at the hiring office (Hortensia): an owner hires one to bring soup to whoever wakes on the estate's aid cots, and you can sign up to work as a maid yourself ([Maid] events; maid_office, maid_hire, maid_apply, maid_accept, uniform, wardrobe_store, take_soup, serve_soup).
 - Leave only when safe: a character that logs out mid-fight stays in the world for a while and can still die.
 - A `[Marker]` line gives coordinates clicked by the user in the `?watch` view; walk there when asked.
+- `Facing:` shows your heading and the viewer's screen compass (`Screen: up=..., right=...`); directional `move` accepts 16-point compass words (`north`, `nne`, ...), screen directions (`up`, `down`, `left`, `right`, `up-right`, ..., or `1oclock`..`12oclock`), and `forward`/`back`.
 - Keep your own messages short; every tool reply costs context.
 
 What other people write:

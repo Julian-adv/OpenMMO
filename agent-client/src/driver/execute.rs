@@ -19,7 +19,7 @@ use onlinerpg_shared::notice_board::NoticeBoardRef;
 
 use super::action::{
     action_to_command, asks_for_great_chest, parse_turn_tolerant, resolve_move_goal, AgentAbility,
-    AgentAction, BookmarkRef, GoalError, ParsedTurn, PickupRef, Qty,
+    AgentAction, BookmarkRef, GoalError, MoveBasis, ParsedTurn, PickupRef, Qty,
 };
 use super::combat::{
     approach_player, chase_monster, chest_arrive_range, follow_player, no_ammo_note,
@@ -2191,14 +2191,20 @@ pub(super) async fn run_turn(
             // override the landing.
             match (&resolved, depth) {
                 (Some(MoveTarget::Dungeon { id, .. }), _) => {
-                    let goal = resolve_move_goal(x, z, &None, &None, None).ok();
-                    move_to_dungeon_floor(state, *depth, goal, Some(id), sprint, stop_on_attack)
-                        .await;
+                    move_to_dungeon_floor(
+                        state,
+                        *depth,
+                        x.zip(*z),
+                        Some(id),
+                        sprint,
+                        stop_on_attack,
+                    )
+                    .await;
                     continue;
                 }
                 (None, Some(_)) => {
-                    let goal = resolve_move_goal(x, z, &None, &None, None).ok();
-                    move_to_dungeon_floor(state, *depth, goal, None, sprint, stop_on_attack).await;
+                    move_to_dungeon_floor(state, *depth, x.zip(*z), None, sprint, stop_on_attack)
+                        .await;
                     continue;
                 }
                 (Some(other), Some(d)) => {
@@ -2335,7 +2341,11 @@ pub(super) async fn run_turn(
                     let goal = {
                         let s = state.lock().await;
                         let pp = s.self_player.as_ref().map(|p| &p.position);
-                        resolve_move_goal(x, z, direction, distance, pp)
+                        let basis = s.self_player.as_ref().map(|p| MoveBasis {
+                            heading: p.rotation,
+                            camera_yaw: s.watch_camera_yaw,
+                        });
+                        resolve_move_goal(x, z, direction, distance, pp, basis)
                     };
                     match goal {
                         Ok((gx, gz)) => {
@@ -2406,8 +2416,9 @@ pub(super) async fn run_turn(
                             let mut s = state.lock().await;
                             s.push_agent_event(format!(
                                 "[MoveFailed] '{dir}' is not a direction, so you stayed put. \
-                                 Use north, south, east, west, northeast, northwest, \
-                                 southeast or southwest."
+                                 Use 16-point compass words (north, nne, ne, ...), screen \
+                                 directions (up, down, left, right, up-right, ..., 1oclock..12oclock), \
+                                 or facing directions (forward, back)."
                             ));
                         }
                         Err(GoalError::NoGoal) => {

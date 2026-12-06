@@ -32,8 +32,9 @@ const ATTACK_TURN: Duration = Duration::from_secs(20);
 const DEFAULT_RETREAT_HP_PERCENT: u32 = 30;
 
 /// Lines `look` always repeats: what can change under the character.
-const LIVE_PREFIXES: [&str; 12] = [
+const LIVE_PREFIXES: [&str; 13] = [
     "You:",
+    "Facing:",
     "You are DEFEATED",
     "You are indoors",
     "[Marker]",
@@ -1222,6 +1223,30 @@ mod tests {
                 "[Marker] director marked (3.0, 4.0) floor -2 (dungeon depth 2) (5.0m away)"
             ),
             "{events}"
+        );
+    }
+
+    #[tokio::test]
+    async fn watch_camera_updates_compass_line_in_world_state() {
+        use onlinerpg_shared::ServerMessage;
+
+        let (mut s, _rx) = test_state();
+        let mut p = test_player(1);
+        p.rotation = std::f32::consts::FRAC_PI_2;
+        s.self_player_id = Some(1.into());
+        s.self_player = Some(p);
+
+        let before = s.format_world_state();
+        assert!(
+            before.contains("Facing: E (90°) | Screen: up=NE, right=SE, down=SW, left=NW"),
+            "{before}"
+        );
+
+        s.push_event(ServerMessage::WatchCamera { yaw: 0.0 });
+        let after = s.format_world_state();
+        assert!(
+            after.contains("Facing: E (90°) | Screen: up=N, right=E, down=S, left=W"),
+            "{after}"
         );
     }
 }

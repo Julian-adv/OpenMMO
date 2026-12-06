@@ -153,6 +153,22 @@ async fn a_watcher_follows_the_session_without_taking_it_over() {
     .is_empty());
     assert!(owner_rx.try_recv().is_err());
 
+    assert!(
+        send(&mut late, ClientMessage::WatchCamera { yaw: f32::NAN })
+            .await
+            .is_empty()
+    );
+    assert!(owner_rx.try_recv().is_err());
+
+    assert!(send(&mut late, ClientMessage::WatchCamera { yaw: 0.75 })
+        .await
+        .is_empty());
+    let cam = owner_rx.try_recv().unwrap();
+    assert!(matches!(
+        onlinerpg_shared::deserialize_server_msg(&cam).unwrap(),
+        ServerMessage::WatchCamera { yaw } if (yaw - 0.75).abs() < 1e-4
+    ));
+
     owner.owner_watch.as_ref().unwrap().left(id);
     let rx = &mut late.watcher.as_mut().unwrap().rx;
     let waiting = std::iter::from_fn(|| rx.try_recv().ok())

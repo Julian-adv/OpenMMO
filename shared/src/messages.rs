@@ -698,6 +698,10 @@ pub enum ClientMessage {
         z: f32,
         floor_level: i8,
     },
+    /// Spectator camera yaw (radians) on `?watch`, for screen-relative moves.
+    WatchCamera {
+        yaw: f32,
+    },
     /// Headless bot login, gated by the server's shared NPC token. The
     /// account is auto-created on first use.
     AuthenticateNpc {
@@ -1760,6 +1764,10 @@ pub enum ServerMessage {
         y: f32,
         z: f32,
         floor_level: i8,
+    },
+    /// Spectator camera yaw (radians) from `?watch`.
+    WatchCamera {
+        yaw: f32,
     },
     AuthError {
         message: String,
@@ -3436,6 +3444,7 @@ impl ServerMessage {
             | Self::WatchWaiting
             | Self::WatchTarget { .. }
             | Self::WatchMarker { .. }
+            | Self::WatchCamera { .. }
             | Self::AuthError { .. }
             | Self::CharacterCreated { .. }
             | Self::CharacterStatsRolled { .. }

@@ -13,6 +13,7 @@ const WATCHER_BACKLOG: usize = 4096;
 /// watchers share one allowance.
 const RESYNC_MIN_INTERVAL: Duration = Duration::from_secs(2);
 const MARKER_MIN_INTERVAL: Duration = Duration::from_secs(1);
+const CAMERA_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Copies one account's private stream to the browsers watching it. Bound to
 /// the account, not a player id, so it outlives re-entry and re-login.
@@ -24,6 +25,7 @@ pub(crate) struct AccountWatch {
     player: Mutex<Option<PlayerId>>,
     last_resync: Mutex<Option<Instant>>,
     last_marker: Mutex<Option<Instant>>,
+    last_camera: Mutex<Option<Instant>>,
 }
 
 impl AccountWatch {
@@ -82,6 +84,10 @@ impl AccountWatch {
 
     pub(crate) fn marker_due(&self) -> bool {
         Self::interval_due(&self.last_marker, MARKER_MIN_INTERVAL)
+    }
+
+    pub(crate) fn camera_due(&self) -> bool {
+        Self::interval_due(&self.last_camera, CAMERA_MIN_INTERVAL)
     }
 
     pub(crate) fn entered(&self, id: PlayerId) {

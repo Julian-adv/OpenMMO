@@ -209,6 +209,11 @@ export type ClientMessage =
       }
     }
   | {
+      WatchCamera: {
+        yaw: number
+      }
+    }
+  | {
       CreateCharacter: {
         character_name: string
         character_class: CharacterClass

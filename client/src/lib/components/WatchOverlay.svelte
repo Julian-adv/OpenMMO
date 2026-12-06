@@ -1,12 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { t } from '../i18n'
+  import { networkManager } from '../network/socket'
   import { gameStore } from '../stores/gameStore'
   import {
     dispatchWatchCanvasClick,
     watchMarker,
     watchWaiting,
   } from '../stores/watchStore'
+  import { cameraYaw } from '../utils/camera-view'
+
+  const CAMERA_SYNC_MS = 1000
 
   const POINTER = [
     'pointerdown',
@@ -21,6 +25,13 @@
   // browser's own keys still work.
   function swallowPointer(event: Event) {
     if (!(event.target instanceof HTMLCanvasElement)) return
+    if (
+      event.type === 'pointerdown' &&
+      event instanceof PointerEvent &&
+      event.button === 1
+    ) {
+      return
+    }
     event.stopPropagation()
     event.preventDefault()
     if (
@@ -38,10 +49,68 @@
   }
 
   onMount(() => {
+    let waiting = false
+    let currentYaw = 0
+    let lastSentYaw: number | null = null
+    let lastSentAt = -Infinity
+    let trailingTimer: ReturnType<typeof setTimeout> | null = null
+
+    const clearTrailing = () => {
+      if (trailingTimer !== null) {
+        clearTimeout(trailingTimer)
+        trailingTimer = null
+      }
+    }
+
+    const syncCameraYaw = (yaw: number) => {
+      if (waiting || !Number.isFinite(yaw)) return
+      if (
+        lastSentYaw !== null &&
+        Math.abs(
+          Math.atan2(Math.sin(yaw - lastSentYaw), Math.cos(yaw - lastSentYaw))
+        ) < 1e-3
+      )
+        return
+      const now = performance.now()
+      const wait = CAMERA_SYNC_MS - (now - lastSentAt)
+      if (wait <= 0) {
+        clearTrailing()
+        if (networkManager.sendWatchCamera(yaw)) {
+          lastSentAt = now
+          lastSentYaw = yaw
+        }
+      } else if (trailingTimer === null) {
+        trailingTimer = setTimeout(() => {
+          trailingTimer = null
+          syncCameraYaw(currentYaw)
+        }, wait)
+      }
+    }
+
+    const unsubWaiting = watchWaiting.subscribe((isWaiting) => {
+      waiting = isWaiting
+      if (isWaiting) {
+        clearTrailing()
+        lastSentYaw = null
+      }
+    })
+    const unsubYaw = cameraYaw.subscribe((yaw) => {
+      currentYaw = yaw
+      syncCameraYaw(yaw)
+    })
+    const unsubJoin = networkManager.joinSuccess.on(() => {
+      lastSentYaw = null
+      syncCameraYaw(currentYaw)
+    })
+
     for (const type of POINTER)
       window.addEventListener(type, swallowPointer, true)
     window.addEventListener('keydown', swallowKey, true)
     return () => {
+      clearTrailing()
+      unsubYaw()
+      unsubWaiting()
+      unsubJoin()
       for (const type of POINTER)
         window.removeEventListener(type, swallowPointer, true)
       window.removeEventListener('keydown', swallowKey, true)
