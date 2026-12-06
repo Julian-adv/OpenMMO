@@ -1453,12 +1453,20 @@ pub(super) async fn run_turn(
                     }
                 }
             };
+            let mount_answered =
+                |s: &SharedState| s.mount_replies.wrapping_add(s.system_message_replies);
+            let mount_seen = (matches!(cmd, onlinerpg_shared::ClientMessage::UseItem { .. })
+                && onlinerpg_shared::mount::MountKind::from_item_id(&def_id).is_some())
+            .then(|| mount_answered(&s));
             if let Err(e) = s.send_command(cmd).await {
                 error!("Failed to send use action: {e}");
             } else if s.teleport_pending() {
                 wait_for_teleport(state, s).await;
                 lost_position = Some("teleport");
                 last_attack_target = None;
+            } else if let Some(seen) = mount_seen {
+                drop(s);
+                wait_for_answer(state, seen, mount_answered).await;
             }
             continue;
         }
@@ -2890,6 +2898,87 @@ mod tests {
             }),
             "{events:?}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mount_use_waits_for_mount_change_or_refusal_and_formats_feedback() {
+        use crate::driver::format_event;
+        use crate::state::tests::{synchronize_view, teleport_state};
+        use onlinerpg_shared::mount::MountKind;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        let (mut s, mut rx) = teleport_state("horse_reins");
+        synchronize_view(&mut s);
+        let state = Arc::new(Mutex::new(s));
+
+        // Mount succeeds: waits for PlayerMountChanged and formats feedback + world state.
+        let runner_state = state.clone();
+        let response =
+            serde_json::json!({"actions":[{"type":"use","target":"horse_reins"}]}).to_string();
+        let runner = tokio::spawn(async move {
+            handle_response(&runner_state, &response, &None, &None, false).await
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::UseItem { instance_id: 100 })
+        ));
+        assert!(!runner.is_finished());
+
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::PlayerMountChanged {
+                player_id: 99.into(),
+                mount: Some(MountKind::Horse),
+            });
+        tokio::time::advance(std::time::Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
+        assert!(!runner.is_finished());
+
+        let started = tokio::time::Instant::now();
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::PlayerMountChanged {
+                player_id: 1.into(),
+                mount: Some(MountKind::Horse),
+            });
+        assert!(runner.await.unwrap().is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+        let (events, view) = {
+            let mut s = state.lock().await;
+            let raw = s.drain_events();
+            let lines: Vec<String> = raw.iter().filter_map(|e| format_event(&s, e)).collect();
+            (lines, s.format_world_state())
+        };
+        assert_eq!(events, vec!["[Mount] You mounted your horse."]);
+        assert!(view.contains("[mounted: horse]"), "{view}");
+
+        let runner_state = state.clone();
+        let response =
+            serde_json::json!({"actions":[{"type":"use","target":"horse_reins"}]}).to_string();
+        let runner = tokio::spawn(async move {
+            handle_response(&runner_state, &response, &None, &None, false).await
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::UseItem { instance_id: 100 })
+        ));
+        assert!(!runner.is_finished());
+        let started = tokio::time::Instant::now();
+        state.lock().await.push_event(ServerMessage::SystemMessage {
+            message: "You cannot mount while in combat.".into(),
+            localization: None,
+        });
+        assert!(runner.await.unwrap().is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        let events: Vec<String> = {
+            let mut s = state.lock().await;
+            let raw = s.drain_events();
+            raw.iter().filter_map(|e| format_event(&s, e)).collect()
+        };
+        assert_eq!(events, vec!["[System] You cannot mount while in combat."]);
     }
 
     #[tokio::test(start_paused = true)]

@@ -264,8 +264,11 @@ impl SharedState {
         let mut lines = Vec::new();
 
         if let Some(ref p) = self.self_player {
+            let mount = p
+                .mount
+                .map_or("", onlinerpg_shared::mount::MountKind::status_tag);
             lines.push(format!(
-                "You: {} Lv.{} {:?} HP {}/{} at ({:.1}, {:.1}, {:.1})",
+                "You: {} Lv.{} {:?} HP {}/{} at ({:.1}, {:.1}, {:.1}){mount}",
                 p.name,
                 p.level,
                 p.class,

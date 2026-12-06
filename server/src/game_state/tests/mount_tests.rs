@@ -41,7 +41,9 @@ async fn horse_reins_toggle_without_consumption_and_broadcast() {
 async fn horse_mount_rejects_defeat_dungeons_combat_and_water() {
     let game = make_test_game_state("horse_guards");
     let id = rider(&game).await;
-    for state in 0..4 {
+    let mut rx = game.register_direct_channel(&id).await;
+    let expected = ["defeated", "underground", "in combat", "deep water"];
+    for (state, needle) in expected.iter().enumerate() {
         {
             let mut players = game.players.write().await;
             let p = players.get_mut(&id).unwrap();
@@ -52,6 +54,14 @@ async fn horse_mount_rejects_defeat_dungeons_combat_and_water() {
         }
         game.use_item(&id, 1).await;
         assert!(!game.players.read().await[&id].is_mounted());
+        let msgs = drain(&mut rx);
+        assert!(
+            msgs.iter().any(|m| matches!(
+                m,
+                ServerMessage::SystemMessage { message, .. } if message.contains(needle)
+            )),
+            "expected '{needle}' refusal in {msgs:?}"
+        );
     }
     assert_eq!(
         game.get_player_inventory(&id).await.unwrap().bag[0].quantity,
@@ -111,8 +121,13 @@ async fn horse_cannot_mount_indoors_and_dismounts_on_entry() {
     game.players.write().await.get_mut(&id).unwrap().position.x = 12.0;
     game.advance_test_movement(0.2).await;
     assert!(!game.players.read().await[&id].is_mounted());
+    let mut rx = game.register_direct_channel(&id).await;
     game.use_item(&id, 1).await;
     assert!(!game.players.read().await[&id].is_mounted());
+    assert!(drain(&mut rx).iter().any(|m| matches!(
+        m,
+        ServerMessage::SystemMessage { message, .. } if message.contains("indoors")
+    )));
 }
 
 async fn boater(game: &GameState) -> PlayerId {

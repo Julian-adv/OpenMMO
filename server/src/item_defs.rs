@@ -535,12 +535,6 @@ impl ItemDefinition {
             "campfire_kit" => Some(UseEffect::PlaceCampfire),
             "return_scroll" => Some(UseEffect::TeleportTown),
             "teleport_scroll" => Some(UseEffect::TeleportRandom),
-            "horse_reins" => Some(UseEffect::ToggleMount(
-                onlinerpg_shared::mount::MountKind::Horse,
-            )),
-            "rowboat" => Some(UseEffect::ToggleMount(
-                onlinerpg_shared::mount::MountKind::Rowboat,
-            )),
             "enchant_scroll" => Some(UseEffect::EnchantWeapon),
             "enchant_armor_scroll" => Some(UseEffect::EnchantArmor),
             "party_summon_scroll" => Some(UseEffect::SummonParty),
@@ -551,7 +545,8 @@ impl ItemDefinition {
             "cape_texture" => Some(UseEffect::PromptCapeTexture),
             "phoenix_talisman" => self.revive_hp_percent.map(UseEffect::ReviveInPlace),
             "house_scroll" => Some(UseEffect::PlaceHouse),
-            _ => None,
+            category => onlinerpg_shared::mount::MountKind::from_item_id(category)
+                .map(UseEffect::ToggleMount),
         }
     }
 }

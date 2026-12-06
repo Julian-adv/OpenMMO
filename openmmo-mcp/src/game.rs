@@ -165,8 +165,11 @@ fn position_line(s: &SharedState) -> String {
     s.self_player
         .as_ref()
         .map(|p| {
+            let mount = p
+                .mount
+                .map_or("", onlinerpg_shared::mount::MountKind::status_tag);
             format!(
-                "You: HP {}/{} at ({:.1}, {:.1}, {:.1})",
+                "You: HP {}/{} at ({:.1}, {:.1}, {:.1}){mount}",
                 p.health, p.max_health, p.position.x, p.position.y, p.position.z
             )
         })

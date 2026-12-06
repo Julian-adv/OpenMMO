@@ -498,6 +498,8 @@ pub struct SharedState {
     pub quote_player_text: bool,
     /// Counts server echoes of our own pose, so sit and stand can wait for theirs.
     pub self_pose_echoes: u64,
+    pub(crate) mount_replies: u64,
+    pub(crate) system_message_replies: u64,
     /// Commands an agent action put on the wire, ever. Read only as a
     /// difference, so background traffic must stay out of it — see
     /// [`Self::send_background_command`].
@@ -714,6 +716,8 @@ impl SharedState {
             agent_events: Vec::new(),
             quote_player_text: false,
             self_pose_echoes: 0,
+            mount_replies: 0,
+            system_message_replies: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
             action_result_waiting: false,

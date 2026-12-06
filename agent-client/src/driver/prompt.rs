@@ -363,6 +363,19 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             Some(format!("[Family] {from}: {}", state.player_words(message)))
         }
         ServerMessage::SystemMessage { message, .. } => Some(format!("[System] {message}")),
+        ServerMessage::PlayerMountChanged { player_id, mount }
+            if state.self_player_id.as_ref() == Some(player_id) =>
+        {
+            Some(match mount {
+                Some(onlinerpg_shared::mount::MountKind::Horse) => {
+                    "[Mount] You mounted your horse.".to_string()
+                }
+                Some(onlinerpg_shared::mount::MountKind::Rowboat) => {
+                    "[Mount] You boarded your rowboat.".to_string()
+                }
+                None => "[Mount] You dismounted.".to_string(),
+            })
+        }
         ServerMessage::ServerAnnouncement { message } => Some(format!("[Announcement] {message}")),
         ServerMessage::ServerNotice { message } => {
             message.as_ref().map(|message| format!("[Notice] {message}"))

@@ -217,7 +217,6 @@ impl SharedState {
             | ServerMessage::XpGained { .. }
             | ServerMessage::PlayerHealthUpdate { .. }
             | ServerMessage::PlayerGearChanged { .. }
-            | ServerMessage::PlayerMountChanged { .. }
             | ServerMessage::PlayerTitleChanged { .. }
             | ServerMessage::PlayerAppearanceChanged { .. }
             | ServerMessage::PlayerFamilyChanged { .. }
@@ -239,7 +238,8 @@ impl SharedState {
                     EventUrgency::Noise
                 }
             }
-            ServerMessage::PlayerCharged { player_id, .. } => {
+            ServerMessage::PlayerMountChanged { player_id, .. }
+            | ServerMessage::PlayerCharged { player_id, .. } => {
                 if self_id == Some(player_id) {
                     EventUrgency::Routine
                 } else {
@@ -991,12 +991,16 @@ impl SharedState {
                     self.nearby_players.insert(player.id, player.clone());
                 }
             }
+            ServerMessage::SystemMessage { .. } => {
+                self.system_message_replies += 1;
+            }
             ServerMessage::PlayerMountChanged { player_id, mount } => {
                 if let Some(p) = self.nearby_players.get_mut(player_id) {
                     p.mount = *mount;
                 }
                 if let Some(me) = self.self_player.as_mut().filter(|me| me.id == *player_id) {
                     me.mount = *mount;
+                    self.mount_replies += 1;
                 }
             }
             ServerMessage::PlayerPetrifiedToggled {
@@ -1980,6 +1984,7 @@ impl SharedState {
             // Another player's ending renders no prompt line, so buffering it
             // would turn an otherwise-skipped poll into a blank LLM call.
             ServerMessage::FishingEnded { player_id, .. }
+            | ServerMessage::PlayerMountChanged { player_id, .. }
                 if self.self_player_id.as_ref() != Some(player_id) =>
             {
                 return urgency;
