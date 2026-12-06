@@ -815,13 +815,14 @@ pub(super) async fn execute_move(
     goal_z: f32,
     goal_floor: u8,
     sprint: Option<bool>,
+    stop_on_attack_after: Option<u64>,
 ) -> MoveResult {
     let to = walk::WalkTo::Place {
         x: goal_x,
         z: goal_z,
         floor: goal_floor,
     };
-    execute_walk(state, &to, sprint).await
+    execute_walk_with(state, &to, sprint, stop_on_attack_after).await
 }
 
 async fn execute_walk(
@@ -829,7 +830,17 @@ async fn execute_walk(
     to: &walk::WalkTo<'_>,
     sprint: Option<bool>,
 ) -> MoveResult {
-    match walk::walk(state, to, false, sprint).await {
+    execute_walk_with(state, to, sprint, None).await
+}
+
+async fn execute_walk_with(
+    state: &Arc<Mutex<SharedState>>,
+    to: &walk::WalkTo<'_>,
+    sprint: Option<bool>,
+    stop_on_attack_after: Option<u64>,
+) -> MoveResult {
+    match walk::walk_stopping_on_attack_after(state, to, false, sprint, stop_on_attack_after).await
+    {
         walk::Walked::Arrived => MoveResult::Arrived,
         walk::Walked::Error => MoveResult::Error,
         walk::Walked::Lost(walk::LostReason::PlayerDied) => MoveResult::Died,

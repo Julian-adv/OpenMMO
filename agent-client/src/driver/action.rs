@@ -88,6 +88,9 @@ pub(super) enum AgentAction {
         floor: Option<i32>,
         /// Unset = the agent's `always_sprint` default; false walks instead.
         sprint: Option<bool>,
+        /// Stop moving immediately if a monster attacks you on the way.
+        #[serde(default)]
+        stop_on_attack: bool,
     },
     /// Keep following a character: re-approach whenever they move, until the
     /// LLM issues anything else that walks us somewhere, or the target is lost.
@@ -936,7 +939,10 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   kept 30 seconds for whoever dealt the most damage, then anyone may take
   them. A key on the ground is the most important thing in the dungeon — pick
   it up before anything else. The world state says which key you need and
-  whether you have it. To come back up to the surface:
+  whether you have it. Add "stop_on_attack": true to stop as soon as a monster
+  attacks you on the way:
+  {"type": "move", "depth": 2, "stop_on_attack": true}
+  To come back up to the surface:
   {"type": "move", "depth": 0}"#,
     },
     ActionSpec {
@@ -2652,6 +2658,22 @@ mod tests {
     }
 
     #[test]
+    fn move_stop_on_attack_defaults_false_and_parses_true() {
+        let AgentAction::Move { stop_on_attack, .. } =
+            parse_single_action(r#"{"actions": [{"type": "move", "depth": 2}]}"#)
+        else {
+            panic!("not a move");
+        };
+        assert!(!stop_on_attack);
+        let AgentAction::Move { stop_on_attack, .. } = parse_single_action(
+            r#"{"actions": [{"type": "move", "depth": 2, "stop_on_attack": true}]}"#,
+        ) else {
+            panic!("not a move");
+        };
+        assert!(stop_on_attack);
+    }
+
+    #[test]
     fn mail_actions_parse_with_the_spellings_llms_use() {
         let AgentAction::SendLetter {
             recipient, body, ..
@@ -4014,6 +4036,7 @@ mod tests {
                 depth: None,
                 floor: None,
                 sprint: None,
+                stop_on_attack: false,
             },
             AgentAction::Attack {
                 monster_id: "m21".to_string(),

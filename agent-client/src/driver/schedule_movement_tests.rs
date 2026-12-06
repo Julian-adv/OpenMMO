@@ -1102,7 +1102,7 @@ async fn a_long_walk_goes_round_a_known_fence_and_replans_after_a_dead_end() {
     };
     let task = {
         let state = Arc::clone(&state);
-        tokio::spawn(async move { execute_move(&state, 200.5, 0.5, 0, None).await })
+        tokio::spawn(async move { execute_move(&state, 200.5, 0.5, 0, None, None).await })
     };
     let blocked = |x: f32, z: f32| {
         onlinerpg_shared::pathfinding::is_movement_blocked(&cache, 0.5, 0.5, x, z, 0, None)
@@ -1130,7 +1130,7 @@ async fn a_straight_leg_into_an_unseen_obstacle_is_replanned_not_abandoned() {
     let (state, mut rx) = walker();
     let task = {
         let state = Arc::clone(&state);
-        tokio::spawn(async move { execute_move(&state, 200.5, 0.5, 0, None).await })
+        tokio::spawn(async move { execute_move(&state, 200.5, 0.5, 0, None, None).await })
     };
     let first = next_goal(&mut rx, 48.5).await;
     state

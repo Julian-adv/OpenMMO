@@ -43,6 +43,8 @@ struct WalkParams {
     /// Storey inside a building, 0 being its ground floor. Omit it to stay on
     /// the floor you are on, dungeon floors included.
     floor: Option<i32>,
+    /// Stop immediately if a monster attacks you on the way. Defaults to false.
+    stop_on_attack: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -116,7 +118,11 @@ impl Server {
         description = "Walk to world coordinates (metres on the x and z axes), routing around obstacles and through doors. Returns once the character arrives or gives up."
     )]
     async fn walk_to(&self, Parameters(p): Parameters<WalkParams>) -> CallToolResult {
-        reply(self.game.walk_to(p.x, p.z, p.floor).await)
+        reply(
+            self.game
+                .walk_to(p.x, p.z, p.floor, p.stop_on_attack.unwrap_or(false))
+                .await,
+        )
     }
 
     #[tool(

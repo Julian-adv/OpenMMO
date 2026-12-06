@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent_client::driver::{
-    adventurer_actions, format_event, run_actions, tick_combat, walk, WalkTo, Walked,
+    adventurer_actions, format_event, run_actions, tick_combat, walk_stopping_on_attack,
+    LostReason, WalkTo, Walked,
 };
 use agent_client::google_auth::{
     home_dir, resolve_cache_path, DeviceSignIn, GoogleAuth, GoogleAuthConfig,
@@ -623,17 +624,40 @@ impl Game {
         }
     }
 
-    pub async fn walk_to(&self, x: f32, z: f32, storey: Option<i32>) -> anyhow::Result<String> {
+    pub async fn walk_to(
+        &self,
+        x: f32,
+        z: f32,
+        storey: Option<i32>,
+        stop_on_attack: bool,
+    ) -> anyhow::Result<String> {
         let state = self.state().await?;
         let (x, z, floor) = state
             .lock()
             .await
             .resolve_goal(x, z, storey)
             .map_err(|why| anyhow::anyhow!("you cannot go to ({x:.1}, {z:.1}): {why}"))?;
-        let outcome = walk(&state, &WalkTo::Place { x, z, floor }, false, None).await;
-        let at = position_line(&*state.lock().await);
+        let outcome = walk_stopping_on_attack(
+            &state,
+            &WalkTo::Place { x, z, floor },
+            false,
+            None,
+            stop_on_attack,
+        )
+        .await;
+        let (at, attacker) = {
+            let s = state.lock().await;
+            let attacker = matches!(outcome, Walked::Lost(LostReason::Attacked))
+                .then(|| s.last_attacker_label())
+                .flatten();
+            (position_line(&s), attacker)
+        };
         Ok(match outcome {
             Walked::Arrived => format!("Arrived.\n{at}"),
+            Walked::Lost(LostReason::Attacked) => match attacker {
+                Some(who) => format!("Stopped: you were attacked by {who}.\n{at}"),
+                None => format!("Stopped: {}.\n{at}", LostReason::Attacked.clause()),
+            },
             Walked::Lost(reason) => format!("Stopped: {}.\n{at}", reason.clause()),
             Walked::Error => format!("Stopped: the move could not be sent.\n{at}"),
         })

@@ -36,6 +36,17 @@ impl SharedState {
     }
 
     pub(super) fn record_self_combat(&mut self, monster_id: &str, attacked_self: bool) {
+        if attacked_self {
+            self.self_attacked_count = self.self_attacked_count.wrapping_add(1);
+            match &mut self.last_attacker_id {
+                Some(id) if id == monster_id => {}
+                Some(id) => {
+                    id.clear();
+                    id.push_str(monster_id);
+                }
+                None => self.last_attacker_id = Some(monster_id.to_owned()),
+            }
+        }
         let now = tokio::time::Instant::now();
         self.combat_monsters
             .retain(|_, (at, _)| now.saturating_duration_since(*at) < COMBAT_IDLE_TIMEOUT);
@@ -46,6 +57,21 @@ impl SharedState {
             self.combat_monsters
                 .insert(monster_id.into(), (now, attacked_self));
         }
+    }
+
+    pub(crate) fn self_attacked_count(&self) -> u64 {
+        self.self_attacked_count
+    }
+
+    pub fn last_attacker_label(&self) -> Option<String> {
+        let id = self.last_attacker_id.as_deref()?;
+        Some(match self.nearby_monsters.get(id) {
+            Some(m) => format!(
+                "{} [{id}]",
+                crate::monster_defs::monster_name(&m.monster_type)
+            ),
+            None => format!("[{id}]"),
+        })
     }
 
     /// Nearest live monster on our floor that recently attacked us.

@@ -42,7 +42,7 @@ pub(crate) use unload_catch::BUYER as CATCH_BUYER;
 pub use combat::tick_combat;
 pub use prompt::format_event;
 pub(crate) use prompt::player_within_event_range;
-pub use walk::{walk, WalkTo, Walked};
+pub use walk::{walk, walk_stopping_on_attack, LostReason, WalkTo, Walked};
 
 use std::collections::HashSet;
 use std::sync::Arc;

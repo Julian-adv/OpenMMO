@@ -340,6 +340,7 @@ impl SharedState {
     /// Relocation invalidates any active walk.
     pub(super) fn relocate_self(&mut self, position: Position, rotation: f32, floor_level: i8) {
         self.combat_monsters.clear();
+        self.last_attacker_id = None;
         self.apply_move_progress(position, rotation, floor_level);
         self.invalidate_position();
         self.teleport_pending_until = None;

@@ -244,7 +244,7 @@ fn unreachable_note(monster_id: &str, loss: &LostReason) -> String {
             "[Unreachable] No route leads to monster {monster_id} from here — it is \
              behind walls or on another floor. Pick a reachable monster."
         ),
-        LostReason::LockedDoor | LostReason::Desynced => format!(
+        LostReason::LockedDoor | LostReason::Attacked | LostReason::Desynced => format!(
             "[Unreachable] You could not reach monster {monster_id} — {}. Move first, or \
              pick a different target.",
             loss.clause()
@@ -2082,9 +2082,11 @@ pub(super) async fn run_turn(
             depth,
             floor,
             sprint,
+            stop_on_attack,
         } = action
         {
             let sprint = *sprint;
+            let stop_on_attack = *stop_on_attack;
             // A name resolves across every namespace the world state prints,
             // and that decides which mover runs.
             let named = target.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -2110,12 +2112,13 @@ pub(super) async fn run_turn(
             match (&resolved, depth) {
                 (Some(MoveTarget::Dungeon { id, .. }), _) => {
                     let goal = resolve_move_goal(x, z, &None, &None, None).ok();
-                    move_to_dungeon_floor(state, *depth, goal, Some(id), sprint).await;
+                    move_to_dungeon_floor(state, *depth, goal, Some(id), sprint, stop_on_attack)
+                        .await;
                     continue;
                 }
                 (None, Some(_)) => {
                     let goal = resolve_move_goal(x, z, &None, &None, None).ok();
-                    move_to_dungeon_floor(state, *depth, goal, None, sprint).await;
+                    move_to_dungeon_floor(state, *depth, goal, None, sprint, stop_on_attack).await;
                     continue;
                 }
                 (Some(other), Some(d)) => {
@@ -2259,7 +2262,12 @@ pub(super) async fn run_turn(
                             let resolved = {
                                 let mut s = state.lock().await;
                                 match s.resolve_goal(gx, gz, *floor) {
-                                    Ok(r) => Some(r),
+                                    Ok((cx, cz, f)) => Some((
+                                        cx,
+                                        cz,
+                                        f,
+                                        stop_on_attack.then_some(s.self_attacked_count()),
+                                    )),
                                     Err(why) => {
                                         warn!(
                                             "move: refused ({gx:.1}, {gz:.1}) floor {floor:?}: {why}"
@@ -2271,10 +2279,11 @@ pub(super) async fn run_turn(
                                     }
                                 }
                             };
-                            let Some((gx, gz, path_floor)) = resolved else {
+                            let Some((gx, gz, path_floor, stop_after)) = resolved else {
                                 continue;
                             };
-                            match execute_move(state, gx, gz, path_floor, sprint).await {
+                            match execute_move(state, gx, gz, path_floor, sprint, stop_after).await
+                            {
                                 MoveResult::Arrived => {
                                     info!("Agent arrived at ({gx:.1}, {gz:.1})");
                                     let mut s = state.lock().await;
@@ -2282,6 +2291,18 @@ pub(super) async fn run_turn(
                                     "[Arrived] You reached ({gx:.1}, {gz:.1}). Look around and \
                                      decide your next move."
                                 ));
+                                }
+                                MoveResult::Blocked(LostReason::Attacked) => {
+                                    let mut s = state.lock().await;
+                                    let note = match s.last_attacker_label() {
+                                        Some(attacker) => format!(
+                                            "[MoveStopped] Stopped on the way to ({gx:.1}, {gz:.1}) because {attacker} attacked you."
+                                        ),
+                                        None => format!(
+                                            "[MoveStopped] Stopped on the way to ({gx:.1}, {gz:.1}) because you were attacked."
+                                        ),
+                                    };
+                                    s.push_agent_event(note);
                                 }
                                 MoveResult::Blocked(reason) => {
                                     warn!("Path blocked to ({gx:.1}, {gz:.1})");
@@ -2531,12 +2552,13 @@ async fn move_to_dungeon_floor(
     goal_xz: Option<(f32, f32)>,
     named: Option<&str>,
     sprint: Option<bool>,
+    stop_on_attack: bool,
 ) {
     // No depth means "walk to that entrance and stop there", which only a
     // named dungeon can ask for.
     let depth = depth.map(|d| d.unsigned_abs().min(u8::MAX as u32) as u8);
 
-    let (dungeon, outside, floor_level) = {
+    let (dungeon, outside, floor_level, stop_after) = {
         let mut s = state.lock().await;
         let Some(position) = s.self_player.as_ref().map(|p| p.position) else {
             return;
@@ -2571,7 +2593,8 @@ async fn move_to_dungeon_floor(
         }
         s.request_dungeon_doors_here();
         let outside = !dungeon.footprint_contains(position.x, position.z);
-        (dungeon, outside, s.self_floor_level)
+        let stop_after = stop_on_attack.then_some(s.self_attacked_count());
+        (dungeon, outside, s.self_floor_level, stop_after)
     };
 
     // A bare "go to X" from underground asks to be at X, and we already are;
@@ -2612,7 +2635,11 @@ async fn move_to_dungeon_floor(
         }
         legs.push((dungeon.entrance.x, dungeon.entrance.z, 0));
         for (x, z, floor) in legs {
-            match execute_move(state, x, z, floor, sprint).await {
+            match execute_move(state, x, z, floor, sprint, stop_after).await {
+                MoveResult::Blocked(LostReason::Attacked) => {
+                    push_dungeon_attack_stop(state, &dungeon.name).await;
+                    return;
+                }
                 MoveResult::Blocked(_) => {
                     warn!("Could not reach the {} entrance", dungeon.name);
                     let mut s = state.lock().await;
@@ -2665,7 +2692,7 @@ async fn move_to_dungeon_floor(
         let Some((next, pos, floor)) = dungeon.step_towards(cur_depth, depth) else {
             return;
         };
-        final_result = execute_move(state, pos.x, pos.z, floor, sprint).await;
+        final_result = execute_move(state, pos.x, pos.z, floor, sprint, stop_after).await;
         match final_result {
             MoveResult::Arrived => cur_depth = next,
             _ => break,
@@ -2673,8 +2700,15 @@ async fn move_to_dungeon_floor(
     }
     if matches!(final_result, MoveResult::Arrived) {
         if let Some((gx, gz)) = goal_xz {
-            final_result =
-                execute_move(state, gx, gz, dungeon.passability_floor(depth), sprint).await;
+            final_result = execute_move(
+                state,
+                gx,
+                gz,
+                dungeon.passability_floor(depth),
+                sprint,
+                stop_after,
+            )
+            .await;
         } else if start_depth == depth {
             let Some(landing) = dungeon.arrival_position(depth) else {
                 return;
@@ -2685,6 +2719,7 @@ async fn move_to_dungeon_floor(
                 landing.z,
                 dungeon.passability_floor(depth),
                 sprint,
+                stop_after,
             )
             .await;
         }
@@ -2697,6 +2732,9 @@ async fn move_to_dungeon_floor(
                 "[Arrived] You are on floor {depth} of {}.",
                 dungeon.name
             ));
+        }
+        MoveResult::Blocked(LostReason::Attacked) => {
+            push_dungeon_attack_stop(state, &dungeon.name).await;
         }
         MoveResult::Blocked(_) => {
             warn!("Descent to {} floor {depth} blocked", dungeon.name);
@@ -2717,6 +2755,20 @@ async fn move_to_dungeon_floor(
             ));
         }
     }
+}
+
+async fn push_dungeon_attack_stop(state: &Arc<Mutex<SharedState>>, dungeon_name: &str) {
+    let mut s = state.lock().await;
+    let place = if s.self_floor_level < 0 {
+        format!("on floor {} of {dungeon_name}", s.self_floor_level.abs())
+    } else {
+        format!("on the way to {dungeon_name}")
+    };
+    let note = match s.last_attacker_label() {
+        Some(attacker) => format!("[MoveStopped] Stopped {place} because {attacker} attacked you."),
+        None => format!("[MoveStopped] Stopped {place} because you were attacked."),
+    };
+    s.push_agent_event(note);
 }
 
 /// Resolve a pickup reference to an item the agent can actually walk to:

@@ -193,6 +193,8 @@ pub enum LostReason {
 
     LockedDoor,
 
+    Attacked,
+
     Desynced,
 }
 
@@ -207,6 +209,7 @@ impl LostReason {
             Self::LockedDoor => {
                 "the way on is a locked door and you hold no key for it".to_string()
             }
+            Self::Attacked => "you were attacked on the way".to_string(),
             Self::Desynced => "the ground kept refusing your steps".to_string(),
         }
     }
@@ -226,8 +229,41 @@ pub async fn walk(
     background: bool,
     sprint: Option<bool>,
 ) -> Walked {
+    walk_stopping_on_attack_after(state, to, background, sprint, None).await
+}
+
+pub async fn walk_stopping_on_attack(
+    state: &Arc<Mutex<SharedState>>,
+    to: &WalkTo<'_>,
+    background: bool,
+    sprint: Option<bool>,
+    stop_on_attack: bool,
+) -> Walked {
+    let stop_after = if stop_on_attack {
+        Some(state.lock().await.self_attacked_count())
+    } else {
+        None
+    };
+    walk_stopping_on_attack_after(state, to, background, sprint, stop_after).await
+}
+
+pub(crate) async fn walk_stopping_on_attack_after(
+    state: &Arc<Mutex<SharedState>>,
+    to: &WalkTo<'_>,
+    background: bool,
+    sprint: Option<bool>,
+    stop_on_attack_after: Option<u64>,
+) -> Walked {
     let mut owned_request = None;
-    let result = walk_inner(state, to, background, sprint, &mut owned_request).await;
+    let result = walk_inner(
+        state,
+        to,
+        background,
+        sprint,
+        stop_on_attack_after,
+        &mut owned_request,
+    )
+    .await;
     let mut s = state.lock().await;
     if owned_request == Some(s.move_request_id)
         && s.move_status
@@ -245,6 +281,7 @@ async fn walk_inner(
     to: &WalkTo<'_>,
     background: bool,
     sprint: Option<bool>,
+    stop_on_attack_after: Option<u64>,
     owned_request: &mut Option<u32>,
 ) -> Walked {
     let tuning = to.tuning(&*state.lock().await);
@@ -256,6 +293,12 @@ async fn walk_inner(
         .max_secs
         .is_finite()
         .then(|| started + Duration::from_secs_f32(tuning.max_secs));
+    let door_opts = DoorWalkOpts {
+        background,
+        sprint,
+        deadline,
+        stop_on_attack_after,
+    };
     let mut last_goal: Option<(f32, f32)> = None;
     let mut last_target: Option<(f32, f32, u8)> = None;
     let mut last_floor: Option<u8> = None;
@@ -299,6 +342,9 @@ async fn walk_inner(
         let mut s = state.lock().await;
         if s.relocations != relocations {
             return Walked::Lost(LostReason::Desynced);
+        }
+        if door_opts.attacked(&s) {
+            return Walked::Lost(LostReason::Attacked);
         }
         if schedule && s.schedule_combat_active() {
             if request_id == Some(s.move_request_id)
@@ -450,15 +496,7 @@ async fn walk_inner(
                 };
                 drop(s);
                 if doors_opened < tuning.max_doors
-                    && open_blocking_door(
-                        state,
-                        door_dest,
-                        background,
-                        sprint,
-                        owned_request,
-                        deadline,
-                    )
-                    .await
+                    && open_blocking_door(state, door_dest, door_opts, owned_request).await
                 {
                     doors_opened += 1;
                     shortcut_checked = false;
@@ -470,7 +508,9 @@ async fn walk_inner(
                     continue;
                 }
                 let s = state.lock().await;
-                return Walked::Lost(if locked_door_without_key(&s) {
+                return Walked::Lost(if door_opts.attacked(&s) {
+                    LostReason::Attacked
+                } else if locked_door_without_key(&s) {
                     LostReason::LockedDoor
                 } else {
                     LostReason::NoPath
@@ -749,19 +789,39 @@ fn in_surface_corridor(from: (f32, f32), dest: (f32, f32), point: (f32, f32)) ->
     point.0 >= min_x && point.0 <= max_x && point.1 >= min_z && point.1 <= max_z
 }
 
+#[derive(Clone, Copy)]
+struct DoorWalkOpts {
+    background: bool,
+    sprint: Option<bool>,
+    deadline: Option<Instant>,
+    stop_on_attack_after: Option<u64>,
+}
+
+impl DoorWalkOpts {
+    fn attacked(self, s: &SharedState) -> bool {
+        self.stop_on_attack_after
+            .is_some_and(|n| s.self_attacked_count() != n)
+    }
+
+    fn expired(self, now: Instant) -> bool {
+        self.deadline.is_some_and(|d| now >= d)
+    }
+}
+
 async fn open_blocking_door(
     state: &Arc<Mutex<SharedState>>,
     dest: (f32, f32, u8),
-    background: bool,
-    sprint: Option<bool>,
+    opts: DoorWalkOpts,
     owned_request: &mut Option<u32>,
-    deadline: Option<Instant>,
 ) -> bool {
-    if deadline.is_some_and(|d| Instant::now() >= d) {
+    if opts.expired(Instant::now()) {
         return false;
     }
     let mut candidates = {
         let s = state.lock().await;
+        if opts.attacked(&s) {
+            return false;
+        }
         let Some(player) = s.self_player.as_ref() else {
             return false;
         };
@@ -778,11 +838,14 @@ async fn open_blocking_door(
     }
     let mut tried = Vec::new();
     for _ in 0..MAX_DOOR_PROBES {
-        if deadline.is_some_and(|d| Instant::now() >= d) {
+        if opts.expired(Instant::now()) {
             return false;
         }
         let (world_cache, from, floor) = {
             let s = state.lock().await;
+            if opts.attacked(&s) {
+                return false;
+            }
             let Some(player) = s.self_player.as_ref() else {
                 return false;
             };
@@ -797,18 +860,7 @@ async fn open_blocking_door(
             break;
         };
         let door = candidates.remove(idx);
-        match approach_and_toggle(
-            state,
-            door,
-            Some(hint),
-            background,
-            sprint,
-            owned_request,
-            deadline,
-            &mut tried,
-        )
-        .await
-        {
+        match approach_and_toggle(state, door, Some(hint), opts, owned_request, &mut tried).await {
             Probe::Toggled => return true,
             Probe::Aborted => return false,
             Probe::Unreached => {}
@@ -831,15 +883,12 @@ enum Probe {
     Aborted,
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn approach_and_toggle(
     state: &Arc<Mutex<SharedState>>,
     door: DoorCandidate,
     side_hint: Option<(f32, f32)>,
-    background: bool,
-    sprint: Option<bool>,
+    opts: DoorWalkOpts,
     owned_request: &mut Option<u32>,
-    deadline: Option<Instant>,
     tried: &mut Vec<String>,
 ) -> Probe {
     let door_id = door.door.to_string();
@@ -878,7 +927,7 @@ async fn approach_and_toggle(
     for side in sides {
         let approach_deadline = {
             let max_wait = Instant::now() + MAX_DOOR_APPROACH_WAIT;
-            match deadline {
+            match opts.deadline {
                 Some(d) => d.min(max_wait),
                 None => max_wait,
             }
@@ -887,7 +936,7 @@ async fn approach_and_toggle(
         for _ in 0..4 {
             let now = Instant::now();
             if now >= approach_deadline {
-                if deadline.is_some_and(|d| now >= d) {
+                if opts.expired(now) {
                     return Probe::Aborted;
                 }
                 outcome = None;
@@ -895,6 +944,9 @@ async fn approach_and_toggle(
             }
             let (world_cache, from, floor) = {
                 let s = state.lock().await;
+                if opts.attacked(&s) {
+                    return Probe::Aborted;
+                }
                 let Some(player) = s.self_player.as_ref() else {
                     return Probe::Aborted;
                 };
@@ -911,7 +963,13 @@ async fn approach_and_toggle(
             let is_final = PlanarDelta::xz(leg.0, leg.1, side.0, side.1).dist <= 0.1;
             let id = {
                 let mut s = state.lock().await;
-                let Ok(id) = s.request_move(leg.0, leg.1, background, sprint).await else {
+                if opts.attacked(&s) {
+                    return Probe::Aborted;
+                }
+                let Ok(id) = s
+                    .request_move(leg.0, leg.1, opts.background, opts.sprint)
+                    .await
+                else {
                     return Probe::Aborted;
                 };
                 *owned_request = Some(id);
@@ -921,14 +979,14 @@ async fn approach_and_toggle(
             loop {
                 let now = Instant::now();
                 if now >= approach_deadline {
-                    if deadline.is_some_and(|d| now >= d) {
+                    if opts.expired(now) {
                         return Probe::Aborted;
                     }
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 let mut s = state.lock().await;
-                if s.move_request_id != id {
+                if s.move_request_id != id || opts.attacked(&s) {
                     return Probe::Aborted;
                 }
                 if s.world_cache.read().unwrap().is_door_open(&door.door) {
@@ -940,7 +998,7 @@ async fn approach_and_toggle(
                             outcome = Some(MoveStatus::Arrived);
                             break;
                         }
-                        if s.send_flagged_command(door.door.toggle(), background)
+                        if s.send_flagged_command(door.door.toggle(), opts.background)
                             .await
                             .is_err()
                         {
@@ -1090,18 +1148,14 @@ async fn open_shortcut_door(
         return false;
     };
     let mut tried = Vec::new();
+    let opts = DoorWalkOpts {
+        background,
+        sprint,
+        deadline: None,
+        stop_on_attack_after: None,
+    };
     let toggled = matches!(
-        approach_and_toggle(
-            state,
-            door,
-            None,
-            background,
-            sprint,
-            owned_request,
-            None,
-            &mut tried
-        )
-        .await,
+        approach_and_toggle(state, door, None, opts, owned_request, &mut tried).await,
         Probe::Toggled
     );
     if !toggled {
@@ -1738,5 +1792,112 @@ mod tests {
             s.clamp_goal_to_floor(down_entry.x, down_entry.z, floor),
             (down_entry.x, down_entry.z)
         );
+    }
+
+    fn monster_hit(monster_id: &str, player_id: PlayerId, hit: bool) -> ServerMessage {
+        ServerMessage::MonsterAttackedPlayer {
+            monster_id: monster_id.into(),
+            player_id,
+            hit,
+            roll: 10,
+            damage: if hit { 3 } else { 0 },
+            current_health: 97,
+            ranged: false,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_on_attack_halts_mid_walk_and_ignores_prior_attacks() {
+        let (mut s, mut rx) = test_state();
+        let player = test_player(0.0, 0.0);
+        let player_id = player.id;
+        s.self_player_id = Some(player_id);
+        s.self_player = Some(player);
+        let mut goblin = monster("m9");
+        goblin.monster_type = "goblin".into();
+        s.nearby_monsters.insert("m9".into(), goblin);
+        s.push_event(monster_hit("m9", player_id, true));
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected initial PlayerMoveGoal");
+            };
+            {
+                let mut s = driver.lock().await;
+                s.push_event(move_progress(request_id, 5.0, MoveStatus::Moving));
+                s.push_event(monster_hit("m9", player_id, false));
+            }
+            let stop = rx.recv().await;
+            assert!(
+                matches!(stop, Some(ClientMessage::PlayerMoveStop { .. })),
+                "expected PlayerMoveStop after attack, got {stop:?}"
+            );
+        });
+
+        assert_eq!(
+            walk_stopping_on_attack(
+                &state,
+                &WalkTo::Place {
+                    x: 20.0,
+                    z: 0.0,
+                    floor: 0,
+                },
+                false,
+                None,
+                true,
+            )
+            .await,
+            Walked::Lost(LostReason::Attacked)
+        );
+        task.await.unwrap();
+        assert_eq!(
+            state.lock().await.last_attacker_label().as_deref(),
+            Some("Goblin [m9]")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn walk_without_stop_on_attack_continues_through_monster_hits() {
+        let (mut s, mut rx) = test_state();
+        let player = test_player(0.0, 0.0);
+        let player_id = player.id;
+        s.self_player_id = Some(player_id);
+        s.self_player = Some(player);
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected initial PlayerMoveGoal");
+            };
+            {
+                let mut s = driver.lock().await;
+                s.push_event(move_progress(request_id, 5.0, MoveStatus::Moving));
+                s.push_event(monster_hit("m9", player_id, true));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            driver
+                .lock()
+                .await
+                .push_event(move_progress(request_id, 20.0, MoveStatus::Arrived));
+        });
+
+        assert_eq!(
+            walk(
+                &state,
+                &WalkTo::Place {
+                    x: 20.0,
+                    z: 0.0,
+                    floor: 0,
+                },
+                false,
+                None,
+            )
+            .await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
     }
 }
