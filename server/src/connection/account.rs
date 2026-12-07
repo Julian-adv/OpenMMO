@@ -5,7 +5,7 @@ use super::state::{ConnectionState, Watcher};
 use crate::auth::AuthService;
 use crate::game::character_attributes::roll_character_attributes;
 use crate::game::character_hp::{level_one_max_hp, DEFAULT_CHARACTER_RACE};
-use crate::game_state::GameState;
+use crate::game_state::{CharacterDeletionChange, GameState};
 use crate::types::{Character, CharacterAttributes, CharacterClass, ServerMessage};
 use onlinerpg_shared::VisibleEquipment;
 use onlinerpg_shared::{CharacterAppearance, Gender};
@@ -438,8 +438,9 @@ pub(super) async fn request_character_deletion(
     auth_service: &AuthService,
     state: &mut ConnectionState,
     character_id: i64,
-    cancel: bool,
+    confirm_name: Option<&str>,
 ) -> Vec<ServerMessage> {
+    let cancel = confirm_name.is_none();
     let action = if cancel {
         "CancelCharacterDeletion"
     } else {
@@ -454,14 +455,19 @@ pub(super) async fn request_character_deletion(
         Err(responses) => return responses,
     };
     let result = game_state
-        .change_character_deletion(auth_service, &account, character_id, cancel)
+        .change_character_deletion(auth_service, &account, character_id, confirm_name)
         .await;
     vec![match result {
-        Ok(Some(deletion_due_at)) => ServerMessage::CharacterDeletionScheduled {
-            character_id,
-            deletion_due_at,
-        },
-        Ok(None) => ServerMessage::CharacterDeletionCancelled { character_id },
+        Ok(CharacterDeletionChange::Deleted) => ServerMessage::CharacterDeleted { character_id },
+        Ok(CharacterDeletionChange::Scheduled(deletion_due_at)) => {
+            ServerMessage::CharacterDeletionScheduled {
+                character_id,
+                deletion_due_at,
+            }
+        }
+        Ok(CharacterDeletionChange::Cancelled) => {
+            ServerMessage::CharacterDeletionCancelled { character_id }
+        }
         Err(error) => {
             warn!(ip = %state.client_ip, %account, character_id, action, %error,
                 "Character deletion request failed");

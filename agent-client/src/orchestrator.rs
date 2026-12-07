@@ -479,25 +479,30 @@ async fn prepare_lobby(
     let (mut characters, others) = desired.partition(may_delete, characters);
 
     let others = if may_delete {
-        if let Some(c) = others.first() {
+        for c in &others {
             info!(
                 "[{}] Deleting character '{}' (id={}, {:?}, {:?}) — mismatch (want name={:?}, class={:?}, gender={:?})",
                 label, c.name, c.id, c.class, c.gender, desired.name, desired.class, desired.gender
             );
             ws::send(
                 ws_tx,
-                &ClientMessage::DeleteCharacter { character_id: c.id },
+                &ClientMessage::DeleteCharacter {
+                    character_id: c.id,
+                    confirm_name: c.name.clone(),
+                },
             )
             .await?;
-            let response = ws::wait_for_msg(ws_rx, label, "CharacterDeletionScheduled", |msg| {
+            let response = ws::wait_for_msg(ws_rx, label, "CharacterDeleted", |msg| {
                 matches!(
                     msg,
-                    ServerMessage::CharacterDeletionScheduled { .. }
+                    ServerMessage::CharacterDeleted { .. }
+                        | ServerMessage::CharacterDeletionScheduled { .. }
                         | ServerMessage::CharacterError { .. }
                 )
             })
             .await?;
             match response {
+                ServerMessage::CharacterDeleted { .. } => {}
                 ServerMessage::CharacterDeletionScheduled {
                     deletion_due_at, ..
                 } => {

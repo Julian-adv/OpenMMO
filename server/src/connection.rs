@@ -644,15 +644,27 @@ async fn handle_client_message(
             .await);
         }
 
-        ClientMessage::DeleteCharacter { character_id }
-        | ClientMessage::CancelCharacterDeletion { character_id } => {
-            let cancel = matches!(client_msg, ClientMessage::CancelCharacterDeletion { .. });
+        ClientMessage::DeleteCharacter {
+            character_id,
+            confirm_name,
+        } => {
             return Ok(account::request_character_deletion(
                 game_state,
                 auth_service,
                 state,
                 character_id,
-                cancel,
+                Some(&confirm_name),
+            )
+            .await);
+        }
+
+        ClientMessage::CancelCharacterDeletion { character_id } => {
+            return Ok(account::request_character_deletion(
+                game_state,
+                auth_service,
+                state,
+                character_id,
+                None,
             )
             .await);
         }

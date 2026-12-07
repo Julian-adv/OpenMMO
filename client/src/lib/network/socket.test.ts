@@ -90,7 +90,7 @@ describe('character deletion authentication', () => {
         { ClientInfo: expect.any(Object) },
         cancel
           ? { CancelCharacterDeletion: { character_id: 42 } }
-          : { DeleteCharacter: { character_id: 42 } },
+          : { DeleteCharacter: { character_id: 42, confirm_name: '' } },
       ])
       networkManager.characterDeletionChanged.emit({
         characterId: 42,
@@ -102,6 +102,18 @@ describe('character deletion authentication', () => {
       })
     }
   )
+
+  it('sends the typed name and settles when the server deletes at once', async () => {
+    authenticate()
+    const result = networkManager.requestDeleteCharacter(42, false, 'Hero')
+    await Promise.resolve()
+    const [bytes] = TestWebSocket.current.send.mock.calls.at(-1)!
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual({
+      DeleteCharacter: { character_id: 42, confirm_name: 'Hero' },
+    })
+    networkManager.characterDeleted.emit(42)
+    expect(await result).toEqual({ ok: true, deleted: true })
+  })
 
   it('requires fresh authentication after a connection closes and reopens', async () => {
     authenticate()

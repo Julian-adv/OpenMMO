@@ -721,6 +721,7 @@ pub enum ClientMessage {
     },
     DeleteCharacter {
         character_id: i64,
+        confirm_name: String,
     },
     CancelCharacterDeletion {
         character_id: i64,

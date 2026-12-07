@@ -28,6 +28,10 @@ pub use persistence::{CharacterSaveData, ItemRow, SkillRow, TradeLedgerEntry, Xp
 pub use pricing::{PricingMeeting, PricingState, PRICING_MEASURE_DAYS};
 #[path = "auth_character_deletion.rs"]
 mod character_deletion;
+#[cfg(test)]
+pub(crate) use character_deletion::{
+    deletion_delay_seconds, DELETION_DELAY_SECONDS, SHORT_DELETION_DELAY_SECONDS,
+};
 #[path = "auth_dashboard_sessions.rs"]
 mod dashboard_sessions;
 #[path = "auth_dungeon_population.rs"]
