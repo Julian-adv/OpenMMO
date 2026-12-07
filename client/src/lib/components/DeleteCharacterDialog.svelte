@@ -72,7 +72,6 @@
       id="delete-character-name"
       type="text"
       bind:value={typedName}
-      maxlength="24"
       placeholder={name}
       autocomplete="off"
       autocapitalize="off"

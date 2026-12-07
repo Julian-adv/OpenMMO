@@ -425,14 +425,14 @@ impl super::GameState {
         character_id: i64,
         confirm_name: Option<&str>,
     ) -> Result<CharacterDeletionChange, AuthError> {
+        let _sessions = self.character_session_lock.lock().await;
+        if self.character_in_game(character_id).await {
+            return Err(AuthError::InvalidInput(
+                "Cannot delete a character while it is in game",
+            ));
+        }
+        let persistence = self.persistence_lock.lock().await;
         let due = {
-            let _sessions = self.character_session_lock.lock().await;
-            if self.character_in_game(character_id).await {
-                return Err(AuthError::InvalidInput(
-                    "Cannot delete a character while it is in game",
-                ));
-            }
-            let _persistence = self.persistence_lock.lock().await;
             let auth = auth.clone();
             let account = account.to_string();
             let cancel = confirm_name.is_none();
@@ -445,19 +445,20 @@ impl super::GameState {
         let Some(due) = due else {
             return Ok(CharacterDeletionChange::Cancelled);
         };
-        if due <= super::super::auth::unix_now() {
-            match self
-                .finalize_character_deletion(auth, account, character_id, false)
-                .await
-            {
-                Ok(true) => return Ok(CharacterDeletionChange::Deleted),
-                Ok(false) => {}
-                Err(error) => {
-                    tracing::warn!(%error, %account, character_id, "Failed to delete character immediately; will retry")
-                }
+        if due > super::super::auth::unix_now() {
+            return Ok(CharacterDeletionChange::Scheduled(due));
+        }
+        match self
+            .finalize_character_deletion_locked(auth, account, character_id, false, persistence)
+            .await
+        {
+            Ok(true) => Ok(CharacterDeletionChange::Deleted),
+            Ok(false) => Ok(CharacterDeletionChange::Scheduled(due)),
+            Err(error) => {
+                tracing::warn!(%error, %account, character_id, "Failed to delete character immediately; will retry");
+                Ok(CharacterDeletionChange::Scheduled(due))
             }
         }
-        Ok(CharacterDeletionChange::Scheduled(due))
     }
 
     pub(crate) async fn tick_character_deletions(&self, auth: &AuthService) {
@@ -482,22 +483,24 @@ impl super::GameState {
         account_name: &str,
         character_id: i64,
     ) -> Result<bool, AuthError> {
-        self.finalize_character_deletion(auth, account_name, character_id, true)
+        let _sessions = self.character_session_lock.lock().await;
+        if self.character_in_game(character_id).await {
+            return Ok(false);
+        }
+        let persistence = self.persistence_lock.lock().await;
+        self.finalize_character_deletion_locked(auth, account_name, character_id, true, persistence)
             .await
     }
 
-    async fn finalize_character_deletion(
+    /// The caller holds `character_session_lock` and has ruled out a live body.
+    async fn finalize_character_deletion_locked(
         &self,
         auth: &AuthService,
         account_name: &str,
         character_id: i64,
         notify_session: bool,
+        persistence: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AuthError> {
-        let _sessions = self.character_session_lock.lock().await;
-        if self.character_in_game(character_id).await {
-            return Ok(false);
-        }
-        let _persistence = self.persistence_lock.lock().await;
         let character = auth.get_character_for_account(account_name, character_id)?;
         if !character
             .deletion_due_at
@@ -509,7 +512,12 @@ impl super::GameState {
             .account_character_ids(character_id)?
             .into_iter()
             .find(|id| *id != character_id);
-        if let Some(replacement) = replacement {
+        let owns_house = self
+            .housing_io
+            .owner_has_house(&character_id.to_string())
+            .await
+            .map_err(|error| AuthError::Database(error.to_string()))?;
+        if let Some(replacement) = replacement.filter(|_| owns_house) {
             for mut house in self
                 .housing_io
                 .read_all_houses()
@@ -532,8 +540,10 @@ impl super::GameState {
             let furniture =
                 super::auth_db(move || auth_copy.estate_furniture_ids_for_owner(character_id))
                     .await?;
-            self.remove_estate_buildings(auth, &estates, &[character_id])
-                .await?;
+            if owns_house || !estates.is_empty() {
+                self.remove_estate_buildings(auth, &estates, &[character_id])
+                    .await?;
+            }
             furniture
         } else {
             Vec::new()
@@ -560,7 +570,7 @@ impl super::GameState {
         }
         self.remove_character_stall(character_id).await;
         self.discard_pending_discovery_saves(character_id).await;
-        drop(_persistence);
+        drop(persistence);
         self.settle_families(auth).await;
         if let Err(error) = self.refresh_fence_owners(auth).await {
             tracing::warn!(%error, account = account_name, character_id, "Failed to refresh fences after character deletion");
