@@ -1074,12 +1074,8 @@ impl GameState {
         });
     }
 
-    /// Break a destructible dungeon prop (barrel/crate): requires standing
-    /// next to it on its floor. Records the break for the instance, makes the
-    /// cell walkable (client-side, on receipt) and broadcasts it to nearby
-    /// players (the breaker included). On a fresh break, has a small chance to
-    /// spill the same loose coin pile that an opened chest prop uses; its
-    /// drops are claimed by the breaker. No-op if it's already broken.
+    /// Break a barrel/crate prop: holds swings for `PROP_SWING_IMPACT_DELAY`,
+    /// broadcasts immediately, and opens the cell + spawns drops at impact.
     pub async fn break_dungeon_prop(
         &self,
         player_id: &PlayerId,
@@ -1087,6 +1083,16 @@ impl GameState {
         depth: u8,
         prop_id: u32,
     ) {
+        if Self::now_ms() < self.player_attack_hold(player_id).await {
+            self.send_direct_message(
+                player_id,
+                ServerMessage::InteractionRejected {
+                    reason: "Still swinging".to_string(),
+                },
+            )
+            .await;
+            return;
+        }
         let broken_at = self
             .interact_with_dungeon_prop(
                 player_id,
@@ -1100,22 +1106,36 @@ impl GameState {
                     entrance_id: entrance_id.to_string(),
                     depth,
                     prop_id,
+                    player_id: *player_id,
                 },
             )
             .await;
 
         if let Some(prop_pos) = broken_at {
-            self.rebuild_dungeon_floor_passability(entrance_id, depth)
+            let impact_delay = *super::combat::PROP_SWING_IMPACT_DELAY;
+            self.hold_player_attack(player_id, impact_delay.as_millis() as u64)
                 .await;
-            if rand::thread_rng().gen_bool(BROKEN_PROP_COIN_DROP_CHANCE) {
-                let drop_pos = self
-                    .prop_wall_opposite_drop_position(entrance_id, depth, prop_id, prop_pos)
+            let game_state = self.clone();
+            let entrance_id = entrance_id.to_string();
+            let player_id = *player_id;
+            tokio::spawn(async move {
+                tokio::time::sleep(impact_delay).await;
+                game_state
+                    .rebuild_dungeon_floor_passability(&entrance_id, depth)
                     .await;
-                self.spawn_dungeon_coin_pile(drop_pos, -(depth as i8), *player_id)
+                let drop_coin = rand::thread_rng().gen_bool(BROKEN_PROP_COIN_DROP_CHANCE);
+                if drop_coin {
+                    let drop_pos = game_state
+                        .prop_wall_opposite_drop_position(&entrance_id, depth, prop_id, prop_pos)
+                        .await;
+                    game_state
+                        .spawn_dungeon_coin_pile(drop_pos, -(depth as i8), player_id)
+                        .await;
+                }
+                game_state
+                    .spawn_prop_drops(&player_id, &entrance_id, depth, prop_pos)
                     .await;
-            }
-            self.spawn_prop_drops(player_id, entrance_id, depth, prop_pos)
-                .await;
+            });
         }
     }
 

@@ -815,3 +815,113 @@ async fn chest_takes_every_floor_key() {
     assert_eq!(bag_count(&game, &opener_id, &first_key).await, 0);
     assert_eq!(bag_count(&game, &opener_id, &last_key).await, 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn break_dungeon_prop_enforces_swing_hold_and_delays_passability() {
+    use onlinerpg_shared::dungeon::{generate_dungeon_for, PropKind};
+
+    let game = make_test_game_state("prop_swing_hold");
+    game.init_passability(&crate::terrain::io::TerrainIO::new(
+        "nonexistent_terrain_dir".into(),
+    ))
+    .await
+    .unwrap();
+    game.ensure_dungeon_runtime(CRYPT_ID).await;
+    let entrance = game.dungeon_defs.get(CRYPT_ID).unwrap().clone();
+    let layout = &generate_dungeon_for(CRYPT_ID)[0];
+    let mut breakables = layout
+        .props
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| matches!(p.kind, PropKind::Barrel | PropKind::Crate));
+    let (prop1_id, prop1) = breakables.next().expect("floor 1 has a breakable prop");
+    let (prop2_id, prop2) = breakables
+        .next()
+        .expect("floor 1 has a second breakable prop");
+    let prop1_pos = cell_center(&entrance.position(), 1, (prop1.x, prop1.z));
+    let prop2_pos = cell_center(&entrance.position(), 1, (prop2.x, prop2.z));
+
+    let breaker = super::door_tests::add_delver(&game, "Breaker", prop1_pos, 1).await;
+    let mut rx = game.register_direct_channel(&breaker).await;
+    let is_prop1_sealed = || {
+        let cache = game.passability_read();
+        onlinerpg_shared::pathfinding::is_cell_sealed(
+            &cache,
+            prop1_pos.x,
+            prop1_pos.z,
+            onlinerpg_shared::dungeon::passability_floor_for_depth(1),
+            None,
+        )
+    };
+    assert!(is_prop1_sealed(), "intact prop cell starts blocked");
+
+    game.break_dungeon_prop(&breaker, CRYPT_ID, 1, prop1_id as u32)
+        .await;
+
+    let mut saw_break = false;
+    while let Ok(msg) = rx.try_recv() {
+        if matches!(
+            msg,
+            ServerMessage::DungeonPropBroken {
+                prop_id,
+                player_id,
+                ..
+            } if prop_id == prop1_id as u32 && player_id == breaker
+        ) {
+            saw_break = true;
+        }
+    }
+    assert!(saw_break, "break broadcasts immediately at swing start");
+    assert!(
+        game.player_attack_hold(&breaker).await > GameState::now_ms(),
+        "prop swing starts a swing hold"
+    );
+
+    // Poll the spawned task onto its timer; cell must stay blocked until impact.
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    assert!(
+        is_prop1_sealed(),
+        "prop cell must stay blocked until swing impact"
+    );
+
+    // A second break during the swing hold is rejected without claiming prop 2.
+    game.players
+        .write()
+        .await
+        .get_mut(&breaker)
+        .unwrap()
+        .position = prop2_pos;
+    game.break_dungeon_prop(&breaker, CRYPT_ID, 1, prop2_id as u32)
+        .await;
+    assert_chest_rejected(&mut rx, "swinging");
+    let prop2_broken = game
+        .dungeons
+        .read()
+        .await
+        .get(CRYPT_ID)
+        .and_then(|rt| rt.broken_props.get(&1))
+        .is_some_and(|set| set.contains(&(prop2_id as u32)));
+    assert!(!prop2_broken, "held break must not claim the second prop");
+
+    // Cross the impact delay: prop 1's cell opens.
+    tokio::time::sleep(*super::combat::PROP_SWING_IMPACT_DELAY).await;
+    assert!(
+        !is_prop1_sealed(),
+        "prop cell opens once the swing impact lands"
+    );
+
+    // Once the hold clears, prop 2 breaks normally.
+    game.player_attack_holds.write().await.remove(&breaker);
+    game.break_dungeon_prop(&breaker, CRYPT_ID, 1, prop2_id as u32)
+        .await;
+    let mut saw_second = false;
+    while let Ok(msg) = rx.try_recv() {
+        if matches!(
+            msg,
+            ServerMessage::DungeonPropBroken { prop_id, .. } if prop_id == prop2_id as u32
+        ) {
+            saw_second = true;
+        }
+    }
+    assert!(saw_second, "second prop breaks after swing hold clears");
+}

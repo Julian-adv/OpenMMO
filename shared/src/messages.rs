@@ -1885,6 +1885,7 @@ pub enum ServerMessage {
         entrance_id: String,
         depth: u8,
         prop_id: u32,
+        player_id: PlayerId,
     },
     /// Nearby: `pusher_id` rolled a rail cart to `offset` cells from its spot.
     /// A monster in its path stops it and takes `damage`; a player is struck

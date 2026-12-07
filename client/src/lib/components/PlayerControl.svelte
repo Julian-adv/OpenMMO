@@ -2078,12 +2078,10 @@
     // Don't interrupt an in-flight swing (the layer can fire across frames).
     if (playerState.state === 'attack' && propBreakTimer) return
     beginPropSwing(x, z)
+    networkManager.sendBreakDungeonProp(entranceId, depth, propId)
 
     propBreakTimer = setTimeout(() => {
       propBreakTimer = null
-      playPropSound(dungeonManager.breakSound(depth, propId))
-      dungeonManager.noteSelfBreak(depth, propId)
-      networkManager.sendBreakDungeonProp(entranceId, depth, propId)
     }, PROP_SWING_IMPACT_MS)
     idleAfterSwing(PROP_SWING_RETURN_MS)
   }

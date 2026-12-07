@@ -352,7 +352,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v194: maid uniform wardrobe lending (`ItemInstance.lent`, `MaidDutyView.uniform`, `UniformWardrobe*`).
 /// v196: `WatchMarker`: spectator clicks forward a coordinate marker to the watched session.
 /// v197: `WatchCamera`: spectator camera yaw synced to the watched session.
-pub const PROTOCOL_VERSION: u32 = 197;
+/// v198: `DungeonPropBroken.player_id`: broadcast the breaker so nearby clients and `?watch` swing.
+pub const PROTOCOL_VERSION: u32 = 198;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

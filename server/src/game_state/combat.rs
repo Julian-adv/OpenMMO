@@ -109,6 +109,9 @@ pub(super) static HEALING_POTION_COOLDOWN_MS: LazyLock<u64> =
 pub(super) static CHEST_LOOT_EJECT_DELAY: LazyLock<Duration> =
     LazyLock::new(|| Duration::from_millis(anim_delay_ms("chest_loot_eject")));
 
+pub(super) static PROP_SWING_IMPACT_DELAY: LazyLock<Duration> =
+    LazyLock::new(|| Duration::from_millis(anim_delay_ms("prop_swing_impact")));
+
 fn dropped_weapon_position(monster_position: Position) -> Position {
     let angle = rand::thread_rng().gen_range(0.0..TAU);
     offset_position_at_angle(monster_position, angle, WEAPON_DROP_OFFSET_METERS)
@@ -436,7 +439,7 @@ impl super::GameState {
         }
     }
 
-    async fn player_attack_hold(&self, player_id: &PlayerId) -> u64 {
+    pub(super) async fn player_attack_hold(&self, player_id: &PlayerId) -> u64 {
         self.player_attack_holds
             .read()
             .await

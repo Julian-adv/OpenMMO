@@ -36,6 +36,10 @@ use super::MEMORY_LINES;
 /// the web client's grab moment partway into its pickup animation.
 const PICKUP_GRAB_DELAY_MS: u64 = 700;
 
+/// Matches the web client's `PROP_SWING_RETURN_MS` so a prop break finishes its
+/// swing and impact drop before moving on.
+const PROP_SWING_WAIT_MS: u64 = 1000;
+
 /// How long a follow rests once it has caught up before checking again.
 const FOLLOW_RECHECK: std::time::Duration = std::time::Duration::from_millis(1200);
 
@@ -1978,15 +1982,27 @@ pub(super) async fn run_turn(
             match walk_to_point(state, pos, floor, range, *sprint).await {
                 ChaseResult::InRange => {
                     let mut s = state.lock().await;
+                    if let Some(face_cmd) = s.face_position_command(prop.position) {
+                        if let Err(e) = s.send_command(face_cmd).await {
+                            error!("Failed to send face-prop move: {e}");
+                        }
+                    }
                     let cmd = onlinerpg_shared::ClientMessage::BreakDungeonProp {
                         entrance_id,
                         depth: floor_level.unsigned_abs(),
                         prop_id: *prop_id,
                     };
-                    if let Err(e) = s.send_command(cmd).await {
+                    let sent = if let Err(e) = s.send_command(cmd).await {
                         error!("Failed to send break_prop: {e}");
+                        false
                     } else {
                         info!("Agent requested break on prop {prop_id}");
+                        true
+                    };
+                    drop(s);
+                    if sent {
+                        tokio::time::sleep(std::time::Duration::from_millis(PROP_SWING_WAIT_MS))
+                            .await;
                     }
                 }
                 ChaseResult::Lost(loss) => {
