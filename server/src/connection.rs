@@ -583,106 +583,10 @@ async fn handle_client_message(
     }
 
     match client_msg {
-        ClientMessage::Authenticate { google_id_token } => {
-            return Ok(account::authenticate(
-                game_state,
-                auth_service,
-                auth_ctx,
-                state,
-                google_id_token,
-            )
-            .await);
+        ClientMessage::Heartbeat => {
+            state.last_heartbeat = std::time::Instant::now();
         }
-
-        ClientMessage::WatchAccount { google_id_token } => {
-            return Ok(account::watch_account(
-                game_state,
-                auth_service,
-                auth_ctx,
-                state,
-                google_id_token,
-            )
-            .await);
-        }
-
-        ClientMessage::WatchPlaying => {
-            return Ok(account::watch_playing(game_state, auth_service, state).await);
-        }
-
-        ClientMessage::WatchMarker { .. } | ClientMessage::WatchCamera { .. } => {}
-
-        ClientMessage::AuthenticateNpc {
-            account_name,
-            npc_token,
-        } => {
-            return Ok(account::authenticate_npc(
-                game_state,
-                auth_service,
-                auth_ctx,
-                state,
-                account_name,
-                npc_token,
-            )
-            .await);
-        }
-
-        ClientMessage::CreateCharacter {
-            character_name,
-            character_class,
-            gender,
-            appearance,
-        } => {
-            return Ok(account::create_character(
-                game_state,
-                auth_service,
-                state,
-                character_name,
-                character_class,
-                gender,
-                appearance,
-            )
-            .await);
-        }
-
-        ClientMessage::DeleteCharacter {
-            character_id,
-            confirm_name,
-        } => {
-            return Ok(account::request_character_deletion(
-                game_state,
-                auth_service,
-                state,
-                character_id,
-                Some(&confirm_name),
-            )
-            .await);
-        }
-
-        ClientMessage::CancelCharacterDeletion { character_id } => {
-            return Ok(account::request_character_deletion(
-                game_state,
-                auth_service,
-                state,
-                character_id,
-                None,
-            )
-            .await);
-        }
-
-        ClientMessage::RenameCharacter {
-            character_id,
-            new_name,
-        } => {
-            return Ok(account::rename_character(
-                game_state,
-                auth_service,
-                state,
-                character_id,
-                new_name,
-            )
-            .await);
-        }
-
+        ClientMessage::EnvReport(r) => log_env_report(state, &r),
         ClientMessage::RollCharacterStats {
             character_class,
             gender,
@@ -693,11 +597,390 @@ async fn handle_client_message(
                 gender,
             ));
         }
+        ClientMessage::ClientInfo { .. }
+        | ClientMessage::WatchMarker { .. }
+        | ClientMessage::WatchCamera { .. } => {}
 
-        ClientMessage::EnterGame { character_id } => {
-            return Ok(entry::enter_game(game_state, auth_service, state, character_id).await);
+        msg @ (ClientMessage::PlayerMoveGoal { .. }
+        | ClientMessage::PlayerMoveStop { .. }
+        | ClientMessage::PlayerMoveDirection { .. }
+        | ClientMessage::PlayerFace { .. }
+        | ClientMessage::ResyncWorld
+        | ClientMessage::WorldReady
+        | ClientMessage::ChatMessage { .. }
+        | ClientMessage::UseAbility { .. }
+        | ClientMessage::PlayerAttack { .. }
+        | ClientMessage::StartPlayerAttack { .. }
+        | ClientMessage::StopPlayerAttack { .. }
+        | ClientMessage::SetPlayerAttackSkill { .. }
+        | ClientMessage::FishingCast { .. }
+        | ClientMessage::FishingRespond { .. }
+        | ClientMessage::FishingStop
+        | ClientMessage::RequestRespawn { .. }
+        | ClientMessage::RequestRespawnOptions
+        | ClientMessage::SetShelterAccess { .. }) => {
+            handle_combat_move_message(msg, game_state, auth_service, state).await;
         }
 
+        msg @ (ClientMessage::Authenticate { .. }
+        | ClientMessage::WatchAccount { .. }
+        | ClientMessage::WatchPlaying
+        | ClientMessage::AuthenticateNpc { .. }
+        | ClientMessage::CreateCharacter { .. }
+        | ClientMessage::DeleteCharacter { .. }
+        | ClientMessage::CancelCharacterDeletion { .. }
+        | ClientMessage::RenameCharacter { .. }
+        | ClientMessage::EnterGame { .. }) => {
+            return Ok(Box::pin(handle_account_message(
+                msg,
+                game_state,
+                auth_service,
+                auth_ctx,
+                state,
+            ))
+            .await);
+        }
+
+        msg @ (ClientMessage::OpenDungeonChest { .. }
+        | ClientMessage::BreakDungeonProp { .. }
+        | ClientMessage::MineDungeonProp { .. }
+        | ClientMessage::PushDungeonCart { .. }
+        | ClientMessage::OpenDungeonProp { .. }
+        | ClientMessage::DebugTeleport { .. }
+        | ClientMessage::DebugDropItem { .. }
+        | ClientMessage::DebugSetTime { .. }
+        | ClientMessage::DebugResetDungeonProps { .. }
+        | ClientMessage::DebugPreviewUi { .. }
+        | ClientMessage::QuerySeasonalEvents
+        | ClientMessage::SetSeasonalEvent { .. }
+        | ClientMessage::InteractObject { .. }
+        | ClientMessage::OpenNoticeBoard { .. }
+        | ClientMessage::ReadNoticePost { .. }
+        | ClientMessage::WriteNoticePost { .. }
+        | ClientMessage::PeekNoticeBoard { .. }
+        | ClientMessage::OpenMailbox { .. }
+        | ClientMessage::ReadMail { .. }
+        | ClientMessage::SendMail { .. }
+        | ClientMessage::DeleteMail { .. }
+        | ClientMessage::TakeDownNotices { .. }
+        | ClientMessage::WriteNoticeComment { .. }
+        | ClientMessage::RemoveNoticePost { .. }
+        | ClientMessage::InspectAltar { .. }
+        | ClientMessage::OfferAtAltar { .. }
+        | ClientMessage::StartInstrument
+        | ClientMessage::InstrumentNotes { .. }
+        | ClientMessage::StopInteraction
+        | ClientMessage::JoinDance { .. }) => {
+            Box::pin(handle_dungeon_and_interaction_message(
+                msg,
+                game_state,
+                auth_service,
+                state,
+            ))
+            .await;
+        }
+
+        msg @ (ClientMessage::PlaceHouse { .. }
+        | ClientMessage::RemoveHouse { .. }
+        | ClientMessage::ToggleDoor { .. }
+        | ClientMessage::SelectAmmo { .. }
+        | ClientMessage::EquipItem { .. }
+        | ClientMessage::UnequipItem { .. }
+        | ClientMessage::SetItemLocked { .. }
+        | ClientMessage::DropItems { .. }
+        | ClientMessage::PickupStarted
+        | ClientMessage::PickupItem { .. }
+        | ClientMessage::PickupNearbyItems
+        | ClientMessage::UseItem { .. }
+        | ClientMessage::DyeCape { .. }
+        | ClientMessage::UseLandDocument { .. }
+        | ClientMessage::EditFence { .. }
+        | ClientMessage::PatrolSweep { .. }
+        | ClientMessage::PatrolScout
+        | ClientMessage::PatrolStrike
+        | ClientMessage::PatrolShovel
+        | ClientMessage::PatrolBreakOut { .. }
+        | ClientMessage::ImpoundQuery { .. }
+        | ClientMessage::OfferImpound { .. }
+        | ClientMessage::PatrolRollCall { .. }
+        | ClientMessage::WatchShiftAccept { .. }
+        | ClientMessage::WatchRackUse { .. }
+        | ClientMessage::WatchRackOpen { .. }
+        | ClientMessage::WatchRackMove { .. }
+        | ClientMessage::WatchRackSettle { .. }
+        | ClientMessage::OfferMaidDesk { .. }
+        | ClientMessage::MaidDeskVisit { .. }
+        | ClientMessage::MaidApply { .. }
+        | ClientMessage::MaidWithdraw
+        | ClientMessage::MaidOffer { .. }
+        | ClientMessage::MaidOfferRespond { .. }
+        | ClientMessage::MaidEndContract { .. }
+        | ClientMessage::TakeMaidSoup { .. }
+        | ClientMessage::UniformWardrobeOpen { .. }
+        | ClientMessage::UniformWardrobeMove { .. }
+        | ClientMessage::UniformWardrobeUse { .. }
+        | ClientMessage::WatchShiftQuit
+        | ClientMessage::WatchToolUse { .. }
+        | ClientMessage::OfferWatchShift { .. }
+        | ClientMessage::WatchShiftVisit { .. }
+        | ClientMessage::ImpoundReclaim { .. }) => {
+            Box::pin(handle_item_and_duty_message(
+                msg,
+                game_state,
+                auth_service,
+                state,
+            ))
+            .await;
+        }
+
+        msg @ (ClientMessage::SaveBookmark { .. }
+        | ClientMessage::RenameBookmark { .. }
+        | ClientMessage::DeleteBookmark { .. }
+        | ClientMessage::TeleportToBookmark { .. }
+        | ClientMessage::SummonPartyMember { .. }
+        | ClientMessage::AskBlessing { .. }
+        | ClientMessage::BlessScrolls { .. }
+        | ClientMessage::ChangeAppearance { .. }
+        | ClientMessage::StartLandscapingMode { .. }
+        | ClientMessage::SelectFurnitureDisplay { .. }
+        | ClientMessage::CheckoutFurniture { .. }
+        | ClientMessage::SetEstateFurnitureText { .. }
+        | ClientMessage::PlaceEstateChest { .. }
+        | ClientMessage::EditLandscape { .. }
+        | ClientMessage::OpenEstateChest { .. }
+        | ClientMessage::StartEstateFurnitureMove { .. }
+        | ClientMessage::MoveEstateFurniture { .. }
+        | ClientMessage::TransferEstateItems { .. }
+        | ClientMessage::ViewEstateTrophy { .. }
+        | ClientMessage::RecoverEstateChest { .. }
+        | ClientMessage::LandAccount { .. }
+        | ClientMessage::LandDeposit { .. }
+        | ClientMessage::LandWithdraw { .. }
+        | ClientMessage::ApplyCapeTexture { .. }
+        | ClientMessage::ReportCapeTexture { .. }
+        | ClientMessage::TipHat { .. }
+        | ClientMessage::ServeMeal { .. }
+        | ClientMessage::EatMeal { .. }
+        | ClientMessage::ClearMeal { .. }
+        | ClientMessage::CreateFamily { .. }
+        | ClientMessage::InviteToFamily { .. }
+        | ClientMessage::RespondFamilyInvite { .. }
+        | ClientMessage::LeaveFamily
+        | ClientMessage::DissolveFamily { .. }
+        | ClientMessage::KickFamilyMember { .. }
+        | ClientMessage::SetFamilyMemberRank { .. }
+        | ClientMessage::TransferFamilyHead { .. }
+        | ClientMessage::ClaimFamilyHead
+        | ClientMessage::SetFamilyRank { .. }
+        | ClientMessage::RenameFamily { .. }
+        | ClientMessage::AttachEstateToFamily { .. }
+        | ClientMessage::DepositFamilyEstate { .. }
+        | ClientMessage::SetActiveTitle { .. }) => {
+            Box::pin(handle_estate_and_family_message(
+                msg,
+                game_state,
+                auth_service,
+                state,
+            ))
+            .await;
+        }
+
+        msg @ (ClientMessage::OpenShop { .. }
+        | ClientMessage::CloseShop { .. }
+        | ClientMessage::PartyInvite { .. }
+        | ClientMessage::PartyRespond { .. }
+        | ClientMessage::PlayerTradeRequest { .. }
+        | ClientMessage::OpenStall { .. }
+        | ClientMessage::CloseStall
+        | ClientMessage::SetStallSign { .. }
+        | ClientMessage::ListStallItem { .. }
+        | ClientMessage::UnlistStallItem { .. }
+        | ClientMessage::BuyFromStall { .. }
+        | ClientMessage::SetStallBuyOrder { .. }
+        | ClientMessage::RemoveStallBuyOrder { .. }
+        | ClientMessage::SellToStall { .. }
+        | ClientMessage::PlayerTradeRespond { .. }
+        | ClientMessage::PlayerTradeSetOffer { .. }
+        | ClientMessage::PlayerTradeLock { .. }
+        | ClientMessage::PlayerTradeUnlock
+        | ClientMessage::PlayerTradeConfirm { .. }
+        | ClientMessage::PlayerTradeCancel
+        | ClientMessage::PartySummonRespond { .. }
+        | ClientMessage::PartyLeave
+        | ClientMessage::PartyKick { .. }
+        | ClientMessage::PartyPromote { .. }
+        | ClientMessage::PartySetLoot { .. }
+        | ClientMessage::SetFamilyEmblem { .. }
+        | ClientMessage::SetFamilySeat { .. }
+        | ClientMessage::SetFamilyCapeEmblem { .. }
+        | ClientMessage::ProposeFamilyMerge { .. }
+        | ClientMessage::InspectFamilyEmblem { .. }
+        | ClientMessage::OfferBlessing { .. }
+        | ClientMessage::OfferMergerPledge { .. }
+        | ClientMessage::RespondFamilyMerge { .. }
+        | ClientMessage::ConfirmFamilyMerge { .. }
+        | ClientMessage::RequestFamilyStorageLog
+        | ClientMessage::FamilyChat { .. }
+        | ClientMessage::PartyChat { .. }
+        | ClientMessage::FriendRespond { .. }
+        | ClientMessage::FriendRemove { .. }
+        | ClientMessage::RequestFriendsOnline
+        | ClientMessage::RequestPartyPositions
+        | ClientMessage::BuyItem { .. }
+        | ClientMessage::SellItem { .. }
+        | ClientMessage::BuybackItem { .. }
+        | ClientMessage::BuyItems { .. }
+        | ClientMessage::SellItems { .. }
+        | ClientMessage::BuybackItems { .. }
+        | ClientMessage::OfferDeal { .. }
+        | ClientMessage::OpenTrade { .. }
+        | ClientMessage::DeclineTrade { .. }) => {
+            Box::pin(handle_social_and_trade_message(
+                msg,
+                game_state,
+                auth_service,
+                state,
+            ))
+            .await;
+        }
+    }
+
+    Ok(vec![])
+}
+
+fn log_env_report(state: &mut ConnectionState, r: &onlinerpg_shared::messages::ClientEnvReport) {
+    if state.env_reported {
+        return;
+    }
+    state.env_reported = true;
+    let account = state.account_name.as_deref().unwrap_or("<unauth>");
+    let character = state.character_name.as_deref().unwrap_or("<none>");
+    fn clamp(s: &str, max: usize) -> &str {
+        s.char_indices().nth(max).map_or(s, |(i, _)| &s[..i])
+    }
+    info!(
+        target: "env_report",
+        "account='{account}' character='{character}' backend={} gpu={}/{}/{} desc='{}' quality={}({}) aa={} \
+         pr={:.2} dpr={:.2} viewport={}x{} screen={}x{} ua='{}'",
+        clamp(&r.backend, 16),
+        clamp(&r.gpu_vendor, 64),
+        clamp(&r.gpu_architecture, 64),
+        clamp(&r.gpu_device, 64),
+        clamp(&r.gpu_description, 128),
+        clamp(&r.quality, 16),
+        clamp(&r.render_budget, 16),
+        r.antialias,
+        r.pixel_ratio,
+        r.device_pixel_ratio,
+        r.viewport_w,
+        r.viewport_h,
+        r.screen_w,
+        r.screen_h,
+        clamp(&r.user_agent, 256),
+    );
+}
+
+async fn handle_account_message(
+    client_msg: ClientMessage,
+    game_state: &Arc<GameState>,
+    auth_service: &Arc<AuthService>,
+    auth_ctx: &Arc<AuthContext>,
+    state: &mut ConnectionState,
+) -> Vec<ServerMessage> {
+    match client_msg {
+        ClientMessage::Authenticate { google_id_token } => {
+            account::authenticate(game_state, auth_service, auth_ctx, state, google_id_token).await
+        }
+
+        ClientMessage::WatchAccount { google_id_token } => {
+            account::watch_account(game_state, auth_service, auth_ctx, state, google_id_token).await
+        }
+
+        ClientMessage::WatchPlaying => {
+            account::watch_playing(game_state, auth_service, state).await
+        }
+
+        ClientMessage::AuthenticateNpc {
+            account_name,
+            npc_token,
+        } => {
+            account::authenticate_npc(
+                game_state,
+                auth_service,
+                auth_ctx,
+                state,
+                account_name,
+                npc_token,
+            )
+            .await
+        }
+
+        ClientMessage::CreateCharacter {
+            character_name,
+            character_class,
+            gender,
+            appearance,
+        } => {
+            account::create_character(
+                game_state,
+                auth_service,
+                state,
+                character_name,
+                character_class,
+                gender,
+                appearance,
+            )
+            .await
+        }
+
+        ClientMessage::DeleteCharacter {
+            character_id,
+            confirm_name,
+        } => {
+            account::request_character_deletion(
+                game_state,
+                auth_service,
+                state,
+                character_id,
+                Some(&confirm_name),
+            )
+            .await
+        }
+
+        ClientMessage::CancelCharacterDeletion { character_id } => {
+            account::request_character_deletion(game_state, auth_service, state, character_id, None)
+                .await
+        }
+
+        ClientMessage::RenameCharacter {
+            character_id,
+            new_name,
+        } => {
+            account::rename_character(game_state, auth_service, state, character_id, new_name).await
+        }
+
+        ClientMessage::EnterGame { character_id } => {
+            entry::enter_game(game_state, auth_service, state, character_id).await
+        }
+
+        other => {
+            debug_assert!(
+                false,
+                "unrouted message in handle_account_message: {other:?}"
+            );
+            error!("unrouted message in handle_account_message: {other:?}");
+            vec![]
+        }
+    }
+}
+
+async fn handle_combat_move_message(
+    client_msg: ClientMessage,
+    game_state: &Arc<GameState>,
+    auth_service: &Arc<AuthService>,
+    state: &mut ConnectionState,
+) {
+    match client_msg {
         ClientMessage::PlayerMoveGoal {
             request_id,
             x,
@@ -875,6 +1158,23 @@ async fn handle_client_message(
             }
         }
 
+        other => {
+            debug_assert!(
+                false,
+                "unrouted message in handle_combat_move_message: {other:?}"
+            );
+            error!("unrouted message in handle_combat_move_message: {other:?}");
+        }
+    }
+}
+
+async fn handle_dungeon_and_interaction_message(
+    client_msg: ClientMessage,
+    game_state: &Arc<GameState>,
+    auth_service: &Arc<AuthService>,
+    state: &mut ConnectionState,
+) {
+    match client_msg {
         ClientMessage::OpenDungeonChest { entrance_id } => {
             if let Some(id) = &state.require_in_game("chest open") {
                 game_state
@@ -1138,43 +1438,23 @@ async fn handle_client_message(
             }
         }
 
-        ClientMessage::Heartbeat => {
-            state.last_heartbeat = std::time::Instant::now();
-        }
-
-        ClientMessage::EnvReport(r) => {
-            if state.env_reported {
-                return Ok(vec![]);
-            }
-            state.env_reported = true;
-            let account = state.account_name.as_deref().unwrap_or("<unauth>");
-            let character = state.character_name.as_deref().unwrap_or("<none>");
-            // The client clamps these too, but a hostile client could skip that.
-            fn clamp(s: &str, max: usize) -> &str {
-                s.char_indices().nth(max).map_or(s, |(i, _)| &s[..i])
-            }
-            info!(
-                target: "env_report",
-                "account='{account}' character='{character}' backend={} gpu={}/{}/{} desc='{}' quality={}({}) aa={} \
-                 pr={:.2} dpr={:.2} viewport={}x{} screen={}x{} ua='{}'",
-                clamp(&r.backend, 16),
-                clamp(&r.gpu_vendor, 64),
-                clamp(&r.gpu_architecture, 64),
-                clamp(&r.gpu_device, 64),
-                clamp(&r.gpu_description, 128),
-                clamp(&r.quality, 16),
-                clamp(&r.render_budget, 16),
-                r.antialias,
-                r.pixel_ratio,
-                r.device_pixel_ratio,
-                r.viewport_w,
-                r.viewport_h,
-                r.screen_w,
-                r.screen_h,
-                clamp(&r.user_agent, 256),
+        other => {
+            debug_assert!(
+                false,
+                "unrouted message in handle_dungeon_and_interaction_message: {other:?}"
             );
+            error!("unrouted message in handle_dungeon_and_interaction_message: {other:?}");
         }
+    }
+}
 
+async fn handle_item_and_duty_message(
+    client_msg: ClientMessage,
+    game_state: &Arc<GameState>,
+    auth_service: &Arc<AuthService>,
+    state: &mut ConnectionState,
+) {
+    match client_msg {
         ClientMessage::PlaceHouse {
             instance_id,
             origin,
@@ -1263,7 +1543,7 @@ async fn handle_client_message(
                             game.use_item(&id, instance_id).await;
                         }
                     });
-                    return Ok(vec![]);
+                    return;
                 }
                 match game_state.authenticated_use_action(id, instance_id).await {
                     Some(
@@ -1553,6 +1833,24 @@ async fn handle_client_message(
                     .await;
             }
         }
+
+        other => {
+            debug_assert!(
+                false,
+                "unrouted message in handle_item_and_duty_message: {other:?}"
+            );
+            error!("unrouted message in handle_item_and_duty_message: {other:?}");
+        }
+    }
+}
+
+async fn handle_estate_and_family_message(
+    client_msg: ClientMessage,
+    game_state: &Arc<GameState>,
+    auth_service: &Arc<AuthService>,
+    state: &mut ConnectionState,
+) {
+    match client_msg {
         ClientMessage::SaveBookmark { name } => {
             if let Some(id) = &state.player_id {
                 game_state.save_bookmark(id, name, auth_service).await;
@@ -1957,6 +2255,23 @@ async fn handle_client_message(
             }
         }
 
+        other => {
+            debug_assert!(
+                false,
+                "unrouted message in handle_estate_and_family_message: {other:?}"
+            );
+            error!("unrouted message in handle_estate_and_family_message: {other:?}");
+        }
+    }
+}
+
+async fn handle_social_and_trade_message(
+    client_msg: ClientMessage,
+    game_state: &Arc<GameState>,
+    auth_service: &Arc<AuthService>,
+    state: &mut ConnectionState,
+) {
+    match client_msg {
         ClientMessage::OpenShop { merchant_player_id } => {
             if let Some(id) = &state.player_id {
                 game_state.open_shop(id, &merchant_player_id, true).await;
@@ -2363,11 +2678,14 @@ async fn handle_client_message(
             }
         }
 
-        // Consumed by `handle_handshake` above; a repeat never reaches here.
-        ClientMessage::ClientInfo { .. } => {}
+        other => {
+            debug_assert!(
+                false,
+                "unrouted message in handle_social_and_trade_message: {other:?}"
+            );
+            error!("unrouted message in handle_social_and_trade_message: {other:?}");
+        }
     }
-
-    Ok(vec![])
 }
 
 #[cfg(test)]

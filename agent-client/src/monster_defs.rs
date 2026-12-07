@@ -1,12 +1,23 @@
+use onlinerpg_shared::monster_body::BodyFootprint;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::LazyLock;
+
+fn deserialize_footprint<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<BodyFootprint>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?
+        .as_deref()
+        .and_then(BodyFootprint::parse))
+}
 
 #[derive(Deserialize)]
 struct MonsterDef {
     name: String,
     #[serde(default)]
     undead: bool,
+    #[serde(default, deserialize_with = "deserialize_footprint")]
+    footprint: Option<BodyFootprint>,
 }
 
 static DEFS: LazyLock<HashMap<String, MonsterDef>> = LazyLock::new(|| {
@@ -37,6 +48,10 @@ pub fn monster_name(id: &str) -> &str {
 
 pub fn is_undead(id: &str) -> bool {
     DEFS.get(id).is_some_and(|def| def.undead)
+}
+
+pub fn body_footprint(id: &str) -> Option<BodyFootprint> {
+    DEFS.get(id).and_then(|def| def.footprint)
 }
 
 pub fn undead_names() -> Vec<&'static str> {

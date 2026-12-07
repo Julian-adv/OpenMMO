@@ -50,6 +50,8 @@ pub(super) enum AgentAction {
         /// Unset = the agent's `always_sprint` default; false walks instead.
         sprint: Option<bool>,
         skill: Option<AttackSkill>,
+        #[serde(default)]
+        on_skill: std::collections::HashMap<String, super::skill_dodge::SkillReaction>,
     },
     #[serde(rename = "use_ability")]
     UseAbility {
@@ -916,7 +918,10 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "attack", "target": "m21"}
   You walk into range first, then strike. Add "sprint": false to walk that
   approach instead of sprinting it:
-  {"type": "attack", "target": "m21", "sprint": false}"#,
+  {"type": "attack", "target": "m21", "sprint": false}
+  Add "on_skill" to pre-declare reactions to named boss skills from [MonsterSkill]
+  (behind, front, side, away, off_spots, cover, face, stop; no wildcards):
+  {"type": "attack", "target": "m21", "on_skill": {"rune_slash": "behind"}}"#,
     },
     ActionSpec {
         names: &["use_ability"],
@@ -2452,10 +2457,23 @@ fn extract_json(text: &str) -> &str {
     trimmed
 }
 
-pub fn attack_target(value: &serde_json::Value) -> Option<String> {
-    match serde_json::from_value::<AgentAction>(value.clone()).ok()? {
-        AgentAction::Attack { monster_id, .. } => Some(monster_id),
-        _ => None,
+pub fn parse_attack_action(
+    value: &serde_json::Value,
+) -> Result<Option<(String, super::skill_dodge::SkillReactions)>, String> {
+    if value.get("type").and_then(serde_json::Value::as_str) != Some("attack") {
+        return Ok(None);
+    }
+    match AgentAction::deserialize(value) {
+        Ok(AgentAction::Attack {
+            monster_id,
+            on_skill,
+            ..
+        }) => Ok(Some((
+            monster_id,
+            super::skill_dodge::parse_skill_reactions(&on_skill)?,
+        ))),
+        Ok(_) => Ok(None),
+        Err(err) => Err(format!("invalid attack action: {err}")),
     }
 }
 
@@ -4405,6 +4423,7 @@ mod tests {
                 monster_id: "m21".to_string(),
                 sprint: None,
                 skill: None,
+                on_skill: std::collections::HashMap::new(),
             },
             AgentAction::Use {
                 item: "torch".to_string(),

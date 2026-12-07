@@ -5,8 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent_client::driver::{
-    adventurer_actions, attack_target, format_event, run_actions, tick_combat,
-    walk_stopping_on_attack, LostReason, WalkTo, Walked,
+    adventurer_actions, combat_stop_reason, execute_skill_reaction, format_event,
+    next_threatening_skill, parse_attack_action, parse_skill_reactions, run_actions, tick_combat,
+    walk_stopping_on_attack, LostReason, SkillReaction, SkillReactionOutcome, SkillReactions,
+    WalkTo, Walked,
 };
 use agent_client::google_auth::{
     home_dir, resolve_cache_path, DeviceSignIn, GoogleAuth, GoogleAuthConfig,
@@ -263,24 +265,60 @@ struct Accounts {
     entries: HashMap<Option<String>, SignIn>,
 }
 
+struct SkillGuardSpec {
+    target: String,
+    sprint: Option<bool>,
+    retreat: u32,
+    on_skill: SkillReactions,
+    handled_casts: HashSet<u64>,
+}
+
+impl SkillGuardSpec {
+    fn still_fighting_message(&self) -> String {
+        format!(
+            "Still fighting {}; call attack again to continue.",
+            self.target
+        )
+    }
+}
+
+struct SkillGuard {
+    task: JoinHandle<()>,
+    in_flight_cast: Arc<Mutex<Option<u64>>>,
+}
+
 pub struct Game {
     server: String,
     world: World,
     accounts: Mutex<Accounts>,
     session: Mutex<Option<Session>>,
     shown: Mutex<HashSet<String>>,
+    skill_guard: Mutex<Option<SkillGuard>>,
+}
+
+struct FightRequest<'a> {
+    monster_id: &'a str,
+    sprint: Option<bool>,
+    retreat_hp_percent: Option<u32>,
+    continue_attackers: bool,
+    on_skill: &'a SkillReactions,
+    waiting_cast: Option<u64>,
+    deadline: tokio::time::Instant,
 }
 
 enum FightOutcome {
     Cleared,
     Stopped(String),
+    TimedOut(SkillGuardSpec),
 }
 
 impl FightOutcome {
+    #[cfg(test)]
     fn into_message(self) -> String {
         match self {
             Self::Cleared => "The fight is over.".to_string(),
             Self::Stopped(reason) => reason,
+            Self::TimedOut(spec) => spec.still_fighting_message(),
         }
     }
 }
@@ -295,6 +333,89 @@ impl Game {
             accounts: Mutex::new(Accounts::default()),
             session: Mutex::new(None),
             shown: Mutex::new(HashSet::new()),
+            skill_guard: Mutex::new(None),
+        }
+    }
+
+    async fn cancel_skill_guard(&self) -> Option<u64> {
+        let guard = self.skill_guard.lock().await.take()?;
+        guard.task.abort();
+        let _ = guard.task.await;
+        let in_flight = *guard.in_flight_cast.lock().await;
+        in_flight
+    }
+
+    async fn arm_skill_guard(&self, state: Arc<Mutex<SharedState>>, spec: SkillGuardSpec) {
+        self.cancel_skill_guard().await;
+        if spec.on_skill.is_empty() {
+            return;
+        }
+        let in_flight_cast = Arc::new(Mutex::new(None));
+        let task = tokio::spawn(Self::watch_skills_between_turns(
+            state,
+            spec,
+            Arc::clone(&in_flight_cast),
+        ));
+        *self.skill_guard.lock().await = Some(SkillGuard {
+            task,
+            in_flight_cast,
+        });
+    }
+
+    async fn watch_skills_between_turns(
+        state: Arc<Mutex<SharedState>>,
+        mut spec: SkillGuardSpec,
+        in_flight_cast: Arc<Mutex<Option<u64>>>,
+    ) {
+        let combat_notify = state.lock().await.combat_notify.clone();
+        loop {
+            let pending_skill = {
+                let mut s = state.lock().await;
+                if combat_stop_reason(&s, spec.retreat).is_some() {
+                    let _ = s.stop_auto_attack().await;
+                    return;
+                }
+                if !s.in_game
+                    || !s.monster_alive(&spec.target)
+                    || !s.is_auto_attacking(&spec.target)
+                {
+                    return;
+                }
+                next_threatening_skill(&s, &spec.target, &spec.on_skill, &spec.handled_casts)
+            };
+            if let Some((cast, reaction)) = pending_skill {
+                spec.handled_casts.insert(cast.cast_id);
+                *in_flight_cast.lock().await = Some(cast.cast_id);
+                let outcome = execute_skill_reaction(
+                    &state,
+                    &cast,
+                    reaction,
+                    spec.sprint,
+                    spec.retreat,
+                    cast.settle_at() + Duration::from_secs(1),
+                )
+                .await;
+                *in_flight_cast.lock().await = None;
+                match outcome {
+                    SkillReactionOutcome::Stop(reason) => {
+                        state
+                            .lock()
+                            .await
+                            .push_agent_event(format!("[SkillDodge] {reason}"));
+                        return;
+                    }
+                    SkillReactionOutcome::Handled => {
+                        if !tick_combat(&state, &spec.target, spec.sprint).await {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
+            tokio::select! {
+                _ = combat_notify.notified() => {},
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {},
+            }
         }
     }
 
@@ -416,6 +537,7 @@ impl Game {
 
     pub async fn enter(&self, wanted: Option<&str>) -> anyhow::Result<String> {
         let started = Instant::now();
+        self.cancel_skill_guard().await;
         let prev = self.session.lock().await.take();
         if let Some(prev) = prev {
             prev.close().await;
@@ -530,21 +652,27 @@ impl Game {
         Ok(out)
     }
 
-    /// Returns when the fight ends, health runs low, or the turn runs out.
+    /// Returns when the fight ends, health runs low, a skill stops combat, or the turn runs out.
+    #[cfg(test)]
     async fn fight(
         state: &Arc<Mutex<SharedState>>,
         monster_id: &str,
         sprint: Option<bool>,
         retreat_hp_percent: Option<u32>,
         continue_attackers: bool,
+        on_skill: &SkillReactions,
     ) -> String {
         Self::fight_until(
             state,
-            monster_id,
-            sprint,
-            retreat_hp_percent,
-            continue_attackers,
-            tokio::time::Instant::now() + ATTACK_TURN,
+            FightRequest {
+                monster_id,
+                sprint,
+                retreat_hp_percent,
+                continue_attackers,
+                on_skill,
+                waiting_cast: None,
+                deadline: tokio::time::Instant::now() + ATTACK_TURN,
+            },
             &mut HashSet::new(),
         )
         .await
@@ -553,44 +681,89 @@ impl Game {
 
     async fn fight_until(
         state: &Arc<Mutex<SharedState>>,
-        monster_id: &str,
-        sprint: Option<bool>,
-        retreat_hp_percent: Option<u32>,
-        continue_attackers: bool,
-        deadline: tokio::time::Instant,
+        req: FightRequest<'_>,
         cleared: &mut HashSet<String>,
     ) -> FightOutcome {
-        let retreat = retreat_hp_percent
+        let retreat = req
+            .retreat_hp_percent
             .unwrap_or(DEFAULT_RETREAT_HP_PERCENT)
             .min(100);
         let combat_notify = state.lock().await.combat_notify.clone();
-        let mut target = monster_id.to_string();
+        let mut target = req.monster_id.to_string();
+        let mut waiting_cast = req.waiting_cast;
+        let mut handled_casts = HashSet::new();
+        let make_timed_out = |target: String, handled_casts: HashSet<u64>| {
+            FightOutcome::TimedOut(SkillGuardSpec {
+                target,
+                sprint: req.sprint,
+                retreat,
+                on_skill: req.on_skill.clone(),
+                handled_casts,
+            })
+        };
         loop {
-            {
+            let (pending_skill, hold_until) = {
                 let mut s = state.lock().await;
-                let stop_reason = match &s.self_player {
-                    None => Some("You are no longer in the world."),
-                    Some(me) if me.health == 0 => Some("You are defeated."),
-                    Some(me) if me.petrified => {
-                        Some("You are turned to stone; the attack stopped.")
-                    }
-                    Some(me) if me.health * 100 < me.max_health * retreat => {
-                        Some("Your health is below the retreat threshold; the attack stopped.")
-                    }
-                    Some(_) => None,
-                };
-                if let Some(reason) = stop_reason {
+                if let Some(reason) = combat_stop_reason(&s, retreat) {
                     let _ = s.stop_auto_attack().await;
                     return FightOutcome::Stopped(reason.to_string());
                 }
+                let pending_skill =
+                    next_threatening_skill(&s, &target, req.on_skill, &handled_casts);
+                let hold_until = if pending_skill.is_some() {
+                    waiting_cast = None;
+                    None
+                } else if let Some(cast_id) = waiting_cast {
+                    match s.active_monster_skill(cast_id) {
+                        Some(cast) => Some(cast.settle_at()),
+                        None => {
+                            waiting_cast = None;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                (pending_skill, hold_until)
+            };
+            if let Some((cast, reaction)) = pending_skill {
+                handled_casts.insert(cast.cast_id);
+                if let SkillReactionOutcome::Stop(reason) = execute_skill_reaction(
+                    state,
+                    &cast,
+                    reaction,
+                    req.sprint,
+                    retreat,
+                    req.deadline,
+                )
+                .await
+                {
+                    return FightOutcome::Stopped(reason);
+                }
+                continue;
             }
-            if !tick_combat(state, &target, sprint).await {
+            if let Some(settle_at) = hold_until {
+                let now = tokio::time::Instant::now();
+                if now >= req.deadline {
+                    return make_timed_out(target, handled_casts);
+                }
+                let wait = settle_at
+                    .min(req.deadline)
+                    .saturating_duration_since(now)
+                    .min(Duration::from_millis(250));
+                tokio::select! {
+                    _ = combat_notify.notified() => {},
+                    _ = tokio::time::sleep(wait) => {},
+                }
+                continue;
+            }
+            if !tick_combat(state, &target, req.sprint).await {
                 let mut s = state.lock().await;
                 if s.monster_alive(&target) {
                     s.forget_combat(&target);
                 } else {
                     cleared.insert(target.clone());
-                    if continue_attackers {
+                    if req.continue_attackers {
                         if let Some(next_id) = s.next_attacker() {
                             drop(s);
                             target = next_id;
@@ -600,11 +773,11 @@ impl Game {
                 }
                 return FightOutcome::Cleared;
             }
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let remaining = req
+                .deadline
+                .saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return FightOutcome::Stopped(format!(
-                    "Still fighting {target}; call attack again to continue."
-                ));
+                return make_timed_out(target, handled_casts);
             }
             tokio::select! {
                 _ = combat_notify.notified() => {},
@@ -626,51 +799,107 @@ impl Game {
         monster_id: &str,
         retreat_hp_percent: Option<u32>,
         continue_attackers: Option<bool>,
+        on_skill: Option<HashMap<String, SkillReaction>>,
     ) -> anyhow::Result<String> {
+        let reactions = match on_skill {
+            Some(raw) => parse_skill_reactions(&raw).map_err(anyhow::Error::msg)?,
+            None => HashMap::new(),
+        };
         let state = self.state().await?;
-        let outcome = Self::fight(
+        let waiting_cast = self.cancel_skill_guard().await;
+        let outcome = Self::fight_until(
             &state,
-            monster_id,
-            None,
-            retreat_hp_percent,
-            continue_attackers.unwrap_or(true),
+            FightRequest {
+                monster_id,
+                sprint: None,
+                retreat_hp_percent,
+                continue_attackers: continue_attackers.unwrap_or(true),
+                on_skill: &reactions,
+                waiting_cast,
+                deadline: tokio::time::Instant::now() + ATTACK_TURN,
+            },
+            &mut HashSet::new(),
         )
         .await;
-        Ok(Self::report(&state, &outcome).await)
+        let message = self.finish_fight_outcome(&state, outcome).await;
+        Ok(Self::report(&state, &message).await)
+    }
+
+    async fn finish_fight_outcome(
+        &self,
+        state: &Arc<Mutex<SharedState>>,
+        outcome: FightOutcome,
+    ) -> String {
+        match outcome {
+            FightOutcome::Cleared => "The fight is over.".to_string(),
+            FightOutcome::Stopped(reason) => reason,
+            FightOutcome::TimedOut(spec) => {
+                let message = spec.still_fighting_message();
+                self.arm_skill_guard(Arc::clone(state), spec).await;
+                message
+            }
+        }
     }
 
     /// Attacks in an `act` batch run sequentially within one turn budget.
     pub async fn act(&self, actions: &[serde_json::Value]) -> anyhow::Result<String> {
+        let parsed_attacks: Vec<Option<(String, SkillReactions)>> = actions
+            .iter()
+            .map(parse_attack_action)
+            .collect::<Result<_, _>>()
+            .map_err(anyhow::Error::msg)?;
         let state = self.state().await?;
-        let outcome = Self::run_act_sequence(&state, actions).await;
+        let waiting_cast = self.cancel_skill_guard().await;
+        let (outcome, guard) =
+            Self::run_act_sequence_outcome(&state, actions, &parsed_attacks, waiting_cast).await;
+        if let Some(spec) = guard {
+            self.arm_skill_guard(Arc::clone(&state), spec).await;
+        }
         Ok(Self::report(&state, &outcome).await)
     }
 
+    #[cfg(test)]
     async fn run_act_sequence(
         state: &Arc<Mutex<SharedState>>,
         actions: &[serde_json::Value],
     ) -> String {
+        let parsed: Vec<Option<(String, SkillReactions)>> = actions
+            .iter()
+            .map(|a| parse_attack_action(a).unwrap())
+            .collect();
+        Self::run_act_sequence_outcome(state, actions, &parsed, None)
+            .await
+            .0
+    }
+
+    async fn run_act_sequence_outcome(
+        state: &Arc<Mutex<SharedState>>,
+        actions: &[serde_json::Value],
+        parsed_attacks: &[Option<(String, SkillReactions)>],
+        mut waiting_cast: Option<u64>,
+    ) -> (String, Option<SkillGuardSpec>) {
+        let empty_reactions = HashMap::new();
         let mut deadline: Option<tokio::time::Instant> = None;
         let mut cleared = HashSet::new();
         let mut outcome = String::new();
         let mut start = 0;
         while start < actions.len() {
-            let next_attack = actions[start..]
-                .iter()
-                .enumerate()
-                .find_map(|(offset, action)| {
-                    attack_target(action).map(|id| (start + offset + 1, id))
-                });
-            let (end, trailing_target) = match next_attack {
-                Some((end, id)) => (end, Some(id)),
-                None => (actions.len(), None),
+            let next_attack =
+                parsed_attacks[start..]
+                    .iter()
+                    .enumerate()
+                    .find_map(|(offset, parsed)| {
+                        parsed
+                            .as_ref()
+                            .map(|(id, reactions)| (start + offset + 1, id.as_str(), reactions))
+                    });
+            let (end, trailing_target, reactions) = match next_attack {
+                Some((end, id, reactions)) => (end, Some(id), reactions),
+                None => (actions.len(), None, &empty_reactions),
             };
             let mut chunk = &actions[start..end];
             start = end;
-            if trailing_target
-                .as_deref()
-                .is_some_and(|id| cleared.contains(id))
-            {
+            if trailing_target.is_some_and(|id| cleared.contains(id)) {
                 chunk = &chunk[..chunk.len() - 1];
             }
             if chunk.is_empty() {
@@ -679,15 +908,31 @@ impl Game {
             if let Some((monster_id, sprint)) = run_actions(state, chunk, may_say).await {
                 let limit =
                     *deadline.get_or_insert_with(|| tokio::time::Instant::now() + ATTACK_TURN);
-                match Self::fight_until(state, &monster_id, sprint, None, true, limit, &mut cleared)
-                    .await
+                match Self::fight_until(
+                    state,
+                    FightRequest {
+                        monster_id: &monster_id,
+                        sprint,
+                        retreat_hp_percent: None,
+                        continue_attackers: true,
+                        on_skill: reactions,
+                        waiting_cast: waiting_cast.take(),
+                        deadline: limit,
+                    },
+                    &mut cleared,
+                )
+                .await
                 {
-                    res @ FightOutcome::Cleared => outcome = res.into_message(),
-                    FightOutcome::Stopped(reason) => return reason,
+                    FightOutcome::Cleared => outcome = "The fight is over.".to_string(),
+                    FightOutcome::Stopped(reason) => return (reason, None),
+                    FightOutcome::TimedOut(spec) => {
+                        let msg = spec.still_fighting_message();
+                        return (msg, Some(spec));
+                    }
                 }
             }
         }
-        outcome
+        (outcome, None)
     }
 
     /// One line per action, or the full text of those mentioning `about`.
@@ -726,6 +971,7 @@ impl Game {
         stop_on_attack: bool,
     ) -> anyhow::Result<String> {
         let state = self.state().await?;
+        self.cancel_skill_guard().await;
         let (x, z, floor) = state
             .lock()
             .await
@@ -846,6 +1092,7 @@ impl Game {
     }
 
     pub async fn leave(&self) -> String {
+        self.cancel_skill_guard().await;
         let session = self.session.lock().await.take();
         match session {
             Some(session) => {
@@ -876,6 +1123,7 @@ async fn refused_build() -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::{may_say, quiet};
+    use std::collections::HashMap;
 
     #[test]
     fn only_player_chat_commands_pass() {
@@ -1162,7 +1410,7 @@ mod tests {
         use onlinerpg_shared::ClientMessage;
 
         let (state, mut rx) = fight_test_state();
-        let outcome = Game::fight(&state, "m1", None, None, true).await;
+        let outcome = Game::fight(&state, "m1", None, None, true, &HashMap::new()).await;
         assert_eq!(outcome, "Still fighting m1; call attack again to continue.");
 
         let cmds = drain_commands(&mut rx);
@@ -1192,7 +1440,7 @@ mod tests {
             hit_state.lock().await.push_event(monster_attack("m1", 20));
         });
 
-        let outcome = Game::fight(&state, "m1", None, Some(30), true).await;
+        let outcome = Game::fight(&state, "m1", None, Some(30), true, &HashMap::new()).await;
         assert_eq!(
             outcome,
             "Your health is below the retreat threshold; the attack stopped."
@@ -1210,7 +1458,7 @@ mod tests {
         let started = tokio::time::Instant::now();
         spawn_kills(&state, &["m1"]);
 
-        let outcome = Game::fight(&state, "m1", None, None, true).await;
+        let outcome = Game::fight(&state, "m1", None, None, true, &HashMap::new()).await;
         assert_eq!(outcome, "The fight is over.");
         assert!(started.elapsed() < Duration::from_millis(500));
         assert_eq!(stopped_attacks(&mut rx), [1]);
@@ -1243,7 +1491,7 @@ mod tests {
         }
         spawn_kills(&state, &["m1", "m2"]);
 
-        let outcome = Game::fight(&state, "m1", None, None, true).await;
+        let outcome = Game::fight(&state, "m1", None, None, true, &HashMap::new()).await;
         assert_eq!(outcome, "The fight is over.");
         assert_eq!(started_attacks(&mut rx), ["m1", "m2"]);
     }
@@ -1261,7 +1509,7 @@ mod tests {
         }
         spawn_kills(&state, &["m1"]);
 
-        let outcome = Game::fight(&state, "m1", None, None, false).await;
+        let outcome = Game::fight(&state, "m1", None, None, false, &HashMap::new()).await;
         assert_eq!(outcome, "The fight is over.");
         assert_eq!(started_attacks(&mut rx), ["m1"]);
     }
@@ -1279,7 +1527,7 @@ mod tests {
         }
         spawn_kills(&state, &["m1"]);
 
-        let outcome = Game::fight(&state, "m1", None, None, true).await;
+        let outcome = Game::fight(&state, "m1", None, None, true, &HashMap::new()).await;
         assert_eq!(outcome, "Still fighting m2; call attack again to continue.");
         assert_eq!(started_attacks(&mut rx), ["m1", "m2"]);
         assert!(state.lock().await.is_auto_attacking("m2"));
@@ -1417,5 +1665,260 @@ MP: 55/55";
         assert_eq!(full_omitted, 0);
         assert!(full.contains("Dungeon: Old Crypt"));
         assert!(full.contains("Place: Moonthread Tailor"));
+    }
+
+    fn rune_slash_started(monster_id: &str) -> onlinerpg_shared::ServerMessage {
+        onlinerpg_shared::ServerMessage::MonsterSkillStarted {
+            monster_id: monster_id.into(),
+            skill: onlinerpg_shared::monster_ai::MonsterSkillId::RuneSlash,
+            rotation: -std::f32::consts::FRAC_PI_2,
+            range: 4.0,
+            half_angle: std::f32::consts::FRAC_PI_4,
+            spots: vec![],
+            spot_radius: 0.0,
+        }
+    }
+
+    async fn pump_dodge_and_resume(
+        state: &std::sync::Arc<tokio::sync::Mutex<agent_client::state::SharedState>>,
+        rx: &mut tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+        kill_on_resume: bool,
+    ) -> (bool, bool) {
+        use onlinerpg_shared::messages::MoveStatus;
+        use onlinerpg_shared::{ClientMessage, Position, ServerMessage};
+
+        let mut moved_behind = false;
+        let mut resumed_attack = false;
+        for _ in 0..40 {
+            let Some(cmd) = rx.recv().await else {
+                break;
+            };
+            match cmd {
+                ClientMessage::PlayerMoveGoal {
+                    request_id, x, z, ..
+                } => {
+                    if x > 1.0 {
+                        moved_behind = true;
+                    }
+                    state
+                        .lock()
+                        .await
+                        .push_event(ServerMessage::PlayerMoveProgress {
+                            request_id,
+                            position: Position { x, y: 0.0, z },
+                            rotation: 0.0,
+                            floor_level: 0,
+                            next_waypoint: 0,
+                            speed: 0.0,
+                            server_time_ms: 0,
+                            status: MoveStatus::Arrived,
+                        });
+                }
+                ClientMessage::StartPlayerAttack { monster_id, .. } if moved_behind => {
+                    assert_eq!(monster_id, "m1");
+                    resumed_attack = true;
+                    if kill_on_resume {
+                        state.lock().await.push_event(ServerMessage::MonsterDead {
+                            monster_id: "m1".into(),
+                            dropped_weapon_item_def_id: None,
+                        });
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        (moved_behind, resumed_attack)
+    }
+
+    fn test_guard_spec(on_skill: agent_client::driver::SkillReactions) -> super::SkillGuardSpec {
+        super::SkillGuardSpec {
+            target: "m1".into(),
+            sprint: None,
+            retreat: 30,
+            on_skill,
+            handled_casts: std::collections::HashSet::new(),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_stops_immediately_on_declared_stop_skill_reaction() {
+        use super::Game;
+        use agent_client::driver::SkillReaction;
+        use onlinerpg_shared::monster_ai::MonsterSkillId;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let cast_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            cast_state.lock().await.push_event(rune_slash_started("m1"));
+        });
+
+        let started = tokio::time::Instant::now();
+        let on_skill = HashMap::from([(MonsterSkillId::RuneSlash, SkillReaction::Stop)]);
+        let outcome = Game::fight(&state, "m1", None, None, true, &on_skill).await;
+        assert!(
+            outcome.contains("Stopped: m1 is winding up RuneSlash"),
+            "{outcome}"
+        );
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(stopped_attacks(&mut rx), [1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_dodges_behind_on_declared_skill_and_resumes_after_strike() {
+        use super::Game;
+        use agent_client::driver::SkillReaction;
+        use onlinerpg_shared::monster_ai::MonsterSkillId;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            sim_state.lock().await.push_event(rune_slash_started("m1"));
+            pump_dodge_and_resume(&sim_state, &mut rx, true).await
+        });
+
+        let on_skill = HashMap::from([(MonsterSkillId::RuneSlash, SkillReaction::Behind)]);
+        let outcome = Game::fight(&state, "m1", None, None, true, &on_skill).await;
+        let (moved_behind, resumed_attack) = sim.await.unwrap();
+        assert_eq!(outcome, "The fight is over.");
+        assert!(moved_behind, "expected move goal behind caster (+x)");
+        assert!(
+            resumed_attack,
+            "expected auto-attack to resume after strike settled"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_without_on_skill_does_not_auto_dodge() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let cast_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            cast_state.lock().await.push_event(rune_slash_started("m1"));
+        });
+
+        let outcome = Game::fight(&state, "m1", None, None, true, &HashMap::new()).await;
+        assert_eq!(outcome, "Still fighting m1; call attack again to continue.");
+        let cmds = drain_commands(&mut rx);
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, ClientMessage::PlayerMoveGoal { .. })),
+            "unexpected dodge move without on_skill: {cmds:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn act_honors_on_skill_on_attack_action() {
+        use super::Game;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, _rx) = fight_test_state();
+        let cast_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            cast_state.lock().await.push_event(rune_slash_started("m1"));
+        });
+
+        let actions = [serde_json::json!({
+            "type": "attack",
+            "target": "m1",
+            "on_skill": { "rune_slash": "stop" }
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        assert!(
+            outcome.contains("Stopped: m1 is winding up RuneSlash"),
+            "{outcome}"
+        );
+    }
+
+    #[test]
+    fn act_rejects_invalid_on_skill_reaction_value() {
+        let bad = serde_json::json!({
+            "type": "attack",
+            "target": "m1",
+            "on_skill": { "rune_slash": "backflip" }
+        });
+        assert!(agent_client::driver::parse_attack_action(&bad).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skill_guard_dodges_between_turns_and_resumes_auto_attack() {
+        use super::Game;
+        use agent_client::driver::{tick_combat, SkillReaction};
+        use onlinerpg_shared::monster_ai::MonsterSkillId;
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::sync::Mutex;
+
+        let (state, mut rx) = fight_test_state();
+        assert!(tick_combat(&state, "m1", None).await);
+        let _ = drain_commands(&mut rx);
+
+        let on_skill = HashMap::from([(MonsterSkillId::RuneSlash, SkillReaction::Behind)]);
+        let guard = tokio::spawn(Game::watch_skills_between_turns(
+            Arc::clone(&state),
+            test_guard_spec(on_skill),
+            Arc::new(Mutex::new(None)),
+        ));
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        state.lock().await.push_event(rune_slash_started("m1"));
+
+        let (moved_behind, resumed_attack) = pump_dodge_and_resume(&state, &mut rx, false).await;
+        guard.abort();
+        assert!(
+            moved_behind,
+            "expected between-turn dodge move behind caster"
+        );
+        assert!(
+            resumed_attack,
+            "expected between-turn guard to resume auto-attack after strike"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skill_guard_stop_reaction_ends_auto_attack_and_records_event() {
+        use super::Game;
+        use agent_client::driver::{tick_combat, SkillReaction};
+        use onlinerpg_shared::monster_ai::MonsterSkillId;
+        use std::sync::Arc;
+        use std::time::Duration;
+        use tokio::sync::Mutex;
+
+        let (state, mut rx) = fight_test_state();
+        assert!(tick_combat(&state, "m1", None).await);
+        let _ = drain_commands(&mut rx);
+
+        let on_skill = HashMap::from([(MonsterSkillId::RuneSlash, SkillReaction::Stop)]);
+        let guard = tokio::spawn(Game::watch_skills_between_turns(
+            Arc::clone(&state),
+            test_guard_spec(on_skill),
+            Arc::new(Mutex::new(None)),
+        ));
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        state.lock().await.push_event(rune_slash_started("m1"));
+
+        guard.await.unwrap();
+        assert!(!state.lock().await.is_auto_attacking("m1"));
+        assert_eq!(stopped_attacks(&mut rx), [1]);
+        let events = Game::take_events(&mut *state.lock().await);
+        assert!(
+            events.contains("[SkillDodge] Stopped: m1 is winding up RuneSlash"),
+            "{events}"
+        );
     }
 }

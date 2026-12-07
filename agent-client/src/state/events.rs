@@ -427,6 +427,23 @@ impl SharedState {
         }
     }
 
+    fn clear_active_monster_skill(
+        &mut self,
+        monster_id: &str,
+        skill: onlinerpg_shared::monster_ai::MonsterSkillId,
+    ) -> bool {
+        if self
+            .active_monster_skills
+            .get(monster_id)
+            .is_some_and(|c| c.skill == skill)
+        {
+            self.active_monster_skills.remove(monster_id);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn push_event(&mut self, msg: ServerMessage) -> EventUrgency {
         if let ServerMessage::WorldUpdate {
             world_epoch,
@@ -477,6 +494,7 @@ impl SharedState {
                     drop(world);
                     self.nearby_players.clear();
                     self.nearby_monsters.clear();
+                    self.active_monster_skills.clear();
                     self.ground_items.clear();
                     self.campfires.clear();
                     self.stalls.clear();
@@ -613,6 +631,7 @@ impl SharedState {
                 self.respawn_options_requested = false;
                 self.ability_ready_at.clear();
                 self.buff_expires_at.clear();
+                self.active_monster_skills.clear();
                 self.player_trade = Default::default();
                 self.set_self_fishing(false);
                 self.fishing_retry_at = None;
@@ -939,15 +958,56 @@ impl SharedState {
                     self.combat_notify.notify_one();
                 }
             }
-            ServerMessage::MonsterSkillStruck {
+            ServerMessage::MonsterSkillStarted {
                 monster_id,
-                victims,
+                skill,
+                rotation,
+                range,
+                spots,
+                spot_radius,
                 ..
             } => {
+                if let Some(monster) = self.nearby_monsters.get(monster_id) {
+                    let strike_ms = onlinerpg_shared::monster_ai::skill_by_id(*skill).strike_ms;
+                    self.next_skill_cast_id = self.next_skill_cast_id.wrapping_add(1);
+                    let cast = ActiveMonsterSkill {
+                        cast_id: self.next_skill_cast_id,
+                        monster_id: monster_id.clone(),
+                        monster_type: monster.monster_type.clone(),
+                        skill: *skill,
+                        origin: monster.position,
+                        floor_level: monster.floor_level,
+                        rotation: *rotation,
+                        range: *range,
+                        spots: spots.clone(),
+                        spot_radius: *spot_radius,
+                        strike_at: tokio::time::Instant::now()
+                            + Duration::from_secs_f32(strike_ms / 1000.0),
+                    };
+                    self.active_monster_skills.insert(monster_id.clone(), cast);
+                    self.combat_notify.notify_one();
+                }
+            }
+            ServerMessage::MonsterSkillStruck {
+                monster_id,
+                skill,
+                victims,
+                burn,
+            } => {
+                let wake = !*burn && self.clear_active_monster_skill(monster_id, *skill);
                 for v in victims {
                     self.set_player_health(&v.player_id, v.current_health);
                 }
-                if self.record_combat_victims(monster_id, victims.iter().map(|v| &v.player_id)) {
+                if self.record_combat_victims(monster_id, victims.iter().map(|v| &v.player_id))
+                    || wake
+                {
+                    self.combat_notify.notify_one();
+                }
+            }
+            ServerMessage::MonsterSkillReflected {
+                monster_id, skill, ..
+            } => {
+                if self.clear_active_monster_skill(monster_id, *skill) {
                     self.combat_notify.notify_one();
                 }
             }
@@ -1315,25 +1375,29 @@ impl SharedState {
             }
             ServerMessage::MonsterDead { monster_id, .. } => {
                 self.combat_monsters.remove(monster_id);
+                let had_skill = self.active_monster_skills.remove(monster_id).is_some();
                 if let Some(monster) = self.nearby_monsters.get_mut(monster_id) {
                     monster.health = 0;
                     monster.state = MonsterState::Dead;
                 }
-                if self
-                    .active_auto_attack
-                    .as_ref()
-                    .is_none_or(|a| a.monster_id == *monster_id)
+                if had_skill
+                    || self
+                        .active_auto_attack
+                        .as_ref()
+                        .is_none_or(|a| a.monster_id == *monster_id)
                 {
                     self.combat_notify.notify_one();
                 }
             }
             ServerMessage::MonsterRemoved { monster_id } => {
                 self.combat_monsters.remove(monster_id);
+                let had_skill = self.active_monster_skills.remove(monster_id).is_some();
                 self.forget_monster(monster_id);
-                if self
-                    .active_auto_attack
-                    .as_ref()
-                    .is_none_or(|a| a.monster_id == *monster_id)
+                if had_skill
+                    || self
+                        .active_auto_attack
+                        .as_ref()
+                        .is_none_or(|a| a.monster_id == *monster_id)
                 {
                     self.combat_notify.notify_one();
                 }

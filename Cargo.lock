@@ -22,6 +22,7 @@ dependencies = [
  "onlinerpg-terrain",
  "rand 0.8.5",
  "reqwest",
+ "schemars",
  "serde",
  "serde_json",
  "tar",

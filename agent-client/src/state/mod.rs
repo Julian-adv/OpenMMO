@@ -282,6 +282,29 @@ fn compass_16_index(bearing_deg: f32) -> usize {
     ((bearing_deg + 11.25) / 22.5).floor() as usize % 16
 }
 
+#[derive(Debug, Clone)]
+pub struct ActiveMonsterSkill {
+    pub cast_id: u64,
+    pub monster_id: String,
+    pub monster_type: String,
+    pub skill: onlinerpg_shared::monster_ai::MonsterSkillId,
+    pub origin: Position,
+    pub floor_level: i8,
+    pub rotation: f32,
+    pub range: f32,
+    pub spots: Vec<Position>,
+    pub spot_radius: f32,
+    pub strike_at: tokio::time::Instant,
+}
+
+impl ActiveMonsterSkill {
+    pub const SETTLE_MARGIN: std::time::Duration = std::time::Duration::from_millis(250);
+
+    pub fn settle_at(&self) -> tokio::time::Instant {
+        self.strike_at + Self::SETTLE_MARGIN
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct WatchMarker {
     pub x: f32,
@@ -612,6 +635,8 @@ pub struct SharedState {
     out_of_range_retries: Option<(String, u8)>,
     last_face_rotation: Option<f32>,
     pub combat_notify: Arc<Notify>,
+    active_monster_skills: HashMap<String, ActiveMonsterSkill>,
+    next_skill_cast_id: u64,
     ability_ready_at: HashMap<AbilityId, tokio::time::Instant>,
     buff_expires_at: HashMap<AbilityId, tokio::time::Instant>,
     /// Notified when an urgent event arrives
@@ -810,6 +835,8 @@ impl SharedState {
             out_of_range_retries: None,
             last_face_rotation: None,
             combat_notify: Arc::new(Notify::new()),
+            active_monster_skills: HashMap::new(),
+            next_skill_cast_id: 0,
             ability_ready_at: HashMap::new(),
             buff_expires_at: HashMap::new(),
             urgent_notify: Arc::new(Notify::new()),
@@ -819,6 +846,28 @@ impl SharedState {
             wake_urgency: EventUrgency::Noise,
             live_wake: false,
         }
+    }
+
+    pub fn active_monster_skill_for(&self, monster_id: &str) -> Option<&ActiveMonsterSkill> {
+        let now = tokio::time::Instant::now();
+        self.active_monster_skills
+            .get(monster_id)
+            .filter(|cast| cast.floor_level == self.self_floor_level && now < cast.settle_at())
+    }
+
+    pub fn active_monster_skills_on_floor(&self) -> impl Iterator<Item = &ActiveMonsterSkill> {
+        let now = tokio::time::Instant::now();
+        let floor = self.self_floor_level;
+        self.active_monster_skills
+            .values()
+            .filter(move |cast| cast.floor_level == floor && now < cast.settle_at())
+    }
+
+    pub fn active_monster_skill(&self, cast_id: u64) -> Option<&ActiveMonsterSkill> {
+        let now = tokio::time::Instant::now();
+        self.active_monster_skills
+            .values()
+            .find(|cast| cast.cast_id == cast_id && now < cast.settle_at())
     }
 
     pub fn active_watch_marker(&self) -> Option<&WatchMarker> {

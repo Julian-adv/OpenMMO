@@ -34,6 +34,7 @@ mod outcome;
 mod player_trade_tests;
 mod posting;
 mod prompt;
+mod skill_dodge;
 mod unload_catch;
 mod walk;
 
@@ -42,6 +43,10 @@ pub(crate) use unload_catch::BUYER as CATCH_BUYER;
 pub use combat::tick_combat;
 pub use prompt::format_event;
 pub(crate) use prompt::player_within_event_range;
+pub use skill_dodge::{
+    combat_stop_reason, execute_skill_reaction, next_threatening_skill, parse_skill_reactions,
+    SkillReaction, SkillReactionOutcome, SkillReactions,
+};
 pub use walk::{walk, walk_stopping_on_attack, LostReason, WalkTo, Walked};
 
 use std::collections::HashSet;
@@ -58,7 +63,7 @@ use crate::state::SharedState;
 use onlinerpg_shared::schedule::ScheduleEntry;
 use onlinerpg_shared::ClientMessage;
 
-pub use action::attack_target;
+pub use action::parse_attack_action;
 pub(crate) use action::wants_reroll;
 pub(crate) use action::Roles;
 use backoff::PromptBackoff;

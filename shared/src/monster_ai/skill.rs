@@ -20,6 +20,43 @@ pub enum MonsterSkillId {
     TailSweep,
 }
 
+impl MonsterSkillId {
+    pub const ALL: [Self; 7] = [
+        Self::RuneSlash,
+        Self::EarthRoar,
+        Self::FormationBreak,
+        Self::Earthquake,
+        Self::CrystalEruption,
+        Self::StoneGaze,
+        Self::TailSweep,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RuneSlash => "rune_slash",
+            Self::EarthRoar => "earth_roar",
+            Self::FormationBreak => "formation_break",
+            Self::Earthquake => "earthquake",
+            Self::CrystalEruption => "crystal_eruption",
+            Self::StoneGaze => "stone_gaze",
+            Self::TailSweep => "tail_sweep",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        let mut normalized = String::with_capacity(raw.len());
+        for c in raw.chars() {
+            if !matches!(c, '_' | '-' | ' ' | '\t') {
+                normalized.push(c.to_ascii_lowercase());
+            }
+        }
+        Self::ALL.into_iter().find(|id| {
+            let mut target = id.as_str().bytes().filter(|&b| b != b'_');
+            normalized.bytes().all(|b| target.next() == Some(b)) && target.next().is_none()
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SkillArea {
     /// Radius and half-angle about the facing locked at cast start.
@@ -552,5 +589,16 @@ mod tests {
         let east = std::f32::consts::FRAC_PI_2;
         assert!(RUNE_SLASH.fan_contains(&origin, east, &at(3.0, 0.0)));
         assert!(!RUNE_SLASH.fan_contains(&origin, east, &at(-3.0, 0.0)));
+    }
+
+    #[test]
+    fn monster_skill_id_roundtrips_and_rejects_wildcards() {
+        for id in MonsterSkillId::ALL {
+            assert_eq!(MonsterSkillId::parse(id.as_str()), Some(id));
+            assert_eq!(MonsterSkillId::parse(&format!("{id:?}")), Some(id));
+        }
+        for bad in ["", "*", "any", "all", "rune_slash_extra"] {
+            assert_eq!(MonsterSkillId::parse(bad), None, "{bad}");
+        }
     }
 }
