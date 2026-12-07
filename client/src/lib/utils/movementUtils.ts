@@ -97,11 +97,16 @@ export function getMovementMode(
   return 'jog'
 }
 
-// Default movement configuration
+// Shared stop blend duration (ms) for local and remote players.
+export const STOP_BLEND_MS = 120
+
+const BASE_MAX_SPEED = 3
+const BASE_RAMP_RATE = BASE_MAX_SPEED / (STOP_BLEND_MS / 1000)
+
 export const DEFAULT_MOVEMENT_CONFIG: MovementConfig = {
-  maxSpeed: 3, // units per second
-  acceleration: 6, // units per second squared
-  deceleration: 6, // units per second squared
+  maxSpeed: BASE_MAX_SPEED,
+  acceleration: BASE_RAMP_RATE,
+  deceleration: BASE_RAMP_RATE,
   arrivalThreshold: 0.05,
 }
 

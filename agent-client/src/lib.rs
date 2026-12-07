@@ -21,6 +21,7 @@ pub mod tales;
 pub mod terrain_http;
 pub mod terrain_snapshots;
 pub mod title_defs;
+pub mod town_places;
 pub mod transcript;
 pub mod update;
 pub mod watch;
@@ -94,6 +95,8 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::JoinSuccess { .. } => "JoinSuccess",
         ServerMessage::WatchWaiting => "WatchWaiting",
         ServerMessage::WatchTarget { .. } => "WatchTarget",
+        ServerMessage::WatchMarker { .. } => "WatchMarker",
+        ServerMessage::WatchCamera { .. } => "WatchCamera",
         ServerMessage::CharacterCreated { .. } => "CharacterCreated",
         ServerMessage::CharacterStatsRolled { .. } => "CharacterStatsRolled",
         ServerMessage::CharacterDeleted { .. } => "CharacterDeleted",

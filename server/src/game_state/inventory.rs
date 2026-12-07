@@ -895,13 +895,16 @@ impl super::GameState {
                 self.send_inventory_snapshot(player_id, snapshot).await;
             }
             Placement::Overweight => {
-                let (position, floor_level) = {
+                let (player_position, floor_level) = {
                     let players = self.players.read().await;
                     match players.get(player_id) {
                         Some(p) => (p.position, p.floor_level),
                         None => return None,
                     }
                 };
+                let position = self
+                    .loot_drop_position(player_position, floor_level, player_position)
+                    .await;
                 self.send_system_message(player_id, "Too heavy to carry — it slips to the ground.")
                     .await;
                 let ground_item = GroundItem {
@@ -2256,14 +2259,23 @@ impl super::GameState {
     ) {
         use std::f32::consts::TAU;
 
-        for item_def_id in item_def_ids {
-            let angle = rand::thread_rng().gen_range(0.0..TAU);
-            let radius = rand::thread_rng().gen_range(min_r..=max_r);
-            let preferred = super::combat::offset_position_at_angle(origin, angle, radius);
-            let position = self
-                .loot_drop_position(origin, floor_level, preferred)
-                .await;
+        if item_def_ids.is_empty() {
+            return;
+        }
+        let mut positions: Vec<_> = {
+            let mut rng = rand::thread_rng();
+            (0..item_def_ids.len())
+                .map(|_| {
+                    let angle = rng.gen_range(0.0..TAU);
+                    let radius = rng.gen_range(min_r..=max_r);
+                    super::combat::offset_position_at_angle(origin, angle, radius)
+                })
+                .collect()
+        };
+        self.loot_drop_positions(origin, floor_level, &mut positions)
+            .await;
 
+        for (item_def_id, position) in item_def_ids.into_iter().zip(positions) {
             let instance_id = self.next_instance_id().await;
             self.spawn_ground_item(GroundItem {
                 instance_id,
@@ -2433,12 +2445,16 @@ impl super::GameState {
         let mut next_ground_id = self.reserve_instance_ids(total).await;
         let audit_actor = self.item_audit_actor(player_id).await;
 
+        let mut positions: Vec<_> = (0..total as usize)
+            .map(|_| drop_landing_position(player_position, rotation))
+            .collect();
+        self.loot_drop_positions(player_position, floor_level, &mut positions)
+            .await;
+        let mut pos_iter = positions.into_iter();
+
         for (plan, &(piles, quantity)) in plans.iter().zip(&shapes) {
             for _ in 0..piles {
-                let preferred = drop_landing_position(player_position, rotation);
-                let position = self
-                    .loot_drop_position(player_position, floor_level, preferred)
-                    .await;
+                let position = pos_iter.next().expect("position per pile");
                 // A lone unit keeps its id on the ground (doc/ITEM_IDS.md).
                 let kept = (!self.item_defs.stackable(&plan.item_def_id) && plan.qty == 1)
                     .then_some(plan.instance_id);
@@ -2475,7 +2491,10 @@ impl super::GameState {
             }
         };
 
-        let position = drop_landing_position(player_position, rotation);
+        let preferred = drop_landing_position(player_position, rotation);
+        let position = self
+            .loot_drop_position(player_position, floor_level, preferred)
+            .await;
 
         let instance_id = self.next_instance_id().await;
         self.spawn_ground_item(GroundItem {

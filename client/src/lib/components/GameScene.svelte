@@ -25,6 +25,9 @@
   import SignpostBubble from './ChatBubble.svelte'
   import HoverNameLabel from './HoverNameLabel.svelte'
   import TargetRing from './TargetRing.svelte'
+  import WatchMarkerBeacon from './WatchMarkerBeacon.svelte'
+  import { watchMarker } from '../stores/watchStore'
+  import { ownPlayerFloor } from '../network/ownFloor'
   import {
     startChatBubbleChecker,
     stopChatBubbleChecker,
@@ -1829,6 +1832,13 @@
     fallbackY={$hoveredNameLabel.position.y}
     drape={$hoveredNameLabel.drape}
     color="#ffd166"
+  />
+{/if}
+
+{#if $watchMarker && ($ownPlayerFloor < 0 ? $watchMarker.floorLevel === $ownPlayerFloor : $watchMarker.floorLevel >= 0)}
+  <WatchMarkerBeacon
+    heightManager={terrainHeightManager}
+    marker={$watchMarker}
   />
 {/if}
 

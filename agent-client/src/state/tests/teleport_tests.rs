@@ -138,6 +138,12 @@ fn bookmarks_are_numbered_with_coordinates_and_matched_by_number_or_name() {
                 x: 800.0,
                 z: 800.0,
             },
+            Bookmark {
+                id: 105,
+                name: "3.오크 굴".into(),
+                x: -1616.0,
+                z: 4918.0,
+            },
         ],
     });
     assert!(s.bookmarks_synced);
@@ -145,19 +151,25 @@ fn bookmarks_are_numbered_with_coordinates_and_matched_by_number_or_name() {
     let view = s.format_world_state();
     assert!(
         view.contains(
-            r#"Your teleport bookmarks: 1. "mine entrance" (120.5, -45.0); 2. "집" (800.0, 800.0)"#
+            r#"Your teleport bookmarks: 1. "mine entrance" (120.5, -45.0); 2. "집" (800.0, 800.0); 3. "3.오크 굴" (-1616.0, 4918.0)"#
         ),
         "{view}"
     );
     assert_eq!(s.bookmark_by_number(1), Some(42));
     assert_eq!(s.bookmark_by_number(2), Some(99));
+    assert_eq!(s.bookmark_by_number(3), Some(105));
     assert_eq!(s.bookmark_by_number(0), None);
-    assert_eq!(s.bookmark_by_number(3), None);
+    assert_eq!(s.bookmark_by_number(4), None);
     assert_eq!(s.bookmark_id("1"), Some(42));
     assert_eq!(s.bookmark_id("\" 1 \""), Some(42));
     assert_eq!(s.bookmark_id("#2"), Some(99));
     assert_eq!(s.bookmark_id("MINE ENTRANCE"), Some(42));
     assert_eq!(s.bookmark_id("\"집\""), Some(99));
     assert_eq!(s.bookmark_id("mineentrance"), Some(42));
+    assert_eq!(s.bookmark_id("오크 굴"), Some(105));
+    assert_eq!(s.bookmark_id("오크굴"), Some(105));
+    assert_eq!(s.bookmark_id("entrance"), Some(42));
+    assert_eq!(s.bookmark_id("0"), None);
+    assert_eq!(s.bookmark_id("4"), None);
     assert_eq!(s.bookmark_id("unknown"), None);
 }

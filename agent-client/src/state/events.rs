@@ -174,7 +174,8 @@ impl SharedState {
             ServerMessage::TradeNotice { .. }
             | ServerMessage::FurnitureSelectionNotice { .. }
             | ServerMessage::MergerRiteCue { .. }
-            | ServerMessage::TradeError { .. } => EventUrgency::Urgent,
+            | ServerMessage::TradeError { .. }
+            | ServerMessage::WatchMarker { .. } => EventUrgency::Urgent,
 
             // State-only: tracked on SharedState, shown in the world state.
             ServerMessage::GoldUpdate { .. }
@@ -191,7 +192,8 @@ impl SharedState {
             | ServerMessage::GroundItemRemoved { .. }
             | ServerMessage::GroundItemQuantityChanged { .. }
             | ServerMessage::GroundItemClaimEnded { .. }
-            | ServerMessage::TradeBusy { .. } => EventUrgency::Noise,
+            | ServerMessage::TradeBusy { .. }
+            | ServerMessage::WatchCamera { .. } => EventUrgency::Noise,
             ServerMessage::FenceVisibility { .. }
             | ServerMessage::EstateChestVisibility { .. } => EventUrgency::Noise,
 
@@ -592,6 +594,7 @@ impl SharedState {
 
         // Update tracked state from certain messages
         let mut slipped: Option<String> = None;
+        let mut quiet_hunger_tick = false;
         match &msg {
             ServerMessage::JoinSuccess { player, is_admin } => {
                 if let Some(id) = self.self_player_id {
@@ -613,6 +616,8 @@ impl SharedState {
                 self.player_trade = Default::default();
                 self.set_self_fishing(false);
                 self.fishing_retry_at = None;
+                self.watch_marker = None;
+                self.watch_camera_yaw = DEFAULT_CAMERA_YAW;
                 // A character saved underground rejoins there (the server
                 // rehydrates it), so adopt the floor instead of assuming 0.
                 self.adopt_floor_level(player.floor_level);
@@ -1418,6 +1423,9 @@ impl SharedState {
                 self.self_gold = Some(*gold);
                 self.gold_replies += 1;
             }
+            ServerMessage::TradeError { .. } => {
+                self.trade_error_replies += 1;
+            }
             ServerMessage::ManaUpdate { mana, max_mana } => {
                 self.self_mana = Some((*mana, *max_mana));
             }
@@ -1430,8 +1438,19 @@ impl SharedState {
                 carry_mult,
                 ..
             } => {
+                use onlinerpg_shared::hunger::SPRINT_WARN_SATIATION;
+                let prev = self.self_hunger;
                 self.self_hunger = Some((*satiation, *state));
                 self.self_carry_mult = *carry_mult;
+                if let Some((prev_sat, prev_state)) = prev {
+                    let band_changed = prev_state != *state;
+                    let crossed_warn =
+                        prev_sat > SPRINT_WARN_SATIATION && *satiation <= SPRINT_WARN_SATIATION;
+                    let gained = *satiation > prev_sat;
+                    if !band_changed && !crossed_warn && !gained {
+                        quiet_hunger_tick = true;
+                    }
+                }
             }
             ServerMessage::DebuffUpdate { ref debuffs } => {
                 self.self_debuffs = debuffs.iter().map(|d| d.id.clone()).collect();
@@ -1920,6 +1939,19 @@ impl SharedState {
                     self.fishing_stance = Some(stance);
                 }
             }
+            ServerMessage::WatchMarker {
+                x, z, floor_level, ..
+            } => {
+                self.watch_marker = Some(WatchMarker {
+                    x: *x,
+                    z: *z,
+                    floor_level: *floor_level,
+                    placed_at: tokio::time::Instant::now(),
+                });
+            }
+            ServerMessage::WatchCamera { yaw } if yaw.is_finite() => {
+                self.watch_camera_yaw = *yaw;
+            }
             _ => {}
         }
 
@@ -1988,6 +2020,8 @@ impl SharedState {
             // A pure state flag; it changes movement gating but is not an LLM
             // event in its own right.
             ServerMessage::TradeBusy { .. } => return urgency,
+            ServerMessage::WatchCamera { .. } => return urgency,
+            ServerMessage::HungerUpdate { .. } if quiet_hunger_tick => return EventUrgency::Noise,
             ServerMessage::PartyPositions { .. } => return urgency,
             // Only a browser seeks a clip to the beat.
             ServerMessage::PlayerDanceSync { .. } => return urgency,

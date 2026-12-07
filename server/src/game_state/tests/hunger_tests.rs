@@ -280,7 +280,7 @@ async fn sustenance_gear_slows_the_activity_drain() {
 }
 
 #[tokio::test]
-async fn activity_drain_announces_only_band_transitions() {
+async fn activity_drain_announces_transitions_and_sync_steps() {
     let game_state = make_test_game_state("decay_bands");
     let (id, mut rx) = make_eater(&game_state, "walker", 301).await;
     drain(&mut rx);
@@ -301,6 +301,24 @@ async fn activity_drain_announces_only_band_transitions() {
     assert!(
         last_hunger_update(&drain(&mut rx)).is_none(),
         "300 → 299 stays quiet"
+    );
+
+    let (id2, mut rx2) = make_eater(&game_state, "sprinter", 401).await;
+    drain(&mut rx2);
+    game_state
+        .record_movement_activity(&[(id2, SPRINT_DRAIN_INTERVAL_SECS, true)])
+        .await;
+    assert_eq!(
+        last_hunger_update(&drain(&mut rx2)).map(|u| (u.0, u.1)),
+        Some((400, HungerState::Normal)),
+        "crossing 401 → 400 warns before sprint stops"
+    );
+    game_state
+        .record_movement_activity(&[(id2, SPRINT_DRAIN_INTERVAL_SECS, true)])
+        .await;
+    assert!(
+        last_hunger_update(&drain(&mut rx2)).is_none(),
+        "400 → 399 stays quiet"
     );
 }
 

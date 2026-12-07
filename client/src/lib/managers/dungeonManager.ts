@@ -445,8 +445,6 @@ class DungeonManager {
    *  the action once the player is within range (see GameSceneDungeonLayer
    *  update). Cleared on arrival, a new movement click, or leaving the dungeon. */
   private pendingPropState: PendingPropAction | null = null
-  /** Self-initiated breaks awaiting their server echo, keyed `depth:propId`. */
-  private selfBrokenProps = new Set<string>()
   /** Whether this session saw the treasure chest open (DungeonChestOpened
    *  broadcast). Drives the lid pose across floor rebuilds. Kept out of
    *  `openedProps` because the chest claim is per-character per night, not
@@ -480,7 +478,6 @@ class DungeonManager {
     this.brokenProps.clear()
     this.openedProps.clear()
     this.cartOffsets.clear()
-    this.selfBrokenProps.clear()
     for (let depth = 0; depth <= this.layouts.length; depth++)
       this.rebuildFloorPassability(depth)
     dungeonPropsResetRevision.update((n) => n + 1)
@@ -672,7 +669,6 @@ class DungeonManager {
     this.brokenProps.clear()
     this.openedProps.clear()
     this.cartOffsets.clear()
-    this.selfBrokenProps.clear()
     this.treasureChestOpenedState = false
     this.openDoors.clear()
     this.id = id
@@ -721,7 +717,6 @@ class DungeonManager {
     this.brokenProps.clear()
     this.openedProps.clear()
     this.cartOffsets.clear()
-    this.selfBrokenProps.clear()
     this.treasureChestOpenedState = false
     this.openDoors.clear()
     this.pendingPropState = null
@@ -822,9 +817,7 @@ class DungeonManager {
     this.brokenProps.set(depth, nextBroken)
     this.openedProps.set(depth, nextOpened)
     this.rebuildFloorPassability(depth)
-    // A reset invalidates unacknowledged self-breaks.
     if (removedState) {
-      this.selfBrokenProps.clear()
       dungeonPropsResetRevision.update((n) => n + 1)
     }
     dungeonPropsRevision.update((n) => n + 1)
@@ -845,14 +838,6 @@ class DungeonManager {
     this.rebuildFloorPassability(depth)
     dungeonPropsRevision.update((n) => n + 1)
     return true
-  }
-
-  noteSelfBreak(depth: number, propId: number) {
-    this.selfBrokenProps.add(`${depth}:${propId}`)
-  }
-
-  consumeSelfBreak(depth: number, propId: number): boolean {
-    return this.selfBrokenProps.delete(`${depth}:${propId}`)
   }
 
   /** Record a live chest open and report whether it was new. */

@@ -7,10 +7,10 @@ import type {
   Position,
 } from '../../network/networkTypes'
 import { shortestWrappedDeltaX, wrapWorldX } from '../../terrain/world-wrap'
+import { STOP_BLEND_MS } from '../../utils/movementUtils'
 
 const SEND_INTERVAL_MS = 200
 const MAX_EXTRAPOLATION_MS = 500
-const STOP_BLEND_MS = 120
 
 type Pose = {
   position: Position

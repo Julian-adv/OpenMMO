@@ -79,7 +79,7 @@ import initWasm, {
 import { createEvent } from './networkEvents'
 import { handleServerMessage, resetTerrainDownloads } from './messageHandlers'
 import { worldView } from './worldView'
-import { setWatchMode, watchMode } from '../stores/watchStore'
+import { clearWatchMarker, setWatchMode, watchMode } from '../stores/watchStore'
 import type {
   AccountCharacter,
   AuthSuccessPayload,
@@ -305,6 +305,7 @@ class NetworkManager {
     }
 
     this.socket.onclose = (event) => {
+      clearWatchMarker()
       resetTeleportEffects()
       worldView.synchronized = false
       resetTerrainDownloads()
@@ -1640,6 +1641,23 @@ class NetworkManager {
     })
   }
 
+  sendWatchMarker(
+    x: number,
+    y: number,
+    z: number,
+    floorLevel: number
+  ): boolean {
+    return this.sendAndSerialize({
+      WatchMarker: { x, y, z, floor_level: floorLevel },
+    })
+  }
+
+  sendWatchCamera(yaw: number): boolean {
+    return this.sendAndSerialize({
+      WatchCamera: { yaw },
+    })
+  }
+
   /// Resolves once the account's character is in view; `onWaiting` fires
   /// while the account has none in the world.
   async requestWatch(
@@ -2004,6 +2022,7 @@ class NetworkManager {
   // --- Connection management ---
 
   disconnect() {
+    clearWatchMarker()
     resetTeleportEffects()
     worldView.synchronized = false
     resetTerrainDownloads()
@@ -2158,6 +2177,7 @@ function allowedWhileWatching(msg: ClientMessage): boolean {
     msg === 'Heartbeat' ||
     msg === 'ResyncWorld' ||
     msg === 'WatchPlaying' ||
-    (typeof msg === 'object' && 'WatchAccount' in msg)
+    (typeof msg === 'object' &&
+      ('WatchAccount' in msg || 'WatchMarker' in msg || 'WatchCamera' in msg))
   )
 }

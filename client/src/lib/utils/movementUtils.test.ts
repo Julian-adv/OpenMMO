@@ -51,9 +51,9 @@ describe('getMovementMode', () => {
 
 describe('getAccelDistance / getDecelDistance', () => {
   it('matches kinematic formula v^2 / (2a) for defaults', () => {
-    // maxSpeed=3, accel=6 → 9 / 12 = 0.75
-    expect(getAccelDistance(DEFAULT_MOVEMENT_CONFIG)).toBeCloseTo(0.75)
-    expect(getDecelDistance(DEFAULT_MOVEMENT_CONFIG)).toBeCloseTo(0.75)
+    // maxSpeed=3, accel=decel=25 (120ms ramp) → 9 / 50 = 0.18
+    expect(getAccelDistance(DEFAULT_MOVEMENT_CONFIG)).toBeCloseTo(0.18)
+    expect(getDecelDistance(DEFAULT_MOVEMENT_CONFIG)).toBeCloseTo(0.18)
   })
 
   it('scales with maxSpeed squared', () => {
@@ -155,10 +155,10 @@ describe('calculateMovementStep', () => {
   it('accelerates from rest during accel phase', () => {
     const target: Position = { x: 100, y: 0, z: 0 }
     const state = initMovementState({ x: 0, y: 0, z: 0 }, target)
-    const dt = 0.1
+    const dt = 0.05
     const result = calculateMovementStep({ x: 0, y: 0, z: 0 }, state, cfg, dt)
-    // newSpeed = 0 + accel * dt = 6 * 0.1 = 0.6
-    expect(result.newSpeed).toBeCloseTo(0.6)
+    // newSpeed = 0 + accel * dt = 25 * 0.05 = 1.25
+    expect(result.newSpeed).toBeCloseTo(1.25)
     expect(result.arrived).toBe(false)
   })
 
@@ -179,7 +179,7 @@ describe('calculateMovementStep', () => {
     const target: Position = { x: 100, y: 0, z: 0 }
     const state = initMovementState({ x: 0, y: 0, z: 0 }, target)
     state.currentSpeed = cfg.maxSpeed
-    // Past accel distance (0.75), far from decel zone
+    // Past accel distance (0.18), far from decel zone
     const result = calculateMovementStep({ x: 50, y: 0, z: 0 }, state, cfg, 0.1)
     expect(result.newSpeed).toBe(cfg.maxSpeed)
   })
@@ -188,15 +188,15 @@ describe('calculateMovementStep', () => {
     const target: Position = { x: 5, y: 0, z: 0 }
     const state = initMovementState({ x: 0, y: 0, z: 0 }, target)
     state.currentSpeed = cfg.maxSpeed
-    // 0.5 remaining < decel distance 0.75
+    // 0.1 remaining < decel distance 0.18
     const result = calculateMovementStep(
-      { x: 4.5, y: 0, z: 0 },
+      { x: 4.9, y: 0, z: 0 },
       state,
       cfg,
-      0.1
+      0.02
     )
     expect(result.newSpeed).toBeLessThan(cfg.maxSpeed)
-    expect(result.newSpeed).toBeCloseTo(cfg.maxSpeed - cfg.deceleration * 0.1)
+    expect(result.newSpeed).toBeCloseTo(cfg.maxSpeed - cfg.deceleration * 0.02)
   })
 
   it('rotates toward target using atan2(dx, dz)', () => {
@@ -257,7 +257,7 @@ describe('calculateMovementStep', () => {
   })
 
   it('moves along normalized direction on diagonals', () => {
-    // Place us past accel zone (traveled > 0.75) and far from decel zone,
+    // Place us past accel zone (traveled > 0.18) and far from decel zone,
     // so we cruise at maxSpeed.
     const start: Position = { x: 0, y: 0, z: 0 }
     const target: Position = { x: 30, y: 0, z: 40 } // distance 50

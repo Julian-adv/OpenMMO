@@ -181,6 +181,67 @@ fn a_dungeon_name_resolves_however_it_is_written() {
     }
 }
 
+#[test]
+fn town_place_name_resolves_and_nearby_npc_takes_precedence() {
+    let (mut s, _rx) = test_state();
+    let me = test_player(-1470.0, 4750.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+
+    assert_eq!(
+        s.resolve_move_target("Moonthread Tailor"),
+        Ok(MoveTarget::Place {
+            name: "Moonthread Tailor".to_string(),
+            x: -1484.5,
+            z: 4791.6,
+            floor: 0,
+        })
+    );
+    // Out-of-sight shopkeeper name routes to their shop.
+    assert_eq!(
+        s.resolve_move_target("Linnea"),
+        Ok(MoveTarget::Place {
+            name: "Moonthread Tailor".to_string(),
+            x: -1484.5,
+            z: 4791.6,
+            floor: 0,
+        })
+    );
+
+    // When the NPC is actually in sight, their live position takes priority.
+    let mut linnea = test_player(-1452.5, 4752.0);
+    linnea.id = PlayerId::from(42);
+    linnea.name = "Linnea".to_string();
+    linnea.is_official_npc = true;
+    s.nearby_players.insert(linnea.id, linnea);
+    assert_eq!(
+        s.resolve_move_target("Linnea"),
+        Ok(MoveTarget::Character {
+            id: PlayerId::from(42),
+            name: "Linnea".to_string(),
+        })
+    );
+    assert_eq!(
+        s.resolve_move_target("Moonthread Tailor"),
+        Ok(MoveTarget::Place {
+            name: "Moonthread Tailor".to_string(),
+            x: -1484.5,
+            z: 4791.6,
+            floor: 0,
+        })
+    );
+
+    // Visible ground items take priority over town places (and mid-word slices never match).
+    s.remember_ground_item(ground_item(99, "gold_ring", -1470.0, 4751.0, 0));
+    assert_eq!(
+        s.resolve_move_target("ring"),
+        Ok(MoveTarget::GroundItem {
+            instance_id: 99,
+            name: "gold_ring".to_string(),
+        })
+    );
+}
+
 fn tip_hat(owner: PlayerId) -> onlinerpg_shared::tip_hat::TipHat {
     onlinerpg_shared::tip_hat::TipHat {
         id: 900,

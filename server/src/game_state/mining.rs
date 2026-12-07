@@ -188,6 +188,7 @@ impl GameState {
                             entrance_id: s.entrance_id.clone(),
                             depth: s.depth,
                             prop_id: s.prop_id,
+                            player_id,
                         },
                     )
                     .await

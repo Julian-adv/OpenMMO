@@ -654,3 +654,28 @@ fn a_protector_takes_up_nearby_fights_and_draws_only_to_fight() {
     s.self_player.as_mut().unwrap().name = "Karl".into();
     assert_eq!(s.assist_target(), None);
 }
+
+#[test]
+fn town_places_listed_above_ground_for_players_only() {
+    let (mut s, _rx) = test_state();
+    let me = test_player(-1475.0, 4742.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+
+    let above = s.format_world_state();
+    assert!(
+        above.contains("Place: Moonthread Tailor (Linnea, clothing shop) at (-1484.5, 4791.6)"),
+        "{above}"
+    );
+    assert!(
+        above.contains("Place: Silver Comb Salon (Odette, hair & face salon)"),
+        "{above}"
+    );
+
+    s.self_floor_level = -1;
+    assert!(!s.format_world_state().contains("Place:"));
+
+    s.self_floor_level = 0;
+    s.self_player.as_mut().unwrap().is_official_npc = true;
+    assert!(!s.format_world_state().contains("Place:"));
+}

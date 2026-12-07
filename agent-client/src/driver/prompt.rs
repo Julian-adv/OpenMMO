@@ -410,6 +410,12 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         ServerMessage::DungeonPropOpened { depth, prop_id, .. } => Some(format!(
             "[Prop] Chest prop {prop_id} on floor {depth} swung open."
         )),
+        ServerMessage::WatchMarker {
+            x, z, floor_level, ..
+        } => Some(format!(
+            "[Marker] director marked {}",
+            state.format_marker_location(*x, *z, *floor_level)
+        )),
         ServerMessage::BuybackUpdated {
             merchant_player_id,
             buyback,
@@ -1130,8 +1136,17 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         ServerMessage::HungerUpdate {
             satiation, state, ..
         } => {
-            use onlinerpg_shared::hunger::{can_sprint, HungerState};
+            use onlinerpg_shared::hunger::{
+                can_sprint, HungerState, NORMAL_MIN, SPRINT_WARN_SATIATION,
+            };
             let line = match state {
+                HungerState::Normal
+                    if *satiation <= SPRINT_WARN_SATIATION && can_sprint(*satiation) =>
+                {
+                    format!(
+                        "[Hunger] Satiation is getting low ({satiation}/1000) — sprinting stops at {NORMAL_MIN}. Eat soon or add \"sprint\": false to walk."
+                    )
+                }
                 HungerState::Normal if can_sprint(*satiation) => format!(
                     "[Hunger] You are adequately fed ({satiation}/1000) and can sprint."
                 ),

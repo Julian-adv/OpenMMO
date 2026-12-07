@@ -13,7 +13,7 @@
 
 use std::sync::LazyLock;
 
-use super::{dungeon_origin, GRID};
+use super::{dungeon_cache_key, dungeon_origin, dungeon_seed, gen, StairShaft, GRID};
 use crate::housing::WallDirection;
 use crate::world::Position;
 
@@ -66,6 +66,8 @@ pub struct DungeonEntranceDef {
     pub place_bonus: Option<PlaceBonus>,
     /// Floor under the shared per-floor to-hit where it lends anything.
     pub min_place_bonus: i32,
+    pub entrance_shaft: StairShaft,
+    pub cache_key: String,
 }
 
 /// `base` to-hit on every floor plus one more per `floors_per_point` floors.
@@ -189,6 +191,14 @@ fn parse_entrances(csv: &str) -> Vec<DungeonEntranceDef> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect();
+            let entrance_dir = match field("entranceDir") {
+                "" => None,
+                "n" => Some(WallDirection::North),
+                "s" => Some(WallDirection::South),
+                "e" => Some(WallDirection::East),
+                "w" => Some(WallDirection::West),
+                d => panic!("dungeon '{id}' has an invalid entranceDir '{d}'"),
+            };
             Some(DungeonEntranceDef {
                 id: id.to_string(),
                 name: field("name").to_string(),
@@ -202,14 +212,9 @@ fn parse_entrances(csv: &str) -> Vec<DungeonEntranceDef> {
                     b => b.to_string(),
                 },
                 chest_tier: opt_u8("chestTier").unwrap_or(DEFAULT_DUNGEON_CHEST_TIER),
-                entrance_dir: match field("entranceDir") {
-                    "" => None,
-                    "n" => Some(WallDirection::North),
-                    "s" => Some(WallDirection::South),
-                    "e" => Some(WallDirection::East),
-                    "w" => Some(WallDirection::West),
-                    d => panic!("dungeon '{id}' has an invalid entranceDir '{d}'"),
-                },
+                entrance_dir,
+                entrance_shaft: gen::entrance_shaft(dungeon_seed(id), entrance_dir),
+                cache_key: dungeon_cache_key(id),
                 key_prefix: field("keyPrefix").to_string(),
                 spawn_group: field("spawnGroup").to_string(),
                 chest_rolls: field("chestRolls")

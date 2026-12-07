@@ -3,12 +3,33 @@ use super::*;
 /// A resolved `move` target.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MoveTarget {
-    Character { id: PlayerId, name: String },
-    Monster { id: String },
-    GroundItem { instance_id: u64, name: String },
-    Prop { prop_id: u32 },
-    Chest { selector: String },
-    Dungeon { id: String, name: String },
+    Character {
+        id: PlayerId,
+        name: String,
+    },
+    Monster {
+        id: String,
+    },
+    GroundItem {
+        instance_id: u64,
+        name: String,
+    },
+    Prop {
+        prop_id: u32,
+    },
+    Chest {
+        selector: String,
+    },
+    Dungeon {
+        id: String,
+        name: String,
+    },
+    Place {
+        name: String,
+        x: f32,
+        z: f32,
+        floor: u8,
+    },
 }
 
 /// Why a `move` target did not resolve.
@@ -118,6 +139,15 @@ impl SharedState {
 
         if let Some((instance_id, name)) = self.ground_item_named(asked) {
             return Ok(MoveTarget::GroundItem { instance_id, name });
+        }
+
+        if let Some(place) = crate::town_places::find(asked) {
+            return Ok(MoveTarget::Place {
+                name: place.name.to_string(),
+                x: place.x,
+                z: place.z,
+                floor: place.floor,
+            });
         }
 
         Err(self.unknown_target(asked))
@@ -390,25 +420,49 @@ impl SharedState {
             .unwrap_or(unquoted)
             .parse::<usize>()
         {
-            if let Some(id) = self.bookmark_by_number(number) {
-                return Some(id);
+            return self.bookmark_by_number(number);
+        }
+        fn compact_into(s: &str, out: &mut String) {
+            out.clear();
+            for ch in s.chars().filter(|c| !c.is_whitespace()) {
+                out.extend(ch.to_lowercase());
             }
         }
-        fn compact_chars(s: &str) -> impl Iterator<Item = char> + '_ {
-            s.chars()
-                .filter(|c| !c.is_whitespace())
-                .map(|c| c.to_ascii_lowercase())
+        let mut needle = String::new();
+        compact_into(unquoted, &mut needle);
+        if needle.is_empty() {
+            return None;
         }
-        if compact_chars(unquoted).next().is_some() {
-            let mut matches = self
-                .bookmarks
-                .iter()
-                .filter(|bookmark| compact_chars(&bookmark.name).eq(compact_chars(unquoted)));
-            if let (Some(only), None) = (matches.next(), matches.next()) {
-                return Some(only.id);
+        let mut buf = String::new();
+        let mut exact: Option<i64> = None;
+        let mut exact_ambiguous = false;
+        let mut partial: Option<i64> = None;
+        let mut partial_ambiguous = false;
+        for bookmark in &self.bookmarks {
+            compact_into(&bookmark.name, &mut buf);
+            if buf == needle {
+                if exact.is_some() {
+                    exact_ambiguous = true;
+                    break;
+                }
+                exact = Some(bookmark.id);
+            } else if !partial_ambiguous && buf.contains(&needle) {
+                if partial.is_some() {
+                    partial_ambiguous = true;
+                } else {
+                    partial = Some(bookmark.id);
+                }
             }
         }
-        None
+        if exact_ambiguous {
+            None
+        } else if exact.is_some() {
+            exact
+        } else if partial_ambiguous {
+            None
+        } else {
+            partial
+        }
     }
 
     pub fn format_bookmarks(&self) -> String {

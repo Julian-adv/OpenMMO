@@ -40,3 +40,9 @@ impl PlanarDelta {
         self.dx.atan2(self.dz)
     }
 }
+
+/// Ground-plane `(up, right)` unit vectors for a camera rotated by `camera_yaw`.
+pub fn screen_basis(camera_yaw: f32) -> ((f32, f32), (f32, f32)) {
+    let (sy, cy) = camera_yaw.sin_cos();
+    ((-sy, -cy), (cy, -sy))
+}

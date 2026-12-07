@@ -130,6 +130,7 @@ async fn a_smashed_prop_stops_being_offered() {
         entrance_id: dungeon.id.clone(),
         depth,
         prop_id: prop.prop_id,
+        player_id: 1.into(),
     });
     assert!(!s
         .breakables_in_sight()

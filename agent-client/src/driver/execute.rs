@@ -19,7 +19,7 @@ use onlinerpg_shared::notice_board::NoticeBoardRef;
 
 use super::action::{
     action_to_command, asks_for_great_chest, parse_turn_tolerant, resolve_move_goal, AgentAbility,
-    AgentAction, BookmarkRef, GoalError, ParsedTurn, PickupRef, Qty,
+    AgentAction, BookmarkRef, GoalError, MoveBasis, ParsedTurn, PickupRef, Qty,
 };
 use super::combat::{
     approach_player, chase_monster, chest_arrive_range, follow_player, no_ammo_note,
@@ -35,6 +35,10 @@ use super::MEMORY_LINES;
 /// Pause between the crouch broadcast and the actual pickup, approximating
 /// the web client's grab moment partway into its pickup animation.
 const PICKUP_GRAB_DELAY_MS: u64 = 700;
+
+/// Matches the web client's `PROP_SWING_RETURN_MS` so a prop break finishes its
+/// swing and impact drop before moving on.
+const PROP_SWING_WAIT_MS: u64 = 1000;
 
 /// How long a follow rests once it has caught up before checking again.
 const FOLLOW_RECHECK: std::time::Duration = std::time::Duration::from_millis(1200);
@@ -72,6 +76,57 @@ async fn target_moved(
 /// Feedback for a `move` target string that resolved to nothing. Each case
 /// hands back the ids or names that would have worked, so the LLM can fix the
 /// target next turn instead of reissuing the same string.
+async fn execute_move_and_report(
+    state: &Arc<Mutex<SharedState>>,
+    name: Option<&str>,
+    (gx, gz): (f32, f32),
+    floor: u8,
+    sprint: Option<bool>,
+    stop_after: Option<u64>,
+) {
+    let coords = format!("({gx:.1}, {gz:.1})");
+    let dest = name.unwrap_or(&coords);
+    let arrived_dest = match name {
+        Some(n) => std::borrow::Cow::Owned(format!("{n} {coords}")),
+        None => std::borrow::Cow::Borrowed(coords.as_str()),
+    };
+    match execute_move(state, gx, gz, floor, sprint, stop_after).await {
+        MoveResult::Arrived => {
+            info!("Agent arrived at {arrived_dest}");
+            let mut s = state.lock().await;
+            s.push_agent_event(format!(
+                "[Arrived] You reached {arrived_dest}. Look around and decide your next move."
+            ));
+        }
+        MoveResult::Blocked(LostReason::Attacked) => {
+            let mut s = state.lock().await;
+            let note = match s.last_attacker_label() {
+                Some(attacker) => format!(
+                    "[MoveStopped] Stopped on the way to {dest} because {attacker} attacked you."
+                ),
+                None => {
+                    format!("[MoveStopped] Stopped on the way to {dest} because you were attacked.")
+                }
+            };
+            s.push_agent_event(note);
+        }
+        MoveResult::Blocked(reason) => {
+            warn!("Path blocked to {arrived_dest}");
+            let mut s = state.lock().await;
+            let at = s.self_player.as_ref().map(|p| p.position);
+            s.push_agent_event(stopped_short_note((gx, gz), at, &reason));
+        }
+        MoveResult::Died => warn!("Died on the way to {dest}"),
+        MoveResult::Error => {
+            error!("Move error to {arrived_dest}");
+            let mut s = state.lock().await;
+            s.push_agent_event(format!(
+                "[MoveFailed] Something went wrong on the way to {dest}."
+            ));
+        }
+    }
+}
+
 fn move_target_failure(e: &MoveTargetError) -> String {
     match e {
         MoveTargetError::SpeciesNotId {
@@ -116,6 +171,7 @@ fn describe_target(t: &MoveTarget) -> &'static str {
         MoveTarget::Prop { .. } => "a prop",
         MoveTarget::Chest { .. } => "a chest",
         MoveTarget::Dungeon { .. } => "a dungeon",
+        MoveTarget::Place { .. } => "a place",
     }
 }
 
@@ -1533,21 +1589,67 @@ pub(super) async fn run_turn(
                 }
             };
             let total: u32 = lines.iter().map(|l| l.qty).sum();
+            let before_gold = s.self_gold;
+            let seen_inv = s.inventory_replies;
+            let seen_gold = s.gold_replies;
+            let seen_trade_err = s.trade_error_replies;
+            let seen_sys = s.system_message_replies;
             let cmd = onlinerpg_shared::ClientMessage::SellItems {
                 merchant_player_id: merchant_id,
                 items: lines.clone(),
             };
             if let Err(e) = s.send_command(cmd).await {
                 error!("Failed to send sell: {e}");
-            } else {
+                continue;
+            }
+            s.clear_pushed_trade(&merchant_id);
+            info!(
+                "Agent selling {total}x {def_id} [{} instance(s)] to {merchant_name}",
+                lines.len()
+            );
+            drop(s);
+            let sold =
+                |s: &SharedState| s.inventory_replies != seen_inv && s.gold_replies != seen_gold;
+            wait_until(state, |s| {
+                sold(s)
+                    || s.trade_error_replies != seen_trade_err
+                    || s.system_message_replies != seen_sys
+                    || s.is_dead()
+            })
+            .await;
+            let mut s = state.lock().await;
+            if s.inventory_replies != seen_inv {
+                spent_units.clear();
+            }
+            if sold(&s) {
+                let item_label = if total > 1 {
+                    format!("{def_id} x{total}")
+                } else {
+                    def_id
+                };
+                let payout = match (before_gold, s.self_gold) {
+                    (Some(before), Some(after)) if after > before => format!(
+                        "+{}, gold: {}",
+                        crate::shop_info::format_price(after - before),
+                        crate::shop_info::format_price(after)
+                    ),
+                    (_, Some(after)) => {
+                        format!("gold: {}", crate::shop_info::format_price(after))
+                    }
+                    _ => String::new(),
+                };
+                let note = if payout.is_empty() {
+                    format!("[Sold] {item_label} → {merchant_name}")
+                } else {
+                    format!("[Sold] {item_label} → {merchant_name} ({payout})")
+                };
+                s.push_agent_event(note);
+            } else if s.trade_error_replies == seen_trade_err
+                && s.system_message_replies == seen_sys
+            {
                 for line in &lines {
                     *spent_units.entry(line.instance_id).or_default() += line.qty;
                 }
-                s.clear_pushed_trade(&merchant_id);
-                info!(
-                    "Agent selling {total}x {def_id} [{} instance(s)] to {merchant_name}",
-                    lines.len()
-                );
             }
             continue;
         }
@@ -1932,15 +2034,27 @@ pub(super) async fn run_turn(
             match walk_to_point(state, pos, floor, range, *sprint).await {
                 ChaseResult::InRange => {
                     let mut s = state.lock().await;
+                    if let Some(face_cmd) = s.face_position_command(prop.position) {
+                        if let Err(e) = s.send_command(face_cmd).await {
+                            error!("Failed to send face-prop move: {e}");
+                        }
+                    }
                     let cmd = onlinerpg_shared::ClientMessage::BreakDungeonProp {
                         entrance_id,
                         depth: floor_level.unsigned_abs(),
                         prop_id: *prop_id,
                     };
-                    if let Err(e) = s.send_command(cmd).await {
+                    let sent = if let Err(e) = s.send_command(cmd).await {
                         error!("Failed to send break_prop: {e}");
+                        false
                     } else {
                         info!("Agent requested break on prop {prop_id}");
+                        true
+                    };
+                    drop(s);
+                    if sent {
+                        tokio::time::sleep(std::time::Duration::from_millis(PROP_SWING_WAIT_MS))
+                            .await;
                     }
                 }
                 ChaseResult::Lost(loss) => {
@@ -2191,14 +2305,20 @@ pub(super) async fn run_turn(
             // override the landing.
             match (&resolved, depth) {
                 (Some(MoveTarget::Dungeon { id, .. }), _) => {
-                    let goal = resolve_move_goal(x, z, &None, &None, None).ok();
-                    move_to_dungeon_floor(state, *depth, goal, Some(id), sprint, stop_on_attack)
-                        .await;
+                    move_to_dungeon_floor(
+                        state,
+                        *depth,
+                        x.zip(*z),
+                        Some(id),
+                        sprint,
+                        stop_on_attack,
+                    )
+                    .await;
                     continue;
                 }
                 (None, Some(_)) => {
-                    let goal = resolve_move_goal(x, z, &None, &None, None).ok();
-                    move_to_dungeon_floor(state, *depth, goal, None, sprint, stop_on_attack).await;
+                    move_to_dungeon_floor(state, *depth, x.zip(*z), None, sprint, stop_on_attack)
+                        .await;
                     continue;
                 }
                 (Some(other), Some(d)) => {
@@ -2331,11 +2451,41 @@ pub(super) async fn run_turn(
                     }
                 }
                 Some(MoveTarget::Dungeon { .. }) => unreachable!("handled above"),
+                Some(MoveTarget::Place { name, x, z, floor }) => {
+                    let resolved = {
+                        let mut s = state.lock().await;
+                        if s.self_floor_level < 0 {
+                            s.push_agent_event(format!(
+                                "[MoveFailed] {name} is above ground — come back up with \
+                                 {{\"type\": \"move\", \"depth\": 0}} first."
+                            ));
+                            None
+                        } else {
+                            let (gx, gz) = s.walkable_near(x, z, floor);
+                            Some((gx, gz, stop_on_attack.then_some(s.self_attacked_count())))
+                        }
+                    };
+                    if let Some((gx, gz, stop_after)) = resolved {
+                        execute_move_and_report(
+                            state,
+                            Some(&name),
+                            (gx, gz),
+                            floor,
+                            sprint,
+                            stop_after,
+                        )
+                        .await;
+                    }
+                }
                 None => {
                     let goal = {
                         let s = state.lock().await;
                         let pp = s.self_player.as_ref().map(|p| &p.position);
-                        resolve_move_goal(x, z, direction, distance, pp)
+                        let basis = s.self_player.as_ref().map(|p| MoveBasis {
+                            heading: p.rotation,
+                            camera_yaw: s.watch_camera_yaw,
+                        });
+                        resolve_move_goal(x, z, direction, distance, pp, basis)
                     };
                     match goal {
                         Ok((gx, gz)) => {
@@ -2359,46 +2509,16 @@ pub(super) async fn run_turn(
                                     }
                                 }
                             };
-                            let Some((gx, gz, path_floor, stop_after)) = resolved else {
-                                continue;
-                            };
-                            match execute_move(state, gx, gz, path_floor, sprint, stop_after).await
-                            {
-                                MoveResult::Arrived => {
-                                    info!("Agent arrived at ({gx:.1}, {gz:.1})");
-                                    let mut s = state.lock().await;
-                                    s.push_agent_event(format!(
-                                    "[Arrived] You reached ({gx:.1}, {gz:.1}). Look around and \
-                                     decide your next move."
-                                ));
-                                }
-                                MoveResult::Blocked(LostReason::Attacked) => {
-                                    let mut s = state.lock().await;
-                                    let note = match s.last_attacker_label() {
-                                        Some(attacker) => format!(
-                                            "[MoveStopped] Stopped on the way to ({gx:.1}, {gz:.1}) because {attacker} attacked you."
-                                        ),
-                                        None => format!(
-                                            "[MoveStopped] Stopped on the way to ({gx:.1}, {gz:.1}) because you were attacked."
-                                        ),
-                                    };
-                                    s.push_agent_event(note);
-                                }
-                                MoveResult::Blocked(reason) => {
-                                    warn!("Path blocked to ({gx:.1}, {gz:.1})");
-                                    let mut s = state.lock().await;
-                                    let at = s.self_player.as_ref().map(|p| p.position);
-                                    s.push_agent_event(stopped_short_note((gx, gz), at, &reason));
-                                }
-                                MoveResult::Died => warn!("Died on the way to ({gx:.1}, {gz:.1})"),
-                                MoveResult::Error => {
-                                    error!("Move error to ({gx:.1}, {gz:.1})");
-                                    let mut s = state.lock().await;
-                                    s.push_agent_event(format!(
-                                        "[MoveFailed] Something went wrong on the way to \
-                                     ({gx:.1}, {gz:.1})."
-                                    ));
-                                }
+                            if let Some((gx, gz, path_floor, stop_after)) = resolved {
+                                execute_move_and_report(
+                                    state,
+                                    None,
+                                    (gx, gz),
+                                    path_floor,
+                                    sprint,
+                                    stop_after,
+                                )
+                                .await;
                             }
                         }
                         Err(GoalError::BadDirection(dir)) => {
@@ -2406,8 +2526,9 @@ pub(super) async fn run_turn(
                             let mut s = state.lock().await;
                             s.push_agent_event(format!(
                                 "[MoveFailed] '{dir}' is not a direction, so you stayed put. \
-                                 Use north, south, east, west, northeast, northwest, \
-                                 southeast or southwest."
+                                 Use 16-point compass words (north, nne, ne, ...), screen \
+                                 directions (up, down, left, right, up-right, ..., 1oclock..12oclock), \
+                                 or facing directions (forward, back)."
                             ));
                         }
                         Err(GoalError::NoGoal) => {
@@ -3128,6 +3249,54 @@ mod tests {
         assert!(runner.await.unwrap().is_none());
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
         assert_eq!(state.lock().await.self_player.as_ref().unwrap().health, 80);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sell_waits_for_server_reply_and_reports_payout() {
+        use crate::state::tests::{synchronize_view, teleport_state};
+        use onlinerpg_shared::inventory::PlayerInventory;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        let (mut s, mut rx) = teleport_state("breastplate");
+        synchronize_view(&mut s);
+        s.self_gold = Some(500);
+        let mut rica = s.self_player.clone().unwrap();
+        rica.id = 99.into();
+        rica.name = "Rica".into();
+        rica.is_official_npc = true;
+        rica.position.x += 1.0;
+        s.nearby_players.insert(rica.id, rica);
+        s.drain_events();
+        s.drain_agent_events();
+        let state = Arc::new(Mutex::new(s));
+
+        let runner_state = state.clone();
+        let response = serde_json::json!({
+            "actions": [{"type": "sell", "item": "breastplate", "merchant": "Rica"}]
+        })
+        .to_string();
+        let runner = tokio::spawn(async move {
+            handle_response(&runner_state, &response, &None, &None, false).await
+        });
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::SellItems {
+                merchant_player_id,
+                ..
+            }) if merchant_player_id == 99.into()
+        ));
+        assert!(!runner.is_finished());
+
+        {
+            let mut s = state.lock().await;
+            s.push_event(ServerMessage::InventoryUpdated {
+                inventory: PlayerInventory::default(),
+            });
+            s.push_event(ServerMessage::GoldUpdate { gold: 10500 });
+        }
+        runner.await.unwrap();
+        let notes = state.lock().await.drain_agent_events();
+        assert_eq!(notes, ["[Sold] breastplate → Rica (+1g, gold: 1g 5s)"]);
     }
 
     #[tokio::test(start_paused = true)]

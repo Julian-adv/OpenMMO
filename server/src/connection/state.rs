@@ -138,7 +138,10 @@ impl ConnectionState {
     /// Copies a message the playing connection sends to its watchers.
     pub(super) fn tee_owner(&self, bytes: &Bytes) {
         if let Some(watch) = &self.owner_watch {
-            watch.tee(bytes);
+            if watch.is_watched() && super::protocol::claimed_variant(bytes) != Some("WatchCamera")
+            {
+                watch.tee(bytes);
+            }
         }
     }
 

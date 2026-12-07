@@ -102,6 +102,73 @@ async fn a_watcher_follows_the_session_without_taking_it_over() {
     );
     assert_eq!(owner.player_id, Some(id));
 
+    let owner_rx = owner.direct_rx.as_mut().unwrap();
+    while owner_rx.try_recv().is_ok() {}
+    assert!(send(
+        &mut late,
+        ClientMessage::WatchMarker {
+            x: f32::NAN,
+            y: 0.0,
+            z: 1.0,
+            floor_level: 0,
+        },
+    )
+    .await
+    .is_empty());
+    assert!(owner_rx.try_recv().is_err());
+
+    assert!(send(
+        &mut late,
+        ClientMessage::WatchMarker {
+            x: 12.5,
+            y: 1.2,
+            z: -34.0,
+            floor_level: -2,
+        },
+    )
+    .await
+    .is_empty());
+    let forwarded = owner_rx.try_recv().unwrap();
+    assert!(matches!(
+        onlinerpg_shared::deserialize_server_msg(&forwarded).unwrap(),
+        ServerMessage::WatchMarker {
+            x,
+            y,
+            z,
+            floor_level: -2,
+        } if (x - 12.5).abs() < 1e-4 && (y - 1.2).abs() < 1e-4 && (z + 34.0).abs() < 1e-4
+    ));
+
+    // Rapid follow-up within the rate limit window is dropped.
+    assert!(send(
+        &mut late,
+        ClientMessage::WatchMarker {
+            x: 99.0,
+            y: 0.0,
+            z: 99.0,
+            floor_level: 0,
+        },
+    )
+    .await
+    .is_empty());
+    assert!(owner_rx.try_recv().is_err());
+
+    assert!(
+        send(&mut late, ClientMessage::WatchCamera { yaw: f32::NAN })
+            .await
+            .is_empty()
+    );
+    assert!(owner_rx.try_recv().is_err());
+
+    assert!(send(&mut late, ClientMessage::WatchCamera { yaw: 0.75 })
+        .await
+        .is_empty());
+    let cam = owner_rx.try_recv().unwrap();
+    assert!(matches!(
+        onlinerpg_shared::deserialize_server_msg(&cam).unwrap(),
+        ServerMessage::WatchCamera { yaw } if (yaw - 0.75).abs() < 1e-4
+    ));
+
     owner.owner_watch.as_ref().unwrap().left(id);
     let rx = &mut late.watcher.as_mut().unwrap().rx;
     let waiting = std::iter::from_fn(|| rx.try_recv().ok())

@@ -270,6 +270,39 @@ pub(crate) struct PickupOutcome {
     pub remaining: u32,
 }
 
+pub const WATCH_MARKER_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+pub const DEFAULT_CAMERA_YAW: f32 = -std::f32::consts::FRAC_PI_4;
+
+const COMPASS_16: [&str; 16] = [
+    "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW",
+    "NNW",
+];
+
+fn compass_16_index(bearing_deg: f32) -> usize {
+    ((bearing_deg + 11.25) / 22.5).floor() as usize % 16
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WatchMarker {
+    pub x: f32,
+    pub z: f32,
+    pub floor_level: i8,
+    pub placed_at: tokio::time::Instant,
+}
+
+fn format_marker_floor(floor_level: i8) -> String {
+    if floor_level < 0 {
+        format!(
+            "floor {floor_level} (dungeon depth {})",
+            floor_level.unsigned_abs()
+        )
+    } else if floor_level > 0 {
+        format!("floor {floor_level} (storey {floor_level})")
+    } else {
+        "floor 0".to_string()
+    }
+}
+
 pub struct SharedState {
     pub characters: Vec<Character>,
     pub in_game: bool,
@@ -513,6 +546,7 @@ pub struct SharedState {
     pub(crate) inventory_replies: u64,
     pub(crate) gold_replies: u64,
     pub(crate) health_replies: u64,
+    pub(crate) trade_error_replies: u64,
     /// Commands an agent action put on the wire, ever. Read only as a
     /// difference, so background traffic must stay out of it — see
     /// [`Self::send_background_command`].
@@ -552,6 +586,8 @@ pub struct SharedState {
     /// the passability cache's so it can be put straight into move packets;
     /// `passability_floor()` converts for path queries.
     pub self_floor_level: i8,
+    pub watch_marker: Option<WatchMarker>,
+    pub watch_camera_yaw: f32,
     /// Invalidates walks when a teleport starts or the server relocates us.
     pub relocations: u32,
     teleport_pending_until: Option<tokio::time::Instant>,
@@ -736,6 +772,7 @@ impl SharedState {
             inventory_replies: 0,
             gold_replies: 0,
             health_replies: 0,
+            trade_error_replies: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
             action_result_waiting: false,
@@ -755,6 +792,8 @@ impl SharedState {
             game_hour: None,
             game_minute: None,
             self_floor_level: 0,
+            watch_marker: None,
+            watch_camera_yaw: DEFAULT_CAMERA_YAW,
             relocations: 0,
             teleport_pending_until: None,
             move_request_id: 0,
@@ -780,5 +819,38 @@ impl SharedState {
             wake_urgency: EventUrgency::Noise,
             live_wake: false,
         }
+    }
+
+    pub fn active_watch_marker(&self) -> Option<&WatchMarker> {
+        self.watch_marker
+            .as_ref()
+            .filter(|m| m.placed_at.elapsed() < WATCH_MARKER_TTL)
+    }
+
+    pub fn format_marker_location(&self, x: f32, z: f32, floor_level: i8) -> String {
+        let floor = format_marker_floor(floor_level);
+        if let Some(p) = &self.self_player {
+            if self.self_floor_level == floor_level {
+                let dist = p.position.dist_xz_sq(&Position { x, y: 0.0, z }).sqrt();
+                return format!("({x:.1}, {z:.1}) {floor} ({dist:.1}m away)");
+            }
+        }
+        format!("({x:.1}, {z:.1}) {floor}")
+    }
+
+    pub fn format_compass_line(&self, rotation: f32) -> String {
+        let rot = if rotation.is_finite() { rotation } else { 0.0 };
+        let facing_deg = (180.0 - rot.to_degrees()).rem_euclid(360.0);
+        let facing = COMPASS_16[compass_16_index(facing_deg)];
+        let facing_round = facing_deg.round() as u32 % 360;
+        let up_deg = (-self.watch_camera_yaw.to_degrees()).rem_euclid(360.0);
+        let up_idx = compass_16_index(up_deg);
+        format!(
+            "Facing: {facing} ({facing_round}°) | Screen: up={}, right={}, down={}, left={}",
+            COMPASS_16[up_idx],
+            COMPASS_16[(up_idx + 4) % 16],
+            COMPASS_16[(up_idx + 8) % 16],
+            COMPASS_16[(up_idx + 12) % 16],
+        )
     }
 }

@@ -234,6 +234,30 @@ impl StairShaft {
     pub fn exit_cell(&self) -> (i32, i32) {
         self.step_cell(SHAFT_LEN - 1, 0)
     }
+
+    pub fn surface_drop_position(
+        &self,
+        entrance: &Position,
+        origin: &Position,
+        preferred: &Position,
+    ) -> Position {
+        let (px, pz) = world_to_cell(entrance, preferred.x, preferred.z);
+        if !self.contains(px, pz) {
+            return *preferred;
+        }
+        let (ox, oz) = world_to_cell(entrance, origin.x, origin.z);
+        if !self.contains(ox, oz) {
+            return *origin;
+        }
+        (0..SHAFT_W)
+            .map(|w| cell_center(entrance, 0, self.step_cell(-1, w)))
+            .min_by(|a, b| {
+                let da = (a.x - preferred.x).powi(2) + (a.z - preferred.z).powi(2);
+                let db = (b.x - preferred.x).powi(2) + (b.z - preferred.z).powi(2);
+                da.total_cmp(&db)
+            })
+            .unwrap_or(*origin)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -609,18 +633,24 @@ impl FloorLayout {
         self.rooms.iter().find(|r| r.contains(x, z))
     }
 
+    fn has_solid_prop(&self, x: i32, z: i32) -> bool {
+        self.props
+            .iter()
+            .any(|p| p.kind.is_solid() && p.cells().any(|c| c == (x, z)))
+    }
+
+    fn has_doorway(&self, spans_x: bool, line: i32, lat: i32) -> bool {
+        self.doorways.iter().any(|d| {
+            d.spans_x() == spans_x && d.wall_line == line && (d.lat0..d.lat0 + d.len).contains(&lat)
+        })
+    }
+
     /// Cells a mover can stand in beside `cell` — carved, no solid prop on
     /// them. Where you wait to open or smash whatever seals `cell`.
     pub fn approach_cells(&self, cell: (i32, i32)) -> impl Iterator<Item = (i32, i32)> + '_ {
         DIRS.into_iter()
             .map(move |(dx, dz)| (cell.0 + dx, cell.1 + dz))
-            .filter(|&(x, z)| {
-                self.is_carved(x, z)
-                    && !self
-                        .props
-                        .iter()
-                        .any(|p| p.kind.is_solid() && p.cells().any(|c| c == (x, z)))
-            })
+            .filter(|&(x, z)| self.is_carved(x, z) && !self.has_solid_prop(x, z))
     }
 
     /// Where a mover stands to reach `cell`: the cell itself, unless the chest
@@ -632,56 +662,250 @@ impl FloorLayout {
         self.approach_cells(cell).next().unwrap_or(cell)
     }
 
-    /// Pick a walkable world position to drop loot near a monster's death
-    /// spot, so the item never lands inside a wall. Pickup is a pure
-    /// proximity check (no pathfinding), so an item in an uncarved cell can
-    /// be unreachable — a player can never get close enough through the
-    /// wall.
-    ///
-    /// `preferred` is the desired scatter point (the death position plus a
-    /// random offset). If it already sits on carved floor it's kept as-is.
-    /// Otherwise the search widens in Chebyshev rings around the *death*
-    /// cell and snaps to the carved cell whose center is nearest `preferred`,
-    /// finally falling back to the death cell itself — the monster stood
-    /// there, so it is carved.
+    pub fn in_shaft(&self, x: i32, z: i32) -> bool {
+        self.up_shaft.contains(x, z) || self.down_shaft.is_some_and(|s| s.contains(x, z))
+    }
+
+    /// Pick a reachable flat-floor drop position, excluding stair shafts and walls.
     pub fn walkable_drop_position(
         &self,
         entrance: &Position,
-        death: &Position,
+        origin: &Position,
         preferred: &Position,
     ) -> Position {
-        let surface_y = floor_world_y(entrance.y, self.depth);
+        self.walkable_drop_position_with_cells(entrance, origin, preferred, None)
+    }
 
-        // 1. Keep the scattered point when it already lands on floor.
-        let (px, pz) = world_to_cell(entrance, preferred.x, preferred.z);
-        if self.is_carved(px, pz) {
-            return Position {
-                x: preferred.x,
-                y: surface_y,
-                z: preferred.z,
-            };
+    pub fn walkable_drop_position_with_cells(
+        &self,
+        entrance: &Position,
+        origin: &Position,
+        preferred: &Position,
+        cells: Option<&[u8]>,
+    ) -> Position {
+        let grid = cells.filter(|g| g.len() == (GRID * GRID) as usize);
+        let surface_y = floor_world_y(entrance.y, self.depth);
+        let (orig_x, orig_z) = dungeon_origin(entrance.x, entrance.z);
+        let (l_orig_x, l_orig_z) = (origin.x - orig_x, origin.z - orig_z);
+        let (l_pref_x, l_pref_z) = (preferred.x - orig_x, preferred.z - orig_z);
+        let (ox, oz) = (l_orig_x.floor() as i32, l_orig_z.floor() as i32);
+
+        let mut seeds = [(0i32, 0i32); 8];
+        let mut seed_len = 0usize;
+        let mut push_seed = |cell: (i32, i32)| {
+            if seed_len < seeds.len() && !seeds[..seed_len].contains(&cell) {
+                seeds[seed_len] = cell;
+                seed_len += 1;
+            }
+        };
+
+        let shaft_landing = if self.up_shaft.contains(ox, oz) {
+            Some((self.up_shaft, SHAFT_LEN - 1))
+        } else {
+            self.down_shaft
+                .filter(|s| s.contains(ox, oz))
+                .map(|s| (s, 0))
+        };
+
+        let mut origin_is_droppable = false;
+        if let Some((shaft, step_i)) = shaft_landing {
+            for w in 0..SHAFT_W {
+                let (lx, lz) = shaft.step_cell(step_i, w);
+                for (dx, dz) in DIRS {
+                    let (nx, nz) = (lx + dx, lz + dz);
+                    if self.is_droppable_cell(grid, nx, nz)
+                        && !self.is_drop_step_blocked(grid, lx, lz, dx, dz)
+                    {
+                        push_seed((nx, nz));
+                    }
+                }
+            }
+        } else if self.is_droppable_cell(grid, ox, oz) {
+            if self.is_local_drop_segment_clear(grid, l_orig_x, l_orig_z, l_pref_x, l_pref_z) {
+                return Position {
+                    x: preferred.x,
+                    y: surface_y,
+                    z: preferred.z,
+                };
+            }
+            origin_is_droppable = true;
+            push_seed((ox, oz));
+        } else if self.is_carved(ox, oz) {
+            // Origin is a sealed prop/chest cell: step out past its own seal,
+            // while respecting walls/doors on the neighbor's entering edge.
+            for (dx, dz) in DIRS {
+                let (nx, nz) = (ox + dx, oz + dz);
+                if !self.is_droppable_cell(grid, nx, nz) {
+                    continue;
+                }
+                let wall = match grid {
+                    Some(g) => (g[(nx + nz * GRID) as usize] & dir_edge_bits(dx, dz).1) != 0,
+                    None => self.is_room_wall_between(ox, oz, dx, dz),
+                };
+                if !wall {
+                    push_seed((nx, nz));
+                }
+            }
         }
 
-        // 2. Widen outward from the death cell; at each ring snap to the
-        //    carved cell whose center is closest to the preferred point so
-        //    the drop still trends in the scatter direction.
-        let (dcx, dcz) = world_to_cell(entrance, death.x, death.z);
-        for ring in 1..=DROP_SEARCH_RING_MAX {
+        let (px, pz) = (l_pref_x.floor() as i32, l_pref_z.floor() as i32);
+        if !origin_is_droppable && seed_len > 0 && self.is_droppable_cell(grid, px, pz) {
+            for &(sx, sz) in &seeds[..seed_len] {
+                if (px - sx).abs().max((pz - sz).abs()) <= DROP_SEARCH_RING_MAX
+                    && self.is_local_drop_segment_clear(
+                        grid,
+                        sx as f32 + 0.5,
+                        sz as f32 + 0.5,
+                        l_pref_x,
+                        l_pref_z,
+                    )
+                {
+                    return Position {
+                        x: preferred.x,
+                        y: surface_y,
+                        z: preferred.z,
+                    };
+                }
+            }
+        }
+
+        if seed_len > 0 {
+            const R: i32 = DROP_SEARCH_RING_MAX;
+            const HALF: i32 = R + 2;
+            const W: usize = (HALF as usize) * 2 + 1;
+            const AREA: usize = W * W;
+            let (mut min_sx, mut max_sx) = (seeds[0].0, seeds[0].0);
+            let (mut min_sz, mut max_sz) = (seeds[0].1, seeds[0].1);
+            for &(sx, sz) in &seeds[1..seed_len] {
+                min_sx = min_sx.min(sx);
+                max_sx = max_sx.max(sx);
+                min_sz = min_sz.min(sz);
+                max_sz = max_sz.max(sz);
+            }
+            let min_x = (min_sx + max_sx) / 2 - HALF;
+            let min_z = (min_sz + max_sz) / 2 - HALF;
+            let mut visited = [false; AREA];
+            let mut queue = [(0i32, 0i32, 0.0f32, 0u8); AREA];
+            let mut head = 0usize;
+            let mut tail = 0usize;
+
+            for &(sx, sz) in &seeds[..seed_len] {
+                let lx = sx - min_x;
+                let lz = sz - min_z;
+                if (0..W as i32).contains(&lx) && (0..W as i32).contains(&lz) {
+                    let idx = lx as usize + lz as usize * W;
+                    if !visited[idx] {
+                        visited[idx] = true;
+                        let d2 = (sx as f32 + 0.5 - l_pref_x).powi(2)
+                            + (sz as f32 + 0.5 - l_pref_z).powi(2);
+                        queue[tail] = (sx, sz, d2, 0);
+                        tail += 1;
+                    }
+                }
+            }
+
+            let mut best_idx = 0usize;
+            while head < tail {
+                let (cx, cz, d2, dist) = queue[head];
+                let (_, _, bd2, bdist) = queue[best_idx];
+                if d2 < bd2 - 1e-5 || ((d2 - bd2).abs() <= 1e-5 && dist < bdist) {
+                    best_idx = head;
+                }
+                head += 1;
+
+                if dist < R as u8 {
+                    for (dx, dz) in DIRS {
+                        let (nx, nz) = (cx + dx, cz + dz);
+                        let lx = nx - min_x;
+                        let lz = nz - min_z;
+                        if !(0..W as i32).contains(&lx) || !(0..W as i32).contains(&lz) {
+                            continue;
+                        }
+                        let idx = lx as usize + lz as usize * W;
+                        if visited[idx]
+                            || !self.is_droppable_cell(grid, nx, nz)
+                            || self.is_drop_step_blocked(grid, cx, cz, dx, dz)
+                        {
+                            continue;
+                        }
+                        visited[idx] = true;
+                        let nd2 = (nx as f32 + 0.5 - l_pref_x).powi(2)
+                            + (nz as f32 + 0.5 - l_pref_z).powi(2);
+                        queue[tail] = (nx, nz, nd2, dist + 1);
+                        tail += 1;
+                    }
+                }
+            }
+
+            let is_visible = |cx: i32, cz: i32| -> bool {
+                let (tx, tz) = (cx as f32 + 0.5, cz as f32 + 0.5);
+                if origin_is_droppable {
+                    self.is_local_drop_segment_clear(grid, l_orig_x, l_orig_z, tx, tz)
+                } else {
+                    seeds[..seed_len].iter().any(|&(sx, sz)| {
+                        self.is_local_drop_segment_clear(
+                            grid,
+                            sx as f32 + 0.5,
+                            sz as f32 + 0.5,
+                            tx,
+                            tz,
+                        )
+                    })
+                }
+            };
+
+            let (bx, bz, _, _) = queue[best_idx];
+            if is_visible(bx, bz) {
+                return cell_center(entrance, self.depth, (bx, bz));
+            }
+            queue[..tail].sort_unstable_by(|a, b| {
+                if (a.2 - b.2).abs() <= 1e-5 {
+                    a.3.cmp(&b.3)
+                } else {
+                    a.2.total_cmp(&b.2)
+                }
+            });
+            for &(cx, cz, _, _) in &queue[..tail] {
+                if is_visible(cx, cz) {
+                    return cell_center(entrance, self.depth, (cx, cz));
+                }
+            }
+        }
+
+        for ring in 1..GRID {
             let mut best: Option<((i32, i32), f32)> = None;
-            for cz in (dcz - ring)..=(dcz + ring) {
-                for cx in (dcx - ring)..=(dcx + ring) {
-                    // Only the perimeter cells are new at this ring.
-                    if (cx - dcx).abs() != ring && (cz - dcz).abs() != ring {
-                        continue;
-                    }
-                    if !self.is_carved(cx, cz) {
-                        continue;
-                    }
-                    let c = cell_center(entrance, self.depth, (cx, cz));
-                    let d2 = (c.x - preferred.x).powi(2) + (c.z - preferred.z).powi(2);
-                    if best.is_none_or(|(_, b)| d2 < b) {
-                        best = Some(((cx, cz), d2));
-                    }
+            let mut consider = |cx: i32, cz: i32| {
+                if !self.is_droppable_cell(grid, cx, cz) {
+                    return;
+                }
+                let d2 =
+                    (cx as f32 + 0.5 - l_pref_x).powi(2) + (cz as f32 + 0.5 - l_pref_z).powi(2);
+                if best.is_none_or(|(_, b)| d2 < b) {
+                    best = Some(((cx, cz), d2));
+                }
+            };
+            let x0 = (ox - ring).max(0);
+            let x1 = (ox + ring).min(GRID - 1);
+            let z0 = (oz - ring).max(0);
+            let z1 = (oz + ring).min(GRID - 1);
+            if oz - ring >= 0 && oz - ring < GRID {
+                for cx in x0..=x1 {
+                    consider(cx, oz - ring);
+                }
+            }
+            if oz + ring >= 0 && oz + ring < GRID {
+                for cx in x0..=x1 {
+                    consider(cx, oz + ring);
+                }
+            }
+            if ox - ring >= 0 && ox - ring < GRID {
+                for cz in (z0 + 1)..z1 {
+                    consider(ox - ring, cz);
+                }
+            }
+            if ox + ring >= 0 && ox + ring < GRID {
+                for cz in (z0 + 1)..z1 {
+                    consider(ox + ring, cz);
                 }
             }
             if let Some((cell, _)) = best {
@@ -689,8 +913,160 @@ impl FloorLayout {
             }
         }
 
-        // 3. Fallback: the death cell itself (the monster occupied it).
-        cell_center(entrance, self.depth, (dcx, dcz))
+        cell_center(entrance, self.depth, (ox, oz))
+    }
+
+    fn is_room_wall_between(&self, x: i32, z: i32, dx: i32, dz: i32) -> bool {
+        if self.doorways.is_empty() {
+            return false;
+        }
+        let Some(ra) = self.rooms.iter().position(|r| r.contains(x, z)) else {
+            return false;
+        };
+        let Some(rb) = self.rooms.iter().position(|r| r.contains(x + dx, z + dz)) else {
+            return false;
+        };
+        if ra == rb {
+            return false;
+        }
+        let (spans_x, line, lat) = match (dx, dz) {
+            (0, 1) => (true, z + 1, x),
+            (0, -1) => (true, z, x),
+            (1, 0) => (false, x + 1, z),
+            (-1, 0) => (false, x, z),
+            _ => return false,
+        };
+        !self.has_doorway(spans_x, line, lat)
+    }
+
+    fn is_drop_step_blocked(&self, grid: Option<&[u8]>, x: i32, z: i32, dx: i32, dz: i32) -> bool {
+        let (nx, nz) = (x + dx, z + dz);
+        if !(0..GRID).contains(&x)
+            || !(0..GRID).contains(&z)
+            || !(0..GRID).contains(&nx)
+            || !(0..GRID).contains(&nz)
+        {
+            return true;
+        }
+        if let Some(g) = grid {
+            let (leave, enter) = dir_edge_bits(dx, dz);
+            (g[(x + z * GRID) as usize] & leave) != 0 || (g[(nx + nz * GRID) as usize] & enter) != 0
+        } else {
+            !self.is_carved(x, z)
+                || !self.is_carved(nx, nz)
+                || self.is_room_wall_between(x, z, dx, dz)
+        }
+    }
+
+    fn is_sealed_for_drop(&self, grid: Option<&[u8]>, x: i32, z: i32) -> bool {
+        if !(0..GRID).contains(&x) || !(0..GRID).contains(&z) {
+            return true;
+        }
+        if let Some(g) = grid {
+            (g[(x + z * GRID) as usize] & EDGE_ALL) == EDGE_ALL
+        } else {
+            self.chest == Some((x, z)) || self.has_solid_prop(x, z)
+        }
+    }
+
+    fn is_droppable_cell(&self, grid: Option<&[u8]>, x: i32, z: i32) -> bool {
+        self.is_carved(x, z) && !self.in_shaft(x, z) && !self.is_sealed_for_drop(grid, x, z)
+    }
+
+    fn is_local_drop_segment_clear(
+        &self,
+        grid: Option<&[u8]>,
+        lx0: f32,
+        lz0: f32,
+        lx1: f32,
+        lz1: f32,
+    ) -> bool {
+        let (mut cx, mut cz) = (lx0.floor() as i32, lz0.floor() as i32);
+        let (tx, tz) = (lx1.floor() as i32, lz1.floor() as i32);
+        if !self.is_droppable_cell(grid, cx, cz) || !self.is_droppable_cell(grid, tx, tz) {
+            return false;
+        }
+        if (cx, cz) == (tx, tz) {
+            return true;
+        }
+        let dx = lx1 - lx0;
+        let dz = lz1 - lz0;
+        let step_x = if dx > 0.0 { 1 } else { -1 };
+        let step_z = if dz > 0.0 { 1 } else { -1 };
+        let t_delta_x = if dx != 0.0 {
+            (1.0 / dx).abs()
+        } else {
+            f32::INFINITY
+        };
+        let t_delta_z = if dz != 0.0 {
+            (1.0 / dz).abs()
+        } else {
+            f32::INFINITY
+        };
+        let mut t_max_x = if cx == tx || dx == 0.0 {
+            f32::INFINITY
+        } else {
+            let next = if dx > 0.0 { (cx + 1) as f32 } else { cx as f32 };
+            (next - lx0) / dx
+        };
+        let mut t_max_z = if cz == tz || dz == 0.0 {
+            f32::INFINITY
+        } else {
+            let next = if dz > 0.0 { (cz + 1) as f32 } else { cz as f32 };
+            (next - lz0) / dz
+        };
+
+        while cx != tx || cz != tz {
+            let x_rem = cx != tx;
+            let z_rem = cz != tz;
+            if x_rem && (!z_rem || t_max_x < t_max_z - 1e-6) {
+                if self.is_drop_step_blocked(grid, cx, cz, step_x, 0) {
+                    return false;
+                }
+                cx += step_x;
+                t_max_x += t_delta_x;
+                if (cx, cz) != (tx, tz) && !self.is_droppable_cell(grid, cx, cz) {
+                    return false;
+                }
+            } else if z_rem && (!x_rem || t_max_z < t_max_x - 1e-6) {
+                if self.is_drop_step_blocked(grid, cx, cz, 0, step_z) {
+                    return false;
+                }
+                cz += step_z;
+                t_max_z += t_delta_z;
+                if (cx, cz) != (tx, tz) && !self.is_droppable_cell(grid, cx, cz) {
+                    return false;
+                }
+            } else {
+                let path_x = !self.is_drop_step_blocked(grid, cx, cz, step_x, 0)
+                    && self.is_droppable_cell(grid, cx + step_x, cz)
+                    && !self.is_drop_step_blocked(grid, cx + step_x, cz, 0, step_z);
+                let path_z = !self.is_drop_step_blocked(grid, cx, cz, 0, step_z)
+                    && self.is_droppable_cell(grid, cx, cz + step_z)
+                    && !self.is_drop_step_blocked(grid, cx, cz + step_z, step_x, 0);
+                if !path_x || !path_z {
+                    return false;
+                }
+                cx += step_x;
+                cz += step_z;
+                t_max_x += t_delta_x;
+                t_max_z += t_delta_z;
+                if (cx, cz) != (tx, tz) && !self.is_droppable_cell(grid, cx, cz) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn dir_edge_bits(dx: i32, dz: i32) -> (u8, u8) {
+    match (dx, dz) {
+        (1, 0) => (EDGE_E, EDGE_W),
+        (-1, 0) => (EDGE_W, EDGE_E),
+        (0, 1) => (EDGE_S, EDGE_N),
+        (0, -1) => (EDGE_N, EDGE_S),
+        _ => (0, 0),
     }
 }
 
@@ -1055,27 +1431,22 @@ fn floor_passability_cells_inner(
         }
     }
 
-    // Rooms set edge to edge are walled apart except at their doorways.
     if !layout.doorways.is_empty() {
         let room_of = |x: i32, z: i32| layout.rooms.iter().position(|r| r.contains(x, z));
-        let doorway = |x: i32, z: i32, spans_x: bool| {
-            layout.doorways.iter().any(|d| {
-                let (lat, line) = if spans_x { (x, z) } else { (z, x) };
-                d.spans_x() == spans_x
-                    && d.wall_line == line
-                    && (d.lat0..d.lat0 + d.len).contains(&lat)
-            })
-        };
         for z in 0..GRID {
             for x in 0..GRID {
                 let Some(room) = room_of(x, z) else {
                     continue;
                 };
-                if room_of(x, z + 1).is_some_and(|r| r != room) && !doorway(x, z + 1, true) {
+                if room_of(x, z + 1).is_some_and(|r| r != room)
+                    && !layout.has_doorway(true, z + 1, x)
+                {
                     or_edge_bit(&mut cells, x, z, EDGE_S);
                     or_edge_bit(&mut cells, x, z + 1, EDGE_N);
                 }
-                if room_of(x + 1, z).is_some_and(|r| r != room) && !doorway(x + 1, z, false) {
+                if room_of(x + 1, z).is_some_and(|r| r != room)
+                    && !layout.has_doorway(false, x + 1, z)
+                {
                     or_edge_bit(&mut cells, x, z, EDGE_E);
                     or_edge_bit(&mut cells, x + 1, z, EDGE_W);
                 }

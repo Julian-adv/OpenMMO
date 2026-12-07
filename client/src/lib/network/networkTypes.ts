@@ -201,6 +201,19 @@ export type ClientMessage =
     }
   | 'WatchPlaying'
   | {
+      WatchMarker: {
+        x: number
+        y: number
+        z: number
+        floor_level: number
+      }
+    }
+  | {
+      WatchCamera: {
+        yaw: number
+      }
+    }
+  | {
       CreateCharacter: {
         character_name: string
         character_class: CharacterClass

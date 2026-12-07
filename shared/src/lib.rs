@@ -350,8 +350,11 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v192: female `FaceStyle::Mature`.
 /// v193: `MaidDutyView` carries `estate_id`, `shift`, `on_shift`, `on_estate`.
 /// v194: maid uniform wardrobe lending (`ItemInstance.lent`, `MaidDutyView.uniform`, `UniformWardrobe*`).
-/// v196: `DeleteCharacter.confirm_name`; low-level characters answer with `CharacterDeleted`.
-pub const PROTOCOL_VERSION: u32 = 196;
+/// v196: `WatchMarker`: spectator clicks forward a coordinate marker to the watched session.
+/// v197: `WatchCamera`: spectator camera yaw synced to the watched session.
+/// v198: `DungeonPropBroken.player_id`: broadcast the breaker so nearby clients and `?watch` swing.
+/// v199: `DeleteCharacter.confirm_name`; low-level characters answer with `CharacterDeleted`.
+pub const PROTOCOL_VERSION: u32 = 199;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

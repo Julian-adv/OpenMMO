@@ -163,6 +163,7 @@ impl Interest {
                 entrance_id,
                 depth,
                 prop_id,
+                ..
             }
             | ServerMessage::DungeonPropOpened {
                 entrance_id,

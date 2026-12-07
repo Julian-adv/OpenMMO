@@ -53,8 +53,10 @@ import {
 import { get } from 'svelte/store'
 import {
   WATCHER_SELF_ID,
+  clearWatchMarker,
   closeWatchAutoPanel,
   openWatchAutoPanel,
+  setWatchMarker,
   watchMode,
   watchWaiting,
   watchedPlayerId,
@@ -123,6 +125,7 @@ import {
   FISHING_CAST_SWING_DELAY_MS,
   MINING_SWING_IMPACT_MS,
   MINING_SWING_MS,
+  PROP_SWING_IMPACT_MS,
 } from '../data/combatTiming'
 import { monsterManager } from '../managers/monsterManager'
 import { housingManager } from '../managers/housingManager'
@@ -951,6 +954,7 @@ export function handleServerMessage(
 
     case 'WatchWaiting': {
       watchWaiting.set(true)
+      clearWatchMarker()
       closeInteractionWindows()
       resetBookmarks()
       resetTeleportEffects()
@@ -966,6 +970,11 @@ export function handleServerMessage(
       break
     }
 
+    case 'WatchMarker': {
+      setWatchMarker(data.x, data.y, data.z, data.floor_level)
+      break
+    }
+
     case 'JoinSuccess': {
       if (watchMode) {
         closeInteractionWindows()
@@ -974,6 +983,7 @@ export function handleServerMessage(
         watchedPlayerId.set(data.player.id)
       }
       watchWaiting.set(false)
+      clearWatchMarker()
       resetTeleportEffects()
       remoteObjectInteractions.clear()
       worldView.synchronized = false
@@ -2670,19 +2680,28 @@ export function handleServerMessage(
 
     // Snapshots reconcile silently; only live broadcasts play prop sounds.
     case 'DungeonPropBroken': {
-      const isNew = dungeonManager.markPropBroken(
-        data.entrance_id,
-        data.depth,
-        data.prop_id
-      )
-      const selfBreak = dungeonManager.consumeSelfBreak(
-        data.depth,
-        data.prop_id
-      )
-      // Mined ore is heard through the pickaxe swings, not a crate shattering.
+      const isLocal = get(gameStore).currentPlayer?.id === data.player_id
       const mined = dungeonManager.isMinableProp(data.depth, data.prop_id)
-      if (isNew && !selfBreak && !mined)
-        playPropSound(dungeonManager.breakSound(data.depth, data.prop_id))
+      const applyBreak = () => {
+        const isNew = dungeonManager.markPropBroken(
+          data.entrance_id,
+          data.depth,
+          data.prop_id
+        )
+        if (isNew && !mined)
+          playPropSound(dungeonManager.breakSound(data.depth, data.prop_id))
+      }
+      if (!mined) {
+        const scheduleBreak = () => setTimeout(applyBreak, PROP_SWING_IMPACT_MS)
+        if (isLocal) {
+          scheduleBreak()
+          break
+        }
+        if (remotePlayerManager.handleAttack(data.player_id, scheduleBreak)) {
+          break
+        }
+      }
+      applyBreak()
       break
     }
 

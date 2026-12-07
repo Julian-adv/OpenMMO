@@ -1,13 +1,5 @@
 use super::*;
-
-/// Fold a place name for comparison: case and inner spacing carry no meaning
-/// ("orc warrens", "Orc Warrens" and "orc_warrens" are one place).
-fn normalize_place(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
+use crate::town_places::normalize_place;
 
 impl SharedState {
     /// Ask for the door state of the dungeon we stand in. Doors default shut

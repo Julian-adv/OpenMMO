@@ -691,6 +691,17 @@ pub enum ClientMessage {
     /// From character select: turn this signed-in connection into a watcher
     /// of the account's character in the world, leaving its session alone.
     WatchPlaying,
+    /// Spectator ping on `?watch`: marks a coordinate for the watched session.
+    WatchMarker {
+        x: f32,
+        y: f32,
+        z: f32,
+        floor_level: i8,
+    },
+    /// Spectator camera yaw (radians) on `?watch`, for screen-relative moves.
+    WatchCamera {
+        yaw: f32,
+    },
     /// Headless bot login, gated by the server's shared NPC token. The
     /// account is auto-created on first use.
     AuthenticateNpc {
@@ -1748,6 +1759,17 @@ pub enum ServerMessage {
     WatchTarget {
         character: Character,
     },
+    /// Coordinate marker placed from `?watch`.
+    WatchMarker {
+        x: f32,
+        y: f32,
+        z: f32,
+        floor_level: i8,
+    },
+    /// Spectator camera yaw (radians) from `?watch`.
+    WatchCamera {
+        yaw: f32,
+    },
     AuthError {
         message: String,
     },
@@ -1864,6 +1886,7 @@ pub enum ServerMessage {
         entrance_id: String,
         depth: u8,
         prop_id: u32,
+        player_id: PlayerId,
     },
     /// Nearby: `pusher_id` rolled a rail cart to `offset` cells from its spot.
     /// A monster in its path stops it and takes `damage`; a player is struck
@@ -3422,6 +3445,8 @@ impl ServerMessage {
             | Self::JoinSuccess { .. }
             | Self::WatchWaiting
             | Self::WatchTarget { .. }
+            | Self::WatchMarker { .. }
+            | Self::WatchCamera { .. }
             | Self::AuthError { .. }
             | Self::CharacterCreated { .. }
             | Self::CharacterStatsRolled { .. }

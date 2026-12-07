@@ -5,12 +5,12 @@
 //! never get an entry — that absence is the exemption, and it covers the
 //! debuffs stored alongside (debuff.rs). All decay and band judgement are
 //! server-side; clients only render `HungerUpdate`, which is sent on
-//! transitions and eating, never per tick.
+//! transitions, sync steps, and eating.
 
 use onlinerpg_shared::hunger::{
     can_sprint, effective_multipliers, hunger_state, Campfire, CAMPFIRE_GRILL_RADIUS,
     FOOD_REGEN_DURATION_SECS, GRILL_CAST_MS, MOVEMENT_DRAIN_INTERVAL_SECS, NORMAL_MIN,
-    SPRINT_DRAIN_INTERVAL_SECS, SUSTENANCE_DRAIN_MULT,
+    SATIATION_SYNC_STEP, SPRINT_DRAIN_INTERVAL_SECS, SUSTENANCE_DRAIN_MULT,
 };
 use onlinerpg_shared::inventory::PlayerInventory;
 use onlinerpg_shared::{PlayerId, Position, ServerMessage};
@@ -257,18 +257,35 @@ impl super::GameState {
                 data.satiation = data.satiation.saturating_sub(movement_points);
 
                 let new_state = hunger_state(data.satiation);
-                if old_state != new_state {
+                let crossed_step = data.satiation < old_satiation
+                    && ((old_satiation - 1) / SATIATION_SYNC_STEP
+                        != data.satiation.saturating_sub(1) / SATIATION_SYNC_STEP
+                        || data.satiation == 0);
+                if old_state != new_state || crossed_step {
                     updates.push((*pid, data.hunger_msg(now)));
+                }
+                if old_state != new_state {
                     dirty.push(*pid);
                 }
             }
         }
         if !dirty.is_empty() {
+            for pid in &dirty {
+                self.wake_player_attack(pid).await;
+            }
             self.dirty_players.write().await.extend(dirty);
         }
-        for (pid, msg) in updates {
-            self.wake_player_attack(&pid).await;
-            self.send_direct_message(&pid, msg).await;
+        if !updates.is_empty() {
+            let encoded: Vec<_> = updates
+                .into_iter()
+                .filter_map(|(pid, msg)| Some((pid, super::encode_server_msg(&msg)?)))
+                .collect();
+            let channels = self.direct_channels.read().await;
+            for (pid, bytes) in encoded {
+                if let Some(tx) = channels.get(&pid) {
+                    let _ = tx.send(bytes);
+                }
+            }
         }
     }
 
