@@ -5,7 +5,9 @@ use onlinerpg_shared::housing::{
 };
 use onlinerpg_shared::world::{WORLD_MAX_X, WORLD_MIN_X};
 use onlinerpg_terrain::io::atomic_write;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use tokio::fs;
 use tracing::info;
 
@@ -193,6 +195,14 @@ fn rooms_overlap_world(
 #[derive(Clone)]
 pub struct HousingIO {
     base_dir: PathBuf,
+    owners: Arc<Mutex<OwnerIndex>>,
+}
+
+/// House id → owner id, built on first use so ownership checks skip the disk.
+#[derive(Default)]
+struct OwnerIndex {
+    by_house: Option<HashMap<String, String>>,
+    writes: u64,
 }
 
 /// Chunk size in world units — matches terrain tile size.
@@ -251,7 +261,36 @@ pub fn world_to_chunk(x: f32, z: f32) -> (i32, i32) {
 
 impl HousingIO {
     pub fn new(base_dir: PathBuf) -> Self {
-        Self { base_dir }
+        Self {
+            base_dir,
+            owners: Arc::default(),
+        }
+    }
+
+    fn owner_index(&self) -> std::sync::MutexGuard<'_, OwnerIndex> {
+        self.owners.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub async fn owner_has_house(&self, owner_id: &str) -> std::io::Result<bool> {
+        let seen = {
+            let index = self.owner_index();
+            if let Some(owners) = &index.by_house {
+                return Ok(owners.values().any(|owner| owner == owner_id));
+            }
+            index.writes
+        };
+        let houses = self.read_all_houses().await?;
+        let owned = houses.iter().any(|house| house.owner_id == owner_id);
+        let mut index = self.owner_index();
+        if index.writes == seen && index.by_house.is_none() {
+            index.by_house = Some(
+                houses
+                    .into_iter()
+                    .map(|house| (house.id, house.owner_id))
+                    .collect(),
+            );
+        }
+        Ok(owned)
     }
 
     #[cfg(test)]
@@ -345,7 +384,12 @@ impl HousingIO {
         info!("Saved house {} to {:?}", house.id, path);
         // One file per id: drop a copy left under the chunk the id names.
         if let Some(named) = parse_chunk_from_id(&house.id).filter(|c| *c != (cx, cz)) {
-            self.delete_house(&house.id, named.0, named.1).await?;
+            self.remove_house_file(&house.id, named.0, named.1).await?;
+        }
+        let mut index = self.owner_index();
+        index.writes += 1;
+        if let Some(owners) = &mut index.by_house {
+            owners.insert(house.id.clone(), house.owner_id.clone());
         }
         Ok(())
     }
@@ -361,7 +405,7 @@ impl HousingIO {
         let old_chunk = world_to_chunk(previous.origin.x, previous.origin.z);
         let new_chunk = world_to_chunk(house.origin.x, house.origin.z);
         if old_chunk != new_chunk {
-            self.delete_house(&house.id, old_chunk.0, old_chunk.1)
+            self.remove_house_file(&house.id, old_chunk.0, old_chunk.1)
                 .await?;
         }
         Ok(())
@@ -369,6 +413,14 @@ impl HousingIO {
 
     /// Delete a house from disk. Returns true if the file existed.
     pub async fn delete_house(&self, house_id: &str, cx: i32, cz: i32) -> std::io::Result<bool> {
+        let removed = self.remove_house_file(house_id, cx, cz).await;
+        let mut index = self.owner_index();
+        index.writes += 1;
+        index.by_house = None;
+        removed
+    }
+
+    async fn remove_house_file(&self, house_id: &str, cx: i32, cz: i32) -> std::io::Result<bool> {
         let path = self.house_path(cx, cz, house_id)?;
         match fs::remove_file(&path).await {
             Ok(()) => {
@@ -569,6 +621,25 @@ mod tests {
         assert_eq!(io.read_all_houses().await.unwrap().len(), 1);
         assert!(io.find_house(&house.id).await.unwrap().is_some());
         let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn owner_index_follows_writes_and_deletes() {
+        let dir = unique_temp_dir("housing_owner_index");
+        let io = HousingIO::new(dir.clone());
+        assert!(!io.owner_has_house("7").await.unwrap());
+        let mut house = house_at(10.0, 10.0, vec![room_at(0, 0)]);
+        house.owner_id = "7".to_string();
+        io.write_house(&house).await.unwrap();
+        assert!(io.owner_has_house("7").await.unwrap());
+        house.owner_id = "8".to_string();
+        io.write_house(&house).await.unwrap();
+        assert!(!io.owner_has_house("7").await.unwrap());
+        assert!(io.owner_has_house("8").await.unwrap());
+        let (cx, cz) = super::world_to_chunk(house.origin.x, house.origin.z);
+        assert!(io.delete_house(&house.id, cx, cz).await.unwrap());
+        assert!(!io.owner_has_house("8").await.unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

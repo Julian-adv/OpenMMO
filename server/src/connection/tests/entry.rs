@@ -160,6 +160,7 @@ async fn pending_character_deletion_blocks_entry_until_cancelled() {
             crate::types::Gender::Male,
         )
         .unwrap();
+    auth.set_character_level(character.id, 11);
     let mut state = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
     handle_handshake(
         &client_info(onlinerpg_shared::PROTOCOL_VERSION, "web"),
@@ -169,7 +170,10 @@ async fn pending_character_deletion_blocks_entry_until_cancelled() {
     let auth_ctx = test_auth_ctx();
     let character_id = character.id;
     for (index, request) in [
-        ClientMessage::DeleteCharacter { character_id },
+        ClientMessage::DeleteCharacter {
+            character_id,
+            confirm_name: "WaitingEntry".to_string(),
+        },
         ClientMessage::EnterGame { character_id },
         ClientMessage::CancelCharacterDeletion { character_id },
         ClientMessage::EnterGame { character_id },
@@ -188,6 +192,59 @@ async fn pending_character_deletion_blocks_entry_until_cancelled() {
             3 => matches!(message, ServerMessage::JoinSuccess { .. }),
             _ => unreachable!(),
         }), "step {index}: {responses:?}");
+    }
+}
+
+#[tokio::test]
+async fn low_level_character_deletion_answers_deleted_after_name_check() {
+    let game = Arc::new(crate::game_state::tests::make_test_game_state(
+        "deletion_instant",
+    ));
+    let auth = Arc::new(crate::game_state::tests::make_test_auth("deletion_instant"));
+    let account = auth.login_google("deletion-instant").unwrap();
+    let character_id = auth
+        .create_character(
+            &account,
+            "QuickDelete",
+            &roll_character_attributes(&CharacterClass::Knight, crate::types::Gender::Male),
+            16,
+            CharacterClass::Knight,
+            crate::types::Gender::Male,
+        )
+        .unwrap()
+        .id;
+    let mut state = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
+    handle_handshake(
+        &client_info(onlinerpg_shared::PROTOCOL_VERSION, "web"),
+        &mut state,
+    );
+    finish_auth(&game, &auth, &mut state, account.clone(), false).await;
+    let auth_ctx = test_auth_ctx();
+    for (confirm_name, deleted) in [("SomeoneElse", false), ("QuickDelete", true)] {
+        let request = ClientMessage::DeleteCharacter {
+            character_id,
+            confirm_name: confirm_name.to_string(),
+        };
+        let encoded = onlinerpg_shared::serialize_client_msg(&request).unwrap();
+        let responses = handle_client_message(&encoded, &game, &auth, &auth_ctx, &mut state)
+            .await
+            .unwrap();
+        if deleted {
+            assert!(
+                matches!(responses.as_slice(), [ServerMessage::CharacterDeleted { character_id: id }] if *id == character_id),
+                "{responses:?}"
+            );
+        } else {
+            assert!(
+                matches!(responses.as_slice(), [ServerMessage::CharacterError { .. }]),
+                "{responses:?}"
+            );
+        }
+        assert_eq!(
+            auth.get_character_for_account(&account, character_id)
+                .is_err(),
+            deleted
+        );
     }
 }
 

@@ -6,6 +6,7 @@
   import type { CharacterSlotLayout } from '../utils/characterSelectLayout'
   import CharacterSlotLabel from './CharacterSlotLabel.svelte'
   import CharacterSummary from './CharacterSummary.svelte'
+  import DeleteCharacterDialog from './DeleteCharacterDialog.svelte'
 
   interface Props {
     accountName: string
@@ -18,7 +19,8 @@
     ) => Promise<{ ok: boolean; message?: string; renameRequired?: boolean }>
     onDeleteCharacter: (
       characterId: number,
-      cancel?: boolean
+      cancel?: boolean,
+      confirmName?: string
     ) => Promise<{ ok: boolean; message?: string }>
     onLogout: () => void
     playing: string | null
@@ -41,6 +43,7 @@
   let isStarting = $state(false)
   let isDeleting = $state(false)
   let isWatching = $state(false)
+  let deleteDialogCharacterId = $state<number | null>(null)
   let errorMessage = $state('')
   let now = $state(Date.now())
   onMount(() => {
@@ -49,6 +52,9 @@
   })
   let selectedCharacter = $derived(
     characters.find((character) => character.id === selectedCharacterId)
+  )
+  let deleteDialogCharacter = $derived(
+    characters.find((character) => character.id === deleteDialogCharacterId)
   )
   let viewportWidth = $state(0)
   let viewportHeight = $state(0)
@@ -90,15 +96,24 @@
     const character = characters.find((c) => c.id === selectedCharacterId)
     if (!character) return
 
-    const cancel = Boolean(character.deletion_due_at)
-    isDeleting = true
     errorMessage = ''
-    const result = await onDeleteCharacter(selectedCharacterId, cancel)
+    if (!character.deletion_due_at) {
+      deleteDialogCharacterId = character.id
+      return
+    }
+    isDeleting = true
+    const result = await onDeleteCharacter(selectedCharacterId, true)
     isDeleting = false
 
     if (!result.ok) {
       errorMessage = result.message ?? $t('characterSelect.deleteFailed')
     }
+  }
+
+  async function confirmDelete(characterId: number, confirmName: string) {
+    const result = await onDeleteCharacter(characterId, false, confirmName)
+    if (result.ok) deleteDialogCharacterId = null
+    return result
   }
 </script>
 
@@ -218,6 +233,16 @@
     {/if}
   </div>
 </div>
+
+{#if deleteDialogCharacter}
+  {@const character = deleteDialogCharacter}
+  <DeleteCharacterDialog
+    name={character.name}
+    level={character.level}
+    onDelete={(confirmName) => confirmDelete(character.id, confirmName)}
+    onCancel={() => (deleteDialogCharacterId = null)}
+  />
+{/if}
 
 <style>
   .playing-notice {

@@ -18,7 +18,10 @@ async fn unauthenticated_character_deletion_is_rejected_and_identified() {
     );
     for (request, action) in [
         (
-            ClientMessage::DeleteCharacter { character_id: 42 },
+            ClientMessage::DeleteCharacter {
+                character_id: 42,
+                confirm_name: String::new(),
+            },
             "DeleteCharacter",
         ),
         (
