@@ -267,9 +267,13 @@ impl HousingIO {
         }
     }
 
+    fn owner_index(&self) -> std::sync::MutexGuard<'_, OwnerIndex> {
+        self.owners.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub async fn owner_has_house(&self, owner_id: &str) -> std::io::Result<bool> {
         let seen = {
-            let index = self.owners.lock().unwrap();
+            let index = self.owner_index();
             if let Some(owners) = &index.by_house {
                 return Ok(owners.values().any(|owner| owner == owner_id));
             }
@@ -277,7 +281,7 @@ impl HousingIO {
         };
         let houses = self.read_all_houses().await?;
         let owned = houses.iter().any(|house| house.owner_id == owner_id);
-        let mut index = self.owners.lock().unwrap();
+        let mut index = self.owner_index();
         if index.writes == seen && index.by_house.is_none() {
             index.by_house = Some(
                 houses
@@ -382,7 +386,7 @@ impl HousingIO {
         if let Some(named) = parse_chunk_from_id(&house.id).filter(|c| *c != (cx, cz)) {
             self.remove_house_file(&house.id, named.0, named.1).await?;
         }
-        let mut index = self.owners.lock().unwrap();
+        let mut index = self.owner_index();
         index.writes += 1;
         if let Some(owners) = &mut index.by_house {
             owners.insert(house.id.clone(), house.owner_id.clone());
@@ -410,7 +414,7 @@ impl HousingIO {
     /// Delete a house from disk. Returns true if the file existed.
     pub async fn delete_house(&self, house_id: &str, cx: i32, cz: i32) -> std::io::Result<bool> {
         let removed = self.remove_house_file(house_id, cx, cz).await;
-        let mut index = self.owners.lock().unwrap();
+        let mut index = self.owner_index();
         index.writes += 1;
         index.by_house = None;
         removed
