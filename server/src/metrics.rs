@@ -22,6 +22,8 @@ mod families;
 mod field_raids;
 #[path = "metrics_heroic_tales.rs"]
 mod heroic_tales;
+#[path = "metrics_maids.rs"]
+mod maids;
 #[path = "metrics_rare_drops.rs"]
 mod rare_drops;
 
@@ -30,6 +32,7 @@ pub use families::{FamilyDayCounts, FamilyEventCounts, FamilyMetrics, TopFamily}
 pub use field_raids::{
     outcome_from_key, outcome_key, FieldRaidEvent, FieldRaidRaider, FieldRaidRecord, FieldRaidTally,
 };
+pub use maids::{MaidContractSummary, MaidHireMetrics};
 pub use rare_drops::LootTally;
 
 pub const SAMPLE_INTERVAL_SECONDS: i64 = 3600;
@@ -575,6 +578,7 @@ fn metrics_routes(game: Arc<GameState>, auth: Arc<AuthService>) -> Router {
         .route("/api/metrics/rare-drops", get(rare_drops::rare_drops))
         .route("/api/metrics/field-raids", get(field_raids::field_raids))
         .route("/api/metrics/families", get(families::families))
+        .route("/api/metrics/maids", get(maids::maids))
         .route(
             "/api/metrics/dungeon-population",
             get(dungeon_population::dungeon_population),

@@ -15,6 +15,9 @@ const TRACKED_ITEMS: &[&str] = &[
     "foreman_pickaxe",
     "miner_harness",
     "helm_of_brilliance",
+    "ring_of_teleport_control",
+    "mirror_shield",
+    "blindfold",
 ];
 
 /// Counts keyed by hour, waiting for the next save.
@@ -298,5 +301,40 @@ mod tests {
             .unwrap();
         assert_eq!(helm.raid_rewards.len(), 1);
         assert!(helm.world_drop.is_none() && helm.chest_drops.is_empty());
+
+        let ring = data
+            .items
+            .iter()
+            .find(|item| item.item_def_id == "ring_of_teleport_control")
+            .unwrap();
+        assert_eq!(ring.kills, 0);
+        assert_eq!(ring.chest_drops.len(), 1);
+        assert_eq!(ring.chest_drops[0].dungeon, "Garden of Stone");
+        assert_eq!(ring.chest_drops[0].chance, 0.05);
+
+        let mirror = data
+            .items
+            .iter()
+            .find(|item| item.item_def_id == "mirror_shield")
+            .unwrap();
+        assert!(mirror
+            .monster_drops
+            .iter()
+            .any(|m| m.monster_type == "garden_statue" && m.chance == 0.001));
+        assert!(mirror
+            .monster_drops
+            .iter()
+            .any(|m| m.monster_type == "garden_excavator" && m.chance == 0.003));
+
+        let blindfold = data
+            .items
+            .iter()
+            .find(|item| item.item_def_id == "blindfold")
+            .unwrap();
+        assert!(blindfold
+            .monster_drops
+            .iter()
+            .any(|m| m.monster_type == "kobold_cutpurse" && m.chance == 0.0001));
+        assert!(blindfold.world_drop.is_none() && blindfold.chest_drops.is_empty());
     }
 }

@@ -2,25 +2,59 @@ import { SvelteURLSearchParams } from 'svelte/reactivity'
 import type { Hours } from './metrics'
 import { useDashboardAuth } from './auth.svelte'
 
-export type MetricsResource<T> = ReturnType<typeof createMetricsResource<T, Hours>>
+export interface MetricsResource<T> {
+  readonly history: T | null
+  readonly refreshing: boolean
+  readonly error: string
+  readonly loading: boolean
+  refresh(): void
+}
 
-export function createMetricsResource<T, H extends Hours | undefined>(getHours: () => H, endpoint: string, parse: (value: unknown, hours: H, query: Record<string, string>) => T, errorLabel = '접속 현황', getQuery: () => Record<string, string> = () => ({}), intervalMs = 3600000) {
+export interface MetricsResourceOptions {
+  errorLabel?: string
+  getQuery?: () => Record<string, string>
+  intervalMs?: number
+  isActive?: () => boolean
+}
+
+export function createMetricsResource<T, H extends Hours | undefined>(
+  getHours: () => H,
+  endpoint: string,
+  parse: (value: unknown, hours: H, query: Record<string, string>) => T,
+  options: MetricsResourceOptions = {},
+): MetricsResource<T> {
+  const {
+    errorLabel = '접속 현황',
+    getQuery = () => ({}),
+    intervalMs = 3_600_000,
+    isActive = () => true,
+  } = options
   const auth = useDashboardAuth()
   let history = $state<T | null>(null)
   let refreshing = $state(false)
   let error = $state('')
   let refresh = () => {}
+  let lastUrl = ''
+  const active = $derived(isActive())
 
   $effect(() => {
+    if (!active) {
+      refresh = () => {}
+      refreshing = false
+      return
+    }
     const hours = getHours()
     const query = getQuery()
     const params = new SvelteURLSearchParams(query)
     if (hours !== undefined) params.set('hours', String(hours))
     const url = `/api/metrics/${endpoint}${params.size ? `?${params}` : ''}`
+    if (url !== lastUrl) {
+      lastUrl = url
+      history = null
+      error = ''
+    }
     let stopped = false
     let controller: AbortController | null = null
-    history = null
-    error = ''
 
     async function update() {
       if (controller) return

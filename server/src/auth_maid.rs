@@ -3,14 +3,14 @@
 //! signed and goes back, less the wages paid, when it ends.
 
 use super::{AuthError, AuthService, CharacterSaveData, ItemRow};
-use crate::metrics::{GoldSink, GoldSinkRecord};
+use crate::metrics::{GoldSink, GoldSinkRecord, MaidContractSummary, MaidHireMetrics};
 use onlinerpg_shared::inventory::EquipSlot;
 use onlinerpg_shared::maid::{
     is_uniform_slot, office_fee, MaidEndReason, MaidRecord, MaidShift, UniformWardrobeItem,
     OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, SHIFT_WAGE, UNIFORM_WARDROBE,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 type WardrobeItemRecord = (
     i64,
@@ -220,7 +220,9 @@ impl AuthService {
             CREATE UNIQUE INDEX IF NOT EXISTS idx_maid_contracts_maid
                 ON maid_contracts(maid_character_id) WHERE ended_ms IS NULL;
             CREATE INDEX IF NOT EXISTS idx_maid_contracts_maid_all
-                ON maid_contracts(maid_character_id);",
+                ON maid_contracts(maid_character_id);
+            CREATE INDEX IF NOT EXISTS idx_maid_contracts_ended
+                ON maid_contracts(ended_ms DESC, id DESC) WHERE ended_ms IS NOT NULL;",
         )?;
         let cols = Self::table_columns(conn, "maid_contracts")?;
         if !cols.contains("shift_uniform_slots") {
@@ -1040,6 +1042,105 @@ impl AuthService {
         }
         tx.commit()?;
         Ok(items.into_iter().map(|(id, _, _)| id).collect())
+    }
+
+    pub fn maid_hire_metrics(
+        &self,
+        until: i64,
+        recent_limit: usize,
+    ) -> Result<MaidHireMetrics, AuthError> {
+        const SUMMARY_COLUMNS: &str = "c.id,
+            NULLIF(COALESCE(o.character_name, (
+                SELECT ch.character_name FROM characters ch
+                WHERE ch.account_name = c.owner_account
+                ORDER BY ch.id LIMIT 1
+            )), ''),
+            NULLIF(e.name, ''),
+            NULLIF(m.character_name, ''),
+            c.official, c.shift, c.days,
+            c.shifts_done, c.shifts_absent,
+            c.guests_total, c.served_total,
+            c.escrow, c.fee, c.paid_total,
+            c.created_ms, c.ended_ms, NULLIF(c.end_reason, '')";
+
+        let parse_summary = |row: &rusqlite::Row| {
+            let created_ms: i64 = row.get(14)?;
+            let ended_ms: Option<i64> = row.get(15)?;
+            Ok(MaidContractSummary {
+                id: row.get(0)?,
+                owner_name: row.get(1)?,
+                estate_name: row.get(2)?,
+                maid_name: row.get(3)?,
+                official: row.get(4)?,
+                shift: MaidShift::from_code(row.get(5)?),
+                days: row.get(6)?,
+                shifts_done: row.get(7)?,
+                shifts_absent: row.get(8)?,
+                guests_total: row.get(9)?,
+                served_total: row.get(10)?,
+                escrow: row.get(11)?,
+                fee: row.get(12)?,
+                paid_total: row.get(13)?,
+                created_at: created_ms / 1000,
+                ended_at: ended_ms.map(|ms| ms / 1000),
+                end_reason: row.get(16)?,
+            })
+        };
+
+        let mut conn = self.open_connection()?;
+        let tx = conn.transaction()?;
+        let total_contracts: u64 =
+            tx.query_row("SELECT COUNT(*) FROM maid_contracts", [], |row| row.get(0))?;
+        let applicants: u64 =
+            tx.query_row("SELECT COUNT(*) FROM maid_applicants", [], |row| row.get(0))?;
+        let mut employers = HashSet::new();
+        let mut official_contracts = 0u64;
+        let active = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {SUMMARY_COLUMNS}, c.owner_account {CONTRACT_JOINS}
+                 WHERE c.ended_ms IS NULL
+                 ORDER BY c.created_ms DESC, c.id DESC"
+            ))?;
+            let rows = stmt.query_map([], |row| {
+                let summary = parse_summary(row)?;
+                let owner_account: String = row.get(17)?;
+                Ok((summary, owner_account))
+            })?;
+            let mut active = Vec::new();
+            for row in rows {
+                let (summary, owner_account) = row?;
+                if summary.official {
+                    official_contracts += 1;
+                }
+                employers.insert(owner_account);
+                active.push(summary);
+            }
+            active
+        };
+        let active_contracts = active.len() as u64;
+        let applicant_contracts = active_contracts - official_contracts;
+        let active_employers = employers.len() as u64;
+        let recent_ended = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {SUMMARY_COLUMNS} {CONTRACT_JOINS}
+                 WHERE c.ended_ms IS NOT NULL
+                 ORDER BY c.ended_ms DESC, c.id DESC
+                 LIMIT ?1"
+            ))?;
+            let rows = stmt.query_map([recent_limit as i64], parse_summary)?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(MaidHireMetrics {
+            until,
+            active_contracts,
+            active_employers,
+            official_contracts,
+            applicant_contracts,
+            total_contracts,
+            applicants,
+            active,
+            recent_ended,
+        })
     }
 }
 

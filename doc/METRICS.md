@@ -473,4 +473,19 @@ GET /api/metrics/families
 
 응답은 `until`, `collection_started_at`, `active`, `members`, `total`, `daily`, `top`을 포함합니다. `total`과 `daily`의 각 항목은 `founded`, `merged`, `dissolved`를 가지며 `daily`는 `day_start`(한국 시간 자정)가 붙은 최근 30일을 오래된 날부터 담습니다. 화면은 이를 날짜가 왼쪽에서 오른쪽으로 흐르는 일별 막대 그래프로 그리고, 최근 7일 창설은 마지막 7일의 합입니다. `top`은 가문원 수 내림차순·동점이면 가문 ID 오름차순 최대 10개이며 `[{ "name": "Ironwood", "created_at": 1700000000, "members": 3, "estates": 2, "head": "모험가", "elders": ["원로"] }]` 형식입니다. 원로는 원로 등급 전원을 가입순으로 적고, 가주가 삭제되어 승계 전인 가문은 `head`가 `null`입니다. `estates`는 가문에 붙은 영지 수입니다. 계정 이름과 캐릭터 ID는 반환하지 않습니다.
 
+## 메이드 고용 현황
+
+대시보드의 메이드 고용 섹션에 현재 메이드를 고용 중인 영지 주인 목록과 최근 종료된 계약을 표시합니다.
+
+```http
+GET /api/metrics/maids
+```
+
+- **현재 고용 중**: 진행 중인 메이드 계약(`maid_contracts.ended_ms IS NULL`)이 있는 고유 계정 수(`active_employers`)와 진행 중인 계약 수(`active_contracts`)입니다.
+- **사무소 소속 / 지원자 메이드**: 진행 중인 계약 중 공식 NPC 메이드 계약 수(`official_contracts`)와 유저·에이전트 지원자 계약 수(`applicant_contracts`)입니다.
+- **명부 지원자**: 현재 `maid_applicants`에 올라 있는 지원자 수(`applicants`)입니다.
+- **누적 계약**: 지금까지 체결된 전체 메이드 계약 수(`total_contracts`)입니다.
+
+`active`는 진행 중인 계약 전체를 최신 계약순으로, `recent_ended`는 종료된 계약 최신 20건을 종료 시각 내림차순으로 반환합니다. 각 항목은 고용주 캐릭터명(`owner_name`), 영지 이름(`estate_name`), 메이드 캐릭터명(`maid_name`), 사무소 소속 여부(`official`), 근무조(`day` / `night`), 계약 일수·근무·결근·부상자 서빙 수, 보증금·수수료·지급 일당(코퍼), 계약·종료 시각(UTC Unix 초), 종료 사유(`end_reason`)를 포함합니다. 계정 이름과 캐릭터 ID는 반환하지 않습니다. 대시보드는 1시간마다 자동 갱신하며 수동 새로고침을 지원합니다.
+
 앱 실행과 독립 정적 배포 방법은 [dashboard/README.md](../dashboard/README.md)에 있습니다.

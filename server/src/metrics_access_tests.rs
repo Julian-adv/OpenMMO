@@ -20,6 +20,7 @@ const ENDPOINTS: &[&str] = &[
     "gold-per-account",
     "heroic-tales",
     "families",
+    "maids",
     "combat-audit-targets",
     "network",
     "asset-traffic",
