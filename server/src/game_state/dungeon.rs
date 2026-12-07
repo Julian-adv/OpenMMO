@@ -1242,7 +1242,7 @@ impl GameState {
                 ((cdx, cdz) != (0, 0)
                     && layout.is_carved(prop.x + cdx, prop.z + cdz)
                     && !layout.in_shaft(prop.x + cdx, prop.z + cdz))
-                .then(|| Position {
+                .then_some(Position {
                     x: cell_center_pos.x + cdx as f32 * DROP_DIST,
                     y: cell_center_pos.y,
                     z: cell_center_pos.z + cdz as f32 * DROP_DIST,
