@@ -959,6 +959,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "move", "target": "m21"}
   To an item lying on the ground, so you can pick it up:
   {"type": "move", "target": 6043}
+  To a named town shop, landmark, or dungeon listed in `look` with `full=true`:
+  {"type": "move", "target": "Moonthread Tailor"}
   To a place, using exact coordinates from the world state:
   {"type": "move", "x": 10.0, "z": -5.0}
   Coordinates are taken on the floor you stand on; add "floor" for another

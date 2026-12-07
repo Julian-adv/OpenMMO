@@ -308,6 +308,7 @@ async fn walk_inner(
     let mut sent_at = Instant::now();
     let mut doors_opened = 0;
     let mut shortcut_checked = false;
+    let mut proactive_door_checked = false;
     let mut long_route = LongRoute::default();
     let mut request_is_planned = false;
     let relocations = state.lock().await.relocations;
@@ -486,35 +487,94 @@ async fn walk_inner(
                 PlanarDelta::xz(x, z, goal.0, goal.1).dist > REROUTE_THRESHOLD
             });
             let stalled = !changed && (leg_failed || (terminal && request_is_final));
-            if schedule_failed || cross_floor_blocked || stalled {
-                let door_dest = if let Some(dest) = step_dest {
-                    dest
-                } else if server_floor != target_floor || s.self_floor_level < 0 {
-                    (target.x, target.z, target_floor)
+            let door_dest = if let Some(dest) = step_dest {
+                dest
+            } else if server_floor != target_floor || s.self_floor_level < 0 {
+                (target.x, target.z, target_floor)
+            } else {
+                (goal.0, goal.1, current_floor)
+            };
+            let must_open_door = schedule_failed || cross_floor_blocked || stalled;
+            let entering_final_leg = final_goal
+                && on_target_floor
+                && s.self_floor_level >= 0
+                && !schedule
+                && !proactive_door_checked
+                && (request_id.is_none() || (terminal && !request_is_final));
+            let proactive_candidates =
+                if !must_open_door && entering_final_leg && doors_opened < tuning.max_doors {
+                    proactive_door_checked = true;
+                    let line_blocked = {
+                        let world = s.world_cache.read().unwrap();
+                        pathfinding::is_movement_blocked(
+                            world.passability_cache(),
+                            here.0,
+                            here.1,
+                            goal.0,
+                            goal.1,
+                            current_floor,
+                            None,
+                        )
+                    };
+                    if line_blocked {
+                        door_candidates_for(&s, here, door_dest)
+                    } else {
+                        Vec::new()
+                    }
                 } else {
-                    (goal.0, goal.1, current_floor)
+                    Vec::new()
+                };
+            if must_open_door || !proactive_candidates.is_empty() {
+                let candidates = if must_open_door {
+                    door_candidates_for(&s, here, door_dest)
+                } else {
+                    proactive_candidates
                 };
                 drop(s);
-                if doors_opened < tuning.max_doors
-                    && open_blocking_door(state, door_dest, door_opts, owned_request).await
-                {
-                    doors_opened += 1;
-                    shortcut_checked = false;
-                    long_route = LongRoute::default();
-                    request_id = None;
-                    last_goal = None;
-                    last_target = None;
-                    last_floor = None;
-                    continue;
-                }
-                let s = state.lock().await;
-                return Walked::Lost(if door_opts.attacked(&s) {
-                    LostReason::Attacked
-                } else if locked_door_without_key(&s) {
-                    LostReason::LockedDoor
+                let attempt = if doors_opened < tuning.max_doors {
+                    open_blocking_door_with(state, door_dest, candidates, door_opts, owned_request)
+                        .await
                 } else {
-                    LostReason::NoPath
-                });
+                    DoorAttempt::NoDoor
+                };
+                match attempt {
+                    DoorAttempt::Toggled => {
+                        doors_opened += 1;
+                        shortcut_checked = false;
+                        proactive_door_checked = false;
+                        long_route = LongRoute::default();
+                        request_id = None;
+                        last_goal = None;
+                        last_target = None;
+                        last_floor = None;
+                        continue;
+                    }
+                    DoorAttempt::NoDoor if !must_open_door => {
+                        continue;
+                    }
+                    DoorAttempt::Aborted if !must_open_door => {
+                        let s = state.lock().await;
+                        return Walked::Lost(if door_opts.attacked(&s) {
+                            LostReason::Attacked
+                        } else if door_opts.expired(Instant::now()) {
+                            LostReason::Timeout
+                        } else if owned_request.is_some_and(|id| id != s.move_request_id) {
+                            LostReason::Desynced
+                        } else {
+                            LostReason::NoPath
+                        });
+                    }
+                    DoorAttempt::NoDoor | DoorAttempt::Blocked | DoorAttempt::Aborted => {
+                        let s = state.lock().await;
+                        return Walked::Lost(if door_opts.attacked(&s) {
+                            LostReason::Attacked
+                        } else if locked_door_without_key(&s) {
+                            LostReason::LockedDoor
+                        } else {
+                            LostReason::NoPath
+                        });
+                    }
+                }
             }
             if request_id.is_none() || changed || terminal {
                 match s.request_move(goal.0, goal.1, background, sprint).await {
@@ -808,46 +868,50 @@ impl DoorWalkOpts {
     }
 }
 
-async fn open_blocking_door(
+enum DoorAttempt {
+    Toggled,
+    NoDoor,
+    Blocked,
+    Aborted,
+}
+
+fn door_candidates_for(
+    s: &SharedState,
+    from: (f32, f32),
+    dest: (f32, f32, u8),
+) -> Vec<DoorCandidate> {
+    let mut doors = closed_doors_on_our_floor(s);
+    if s.self_floor_level >= 0 {
+        doors.retain(|door| in_surface_corridor(from, (dest.0, dest.1), door.midpoint()));
+    }
+    doors
+}
+
+async fn open_blocking_door_with(
     state: &Arc<Mutex<SharedState>>,
     dest: (f32, f32, u8),
+    mut candidates: Vec<DoorCandidate>,
     opts: DoorWalkOpts,
     owned_request: &mut Option<u32>,
-) -> bool {
+) -> DoorAttempt {
     if opts.expired(Instant::now()) {
-        return false;
+        return DoorAttempt::Aborted;
     }
-    let mut candidates = {
-        let s = state.lock().await;
-        if opts.attacked(&s) {
-            return false;
-        }
-        let Some(player) = s.self_player.as_ref() else {
-            return false;
-        };
-        let from = (player.position.x, player.position.z);
-        let underground = s.self_floor_level < 0;
-        let mut doors = closed_doors_on_our_floor(&s);
-        if !underground {
-            doors.retain(|door| in_surface_corridor(from, (dest.0, dest.1), door.midpoint()));
-        }
-        doors
-    };
     if candidates.is_empty() {
-        return false;
+        return DoorAttempt::NoDoor;
     }
     let mut tried = Vec::new();
     for _ in 0..MAX_DOOR_PROBES {
         if opts.expired(Instant::now()) {
-            return false;
+            return DoorAttempt::Aborted;
         }
         let (world_cache, from, floor) = {
             let s = state.lock().await;
             if opts.attacked(&s) {
-                return false;
+                return DoorAttempt::Aborted;
             }
             let Some(player) = s.self_player.as_ref() else {
-                return false;
+                return DoorAttempt::Aborted;
             };
             (
                 Arc::clone(&s.world_cache),
@@ -861,8 +925,8 @@ async fn open_blocking_door(
         };
         let door = candidates.remove(idx);
         match approach_and_toggle(state, door, Some(hint), opts, owned_request, &mut tried).await {
-            Probe::Toggled => return true,
-            Probe::Aborted => return false,
+            Probe::Toggled => return DoorAttempt::Toggled,
+            Probe::Aborted => return DoorAttempt::Aborted,
             Probe::Unreached => {}
         }
     }
@@ -873,8 +937,9 @@ async fn open_blocking_door(
             failed = ?tried,
             "No door in the way could be reached"
         );
+        return DoorAttempt::Blocked;
     }
-    false
+    DoorAttempt::NoDoor
 }
 
 enum Probe {
@@ -1890,6 +1955,82 @@ mod tests {
                 &WalkTo::Place {
                     x: 20.0,
                     z: 0.0,
+                    floor: 0,
+                },
+                false,
+                None,
+            )
+            .await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn indoor_place_walk_opens_closed_door_before_detouring_to_wall() {
+        let (mut s, mut rx) = test_state();
+        let player = test_player(0.5, 0.5);
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        // Shop cell (6, 0) with closed east door: head straight to the east
+        // door (7.5, 0.5) before sending the interior goal (6.5, 0.5).
+        add_house_to_view(&s, sealed_box("shop", 6.0, 0.0, Some(WallDirection::East)));
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal {
+                request_id, x, z, ..
+            }) = rx.recv().await
+            else {
+                panic!("expected initial door-approach PlayerMoveGoal");
+            };
+            assert!(
+                (x - 7.5).abs() < 0.01 && (z - 0.5).abs() < 0.01,
+                "first move must approach the closed east door (7.5, 0.5), got ({x}, {z})"
+            );
+            driver.lock().await.push_event(move_progress_at(
+                request_id,
+                p(7.5, 0.0, 0.5),
+                0,
+                MoveStatus::Arrived,
+            ));
+
+            let Some(ClientMessage::ToggleDoor { door }) = rx.recv().await else {
+                panic!("expected ToggleDoor on the closed shop door");
+            };
+            driver
+                .lock()
+                .await
+                .world_cache
+                .write()
+                .unwrap()
+                .set_door(&door.to_string(), Some(true));
+
+            let Some(ClientMessage::PlayerMoveGoal {
+                request_id: enter_id,
+                x: ex,
+                z: ez,
+                ..
+            }) = rx.recv().await
+            else {
+                panic!("expected PlayerMoveGoal into the open shop");
+            };
+            assert!((ex - 6.5).abs() < 0.01 && (ez - 0.5).abs() < 0.01);
+            driver.lock().await.push_event(move_progress_at(
+                enter_id,
+                p(6.5, 0.0, 0.5),
+                0,
+                MoveStatus::Arrived,
+            ));
+        });
+
+        assert_eq!(
+            walk(
+                &state,
+                &WalkTo::Place {
+                    x: 6.5,
+                    z: 0.5,
                     floor: 0,
                 },
                 false,

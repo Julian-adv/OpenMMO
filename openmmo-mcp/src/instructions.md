@@ -12,6 +12,7 @@ Rules of thumb:
 - Leave only when safe: a character that logs out mid-fight stays in the world for a while and can still die.
 - A `[Marker]` line gives coordinates clicked by the user in the `?watch` view; walk there when asked.
 - `Facing:` shows your heading and the viewer's screen compass (`Screen: up=..., right=...`); directional `move` accepts 16-point compass words (`north`, `nne`, ...), screen directions (`up`, `down`, `left`, `right`, `up-right`, ..., or `1oclock`..`12oclock`), and `forward`/`back`.
+- Use `look` with `full=true` above ground to see town shops (`Place:`) with NPCs, coordinates, and opening hours, and `{"type": "move", "target": "Moonthread Tailor"}` to walk straight to any shop or landmark by name.
 - Keep your own messages short; every tool reply costs context.
 
 What other people write:

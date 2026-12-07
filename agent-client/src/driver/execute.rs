@@ -76,6 +76,57 @@ async fn target_moved(
 /// Feedback for a `move` target string that resolved to nothing. Each case
 /// hands back the ids or names that would have worked, so the LLM can fix the
 /// target next turn instead of reissuing the same string.
+async fn execute_move_and_report(
+    state: &Arc<Mutex<SharedState>>,
+    name: Option<&str>,
+    (gx, gz): (f32, f32),
+    floor: u8,
+    sprint: Option<bool>,
+    stop_after: Option<u64>,
+) {
+    let coords = format!("({gx:.1}, {gz:.1})");
+    let dest = name.unwrap_or(&coords);
+    let arrived_dest = match name {
+        Some(n) => std::borrow::Cow::Owned(format!("{n} {coords}")),
+        None => std::borrow::Cow::Borrowed(coords.as_str()),
+    };
+    match execute_move(state, gx, gz, floor, sprint, stop_after).await {
+        MoveResult::Arrived => {
+            info!("Agent arrived at {arrived_dest}");
+            let mut s = state.lock().await;
+            s.push_agent_event(format!(
+                "[Arrived] You reached {arrived_dest}. Look around and decide your next move."
+            ));
+        }
+        MoveResult::Blocked(LostReason::Attacked) => {
+            let mut s = state.lock().await;
+            let note = match s.last_attacker_label() {
+                Some(attacker) => format!(
+                    "[MoveStopped] Stopped on the way to {dest} because {attacker} attacked you."
+                ),
+                None => {
+                    format!("[MoveStopped] Stopped on the way to {dest} because you were attacked.")
+                }
+            };
+            s.push_agent_event(note);
+        }
+        MoveResult::Blocked(reason) => {
+            warn!("Path blocked to {arrived_dest}");
+            let mut s = state.lock().await;
+            let at = s.self_player.as_ref().map(|p| p.position);
+            s.push_agent_event(stopped_short_note((gx, gz), at, &reason));
+        }
+        MoveResult::Died => warn!("Died on the way to {dest}"),
+        MoveResult::Error => {
+            error!("Move error to {arrived_dest}");
+            let mut s = state.lock().await;
+            s.push_agent_event(format!(
+                "[MoveFailed] Something went wrong on the way to {dest}."
+            ));
+        }
+    }
+}
+
 fn move_target_failure(e: &MoveTargetError) -> String {
     match e {
         MoveTargetError::SpeciesNotId {
@@ -120,6 +171,7 @@ fn describe_target(t: &MoveTarget) -> &'static str {
         MoveTarget::Prop { .. } => "a prop",
         MoveTarget::Chest { .. } => "a chest",
         MoveTarget::Dungeon { .. } => "a dungeon",
+        MoveTarget::Place { .. } => "a place",
     }
 }
 
@@ -2399,6 +2451,32 @@ pub(super) async fn run_turn(
                     }
                 }
                 Some(MoveTarget::Dungeon { .. }) => unreachable!("handled above"),
+                Some(MoveTarget::Place { name, x, z, floor }) => {
+                    let resolved = {
+                        let mut s = state.lock().await;
+                        if s.self_floor_level < 0 {
+                            s.push_agent_event(format!(
+                                "[MoveFailed] {name} is above ground — come back up with \
+                                 {{\"type\": \"move\", \"depth\": 0}} first."
+                            ));
+                            None
+                        } else {
+                            let (gx, gz) = s.walkable_near(x, z, floor);
+                            Some((gx, gz, stop_on_attack.then_some(s.self_attacked_count())))
+                        }
+                    };
+                    if let Some((gx, gz, stop_after)) = resolved {
+                        execute_move_and_report(
+                            state,
+                            Some(&name),
+                            (gx, gz),
+                            floor,
+                            sprint,
+                            stop_after,
+                        )
+                        .await;
+                    }
+                }
                 None => {
                     let goal = {
                         let s = state.lock().await;
@@ -2431,46 +2509,16 @@ pub(super) async fn run_turn(
                                     }
                                 }
                             };
-                            let Some((gx, gz, path_floor, stop_after)) = resolved else {
-                                continue;
-                            };
-                            match execute_move(state, gx, gz, path_floor, sprint, stop_after).await
-                            {
-                                MoveResult::Arrived => {
-                                    info!("Agent arrived at ({gx:.1}, {gz:.1})");
-                                    let mut s = state.lock().await;
-                                    s.push_agent_event(format!(
-                                    "[Arrived] You reached ({gx:.1}, {gz:.1}). Look around and \
-                                     decide your next move."
-                                ));
-                                }
-                                MoveResult::Blocked(LostReason::Attacked) => {
-                                    let mut s = state.lock().await;
-                                    let note = match s.last_attacker_label() {
-                                        Some(attacker) => format!(
-                                            "[MoveStopped] Stopped on the way to ({gx:.1}, {gz:.1}) because {attacker} attacked you."
-                                        ),
-                                        None => format!(
-                                            "[MoveStopped] Stopped on the way to ({gx:.1}, {gz:.1}) because you were attacked."
-                                        ),
-                                    };
-                                    s.push_agent_event(note);
-                                }
-                                MoveResult::Blocked(reason) => {
-                                    warn!("Path blocked to ({gx:.1}, {gz:.1})");
-                                    let mut s = state.lock().await;
-                                    let at = s.self_player.as_ref().map(|p| p.position);
-                                    s.push_agent_event(stopped_short_note((gx, gz), at, &reason));
-                                }
-                                MoveResult::Died => warn!("Died on the way to ({gx:.1}, {gz:.1})"),
-                                MoveResult::Error => {
-                                    error!("Move error to ({gx:.1}, {gz:.1})");
-                                    let mut s = state.lock().await;
-                                    s.push_agent_event(format!(
-                                        "[MoveFailed] Something went wrong on the way to \
-                                     ({gx:.1}, {gz:.1})."
-                                    ));
-                                }
+                            if let Some((gx, gz, path_floor, stop_after)) = resolved {
+                                execute_move_and_report(
+                                    state,
+                                    None,
+                                    (gx, gz),
+                                    path_floor,
+                                    sprint,
+                                    stop_after,
+                                )
+                                .await;
                             }
                         }
                         Err(GoalError::BadDirection(dir)) => {

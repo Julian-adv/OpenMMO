@@ -48,7 +48,28 @@ const LIVE_PREFIXES: [&str; 13] = [
     "Plate of ",
 ];
 /// Only a full look lists these: their distances shift with every step.
-const DISTANT_PREFIX: &str = "Dungeon:";
+const DISTANT_PREFIXES: [&str; 2] = ["Dungeon:", "Place:"];
+
+fn filter_look_lines(
+    view: &str,
+    shown: &std::collections::HashSet<String>,
+    full: bool,
+) -> (String, usize) {
+    let mut out = String::new();
+    let mut omitted = 0;
+    for line in view.lines() {
+        let live = LIVE_PREFIXES.iter().any(|p| line.starts_with(p));
+        let distant = DISTANT_PREFIXES.iter().any(|p| line.starts_with(p));
+        let fresh = !distant && !shown.contains(line);
+        if full || live || fresh {
+            out.push_str(line);
+            out.push('\n');
+        } else {
+            omitted += 1;
+        }
+    }
+    (out, omitted)
+}
 
 /// Not confidential (RFC 8252 §8.5), but kept out of the repo.
 const BAKED_CLIENT_SECRET: Option<&str> = option_env!("GOOGLE_CLI_CLIENT_SECRET");
@@ -495,18 +516,7 @@ impl Game {
         drop(s);
 
         let mut shown = self.shown.lock().await;
-        let mut out = String::new();
-        let mut omitted = 0;
-        for line in view.lines() {
-            let live = LIVE_PREFIXES.iter().any(|p| line.starts_with(p));
-            let fresh = !line.starts_with(DISTANT_PREFIX) && !shown.contains(line);
-            if full || live || fresh {
-                out.push_str(line);
-                out.push('\n');
-            } else {
-                omitted += 1;
-            }
-        }
+        let (mut out, omitted) = filter_look_lines(&view, &shown, full);
         *shown = lines_of(&view);
         if omitted > 0 {
             let _ = writeln!(
@@ -1386,5 +1396,26 @@ mod tests {
         // 390 -> 300 transitions to Hungry: warns again.
         s.push_event(hunger_msg(300, HungerState::Hungry));
         assert!(Game::take_events(&mut s).contains("getting hungry (300/1000)"));
+    }
+
+    #[test]
+    fn incremental_look_omits_place_and_dungeon_lines_until_full() {
+        let view = "\
+You: Hero Lv.10 Priest HP 78/78 at (-1450.0, 0.7, 4720.0)
+Dungeon: Old Crypt entrance at (-1450, 4720), 0m away, 5 floors deep
+Place: Moonthread Tailor (Linnea, clothing shop) at (-1484.5, 4791.6), 79m away — open 06:30-22:00
+MP: 55/55";
+        let shown = std::collections::HashSet::new();
+
+        let (brief, omitted) = super::filter_look_lines(view, &shown, false);
+        assert_eq!(omitted, 2);
+        assert!(brief.contains("You: Hero"));
+        assert!(!brief.contains("Dungeon:"));
+        assert!(!brief.contains("Place:"));
+
+        let (full, full_omitted) = super::filter_look_lines(view, &shown, true);
+        assert_eq!(full_omitted, 0);
+        assert!(full.contains("Dungeon: Old Crypt"));
+        assert!(full.contains("Place: Moonthread Tailor"));
     }
 }

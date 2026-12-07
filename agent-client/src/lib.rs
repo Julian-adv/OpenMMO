@@ -21,6 +21,7 @@ pub mod tales;
 pub mod terrain_http;
 pub mod terrain_snapshots;
 pub mod title_defs;
+pub mod town_places;
 pub mod transcript;
 pub mod update;
 pub mod watch;

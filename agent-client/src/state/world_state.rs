@@ -329,6 +329,7 @@ impl SharedState {
         if let Some(line) = self.format_dungeon_state() {
             lines.push(line);
         }
+        self.push_town_places(&mut lines);
         if let Some(marker) = self.active_watch_marker() {
             lines.push(format!(
                 "[Marker] {}",
@@ -861,6 +862,31 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             "No state available yet.".to_string()
         } else {
             lines.join("\n")
+        }
+    }
+
+    fn push_town_places(&self, lines: &mut Vec<String>) {
+        let Some(p) = self.self_player.as_ref() else {
+            return;
+        };
+        if p.is_official_npc || self.self_floor_level < 0 {
+            return;
+        }
+        let mut ordered: Vec<(f32, &crate::town_places::TownPlace)> = crate::town_places::all()
+            .iter()
+            .map(|place| {
+                (
+                    crate::geom::PlanarDelta::between(&p.position, &place.position()).dist,
+                    place,
+                )
+            })
+            .collect();
+        ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (dist, place) in ordered {
+            lines.push(format!(
+                "Place: {} ({}, {}) at ({:.1}, {:.1}), {dist:.0}m away — open {}",
+                place.name, place.npc, place.summary, place.x, place.z, place.hours
+            ));
         }
     }
 }

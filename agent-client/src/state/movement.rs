@@ -3,12 +3,33 @@ use super::*;
 /// A resolved `move` target.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MoveTarget {
-    Character { id: PlayerId, name: String },
-    Monster { id: String },
-    GroundItem { instance_id: u64, name: String },
-    Prop { prop_id: u32 },
-    Chest { selector: String },
-    Dungeon { id: String, name: String },
+    Character {
+        id: PlayerId,
+        name: String,
+    },
+    Monster {
+        id: String,
+    },
+    GroundItem {
+        instance_id: u64,
+        name: String,
+    },
+    Prop {
+        prop_id: u32,
+    },
+    Chest {
+        selector: String,
+    },
+    Dungeon {
+        id: String,
+        name: String,
+    },
+    Place {
+        name: String,
+        x: f32,
+        z: f32,
+        floor: u8,
+    },
 }
 
 /// Why a `move` target did not resolve.
@@ -118,6 +139,15 @@ impl SharedState {
 
         if let Some((instance_id, name)) = self.ground_item_named(asked) {
             return Ok(MoveTarget::GroundItem { instance_id, name });
+        }
+
+        if let Some(place) = crate::town_places::find(asked) {
+            return Ok(MoveTarget::Place {
+                name: place.name.to_string(),
+                x: place.x,
+                z: place.z,
+                floor: place.floor,
+            });
         }
 
         Err(self.unknown_target(asked))
