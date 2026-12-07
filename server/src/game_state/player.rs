@@ -1,5 +1,5 @@
 use super::localization::PlayerMessage;
-use super::KickNotice;
+use super::{CharacterDeletionChange, KickNotice};
 use crate::auth::{AuthError, AuthService, CharacterSaveData, ItemRow};
 use crate::types::{CharacterAttributes, Player, PlayerId, Position, ServerMessage};
 use crate::world_config::world_config;
@@ -423,18 +423,41 @@ impl super::GameState {
         auth: &AuthService,
         account: &str,
         character_id: i64,
-        cancel: bool,
-    ) -> Result<Option<i64>, AuthError> {
-        let _sessions = self.character_session_lock.lock().await;
-        if self.character_in_game(character_id).await {
-            return Err(AuthError::InvalidInput(
-                "Cannot delete a character while it is in game",
-            ));
+        confirm_name: Option<&str>,
+    ) -> Result<CharacterDeletionChange, AuthError> {
+        let due = {
+            let _sessions = self.character_session_lock.lock().await;
+            if self.character_in_game(character_id).await {
+                return Err(AuthError::InvalidInput(
+                    "Cannot delete a character while it is in game",
+                ));
+            }
+            let _persistence = self.persistence_lock.lock().await;
+            let auth = auth.clone();
+            let account = account.to_string();
+            let cancel = confirm_name.is_none();
+            let confirm_name = confirm_name.unwrap_or_default().to_string();
+            super::auth_db(move || {
+                auth.change_character_deletion(&account, character_id, cancel, &confirm_name)
+            })
+            .await?
+        };
+        let Some(due) = due else {
+            return Ok(CharacterDeletionChange::Cancelled);
+        };
+        if due <= super::super::auth::unix_now() {
+            match self
+                .finalize_character_deletion(auth, account, character_id, false)
+                .await
+            {
+                Ok(true) => return Ok(CharacterDeletionChange::Deleted),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(%error, %account, character_id, "Failed to delete character immediately; will retry")
+                }
+            }
         }
-        let _persistence = self.persistence_lock.lock().await;
-        let auth = auth.clone();
-        let account = account.to_string();
-        super::auth_db(move || auth.change_character_deletion(&account, character_id, cancel)).await
+        Ok(CharacterDeletionChange::Scheduled(due))
     }
 
     pub(crate) async fn tick_character_deletions(&self, auth: &AuthService) {
@@ -458,6 +481,17 @@ impl super::GameState {
         auth: &AuthService,
         account_name: &str,
         character_id: i64,
+    ) -> Result<bool, AuthError> {
+        self.finalize_character_deletion(auth, account_name, character_id, true)
+            .await
+    }
+
+    async fn finalize_character_deletion(
+        &self,
+        auth: &AuthService,
+        account_name: &str,
+        character_id: i64,
+        notify_session: bool,
     ) -> Result<bool, AuthError> {
         let _sessions = self.character_session_lock.lock().await;
         if self.character_in_game(character_id).await {
@@ -505,17 +539,19 @@ impl super::GameState {
             Vec::new()
         };
         auth.delete_character(account_name, character_id)?;
-        if let Some(session) = self
-            .account_sessions
-            .read()
-            .await
-            .get(&account_name.to_ascii_lowercase())
-        {
-            let _ = session.kick_tx.send(KickNotice {
-                keep_open: true,
-                message: ServerMessage::CharacterDeleted { character_id },
-                close_code: None,
-            });
+        if notify_session {
+            if let Some(session) = self
+                .account_sessions
+                .read()
+                .await
+                .get(&account_name.to_ascii_lowercase())
+            {
+                let _ = session.kick_tx.send(KickNotice {
+                    keep_open: true,
+                    message: ServerMessage::CharacterDeleted { character_id },
+                    close_code: None,
+                });
+            }
         }
         self.remove_estate_furniture(&removed_furniture).await;
         if let Some(replacement) = replacement {

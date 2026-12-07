@@ -252,12 +252,17 @@
     })
   )
 
-  async function handleDeleteCharacter(characterId: number, cancel = false) {
+  async function handleDeleteCharacter(
+    characterId: number,
+    cancel = false,
+    confirmName = ''
+  ) {
     const result = await networkManager.requestDeleteCharacter(
       characterId,
-      cancel
+      cancel,
+      confirmName
     )
-    if (result.ok) {
+    if (result.ok && !result.deleted) {
       accountCharacters = accountCharacters.map((character) =>
         character.id === characterId
           ? { ...character, deletion_due_at: result.deletionDueAt ?? null }

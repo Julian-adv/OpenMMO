@@ -208,7 +208,7 @@ export type ClientMessage =
         appearance?: CharacterAppearance
       }
     }
-  | { DeleteCharacter: { character_id: number } }
+  | { DeleteCharacter: { character_id: number; confirm_name: string } }
   | { CancelCharacterDeletion: { character_id: number } }
   | { RenameCharacter: { character_id: number; new_name: string } }
   | { RollCharacterStats: { character_class: CharacterClass; gender: Gender } }

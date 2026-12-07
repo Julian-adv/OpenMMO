@@ -1812,8 +1812,14 @@ class NetworkManager {
 
   async requestDeleteCharacter(
     characterId: number,
-    cancel = false
-  ): Promise<{ ok: boolean; message?: string; deletionDueAt?: number | null }> {
+    cancel = false,
+    confirmName = ''
+  ): Promise<{
+    ok: boolean
+    message?: string
+    deletionDueAt?: number | null
+    deleted?: boolean
+  }> {
     await this.ensureWasm()
     if (!this.isConnected()) {
       return { ok: false, message: 'Socket is not connected' }
@@ -1834,6 +1840,11 @@ class NetworkManager {
           })
         )
         onCleanup(
+          this.characterDeleted.on((deletedId) => {
+            if (deletedId === characterId) settle({ ok: true, deleted: true })
+          })
+        )
+        onCleanup(
           this.characterError.on((message) => {
             settle({ ok: false, message })
           })
@@ -1848,7 +1859,12 @@ class NetworkManager {
             this.sendAndSerialize(
               cancel
                 ? { CancelCharacterDeletion: { character_id: characterId } }
-                : { DeleteCharacter: { character_id: characterId } }
+                : {
+                    DeleteCharacter: {
+                      character_id: characterId,
+                      confirm_name: confirmName,
+                    },
+                  }
             ),
           notSentResult: { ok: false, message: 'Socket is not connected' },
         }

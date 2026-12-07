@@ -329,6 +329,13 @@ struct AccountSession {
     kick_tx: mpsc::UnboundedSender<KickNotice>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CharacterDeletionChange {
+    Deleted,
+    Scheduled(i64),
+    Cancelled,
+}
+
 /// An account message, optionally ending the session.
 #[derive(Debug)]
 pub(crate) struct KickNotice {
