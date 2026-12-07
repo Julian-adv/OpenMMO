@@ -137,10 +137,14 @@ class GroundItemManager {
 
   beginPickup(instanceId: number) {
     if (!this.items.has(instanceId)) return
+    for (const activeId of this.pickupInProgress) {
+      if (activeId !== instanceId) this.finishPickup(activeId)
+    }
     this.pickupInProgress.add(instanceId)
   }
 
   setInHand(instanceId: number) {
+    if (!this.pickupInProgress.has(instanceId)) return
     const item = this.items.get(instanceId)
     if (!item) return
     this.items.set(instanceId, { ...item, inHand: true })

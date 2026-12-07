@@ -246,4 +246,35 @@ describe('createLocalPlayerControlMachine', () => {
     expect(onPickupGrab).toHaveBeenCalledOnce()
     expect(tick).toHaveBeenCalledWith(16)
   })
+
+  it('runs onPickupExit with the pending pickup state on exit and dispose', () => {
+    const exitedIds: number[] = []
+    const machine = createLocalPlayerControlMachine({
+      dispatchEvent: vi.fn(),
+      stateActions: {
+        ...makeLocalActions(),
+        onPickupExit: () => {
+          if (machine.state.name === 'picking_up') {
+            exitedIds.push(machine.state.pendingPickupInstanceId)
+          }
+        },
+      },
+    })
+
+    machine.transition({
+      name: 'picking_up',
+      pendingPickupInstanceId: 42,
+      pickupNearby: true,
+    })
+    machine.transition({ name: 'attacking' })
+
+    machine.transition({
+      name: 'picking_up',
+      pendingPickupInstanceId: 99,
+      pickupNearby: false,
+    })
+    machine.dispose()
+
+    expect(exitedIds).toEqual([42, 99])
+  })
 })

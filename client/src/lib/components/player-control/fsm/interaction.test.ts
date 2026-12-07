@@ -198,6 +198,19 @@ describe('finishPendingPickup', () => {
   })
 })
 
+function spawnGroundItem(instance_id: number, item_def_id: string) {
+  groundItemManager.spawn({
+    instance_id,
+    item_def_id,
+    quantity: 1,
+    enchant: 0,
+    position: { x: 0, y: 0, z: 0 },
+    floor_level: 0,
+    dropped_by: null,
+    claimed_by: null,
+  })
+}
+
 describe('handlePickupGrab', () => {
   afterEach(() => groundItemManager.reset())
 
@@ -239,16 +252,7 @@ describe('handlePickupGrab', () => {
   it.each([true, false])(
     'settles the held nearby item after the animation (server accepted: %s)',
     (accepted) => {
-      groundItemManager.spawn({
-        instance_id: 42,
-        item_def_id: 'worn_bard_helmet',
-        quantity: 1,
-        enchant: 0,
-        position: { x: 0, y: 0, z: 0 },
-        floor_level: 0,
-        dropped_by: null,
-        claimed_by: null,
-      })
+      spawnGroundItem(42, 'worn_bard_helmet')
       beginPickupInteraction({
         instanceId: 42,
         previousPlayerState: pickupIdleState,
@@ -291,6 +295,27 @@ describe('handlePickupGrab', () => {
     expect(actions.remove).toHaveBeenCalledWith(-1)
     expect(actions.sendPickupItem).not.toHaveBeenCalled()
     expect(actions.sendPickupNearbyItems).not.toHaveBeenCalled()
+  })
+})
+
+describe('groundItemManager pickup lifecycle', () => {
+  afterEach(() => groundItemManager.reset())
+
+  it('ignores late setInHand after finishPickup and settles prior pickups on beginPickup', () => {
+    spawnGroundItem(10, 'leather_pants')
+    spawnGroundItem(11, 'short_bow')
+
+    groundItemManager.beginPickup(10)
+    groundItemManager.setInHand(10)
+    groundItemManager.remove(10)
+    expect(groundItemManager.items.get(10)?.inHand).toBe(true)
+
+    groundItemManager.beginPickup(11)
+    expect(groundItemManager.items.has(10)).toBe(false)
+
+    groundItemManager.finishPickup(11)
+    groundItemManager.setInHand(11)
+    expect(groundItemManager.items.get(11)?.inHand).not.toBe(true)
   })
 })
 

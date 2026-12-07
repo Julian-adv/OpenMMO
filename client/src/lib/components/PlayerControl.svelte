@@ -530,7 +530,6 @@
     playerControlMachine.enqueueEvent(event)
   }
 
-  // Settle the held item before leaving picking_up.
   function finishPendingPickup() {
     const p = pickingUpState()
     if (p) groundItemManager.finishPickup(p.pendingPickupInstanceId)
@@ -538,9 +537,11 @@
 
   function exitPickupInteraction() {
     const transition = buildExitPickupInteraction(playerState)
-    if (transition.kind === 'ignored') return
+    if (transition.kind === 'ignored') {
+      if (playerControlMachine.stateName === 'picking_up') transitionTo('idle')
+      return
+    }
 
-    finishPendingPickup()
     setPlayerState(transition.nextPlayerState)
     transitionTo('idle')
   }
@@ -743,7 +744,7 @@
 
       if (previousPlayerId !== null) {
         serverMovement.clear(false)
-        if (playerControlMachine.stateName === 'moving') transitionTo('idle')
+        transitionTo(currentPlayer.health > 0 ? 'idle' : 'dead')
       }
       officialPosition = { ...position }
       playerRotation = currentPlayer.rotation
@@ -876,9 +877,6 @@
   function initiateAttack(monsterId: string) {
     if (refuseWithoutAmmo()) return
     cancelAutoTravel()
-    if (getInteractionExitKind(playerState) === 'pickup') {
-      finishPendingPickup()
-    }
 
     const monsterInfo = monsterManager.monsters.get(monsterId)
 
@@ -946,9 +944,6 @@
     combatController.cancelCombat()
     inputHandler.clearTransientInput()
     currentSpeed = transition.runtime.currentSpeed
-    // Finish any in-flight pickup while still in picking_up, before the dead
-    // transition drops that state (L5: explicit finish on every pickup exit).
-    finishPendingPickup()
 
     setPlayerState(transition.nextPlayerState)
     transitionTo('dead')
@@ -970,7 +965,6 @@
     clearPropSwingTimers()
     currentSpeed = transition.runtime.currentSpeed
     playerRotation = transition.runtime.playerRotation
-    finishPendingPickup()
 
     setPlayerState(transition.nextPlayerState)
     transitionTo('idle')
@@ -1017,11 +1011,14 @@
     serverMovement.clear(false)
     keyboardSender.reset()
     cancelAutoTravel()
-    if (
+    if (playerControlMachine.stateName === 'picking_up') {
+      exitPickupInteraction()
+    } else if (
       playerControlMachine.stateName === 'moving' ||
       playerControlMachine.stateName === 'keyboard_moving'
-    )
+    ) {
       transitionTo('idle')
+    }
   }
 
   function beginChargeDash(charge: PlayerCharge) {
@@ -1085,7 +1082,10 @@
       isMovementBlocked(from.x, from.z, to.x, to.z, from.y)
     )
     if (pose) {
-      if (playerControlMachine.stateName === 'attacking') {
+      if (
+        playerControlMachine.stateName === 'attacking' ||
+        playerControlMachine.stateName === 'picking_up'
+      ) {
         applyStoppedPlayerPosition(pose.position, pose.rotation)
       } else {
         playerRotation = pose.rotation
@@ -1343,7 +1343,6 @@
   ) {
     interactionRevision++
     cancelAutoTravel()
-    if (getInteractionExitKind(playerState) === 'pickup') finishPendingPickup()
     currentSpeed = 0
     pendingExit = null
     clearStandUpTimer()
@@ -1448,9 +1447,6 @@
   function startEmote(anim: string) {
     cancelAutoTravel()
     if (!currentPlayer) return
-    if (getInteractionExitKind(playerState) === 'pickup') {
-      finishPendingPickup()
-    }
 
     // Leftover deceleration would let the movement tick's resetStoppedSpeed
     // project the fresh interact state back to idle one frame later.
@@ -1669,9 +1665,7 @@
       refusePickup(item, reason)
       return
     }
-    // Never pick up straight from an interaction: re-entering picking_up would
-    // overwrite the owned id and strand the grabbed item on the hand bone
-    // (finishPickup never runs). The walk-up settles the interaction first.
+    // Let the walk-up exit any active interaction before starting a pickup.
     approachAndAct(
       { position: item?.position ?? intent.position, ...PICKUP_APPROACH },
       () => enterPickup(intent.instanceId),
@@ -2568,6 +2562,7 @@
       handleKeyboard: updateKeyboardMovement,
       tick: updatePlayerMovement,
       onServerMoveExit: () => serverMovement.clear(),
+      onPickupExit: finishPendingPickup,
     },
   })
 
@@ -2807,7 +2802,10 @@
     const unsubscribeTeleport = teleportLoading.subscribe((loading) => {
       if (loading) {
         serverMovement.clear(false)
-        if (playerControlMachine.stateName === 'moving') transitionTo('idle')
+        if (playerControlMachine.stateName === 'picking_up')
+          exitPickupInteraction()
+        else if (playerControlMachine.stateName === 'moving')
+          transitionTo('idle')
         cancelAutoTravel()
       }
     })

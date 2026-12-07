@@ -218,6 +218,7 @@ export interface LocalPlayerControlStateActions
     NetworkEventStateActions,
     FramePhaseStateActions {
   onServerMoveExit?: () => void
+  onPickupExit?: () => void
 }
 
 export function createLocalPlayerControlStateDefinitions(
@@ -231,6 +232,7 @@ export function createLocalPlayerControlStateDefinitions(
       {
         moving: { exit: actions.onServerMoveExit },
         keyboard_moving: { exit: actions.onServerMoveExit },
+        picking_up: { exit: actions.onPickupExit },
       }
     )
   )
