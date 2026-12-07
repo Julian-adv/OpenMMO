@@ -198,11 +198,65 @@ pub struct HousingIO {
     owners: Arc<Mutex<OwnerIndex>>,
 }
 
-/// House id → owner id, built on first use so ownership checks skip the disk.
 #[derive(Default)]
 struct OwnerIndex {
-    by_house: Option<HashMap<String, String>>,
+    cache: Option<OwnerCache>,
     writes: u64,
+}
+
+#[derive(Default)]
+struct OwnerCache {
+    by_house: HashMap<String, String>,
+    counts: HashMap<String, usize>,
+}
+
+impl OwnerCache {
+    fn from_houses(houses: &[HouseData]) -> Self {
+        let mut cache = Self {
+            by_house: HashMap::with_capacity(houses.len()),
+            counts: HashMap::new(),
+        };
+        for house in houses {
+            cache.insert(&house.id, &house.owner_id);
+        }
+        cache
+    }
+
+    fn insert(&mut self, house_id: &str, owner_id: &str) {
+        if self.by_house.get(house_id).map(String::as_str) == Some(owner_id) {
+            return;
+        }
+        if let Some(prev) = self
+            .by_house
+            .insert(house_id.to_owned(), owner_id.to_owned())
+        {
+            self.decrement(&prev);
+        }
+        if let Some(count) = self.counts.get_mut(owner_id) {
+            *count += 1;
+        } else {
+            self.counts.insert(owner_id.to_owned(), 1);
+        }
+    }
+
+    fn remove(&mut self, house_id: &str) {
+        if let Some(prev) = self.by_house.remove(house_id) {
+            self.decrement(&prev);
+        }
+    }
+
+    fn decrement(&mut self, owner_id: &str) {
+        if let Some(count) = self.counts.get_mut(owner_id) {
+            *count -= 1;
+            if *count == 0 {
+                self.counts.remove(owner_id);
+            }
+        }
+    }
+
+    fn has_owner(&self, owner_id: &str) -> bool {
+        self.counts.contains_key(owner_id)
+    }
 }
 
 /// Chunk size in world units — matches terrain tile size.
@@ -272,25 +326,11 @@ impl HousingIO {
     }
 
     pub async fn owner_has_house(&self, owner_id: &str) -> std::io::Result<bool> {
-        let seen = {
-            let index = self.owner_index();
-            if let Some(owners) = &index.by_house {
-                return Ok(owners.values().any(|owner| owner == owner_id));
-            }
-            index.writes
-        };
-        let houses = self.read_all_houses().await?;
-        let owned = houses.iter().any(|house| house.owner_id == owner_id);
-        let mut index = self.owner_index();
-        if index.writes == seen && index.by_house.is_none() {
-            index.by_house = Some(
-                houses
-                    .into_iter()
-                    .map(|house| (house.id, house.owner_id))
-                    .collect(),
-            );
+        if let Some(cache) = &self.owner_index().cache {
+            return Ok(cache.has_owner(owner_id));
         }
-        Ok(owned)
+        let houses = self.read_all_houses().await?;
+        Ok(houses.iter().any(|house| house.owner_id == owner_id))
     }
 
     #[cfg(test)]
@@ -323,18 +363,23 @@ impl HousingIO {
     /// Every house across all chunk directories (boot-time cache build).
     /// Failures propagate — a silently dropped house has no collision.
     pub async fn read_all_houses(&self) -> std::io::Result<Vec<HouseData>> {
-        let mut entries = match fs::read_dir(&self.base_dir).await {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e),
-        };
-
+        let seen = self.owner_index().writes;
         let mut houses = Vec::new();
-        while let Some(entry) = entries.next_entry().await? {
-            if !entry.file_type().await?.is_dir() {
-                continue;
+        match fs::read_dir(&self.base_dir).await {
+            Ok(mut entries) => {
+                while let Some(entry) = entries.next_entry().await? {
+                    if !entry.file_type().await?.is_dir() {
+                        continue;
+                    }
+                    houses.extend(Self::read_house_dir(entry.path()).await?);
+                }
             }
-            houses.extend(Self::read_house_dir(entry.path()).await?);
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let mut index = self.owner_index();
+        if index.writes == seen && index.cache.is_none() {
+            index.cache = Some(OwnerCache::from_houses(&houses));
         }
         Ok(houses)
     }
@@ -382,14 +427,16 @@ impl HousingIO {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         atomic_write(&path, json.as_bytes()).await?;
         info!("Saved house {} to {:?}", house.id, path);
+        {
+            let mut index = self.owner_index();
+            index.writes += 1;
+            if let Some(cache) = &mut index.cache {
+                cache.insert(&house.id, &house.owner_id);
+            }
+        }
         // One file per id: drop a copy left under the chunk the id names.
         if let Some(named) = parse_chunk_from_id(&house.id).filter(|c| *c != (cx, cz)) {
             self.remove_house_file(&house.id, named.0, named.1).await?;
-        }
-        let mut index = self.owner_index();
-        index.writes += 1;
-        if let Some(owners) = &mut index.by_house {
-            owners.insert(house.id.clone(), house.owner_id.clone());
         }
         Ok(())
     }
@@ -415,8 +462,19 @@ impl HousingIO {
     pub async fn delete_house(&self, house_id: &str, cx: i32, cz: i32) -> std::io::Result<bool> {
         let removed = self.remove_house_file(house_id, cx, cz).await;
         let mut index = self.owner_index();
-        index.writes += 1;
-        index.by_house = None;
+        match &removed {
+            Ok(true) => {
+                index.writes += 1;
+                if let Some(cache) = &mut index.cache {
+                    cache.remove(house_id);
+                }
+            }
+            Ok(false) => {}
+            Err(_) => {
+                index.writes += 1;
+                index.cache = None;
+            }
+        }
         removed
     }
 
@@ -627,18 +685,31 @@ mod tests {
     async fn owner_index_follows_writes_and_deletes() {
         let dir = unique_temp_dir("housing_owner_index");
         let io = HousingIO::new(dir.clone());
+        assert!(io.read_all_houses().await.unwrap().is_empty());
+        assert!(io.owner_index().cache.is_some());
         assert!(!io.owner_has_house("7").await.unwrap());
         let mut house = house_at(10.0, 10.0, vec![room_at(0, 0)]);
         house.owner_id = "7".to_string();
         io.write_house(&house).await.unwrap();
+        let mut second = house_at(80.0, 10.0, vec![room_at(0, 0)]);
+        second.id = "r+01_+00_1".to_string();
+        second.owner_id = "7".to_string();
+        io.write_house(&second).await.unwrap();
         assert!(io.owner_has_house("7").await.unwrap());
         house.owner_id = "8".to_string();
         io.write_house(&house).await.unwrap();
-        assert!(!io.owner_has_house("7").await.unwrap());
+        assert!(io.owner_has_house("7").await.unwrap());
         assert!(io.owner_has_house("8").await.unwrap());
         let (cx, cz) = super::world_to_chunk(house.origin.x, house.origin.z);
+        assert!(!io.delete_house(&house.id, cx + 1, cz).await.unwrap());
+        assert!(io.owner_has_house("8").await.unwrap());
         assert!(io.delete_house(&house.id, cx, cz).await.unwrap());
+        assert!(io.owner_index().cache.is_some());
         assert!(!io.owner_has_house("8").await.unwrap());
+        assert!(io.owner_has_house("7").await.unwrap());
+        let (cx2, cz2) = super::world_to_chunk(second.origin.x, second.origin.z);
+        assert!(io.delete_house(&second.id, cx2, cz2).await.unwrap());
+        assert!(!io.owner_has_house("7").await.unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -410,6 +410,8 @@ impl AuthService {
                 owner_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
                 previous_owner_id TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_land_house_claims_owner
+                ON land_house_claims(owner_id);
             CREATE TABLE IF NOT EXISTS land_tax_periods (
                 estate_id INTEGER PRIMARY KEY REFERENCES land_estates(id) ON DELETE CASCADE,
                 month INTEGER NOT NULL

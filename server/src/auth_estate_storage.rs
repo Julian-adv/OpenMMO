@@ -444,6 +444,8 @@ impl AuthService {
                 ON estate_chests(family_id) WHERE family_id IS NOT NULL;
              CREATE INDEX IF NOT EXISTS idx_estate_chests_estate
                 ON estate_chests(estate_id, item_def_id);
+             CREATE INDEX IF NOT EXISTS idx_estate_chests_owner
+                ON estate_chests(owner_id);
              CREATE TABLE IF NOT EXISTS family_storage_log (
                 id INTEGER PRIMARY KEY,
                 family_id INTEGER NOT NULL,

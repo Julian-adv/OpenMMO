@@ -585,3 +585,44 @@ async fn foreclosure_preserves_nearby_estates_and_evacuates_house_occupants() {
     );
     assert_eq!(player.floor_level, 0);
 }
+
+#[tokio::test]
+async fn character_deletion_impact_detects_empty_and_owned_assets() {
+    let auth = make_test_auth("deletion_impact");
+    let account = auth.login_google("impact-empty").unwrap();
+    let plain = create_test_character(&auth, &account, "PlainOne");
+    let empty_impact = auth
+        .delete_character_with_impact(&account, plain.id)
+        .unwrap();
+    assert!(!empty_impact.had_family);
+    assert!(!empty_impact.fences_affected);
+    assert!(!empty_impact.chests_reassigned);
+
+    let (game, auth, _path, account, builder, _house, chest) =
+        furnished_estate("deletion_impact_heir").await;
+    game.unregister_player_character(&pid("Builder")).await;
+    let heir = create_test_character(&auth, &account, "Heir");
+    auth.set_character_level(builder, 5);
+    assert_eq!(
+        game.change_character_deletion(&auth, &account, builder, Some("Builder"))
+            .await
+            .unwrap(),
+        CharacterDeletionChange::Deleted
+    );
+    assert_eq!(
+        game.estate_chests.read().await.get(chest).unwrap().owner_id,
+        heir.id
+    );
+    let stored_fences = auth.load_fences().unwrap();
+    assert_eq!(stored_fences.len(), 1);
+    assert_eq!(stored_fences[0].owner_id, heir.id);
+    assert_eq!(
+        game.fences
+            .read()
+            .await
+            .get(&stored_fences[0].edge)
+            .unwrap()
+            .owner_id,
+        heir.id
+    );
+}

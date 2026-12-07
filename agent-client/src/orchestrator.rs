@@ -495,10 +495,10 @@ async fn prepare_lobby(
             let response = ws::wait_for_msg(ws_rx, label, "CharacterDeleted", |msg| {
                 matches!(
                     msg,
-                    ServerMessage::CharacterDeleted { .. }
-                        | ServerMessage::CharacterDeletionScheduled { .. }
-                        | ServerMessage::CharacterError { .. }
-                )
+                    ServerMessage::CharacterDeleted { character_id }
+                        | ServerMessage::CharacterDeletionScheduled { character_id, .. }
+                        if *character_id == c.id
+                ) || matches!(msg, ServerMessage::CharacterError { .. })
             })
             .await?;
             match response {

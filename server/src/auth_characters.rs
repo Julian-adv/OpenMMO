@@ -33,6 +33,13 @@ impl CharacterListing {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CharacterDeletionImpact {
+    pub(crate) had_family: bool,
+    pub(crate) fences_affected: bool,
+    pub(crate) chests_reassigned: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct CharacterRecord {
     pub id: i64,
@@ -623,7 +630,17 @@ impl AuthService {
         Ok(new_name.to_string())
     }
 
+    #[cfg(test)]
     pub fn delete_character(&self, account_name: &str, character_id: i64) -> Result<(), AuthError> {
+        self.delete_character_with_impact(account_name, character_id)
+            .map(|_| ())
+    }
+
+    pub(crate) fn delete_character_with_impact(
+        &self,
+        account_name: &str,
+        character_id: i64,
+    ) -> Result<CharacterDeletionImpact, AuthError> {
         let account_name = account_name.trim();
         if account_name.is_empty() {
             return Err(AuthError::InvalidInput("Account name is required"));
@@ -634,6 +651,17 @@ impl AuthService {
 
         let mut conn = self.open_connection()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let had_family: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM family_members WHERE character_id=?1)",
+            [character_id],
+            |row| row.get(0),
+        )?;
+        let mut fences_affected: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM land_fences WHERE installer_id=?1)",
+            [character_id],
+            |row| row.get(0),
+        )?;
+        let mut chests_reassigned = false;
         let replacement: Option<i64> = tx
             .query_row(
                 "SELECT id FROM characters WHERE account_name=?1 AND id<>?2 ORDER BY id LIMIT 1",
@@ -642,15 +670,26 @@ impl AuthService {
             )
             .optional()?;
         if let Some(replacement) = replacement {
-            tx.execute(
+            let estates_reassigned = tx.execute(
                 "UPDATE land_estates SET owner_id=?3 WHERE owner_id=?2 AND account_name=?1",
                 params![account_name, character_id, replacement],
             )?;
-            tx.execute(
+            if estates_reassigned > 0 && !fences_affected {
+                fences_affected = tx.query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM land_fences f
+                        JOIN land_estates e ON e.id=f.estate_id
+                        WHERE e.account_name=?1 AND e.owner_id=?2
+                    )",
+                    params![account_name, replacement],
+                    |row| row.get(0),
+                )?;
+            }
+            chests_reassigned = tx.execute(
                 "UPDATE estate_chests SET owner_id=?3 WHERE owner_id=?2 AND
                  EXISTS(SELECT 1 FROM characters WHERE id=?2 AND account_name=?1)",
                 params![account_name, character_id, replacement],
-            )?;
+            )? > 0;
             tx.execute(
                 "UPDATE land_house_claims SET owner_id=?3 WHERE owner_id=?2 AND
                  EXISTS(SELECT 1 FROM characters WHERE id=?2 AND account_name=?1)",
@@ -667,7 +706,11 @@ impl AuthService {
         }
         tx.commit()?;
         tracing::info!(account = account_name, character_id, "Character deleted");
-        Ok(())
+        Ok(CharacterDeletionImpact {
+            had_family,
+            fences_affected,
+            chests_reassigned,
+        })
     }
 
     pub fn get_character_for_account(

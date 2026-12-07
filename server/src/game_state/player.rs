@@ -501,17 +501,35 @@ impl super::GameState {
         notify_session: bool,
         persistence: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AuthError> {
-        let character = auth.get_character_for_account(account_name, character_id)?;
-        if !character
-            .deletion_due_at
-            .is_some_and(|due| due <= super::super::auth::unix_now())
-        {
+        let Some((replacement, estates, removed_furniture)) = ({
+            let auth_copy = auth.clone();
+            let account_copy = account_name.to_string();
+            super::auth_db(move || {
+                let character = auth_copy.get_character_for_account(&account_copy, character_id)?;
+                if !character
+                    .deletion_due_at
+                    .is_some_and(|due| due <= super::super::auth::unix_now())
+                {
+                    return Ok::<_, AuthError>(None);
+                }
+                let replacement = auth_copy
+                    .account_character_ids(character_id)?
+                    .into_iter()
+                    .find(|id| *id != character_id);
+                let (estates, furniture) = if replacement.is_none() {
+                    (
+                        auth_copy.estates_for_account(&account_copy)?,
+                        auth_copy.estate_furniture_ids_for_owner(character_id)?,
+                    )
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                Ok(Some((replacement, estates, furniture)))
+            })
+            .await?
+        }) else {
             return Ok(false);
-        }
-        let replacement = auth
-            .account_character_ids(character_id)?
-            .into_iter()
-            .find(|id| *id != character_id);
+        };
         let owns_house = self
             .housing_io
             .owner_has_house(&character_id.to_string())
@@ -534,21 +552,19 @@ impl super::GameState {
                 }
             }
         }
-        let removed_furniture = if replacement.is_none() {
-            let estates = auth.estates_for_account(account_name)?;
+        let removed_estates = replacement.is_none() && (owns_house || !estates.is_empty());
+        if removed_estates {
+            self.remove_estate_buildings(auth, &estates, &[character_id])
+                .await?;
+        }
+        let impact = {
             let auth_copy = auth.clone();
-            let furniture =
-                super::auth_db(move || auth_copy.estate_furniture_ids_for_owner(character_id))
-                    .await?;
-            if owns_house || !estates.is_empty() {
-                self.remove_estate_buildings(auth, &estates, &[character_id])
-                    .await?;
-            }
-            furniture
-        } else {
-            Vec::new()
+            let account_copy = account_name.to_string();
+            super::auth_db(move || {
+                auth_copy.delete_character_with_impact(&account_copy, character_id)
+            })
+            .await?
         };
-        auth.delete_character(account_name, character_id)?;
         if notify_session {
             if let Some(session) = self
                 .account_sessions
@@ -564,18 +580,24 @@ impl super::GameState {
             }
         }
         self.remove_estate_furniture(&removed_furniture).await;
-        if let Some(replacement) = replacement {
+        if let Some(replacement) = replacement.filter(|_| impact.chests_reassigned) {
             self.reassign_estate_furniture_owner(character_id, replacement)
                 .await;
         }
         self.remove_character_stall(character_id).await;
         self.discard_pending_discovery_saves(character_id).await;
         drop(persistence);
-        self.settle_families(auth).await;
-        if let Err(error) = self.refresh_fence_owners(auth).await {
-            tracing::warn!(%error, account = account_name, character_id, "Failed to refresh fences after character deletion");
+        if impact.had_family {
+            self.settle_families(auth).await;
         }
-        self.evacuate_estate_occupants().await;
+        if impact.fences_affected {
+            if let Err(error) = self.refresh_fence_owners(auth).await {
+                tracing::warn!(%error, account = account_name, character_id, "Failed to refresh fences after character deletion");
+            }
+        }
+        if removed_estates {
+            self.evacuate_estate_occupants().await;
+        }
         Ok(true)
     }
 

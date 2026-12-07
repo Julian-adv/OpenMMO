@@ -59,6 +59,12 @@ impl AuthService {
                 ALTER TABLE land_fences_new RENAME TO land_fences;",
             )?;
         }
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_land_fences_installer
+             ON land_fences(installer_id) WHERE installer_id IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS idx_land_fences_estate
+             ON land_fences(estate_id) WHERE estate_id IS NOT NULL;",
+        )?;
         tx.commit()?;
         Ok(())
     }

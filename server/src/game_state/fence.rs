@@ -281,11 +281,12 @@ impl GameState {
                 }
             }
         }
-        self.interest_lock()
-            .publish_state(&ServerMessage::FenceVisibility {
+        if !changed.is_empty() || !removed.is_empty() {
+            self.publish_subject_change(ServerMessage::FenceVisibility {
                 added: changed,
                 removed,
             });
+        }
         Ok(())
     }
 

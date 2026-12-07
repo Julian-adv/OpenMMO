@@ -435,11 +435,16 @@ impl GameState {
     }
 
     pub(super) async fn remove_estate_furniture(&self, ids: &[i64]) {
+        if ids.is_empty() {
+            return;
+        }
         let mut index = self.estate_chests.write().await;
         let mut keys = HashSet::new();
-        for id in ids {
-            if let Some(chest) = index.remove(*id) {
+        let mut removed = Vec::new();
+        for &id in ids {
+            if let Some(chest) = index.remove(id) {
                 keys.insert(EstateChestIndex::bucket(&chest.position));
+                removed.push(id);
             }
         }
         let groups: Vec<_> = keys
@@ -450,10 +455,10 @@ impl GameState {
         for (key, group) in groups {
             self.sync_estate_chest_bucket(key, &group);
         }
-        if !ids.is_empty() {
+        if !removed.is_empty() {
             self.publish_subject_change(ServerMessage::EstateChestVisibility {
                 added: vec![],
-                removed: ids.to_vec(),
+                removed,
             });
         }
     }
