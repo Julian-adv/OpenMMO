@@ -411,6 +411,10 @@ impl ItemDefinition {
         self.category.as_deref() == Some("fish")
     }
 
+    pub fn is_worthless_junk(&self) -> bool {
+        self.base_price.is_none() && self.category.as_deref() == Some("junk")
+    }
+
     /// A back-slot item that renders as the procedural cloth sheet, and so
     /// can be dyed.
     pub fn is_cape(&self) -> bool {

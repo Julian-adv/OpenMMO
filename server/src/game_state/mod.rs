@@ -357,7 +357,7 @@ pub(crate) struct GameClock {
 /// Server-side ground item with despawn timestamp.
 pub(crate) struct ServerGroundItem {
     pub item: onlinerpg_shared::inventory::GroundItem,
-    pub dropped_at_ms: u64,
+    pub despawn_at_ms: u64,
 }
 
 impl ServerGroundItem {

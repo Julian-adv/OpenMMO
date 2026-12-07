@@ -273,7 +273,7 @@ async fn pickup_broadcasts_the_pickup_animation() {
         42,
         ServerGroundItem {
             item: ground_item(42, "test_item", 1),
-            dropped_at_ms: 0,
+            despawn_at_ms: u64::MAX,
         },
     );
     let mut watcher_rx = game_state.register_direct_channel(&pid("watcher")).await;
@@ -562,7 +562,7 @@ async fn place_apple_pile(game_state: &GameState, instance_id: u64, quantity: u3
         instance_id,
         ServerGroundItem {
             item: ground_item(instance_id, "apple", quantity),
-            dropped_at_ms: 0,
+            despawn_at_ms: u64::MAX,
         },
     );
     seed_subjects(game_state).await;
@@ -655,4 +655,76 @@ async fn a_pile_that_does_not_fit_at_all_stays_whole() {
         game_state.inventories.read().await[&pid("picker")].bag[0].quantity,
         500
     );
+}
+
+#[tokio::test]
+async fn worthless_junk_despawns_in_two_minutes_while_other_items_keep_thirty() {
+    let game_state = make_test_game_state("despawn_worthless_junk");
+    game_state
+        .add_player(make_player("watcher", 0.0, 0.0))
+        .await;
+    let mut watcher_rx = game_state.register_direct_channel(&pid("watcher")).await;
+
+    const ONE_MIN_MS: u64 = 60 * 1000;
+    const THREE_MIN_MS: u64 = 3 * 60 * 1000;
+    const THIRTY_ONE_MIN_MS: u64 = 31 * 60 * 1000;
+
+    let entries = [
+        (1, "old_boot", ONE_MIN_MS),
+        (2, "old_boot", THREE_MIN_MS),
+        (3, "clump_of_kelp", THREE_MIN_MS),
+        (4, "message_in_a_bottle", THREE_MIN_MS),
+        (5, "blackvein_ore", THREE_MIN_MS),
+        (6, "worn_iron_sword", THREE_MIN_MS),
+        (7, "apple", THREE_MIN_MS),
+        (8, "apple", THIRTY_ONE_MIN_MS),
+    ];
+
+    for (id, def_id, _) in entries {
+        game_state
+            .spawn_ground_item(ground_item(id, def_id, 1))
+            .await;
+    }
+    {
+        let mut ground = game_state.ground_items.write().await;
+        for (id, _, elapsed_ms) in entries {
+            let entry = ground.get_mut(&id).unwrap();
+            entry.despawn_at_ms = entry.despawn_at_ms.saturating_sub(elapsed_ms);
+        }
+    }
+    let _ = drain(&mut watcher_rx);
+
+    game_state.tick_ground_item_despawn().await;
+
+    let ground = game_state.ground_items.read().await;
+    assert!(ground.contains_key(&1), "fresh worthless junk stays");
+    assert!(!ground.contains_key(&2), "3m old_boot despawns");
+    assert!(!ground.contains_key(&3), "3m clump_of_kelp despawns");
+    assert!(ground.contains_key(&4), "priced junk keeps 30m lifetime");
+    assert!(
+        ground.contains_key(&5),
+        "priced ore junk keeps 30m lifetime"
+    );
+    assert!(
+        ground.contains_key(&6),
+        "non-junk without price keeps 30m lifetime"
+    );
+    assert!(ground.contains_key(&7), "normal item keeps 30m lifetime");
+    assert!(!ground.contains_key(&8), "31m normal item despawns");
+    drop(ground);
+
+    let removed_ids: Vec<u64> = drain(&mut watcher_rx)
+        .into_iter()
+        .filter_map(|msg| match msg {
+            ServerMessage::GroundItemRemoved {
+                instance_id,
+                picked_up_by: None,
+            } => Some(instance_id),
+            _ => None,
+        })
+        .collect();
+    assert!(removed_ids.contains(&2));
+    assert!(removed_ids.contains(&3));
+    assert!(removed_ids.contains(&8));
+    assert_eq!(removed_ids.len(), 3);
 }

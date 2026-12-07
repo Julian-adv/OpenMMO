@@ -1,6 +1,6 @@
 use super::localization::{format_copper, localized};
 use crate::auth::{AuthService, ItemRow};
-use crate::item_defs::{AuthenticatedUseAction, UseEffect};
+use crate::item_defs::{AuthenticatedUseAction, ItemDefinition, UseEffect};
 use crate::types::{PlayerId, ServerMessage};
 use onlinerpg_shared::inventory::{
     EquipSlot, GroundItem, ItemInstance, PlayerInventory, TORCH_ITEM_IDS,
@@ -13,10 +13,8 @@ use tracing::{info, warn};
 use super::party::SummonCast;
 use super::ServerGroundItem;
 
-/// Ground items despawn after 30 minutes — long enough that a tip dropped at
-/// the start of the longest song (~5 min) still lies there through the rest
-/// and the thanks after it.
 const GROUND_ITEM_LIFETIME_MS: u64 = 30 * 60 * 1000;
+const WORTHLESS_JUNK_GROUND_LIFETIME_MS: u64 = 2 * 60 * 1000;
 
 const MAX_PICKUP_DISTANCE: f32 = 2.5;
 const NEARBY_PICKUP_DISTANCE: f32 = 2.0;
@@ -2142,13 +2140,15 @@ impl super::GameState {
         let floor_level = ground_item.floor_level;
         let instance_id = ground_item.instance_id;
         let claimed = ground_item.claimed_by.is_some();
+        let despawn_at_ms =
+            Self::now_ms().saturating_add(self.ground_item_lifetime_ms(&ground_item.item_def_id));
         {
             let mut ground_items = self.ground_items.write().await;
             ground_items.insert(
                 instance_id,
                 ServerGroundItem {
                     item: ground_item.clone(),
-                    dropped_at_ms: Self::now_ms(),
+                    despawn_at_ms,
                 },
             );
         }
@@ -2870,6 +2870,18 @@ impl super::GameState {
         .await;
     }
 
+    fn ground_item_lifetime_ms(&self, item_def_id: &str) -> u64 {
+        if self
+            .item_defs
+            .get(item_def_id)
+            .is_some_and(ItemDefinition::is_worthless_junk)
+        {
+            WORTHLESS_JUNK_GROUND_LIFETIME_MS
+        } else {
+            GROUND_ITEM_LIFETIME_MS
+        }
+    }
+
     pub async fn tick_ground_item_despawn(&self) {
         let now = Self::now_ms();
         let mut to_remove = Vec::new();
@@ -2877,7 +2889,7 @@ impl super::GameState {
         {
             let ground_items = self.ground_items.read().await;
             for (id, sgi) in ground_items.iter() {
-                if now.saturating_sub(sgi.dropped_at_ms) > GROUND_ITEM_LIFETIME_MS {
+                if now > sgi.despawn_at_ms {
                     to_remove.push(*id);
                 }
             }

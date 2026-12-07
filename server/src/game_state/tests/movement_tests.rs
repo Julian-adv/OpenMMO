@@ -66,7 +66,7 @@ async fn movement_into_aoi_sends_existing_monsters_and_ground_items() {
                     cape_color: None,
                     cape_texture: None,
                 },
-                dropped_at_ms: 0,
+                despawn_at_ms: u64::MAX,
             },
         );
     }
