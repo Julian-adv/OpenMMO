@@ -335,7 +335,7 @@
   "settings.movement": "鍵盤移動",
   "settings.movementKeys": "方向鍵 / WASD",
   "settings.pickupNearby": "拾取周圍物品（2公尺）",
-  "settings.pickupChangeHint": "點擊按鍵後，按下新的按鍵。按Escape取消。",
+  "settings.pickupChangeHint": "點擊按鍵後，按下新的按鍵。按Escape取消。附近沒有門時，也可以按E鍵拾取。",
   "settings.pickupPressKey": "按下按鍵…",
   "settings.pickupKeyUnavailable": "該按鍵已被使用或不受支援。請選擇一個其他字母或符號鍵。",
   "settings.movementMode": "鍵盤移動模式",

@@ -988,6 +988,7 @@
         networkManager.sendToggleDoor(door)
         return true
       },
+      pickupNearby: pickupNearbyItems,
       sendToggleDoor: (houseId, roomIndex, wallDir, segmentIndex) =>
         networkManager.sendToggleDoor(
           houseDoorId(houseId, roomIndex, wallDir, segmentIndex)

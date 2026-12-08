@@ -335,7 +335,7 @@
   "settings.movement": "Keyboard Movement",
   "settings.movementKeys": "Arrow keys / WASD",
   "settings.pickupNearby": "Pick up nearby items (2 m)",
-  "settings.pickupChangeHint": "Click the key, then press a new key. Escape cancels.",
+  "settings.pickupChangeHint": "Click the key, then press a new key. Escape cancels. E also picks up when no door is in reach.",
   "settings.pickupPressKey": "Press a key…",
   "settings.pickupKeyUnavailable": "That key is already in use or unsupported. Choose a single letter or punctuation key.",
   "settings.movementMode": "Keyboard movement mode",

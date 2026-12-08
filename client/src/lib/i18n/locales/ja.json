@@ -335,7 +335,7 @@
   "settings.movement": "キーボード移動",
   "settings.movementKeys": "矢印キー / WASD",
   "settings.pickupNearby": "周囲のアイテムを拾う（2m）",
-  "settings.pickupChangeHint": "キーをクリックして新しいキーを押してください。Escapeでキャンセルします。",
+  "settings.pickupChangeHint": "キーをクリックして新しいキーを押してください。Escapeでキャンセルします。近くに扉がなければEキーでも拾えます。",
   "settings.pickupPressKey": "キーを押す…",
   "settings.pickupKeyUnavailable": "使用中、または対応していないキーです。別の英字・記号キーを1つ押してください。",
   "settings.movementMode": "キーボード移動方式",

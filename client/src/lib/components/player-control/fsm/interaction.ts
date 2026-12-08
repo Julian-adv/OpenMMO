@@ -188,6 +188,8 @@ interface HandleInteractKeyInput {
   ) => DoorToggleTarget | null
   /** Placed-object door within reach, tried when no house door is. */
   toggleNearestObjectDoor?: (position: Position, range: number) => boolean
+  /** Runs when no door is in reach. */
+  pickupNearby?: () => void
   sendToggleDoor: (
     houseId: string,
     roomIndex: number,
@@ -202,6 +204,7 @@ export function handleInteractKey({
   findNearestDoor,
   sendToggleDoor,
   toggleNearestObjectDoor,
+  pickupNearby,
 }: HandleInteractKeyInput): boolean {
   if (!currentPlayer || currentPlayer.health <= 0) return false
   if (!consumeInteract()) return false
@@ -213,7 +216,9 @@ export function handleInteractKey({
     2.0
   )
   if (!door) {
-    return toggleNearestObjectDoor?.(currentPlayer.position, 2.0) ?? false
+    if (toggleNearestObjectDoor?.(currentPlayer.position, 2.0)) return true
+    pickupNearby?.()
+    return false
   }
 
   sendToggleDoor(door.houseId, door.roomIndex, door.wallDir, door.segmentIndex)

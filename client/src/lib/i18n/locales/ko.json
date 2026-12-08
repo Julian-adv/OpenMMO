@@ -335,7 +335,7 @@
   "settings.movement": "키보드 이동",
   "settings.movementKeys": "방향키 / WASD",
   "settings.pickupNearby": "주변 아이템 줍기 (2m)",
-  "settings.pickupChangeHint": "키를 클릭한 뒤 원하는 키를 누르세요. Escape로 취소합니다.",
+  "settings.pickupChangeHint": "키를 클릭한 뒤 원하는 키를 누르세요. Escape로 취소합니다. 가까이에 문이 없으면 E 키로도 줍습니다.",
   "settings.pickupPressKey": "키 누르기…",
   "settings.pickupKeyUnavailable": "이미 사용 중이거나 지원하지 않는 키입니다. 다른 영문자·기호 키 하나를 눌러 주세요.",
   "settings.movementMode": "키보드 이동 방식",
