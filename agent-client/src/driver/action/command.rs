@@ -244,6 +244,13 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::MaidHire { .. }
         | AgentAction::MaidAccept { .. }
         | AgentAction::MaidQuit
+        | AgentAction::MercenaryOffice
+        | AgentAction::MercenaryApply { .. }
+        | AgentAction::MercenaryWithdraw
+        | AgentAction::MercenaryHire { .. }
+        | AgentAction::MercenaryAccept { .. }
+        | AgentAction::MercenaryQuit
+        | AgentAction::MercenaryStance { .. }
         | AgentAction::TakeSoup
         | AgentAction::ServeSoup { .. }
         | AgentAction::Uniform

@@ -222,6 +222,38 @@ pub(in crate::driver) enum AgentAction {
     /// Leave the contract one works.
     #[serde(rename = "maid_quit")]
     MaidQuit,
+    /// Open the mercenary roster at the hiring office manager.
+    #[serde(rename = "mercenary_office")]
+    MercenaryOffice,
+    /// Register on the mercenary roster at the hiring office manager.
+    #[serde(rename = "mercenary_apply")]
+    MercenaryApply {
+        #[serde(default)]
+        rate: i64,
+        #[serde(default)]
+        intro: String,
+    },
+    /// Withdraw from the mercenary roster.
+    #[serde(rename = "mercenary_withdraw")]
+    MercenaryWithdraw,
+    /// Hire a mercenary on the roster (at the office manager).
+    #[serde(rename = "mercenary_hire")]
+    MercenaryHire {
+        #[serde(alias = "mercenary", alias = "name", alias = "player")]
+        target: String,
+    },
+    /// Accept an incoming mercenary hire offer.
+    #[serde(rename = "mercenary_accept")]
+    MercenaryAccept {
+        #[serde(default)]
+        offer: Option<i64>,
+    },
+    /// End or quit an active mercenary contract.
+    #[serde(rename = "mercenary_quit")]
+    MercenaryQuit,
+    /// Set an official mercenary's stance ("guard", "aggressive", "follow").
+    #[serde(rename = "mercenary_stance")]
+    MercenaryStance { stance: String },
     /// Ladle soup from the estate's pot nearby, on shift.
     #[serde(rename = "take_soup")]
     TakeSoup,

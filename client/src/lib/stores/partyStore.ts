@@ -11,6 +11,7 @@ export interface PartyMemberEntry {
   max_hp: number
   class: CharacterClass
   family?: string | null
+  level?: number
 }
 
 /** The player's party roster, driven by PartyState snapshots; null when not

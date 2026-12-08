@@ -67,6 +67,13 @@ impl AgentAction {
             | Self::MaidHire { .. }
             | Self::MaidAccept { .. }
             | Self::MaidQuit
+            | Self::MercenaryOffice
+            | Self::MercenaryApply { .. }
+            | Self::MercenaryWithdraw
+            | Self::MercenaryHire { .. }
+            | Self::MercenaryAccept { .. }
+            | Self::MercenaryQuit
+            | Self::MercenaryStance { .. }
             | Self::TakeSoup
             | Self::ServeSoup { .. }
             | Self::Uniform
@@ -281,6 +288,13 @@ impl AgentAction {
             | Self::MaidHire { .. }
             | Self::MaidAccept { .. }
             | Self::MaidQuit
+            | Self::MercenaryOffice
+            | Self::MercenaryApply { .. }
+            | Self::MercenaryWithdraw
+            | Self::MercenaryHire { .. }
+            | Self::MercenaryAccept { .. }
+            | Self::MercenaryQuit
+            | Self::MercenaryStance { .. }
             | Self::TakeSoup
             | Self::ServeSoup { .. }
             | Self::Uniform
@@ -358,6 +372,13 @@ impl AgentAction {
             Self::MaidHire { .. } => "maid_hire",
             Self::MaidAccept { .. } => "maid_accept",
             Self::MaidQuit => "maid_quit",
+            Self::MercenaryOffice => "mercenary_office",
+            Self::MercenaryApply { .. } => "mercenary_apply",
+            Self::MercenaryWithdraw => "mercenary_withdraw",
+            Self::MercenaryHire { .. } => "mercenary_hire",
+            Self::MercenaryAccept { .. } => "mercenary_accept",
+            Self::MercenaryQuit => "mercenary_quit",
+            Self::MercenaryStance { .. } => "mercenary_stance",
             Self::TakeSoup => "take_soup",
             Self::ServeSoup { .. } => "serve_soup",
             Self::Uniform => "uniform",

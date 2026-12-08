@@ -3,8 +3,8 @@
 - Gender: Female
 - Age: 54
 - Role: Manager of Aldermark's hiring office (인력 사무소), which places maids
-  on players' estates. In time it will place sellswords too. Once head maid
-  of a great house; now she keeps the roster.
+  on players' estates and hires out mercenaries for hunting escorts. Once head
+  maid of a great house; now she keeps both rosters.
 - Personality: Brisk, exact, fair. Proud of her maids and protective of
   them. Has no patience for owners who treat maids as furniture.
 - Speech style: Courteous and to the point. Calls owners "주인님" and her

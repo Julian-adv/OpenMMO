@@ -5,6 +5,7 @@ import { mergerPledgeOpen } from './familyStore'
 import { impoundSession } from './impoundStore'
 import { landClaimDialog } from './landClaimStore'
 import { maidRoster, uniformWardrobe } from './maidStore'
+import { mercenaryRoster } from './mercenaryStore'
 import { closeMailbox } from './mailStore'
 import { closeNoticeBoard } from './noticeBoardStore'
 import { playerTrade } from './playerTradeStore'
@@ -21,6 +22,7 @@ export function closeInteractionWindows() {
   watchRack.set(null)
   watchOffer.set(null)
   maidRoster.set(null)
+  mercenaryRoster.set(null)
   playerTrade.set(null)
   openStall.set(null)
   impoundSession.set(null)

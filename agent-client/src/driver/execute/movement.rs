@@ -655,7 +655,7 @@ pub(super) fn stopped_short_note(
     )
 }
 
-async fn move_to_dungeon_floor(
+pub(in crate::driver) async fn move_to_dungeon_floor(
     state: &Arc<Mutex<SharedState>>,
     depth: Option<i32>,
     goal_xz: Option<(f32, f32)>,

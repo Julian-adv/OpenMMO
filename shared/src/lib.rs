@@ -32,6 +32,7 @@ pub mod maid;
 pub mod mail;
 pub mod mana;
 pub mod meal;
+pub mod mercenary;
 pub mod messages;
 pub mod monster_ai;
 pub mod monster_body;
@@ -354,7 +355,9 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v197: `WatchCamera`: spectator camera yaw synced to the watched session.
 /// v198: `DungeonPropBroken.player_id`: broadcast the breaker so nearby clients and `?watch` swing.
 /// v199: `DeleteCharacter.confirm_name`; low-level characters answer with `CharacterDeleted`.
-pub const PROTOCOL_VERSION: u32 = 199;
+/// v200: hiring office mercenaries (`Mercenary*` messages, doc/MERCENARY_HIRE.md).
+/// v201: `PartyMember.level`.
+pub const PROTOCOL_VERSION: u32 = 201;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

@@ -21,6 +21,13 @@ impl Roles {
             | "maid_hire"
             | "maid_accept"
             | "maid_quit"
+            | "mercenary_office"
+            | "mercenary_apply"
+            | "mercenary_withdraw"
+            | "mercenary_hire"
+            | "mercenary_accept"
+            | "mercenary_quit"
+            | "mercenary_stance"
             | "take_soup"
             | "serve_soup"
             | "uniform"
@@ -435,6 +442,27 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "take_soup"}
   {"type": "serve_soup", "target": "darkcocoa"}
   Leave a contract: {"type": "maid_quit"}"#,
+    },
+    ActionSpec {
+        names: &[
+            "mercenary_office",
+            "mercenary_apply",
+            "mercenary_withdraw",
+            "mercenary_hire",
+            "mercenary_accept",
+            "mercenary_quit",
+            "mercenary_stance",
+        ],
+        aliases: &[],
+        doc: r#"- Hire a mercenary for an 8-hour escort or register as one beside Hortensia:
+  {"type": "mercenary_office"}
+  {"type": "mercenary_hire", "target": "Cedric"}
+  {"type": "mercenary_apply", "rate": 30000, "intro": "Reliable frontline"}
+  {"type": "mercenary_withdraw"}
+  Accept an incoming hire offer anywhere: {"type": "mercenary_accept", "offer": 5}
+  Set an official mercenary's stance ("guard", "aggressive", "follow"):
+  {"type": "mercenary_stance", "stance": "aggressive"}
+  End or quit a contract: {"type": "mercenary_quit"}"#,
     },
     ActionSpec {
         names: &["buy_furniture", "place_furniture"],

@@ -50,6 +50,7 @@ mod maid_tests;
 mod mail_tests;
 mod mana_tests;
 mod meal_tests;
+mod mercenary_tests;
 mod metrics_tests;
 mod monster_ai_tests;
 mod monster_lifecycle_tests;

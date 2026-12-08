@@ -1518,7 +1518,7 @@ impl super::GameState {
                 .and_then(|def| def.weapon.as_deref())
                 .and_then(|weapon| self.item_defs.item_def_id_for_weapon_ref(weapon));
 
-            let loot_owner = top_damage_dealer(&damage_by).unwrap_or(*player_id);
+            let loot_owner = self.resolve_loot_owner(&damage_by, *player_id);
             let owner_name = if loot_owner == *player_id {
                 player_name.to_string()
             } else {
@@ -1776,6 +1776,7 @@ impl super::GameState {
                     Some(&player_id),
                 )
                 .await;
+                self.refresh_party_state(&player_id).await;
             } else {
                 debug!(
                     "Player {} gained {} XP (total: {}, level: {})",
@@ -2572,6 +2573,7 @@ impl super::GameState {
     pub(super) async fn on_player_died(&self, player_id: &PlayerId, cause: &str) {
         self.stop_player_attack(player_id).await;
         self.stop_bed_rest(player_id).await;
+        self.mark_official_mercenary_died(player_id);
         self.combat_audit.death(player_id);
         if let Some((position, _, floor_level, name)) = self.player_pose(player_id).await {
             let place = crate::dungeon_defs::place_label(&position, floor_level);
@@ -2717,6 +2719,9 @@ impl super::GameState {
             },
         )
         .await;
+        if penalty.leveled_down {
+            self.refresh_party_state(player_id).await;
+        }
 
         info!(
             "Player {} death penalty: XP {} -> {} (penalty {}), level {} -> {}{}",

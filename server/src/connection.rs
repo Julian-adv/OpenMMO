@@ -719,6 +719,13 @@ async fn handle_client_message(
         | ClientMessage::UniformWardrobeOpen { .. }
         | ClientMessage::UniformWardrobeMove { .. }
         | ClientMessage::UniformWardrobeUse { .. }
+        | ClientMessage::MercenaryDeskVisit { .. }
+        | ClientMessage::MercenaryApply { .. }
+        | ClientMessage::MercenaryWithdraw
+        | ClientMessage::MercenaryOffer { .. }
+        | ClientMessage::MercenaryOfferRespond { .. }
+        | ClientMessage::MercenaryEndContract { .. }
+        | ClientMessage::MercenarySetStance { .. }
         | ClientMessage::WatchShiftQuit
         | ClientMessage::WatchToolUse { .. }
         | ClientMessage::OfferWatchShift { .. }
@@ -1774,6 +1781,63 @@ async fn handle_item_and_duty_message(
         ClientMessage::TakeMaidSoup { furniture_id } => {
             if let Some(id) = &state.player_id {
                 game_state.take_maid_soup(id, furniture_id).await;
+            }
+        }
+        ClientMessage::MercenaryDeskVisit { npc_player_id } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .mercenary_desk_visit(id, &npc_player_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MercenaryApply {
+            npc_player_id,
+            hourly_rate,
+            intro,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .mercenary_apply(id, &npc_player_id, hourly_rate, &intro, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MercenaryWithdraw => {
+            if let Some(id) = &state.player_id {
+                game_state.mercenary_withdraw(id, auth_service).await;
+            }
+        }
+        ClientMessage::MercenaryOffer {
+            npc_player_id,
+            mercenary_character_id,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .mercenary_offer(id, &npc_player_id, mercenary_character_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MercenaryOfferRespond { offer_id, accept } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .mercenary_offer_respond(id, offer_id, accept, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MercenaryEndContract { contract_id } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .mercenary_end_contract(id, contract_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::MercenarySetStance {
+            contract_id,
+            stance,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .mercenary_set_stance(id, contract_id, stance)
+                    .await;
             }
         }
         ClientMessage::UniformWardrobeOpen { wardrobe_id } => {

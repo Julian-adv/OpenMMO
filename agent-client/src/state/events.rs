@@ -1343,6 +1343,82 @@ impl SharedState {
                 }
                 self.maid_posting = posting.clone();
             }
+            ServerMessage::MercenaryRoster {
+                entries,
+                offers,
+                contracts,
+                ..
+            } => {
+                self.mercenary_offers = offers.iter().map(|o| o.offer_id).collect();
+                self.mercenary_roster = entries
+                    .iter()
+                    .map(|e| (e.character_id, e.name.clone()))
+                    .collect();
+                if let Some(c) = contracts.first() {
+                    self.mercenary_contract = Some(c.contract_id);
+                }
+                let listed = entries
+                    .iter()
+                    .map(|e| {
+                        let status = if e.hired {
+                            "hired"
+                        } else if e.online {
+                            "online"
+                        } else {
+                            "offline"
+                        };
+                        format!(
+                            "{}{} {:?} Lv.{} Guard {} {}c ({status})",
+                            e.name,
+                            if e.official { " [office]" } else { "" },
+                            e.class,
+                            e.level,
+                            e.guard,
+                            e.hourly_rate
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                self.push_agent_event(format!(
+                    "[Mercenary] Roster: {listed}. Offers: {}, active contracts: {}.",
+                    offers.len(),
+                    contracts.len()
+                ));
+            }
+            ServerMessage::MercenaryOfferReceived { offer } => {
+                if !self.mercenary_offers.contains(&offer.offer_id) {
+                    self.mercenary_offers.push(offer.offer_id);
+                }
+                self.push_agent_event(format!(
+                    "[Mercenary] Offer #{}: {} (Lv.{}) wants to hire you for {} copper ({}s left). Accept with mercenary_accept.",
+                    offer.offer_id,
+                    offer.employer_name,
+                    offer.employer_level,
+                    offer.hourly_rate,
+                    offer.expires_in_secs
+                ));
+            }
+            ServerMessage::MercenaryDuty { duty } => {
+                self.mercenary_contract = duty.as_ref().map(|d| d.contract_id);
+            }
+            ServerMessage::MercenaryPosting { posting } => {
+                if self.mercenary_posting != *posting {
+                    if let Some(post) = posting {
+                        self.push_agent_event(format!(
+                            "[Mercenary] Hired by {} (stance: {}). Your driver follows and fights alongside them automatically.",
+                            post.employer_name,
+                            post.stance.as_str()
+                        ));
+                    } else {
+                        self.cancel_follow();
+                        self.push_agent_event(
+                            "[Mercenary] Your escort contract has ended; returning to the hiring office."
+                                .to_string(),
+                        );
+                    }
+                }
+                self.mercenary_posting = posting.clone();
+            }
             ServerMessage::PlayerInteractionChanged {
                 player_id,
                 object_type,
@@ -1855,6 +1931,8 @@ impl SharedState {
             } => {
                 self.party_leader = (!members.is_empty()).then_some(*leader_id);
                 self.party_members = members.clone();
+                self.party_positions
+                    .retain(|id, _| members.iter().any(|m| m.id == *id));
                 // Joining a party settles whichever invite led to it.
                 if !members.is_empty() {
                     self.pending_party_invites.clear();
@@ -2111,7 +2189,22 @@ impl SharedState {
             ServerMessage::TradeBusy { .. } => return urgency,
             ServerMessage::WatchCamera { .. } => return urgency,
             ServerMessage::HungerUpdate { .. } if quiet_hunger_tick => return EventUrgency::Noise,
-            ServerMessage::PartyPositions { .. } => return urgency,
+            ServerMessage::PartyPositions { members } => {
+                for m in members {
+                    self.party_positions.insert(
+                        m.id,
+                        (
+                            Position {
+                                x: m.x,
+                                y: 0.0,
+                                z: m.z,
+                            },
+                            m.floor_level,
+                        ),
+                    );
+                }
+                return urgency;
+            }
             // Only a browser seeks a clip to the beat.
             ServerMessage::PlayerDanceSync { .. } => return urgency,
             ServerMessage::MonsterSpawned { monster } if monster.is_dead() => {

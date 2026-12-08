@@ -1,0 +1,182 @@
+use super::*;
+use onlinerpg_shared::mercenary::{base_hourly_rate, office_fee, rate_band, MercenaryStance};
+
+const OFFICE: Position = Position {
+    x: 10.0,
+    y: 0.0,
+    z: 10.0,
+};
+
+async fn spawn_actor(
+    game: &GameState,
+    auth: &crate::auth::AuthService,
+    db: &rusqlite::Connection,
+    account: &str,
+    name: &str,
+    level: u32,
+    gold: i64,
+    official: bool,
+) -> (PlayerId, DirectRx) {
+    let character = create_test_character(auth, account, name);
+    let player_id = PlayerId::of_character(character.id);
+    let mut player = make_player(name, OFFICE.x, OFFICE.z);
+    player.id = player_id;
+    player.level = level;
+    player.is_official_npc = official;
+    let rx = game.register_direct_channel(&player_id).await;
+    game.add_player(player).await;
+    game.register_player_character(
+        &player_id,
+        onlinerpg_shared::xp::xp_for_level(level),
+        attrs_with_cha(12),
+        gold,
+        None,
+    )
+    .await;
+    game.inventories
+        .write()
+        .await
+        .insert(player_id, PlayerInventory::default());
+    db.execute(
+        "UPDATE characters SET level=?2, gold=?3 WHERE id=?1",
+        rusqlite::params![character.id, level, gold],
+    )
+    .unwrap();
+    (player_id, rx)
+}
+
+#[tokio::test]
+async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
+    let game = make_test_game_state("merc_official");
+    let (auth, path) = make_test_auth_with_path("merc_official");
+    let db = rusqlite::Connection::open(path).unwrap();
+    let mgr_acc = auth.login_google("merc-mgr-1").unwrap();
+    let emp_acc = auth.login_google("merc-emp-1").unwrap();
+    let cedric_acc = auth.login_google("merc-cedric-1").unwrap();
+
+    let (mgr, _mgr_rx) = spawn_actor(&game, &auth, &db, &mgr_acc, "Hortensia", 1, 0, true).await;
+    let (emp, mut emp_rx) =
+        spawn_actor(&game, &auth, &db, &emp_acc, "Hero", 5, 100_000, false).await;
+    let (cedric, mut cedric_rx) =
+        spawn_actor(&game, &auth, &db, &cedric_acc, "Cedric", 8, 0, true).await;
+
+    game.mercenary_offer(&emp, &mgr, cedric.character_id(), &auth)
+        .await;
+
+    let cost = base_hourly_rate(8);
+    assert_eq!(
+        game.player_gold.read().await.get(&emp).copied(),
+        Some(100_000 - cost)
+    );
+    assert_eq!(game.mercenary_employer_of(&cedric), Some(emp));
+    assert_eq!(game.other_party_member_ids(&emp).await, vec![cedric]);
+
+    let mut saw_posting = false;
+    while let Ok(msg) = cedric_rx.try_recv() {
+        if let ServerMessage::MercenaryPosting { posting: Some(p) } = msg {
+            assert_eq!(p.employer_id, emp);
+            assert_eq!(p.stance, MercenaryStance::Guard);
+            saw_posting = true;
+        }
+    }
+    assert!(
+        saw_posting,
+        "official mercenary should receive MercenaryPosting"
+    );
+
+    let mut contract_id = None;
+    while let Ok(msg) = emp_rx.try_recv() {
+        if let ServerMessage::MercenaryDuty { duty: Some(d) } = msg {
+            assert!(d.as_employer);
+            contract_id = Some(d.contract_id);
+        }
+    }
+    let cid = contract_id.expect("employer should receive MercenaryDuty");
+
+    game.mercenary_set_stance(&emp, cid, MercenaryStance::Aggressive)
+        .await;
+    let mut saw_aggressive = false;
+    while let Ok(msg) = cedric_rx.try_recv() {
+        if let ServerMessage::MercenaryPosting { posting: Some(p) } = msg {
+            if p.stance == MercenaryStance::Aggressive {
+                saw_aggressive = true;
+            }
+        }
+    }
+    assert!(saw_aggressive);
+
+    game.mark_official_mercenary_died(&cedric);
+    game.tick_mercenaries(&auth).await;
+    assert_eq!(game.mercenary_employer_of(&cedric), None);
+    assert_eq!(
+        game.player_gold.read().await.get(&emp).copied(),
+        Some(100_000)
+    );
+    assert!(game.other_party_member_ids(&emp).await.is_empty());
+}
+
+#[tokio::test]
+async fn level_cap_and_player_mercenary_escrow_settlement() {
+    let game = make_test_game_state("merc_player");
+    let (auth, path) = make_test_auth_with_path("merc_player");
+    let db = rusqlite::Connection::open(path).unwrap();
+    let mgr_acc = auth.login_google("merc-mgr-2").unwrap();
+    let emp_acc = auth.login_google("merc-emp-2").unwrap();
+    let merc_acc = auth.login_google("merc-app-2").unwrap();
+    let high_acc = auth.login_google("merc-high-2").unwrap();
+
+    let (mgr, _) = spawn_actor(&game, &auth, &db, &mgr_acc, "Hortensia", 1, 0, true).await;
+    let (emp, _) = spawn_actor(&game, &auth, &db, &emp_acc, "Rookie", 5, 200_000, false).await;
+    let (merc, mut merc_rx) =
+        spawn_actor(&game, &auth, &db, &merc_acc, "Blade", 10, 0, false).await;
+    let (high, _) = spawn_actor(&game, &auth, &db, &high_acc, "Veteran", 30, 0, false).await;
+
+    let (min_r, max_r) = rate_band(10);
+    game.mercenary_apply(&merc, &mgr, max_r + 50_000, "Fast sword", &auth)
+        .await;
+    let (stored_rate, _) = auth
+        .mercenary_listing(merc.character_id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_rate, max_r);
+    assert!(min_r < max_r);
+
+    game.mercenary_apply(&high, &mgr, base_hourly_rate(30), "Veteran", &auth)
+        .await;
+    game.mercenary_offer(&emp, &mgr, high.character_id(), &auth)
+        .await;
+    assert!(auth
+        .mercenary_offers_for(high.character_id())
+        .unwrap()
+        .is_empty());
+
+    game.mercenary_offer(&emp, &mgr, merc.character_id(), &auth)
+        .await;
+    let mut offer_id = None;
+    while let Ok(msg) = merc_rx.try_recv() {
+        if let ServerMessage::MercenaryOfferReceived { offer } = msg {
+            offer_id = Some(offer.offer_id);
+        }
+    }
+    let oid = offer_id.expect("applicant should receive MercenaryOfferReceived");
+    game.mercenary_offer_respond(&merc, oid, true, &auth).await;
+
+    let fee = office_fee(max_r);
+    assert_eq!(
+        game.player_gold.read().await.get(&emp).copied(),
+        Some(200_000 - max_r - fee)
+    );
+    assert_eq!(game.mercenary_employer_of(&merc), Some(emp));
+    assert_eq!(game.other_party_member_ids(&emp).await, vec![merc]);
+
+    game.set_party_loot(&emp, Some(true)).await;
+    assert!(!game.loot_sharing_mate_ids(&merc).await.contains(&emp));
+
+    let contract_id = auth.active_mercenary_contracts().unwrap()[0].id;
+    game.mercenary_end_contract(&merc, contract_id, &auth).await;
+    assert_eq!(game.player_gold.read().await.get(&merc).copied(), Some(0));
+    assert_eq!(
+        game.player_gold.read().await.get(&emp).copied(),
+        Some(200_000 - fee)
+    );
+}

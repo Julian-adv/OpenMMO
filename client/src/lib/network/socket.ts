@@ -1196,6 +1196,52 @@ class NetworkManager {
     this.sendMessage({ MaidEndContract: { contract_id: contractId } })
   }
 
+  sendMercenaryDeskVisit(npcPlayerId: number) {
+    this.sendMessage({ MercenaryDeskVisit: { npc_player_id: npcPlayerId } })
+  }
+
+  sendMercenaryApply(npcPlayerId: number, hourlyRate: number, intro: string) {
+    this.sendMessage({
+      MercenaryApply: {
+        npc_player_id: npcPlayerId,
+        hourly_rate: hourlyRate,
+        intro,
+      },
+    })
+  }
+
+  sendMercenaryWithdraw() {
+    this.sendMessage('MercenaryWithdraw')
+  }
+
+  sendMercenaryOffer(npcPlayerId: number, mercenaryCharacterId: number) {
+    this.sendMessage({
+      MercenaryOffer: {
+        npc_player_id: npcPlayerId,
+        mercenary_character_id: mercenaryCharacterId,
+      },
+    })
+  }
+
+  sendMercenaryOfferRespond(offerId: number, accept: boolean) {
+    this.sendMessage({
+      MercenaryOfferRespond: { offer_id: offerId, accept },
+    })
+  }
+
+  sendMercenaryEndContract(contractId: number) {
+    this.sendMessage({ MercenaryEndContract: { contract_id: contractId } })
+  }
+
+  sendMercenarySetStance(
+    contractId: number,
+    stance: 'guard' | 'aggressive' | 'follow'
+  ) {
+    this.sendMessage({
+      MercenarySetStance: { contract_id: contractId, stance },
+    })
+  }
+
   sendTakeMaidSoup(furnitureId: number) {
     this.sendMessage({ TakeMaidSoup: { furniture_id: furnitureId } })
   }

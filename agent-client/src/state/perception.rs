@@ -138,6 +138,96 @@ impl SharedState {
         self.nearest_recent_combat(player, ASSIST_RANGE_M, false)
     }
 
+    pub(crate) fn mercenary_employer_location(&self) -> Option<(Position, i8)> {
+        let emp_id = self.mercenary_posting.as_ref()?.employer_id;
+        if let Some(p) = self.nearby_players.get(&emp_id) {
+            return Some((p.position, p.floor_level));
+        }
+        self.party_positions.get(&emp_id).copied()
+    }
+
+    pub(crate) fn mercenary_should_break_combat(&self) -> bool {
+        const MERCENARY_LEASH_SQ: f32 = 20.0 * 20.0;
+        let Some((emp_pos, emp_floor)) = self.mercenary_employer_location() else {
+            return false;
+        };
+        let Some(me) = self.live_official_npc() else {
+            return false;
+        };
+        emp_floor != me.floor_level || emp_pos.dist_xz_sq(&me.position) > MERCENARY_LEASH_SQ
+    }
+
+    pub(crate) fn mercenary_combat_target(&self) -> Option<String> {
+        let post = self.mercenary_posting.as_ref()?;
+        if post.stance == onlinerpg_shared::mercenary::MercenaryStance::Follow
+            || self.mercenary_should_break_combat()
+        {
+            return None;
+        }
+        let me = self.live_official_npc()?;
+        if let Some(id) = self.nearest_recent_combat(me, ASSIST_RANGE_M, false) {
+            return Some(id);
+        }
+        if post.stance != onlinerpg_shared::mercenary::MercenaryStance::Aggressive {
+            return None;
+        }
+        let anchor = self
+            .nearby_players
+            .get(&post.employer_id)
+            .filter(|e| e.floor_level == me.floor_level)
+            .map(|e| e.position)
+            .unwrap_or(me.position);
+        const AGGRESSIVE_RANGE_SQ: f32 = 12.0 * 12.0;
+        self.nearby_monsters
+            .iter()
+            .filter(|(_, m)| live_on_floor(m, me.floor_level))
+            .filter_map(|(id, m)| {
+                let d = anchor.dist_xz_sq(&m.position);
+                (d <= AGGRESSIVE_RANGE_SQ).then_some((d, id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id.clone())
+    }
+
+    pub(crate) fn mercenary_ability(
+        &self,
+        in_combat: bool,
+    ) -> Option<(onlinerpg_shared::ability::AbilityId, Option<PlayerId>)> {
+        use onlinerpg_shared::ability::AbilityId;
+        use onlinerpg_shared::CharacterClass;
+        let post = self.mercenary_posting.as_ref()?;
+        let me = self.live_official_npc()?;
+        let now = tokio::time::Instant::now();
+        let ready = |a: AbilityId| {
+            self.self_mana
+                .is_some_and(|(mana, _)| mana >= a.mana_cost())
+                && self.ability_wait(a).is_zero()
+                && self.buff_expires_at.get(&a).is_none_or(|&end| end <= now)
+        };
+        match me.class {
+            CharacterClass::Knight if in_combat && ready(AbilityId::GuardianWard) => {
+                Some((AbilityId::GuardianWard, None))
+            }
+            CharacterClass::Barbarian if in_combat && ready(AbilityId::Rage) => {
+                Some((AbilityId::Rage, None))
+            }
+            CharacterClass::Priest if ready(AbilityId::HealingPrayer) => {
+                let emp_low = self.nearby_players.get(&post.employer_id).is_some_and(|e| {
+                    e.floor_level == me.floor_level
+                        && e.health > 0
+                        && e.max_health > 0
+                        && e.health * 4 < e.max_health * 3
+                });
+                if emp_low {
+                    return Some((AbilityId::HealingPrayer, Some(post.employer_id)));
+                }
+                let self_low = me.max_health > 0 && me.health * 4 < me.max_health * 3;
+                self_low.then_some((AbilityId::HealingPrayer, self.self_player_id))
+            }
+            _ => None,
+        }
+    }
+
     fn live_official_npc(&self) -> Option<&Player> {
         self.self_player
             .as_ref()
@@ -181,9 +271,12 @@ impl SharedState {
             .live_official_npc()
             .filter(|p| crate::shop_info::protects(&p.name))
             .map(|p| (p.floor_level, p.position));
+        let merc_employer = self.mercenary_posting.as_ref().map(|p| p.employer_id);
         for player_id in victims {
             if self.self_player_id.as_ref() == Some(player_id) {
                 hit_self = true;
+            } else if merc_employer == Some(*player_id) {
+                assist = true;
             } else if !hit_self && !assist {
                 if let (Some((floor, pos)), Some(other)) =
                     (protector, self.nearby_players.get(player_id))
@@ -219,9 +312,13 @@ impl SharedState {
                     && other.position.dist_xz_sq(&me.position) <= ASSIST_RANGE_M.powi(2),
             )
         };
+        let merc_employer = self
+            .mercenary_posting
+            .as_ref()
+            .is_some_and(|p| p.employer_id == *player_id);
         if mine {
             self.record_self_combat(monster_id, monster_attacked);
-        } else if self.protects() && near() == Some(true) {
+        } else if (self.protects() || merc_employer) && near() == Some(true) {
             self.record_self_combat(monster_id, false);
         }
     }

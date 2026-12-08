@@ -57,6 +57,11 @@ import {
   resetHousePlacement,
 } from '../../stores/housePlacementStore'
 import { maidDuty, maidRoster, uniformWardrobe } from '../../stores/maidStore'
+import {
+  mercenaryDuty,
+  mercenaryRoster,
+  queueMercenaryOffer,
+} from '../../stores/mercenaryStore'
 import { shopSession } from '../../stores/tradeStore'
 import { watchDuty, watchOffer, watchRack } from '../../stores/watchDutyStore'
 import {
@@ -201,6 +206,7 @@ export const estateDungeonHandlers: HandlerMap = {
   },
   MaidRoster(data) {
     const opening = !get(maidRoster)
+    mercenaryRoster.set(null)
     maidRoster.set({
       npcPlayerId: data.npc_player_id,
       entries: data.entries,
@@ -234,6 +240,35 @@ export const estateDungeonHandlers: HandlerMap = {
     }
     uniformWardrobe.set(data.state ?? null)
     if (!data.state) closeWatchAutoPanel(characterPanelVisible)
+  },
+  MercenaryRoster(data) {
+    const opening = !get(mercenaryRoster)
+    maidRoster.set(null)
+    mercenaryRoster.set({
+      npcPlayerId: data.npc_player_id,
+      employerLevel: data.employer_level,
+      entries: data.entries,
+      listed: data.listed,
+      hourlyRate: data.hourly_rate,
+      minRate: data.min_rate,
+      maxRate: data.max_rate,
+      intro: data.intro ?? null,
+      offers: data.offers,
+      contracts: data.contracts,
+    })
+    if (opening && !getGameState().chatBubbles.has(data.npc_player_id)) {
+      const line = translate('mercenary.greeting')
+      logSpokenLine(data.npc_player_id, line)
+      addChatBubble(data.npc_player_id, line)
+    }
+  },
+  MercenaryOfferReceived(data) {
+    queueMercenaryOffer(data.offer)
+  },
+  MercenaryDuty(data) {
+    mercenaryDuty.set(
+      data.duty ? { ...data.duty, receivedAt: Date.now() } : null
+    )
   },
   FenceEditResult(data) {
     fencePending.set(false)

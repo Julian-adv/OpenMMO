@@ -28,6 +28,9 @@
   import WatchDutyChip from './WatchDutyChip.svelte'
   import MaidDutyChip from './MaidDutyChip.svelte'
   import MaidRosterWindow from './MaidRosterWindow.svelte'
+  import MercenaryDutyChip from './MercenaryDutyChip.svelte'
+  import MercenaryOfferToast from './MercenaryOfferToast.svelte'
+  import MercenaryRosterWindow from './MercenaryRosterWindow.svelte'
   import EstateDefenseHud from './EstateDefenseHud.svelte'
   import EstateTrophyWindow from './EstateTrophyWindow.svelte'
   import DanceJoinPrompt from './DanceJoinPrompt.svelte'
@@ -305,6 +308,7 @@
     <NpcContextMenu />
     <WatchDutyChip />
     <MaidDutyChip />
+    <MercenaryDutyChip />
     <EstateDefenseHud />
     <TradeWindow />
     <EstateStorageWindow />
@@ -315,6 +319,7 @@
     {#if !watchMode}
       <TradeOfferToast />
       <PartyInviteToast />
+      <MercenaryOfferToast />
       <PlayerTradeRequestToast />
       <PartySummonToast />
       <FriendRequestToast />
@@ -575,6 +580,7 @@
 
 <WatchOfferDialog />
 <MaidRosterWindow />
+<MercenaryRosterWindow />
 
 {#if $salonSession}
   <SalonDialog />

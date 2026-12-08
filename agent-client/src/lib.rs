@@ -340,6 +340,10 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::MaidDuty { .. } => "MaidDuty",
         ServerMessage::MaidPosting { .. } => "MaidPosting",
         ServerMessage::UniformWardrobeState { .. } => "UniformWardrobeState",
+        ServerMessage::MercenaryRoster { .. } => "MercenaryRoster",
+        ServerMessage::MercenaryOfferReceived { .. } => "MercenaryOfferReceived",
+        ServerMessage::MercenaryDuty { .. } => "MercenaryDuty",
+        ServerMessage::MercenaryPosting { .. } => "MercenaryPosting",
         ServerMessage::DebugPreviewUi { .. } => "DebugPreviewUi",
         ServerMessage::FamilyEmblemShown { .. } => "FamilyEmblemShown",
     }

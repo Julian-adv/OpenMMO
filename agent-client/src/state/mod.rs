@@ -423,6 +423,9 @@ pub struct SharedState {
     pub maid_offers: Vec<i64>,
     pub maid_roster: Vec<(i64, String)>,
     pub maid_contract: Option<i64>,
+    pub mercenary_offers: Vec<i64>,
+    pub mercenary_roster: Vec<(i64, String)>,
+    pub mercenary_contract: Option<i64>,
     pub respawn_options: Option<RespawnOptions>,
     pub respawn_options_replies: u64,
     pub(crate) respawn_options_requested: bool,
@@ -537,6 +540,10 @@ pub struct SharedState {
     estate_cot_guests: VecDeque<(String, u32)>,
     /// The estate post of a hired official maid; replaces her schedule.
     pub maid_posting: Option<onlinerpg_shared::maid::MaidPosting>,
+    /// Active assignment of a hired official mercenary; replaces office schedule.
+    pub mercenary_posting: Option<onlinerpg_shared::mercenary::MercenaryPosting>,
+    /// Latest party member locations pushed by `ServerMessage::PartyPositions`.
+    pub party_positions: HashMap<PlayerId, (Position, i8)>,
     /// Players seen sitting down on a chair nearby. Drained by the driver's
     /// table-service visits; capped like respawns. Ids only — unlike a
     /// respawn, a seating only matters while the player is still nearby,
@@ -739,6 +746,9 @@ impl SharedState {
             maid_offers: Vec::new(),
             maid_roster: Vec::new(),
             maid_contract: None,
+            mercenary_offers: Vec::new(),
+            mercenary_roster: Vec::new(),
+            mercenary_contract: None,
             respawn_options: None,
             respawn_options_replies: 0,
             respawn_options_requested: false,
@@ -791,6 +801,8 @@ impl SharedState {
             sickbed_guests: VecDeque::new(),
             estate_cot_guests: VecDeque::new(),
             maid_posting: None,
+            mercenary_posting: None,
+            party_positions: HashMap::new(),
             recent_seatings: VecDeque::new(),
             restyled: HashSet::new(),
             recent_risings: VecDeque::new(),

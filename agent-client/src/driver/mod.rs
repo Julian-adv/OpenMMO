@@ -774,11 +774,22 @@ pub async fn llm_driver(
         crate::session::fetch_furniture_around(&world_cache, &route, &api_base_url, &label).await;
     }
 
-    // A hired official maid's post arrives with the login snapshot.
-    if let Some(post) = state.lock().await.maid_posting.clone() {
+    // A hired official maid or mercenary post arrives with the login snapshot.
+    let (init_maid, mut merc_posted) = {
+        let s = state.lock().await;
+        (
+            s.maid_posting.clone(),
+            s.mercenary_posting.as_ref().map(|p| p.contract_id),
+        )
+    };
+    if let Some(post) = init_maid {
         schedule = posting::schedule(&post);
         posted = Some((post.contract_id, post.pot.as_ref().map(|pot| pot.id)));
     }
+    if merc_posted.is_some() {
+        schedule = Vec::new();
+    }
+    let mut last_merc_ability_at: Option<Instant> = None;
 
     // Execute initial schedule move (go to correct position for current time)
     if !schedule.is_empty() {
@@ -874,7 +885,10 @@ pub async fn llm_driver(
 
     loop {
         {
-            let posting = state.lock().await.maid_posting.clone();
+            let (posting, merc_post) = {
+                let s = state.lock().await;
+                (s.maid_posting.clone(), s.mercenary_posting.clone())
+            };
             let key = posting
                 .as_ref()
                 .map(|post| (post.contract_id, post.pot.as_ref().map(|pot| pot.id)));
@@ -892,6 +906,25 @@ pub async fn llm_driver(
                     schedule.len()
                 );
                 active_schedule = (None, None);
+            }
+            let merc_key = merc_post.as_ref().map(|p| p.contract_id);
+            if merc_key != merc_posted {
+                merc_posted = merc_key;
+                if let Some(post) = &merc_post {
+                    movement::stop_current_entry(&state, &schedule, active_schedule.0, &label)
+                        .await;
+                    schedule = Vec::new();
+                    active_schedule = (None, None);
+                    info!(
+                        "[{label}] Mercenary post started for {}",
+                        post.employer_name
+                    );
+                } else {
+                    state.lock().await.cancel_follow();
+                    schedule = home_schedule.clone();
+                    active_schedule = (None, None);
+                    info!("[{label}] Mercenary post ended; restoring home schedule");
+                }
             }
         }
         decline_lapsed_trade(&state, &label).await;
@@ -945,8 +978,14 @@ pub async fn llm_driver(
 
         // === Combat tick ===
         if let Some((monster_id, sprint, targeted_at)) = attack_target.as_ref() {
-            let relocated = state.lock().await.relocations != *targeted_at;
-            if relocated || !tick_combat(&state, monster_id, *sprint).await {
+            let (relocated, leashed) = {
+                let s = state.lock().await;
+                (
+                    s.relocations != *targeted_at,
+                    s.mercenary_should_break_combat(),
+                )
+            };
+            if relocated || leashed || !tick_combat(&state, monster_id, *sprint).await {
                 let mut s = state.lock().await;
                 let _ = s.stop_auto_attack().await;
                 s.forget_combat(monster_id);
@@ -954,13 +993,24 @@ pub async fn llm_driver(
             }
         } else {
             defend_self(&state).await;
-            // A protector runs to a fight that is out of reach.
-            let target = state.lock().await.assist_target();
+            // A protector or hired mercenary runs to a fight.
+            let target = {
+                let s = state.lock().await;
+                s.mercenary_combat_target().or_else(|| s.assist_target())
+            };
             if let Some(monster_id) = target {
                 info!("[{label}] Joining the fight against {monster_id}");
-                attack_target = Some((monster_id, Some(true), state.lock().await.relocations));
+                let relocations = {
+                    let mut s = state.lock().await;
+                    s.cancel_follow();
+                    s.relocations
+                };
+                attack_target = Some((monster_id, Some(true), relocations));
                 patrol_walk = None;
             }
+        }
+        if merc_posted.is_some() {
+            tick_mercenary_duty(&state, attack_target.is_some(), &mut last_merc_ability_at).await;
         }
         // Protectors and self-defenders walk unarmed and draw for a fight.
         if weapon_checked_at.elapsed() >= Duration::from_secs(2) {
@@ -1937,6 +1987,140 @@ async fn advance_tale_if_sung(
     let recited = std::mem::take(&mut state.lock().await.recited_this_turn);
     if let Some(at) = offered_at.take().filter(|_| recited) {
         tales.advance(at);
+    }
+}
+
+async fn tick_mercenary_duty(
+    state: &Arc<Mutex<SharedState>>,
+    in_combat: bool,
+    last_ability_at: &mut Option<Instant>,
+) {
+    enum MercFollow {
+        Nearby(onlinerpg_shared::PlayerId),
+        DungeonFloor {
+            depth: i32,
+            goal_xz: Option<(f32, f32)>,
+            dungeon_id: Option<String>,
+        },
+        RemoteSurface {
+            x: f32,
+            z: f32,
+            floor: u8,
+        },
+    }
+
+    let can_cast = last_ability_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+    let (ability, follow_action) = {
+        let s = state.lock().await;
+        let ability = can_cast.then(|| s.mercenary_ability(in_combat)).flatten();
+        let follow = if !in_combat {
+            s.mercenary_posting.as_ref().and_then(|post| {
+                let running = s
+                    .follow_task
+                    .as_ref()
+                    .is_some_and(|(_, handle)| !handle.is_finished());
+                if running {
+                    return None;
+                }
+                let kind = if s.nearby_players.contains_key(&post.employer_id) {
+                    MercFollow::Nearby(post.employer_id)
+                } else {
+                    let (emp_pos, emp_floor) = s.mercenary_employer_location()?;
+                    if emp_floor != s.self_floor_level && emp_floor < 0 {
+                        let dungeon_id = s
+                            .world_cache
+                            .read()
+                            .unwrap()
+                            .dungeon_at(emp_pos.x, emp_pos.z)
+                            .map(|d| d.id.clone());
+                        MercFollow::DungeonFloor {
+                            depth: i32::from(emp_floor.unsigned_abs()),
+                            goal_xz: Some((emp_pos.x, emp_pos.z)),
+                            dungeon_id,
+                        }
+                    } else if emp_floor >= 0 && s.self_floor_level < 0 {
+                        MercFollow::DungeonFloor {
+                            depth: 0,
+                            goal_xz: None,
+                            dungeon_id: None,
+                        }
+                    } else if emp_floor >= 0 && s.self_floor_level >= 0 {
+                        MercFollow::RemoteSurface {
+                            x: emp_pos.x,
+                            z: emp_pos.z,
+                            floor: onlinerpg_shared::dungeon::passability_floor_for_level(
+                                emp_floor,
+                            ),
+                        }
+                    } else {
+                        return None;
+                    }
+                };
+                Some((post.employer_name.clone(), kind))
+            })
+        } else {
+            None
+        };
+        (ability, follow)
+    };
+
+    if let Some((ability, target_player_id)) = ability {
+        *last_ability_at = Some(Instant::now());
+        let cmd = onlinerpg_shared::ClientMessage::UseAbility {
+            ability,
+            monster_id: None,
+            target_player_id,
+        };
+        let _ = state.lock().await.send_background_command(cmd).await;
+    }
+
+    if let Some((employer_name, kind)) = follow_action {
+        let task_state = Arc::clone(state);
+        let handle = match kind {
+            MercFollow::Nearby(employer_id) => tokio::spawn(async move {
+                loop {
+                    let still_hired = task_state
+                        .lock()
+                        .await
+                        .mercenary_posting
+                        .as_ref()
+                        .is_some_and(|p| p.employer_id == employer_id);
+                    if !still_hired {
+                        break;
+                    }
+                    match combat::follow_player(&task_state, &employer_id, Some(true)).await {
+                        combat::ChaseResult::InRange => {
+                            tokio::time::sleep(Duration::from_millis(1000)).await;
+                        }
+                        combat::ChaseResult::Lost(_) | combat::ChaseResult::Error => {
+                            tokio::time::sleep(Duration::from_millis(1000)).await;
+                            break;
+                        }
+                    }
+                }
+            }),
+            MercFollow::DungeonFloor {
+                depth,
+                goal_xz,
+                dungeon_id,
+            } => tokio::spawn(async move {
+                let _ = execute::move_to_dungeon_floor(
+                    &task_state,
+                    Some(depth),
+                    goal_xz,
+                    dungeon_id.as_deref(),
+                    Some(true),
+                    false,
+                )
+                .await;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }),
+            MercFollow::RemoteSurface { x, z, floor } => tokio::spawn(async move {
+                let _ = movement::execute_move(&task_state, x, z, floor, Some(true), None).await;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }),
+        };
+        state.lock().await.follow_task = Some((employer_name, handle));
     }
 }
 

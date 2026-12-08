@@ -479,6 +479,12 @@ impl super::GameState {
             .map(|hunger| hunger.status_msgs(tokio::time::Instant::now()));
         messages.extend(status.into_iter().flatten());
         messages.push(self.friend_list_message(id).await);
+        if let Some(party) = self.party_state_message(id).await {
+            messages.push(party);
+        }
+        if let Some(duty) = self.mercenary_duty_message(id).await {
+            messages.push(duty);
+        }
         messages
     }
 

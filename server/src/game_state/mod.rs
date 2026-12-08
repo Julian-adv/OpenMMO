@@ -277,6 +277,7 @@ mod cart;
 mod inn_recovery;
 mod maid;
 mod meal;
+mod mercenary;
 mod mining;
 mod stall;
 mod statues;
@@ -564,6 +565,9 @@ pub struct GameState {
     watch_roll: Arc<tokio::sync::OnceCell<watch_shift::WatchRoll>>,
     /// Maid contracts under way (doc/MAID_HIRE.md). A leaf lock.
     maid_office: Arc<tokio::sync::Mutex<maid::MaidOfficeState>>,
+    /// Active mercenary contracts (doc/MERCENARY_HIRE.md). Leaf lock, never held across `.await`.
+    mercenary_office: Arc<std::sync::RwLock<mercenary::MercenaryOfficeState>>,
+    mercenary_office_loaded: Arc<std::sync::atomic::AtomicBool>,
     /// Admin → the player they `/follow`. Leaf lock, never held across an await.
     admin_follows: Arc<admin_follow::AdminFollows>,
     /// Price index + meeting bookkeeping (doc/PRICING.md), mirrored in DB.
@@ -929,6 +933,8 @@ impl GameState {
             road_snow: Arc::default(),
             watch_roll: Arc::default(),
             maid_office: Arc::default(),
+            mercenary_office: Arc::default(),
+            mercenary_office_loaded: Arc::default(),
             admin_follows: Arc::default(),
             pricing: Arc::new(RwLock::new(Default::default())),
             dungeon_reset: Arc::new(RwLock::new(Default::default())),

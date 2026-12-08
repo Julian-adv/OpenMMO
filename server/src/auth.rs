@@ -74,6 +74,9 @@ pub use shelter::{OwnShelters, ShelterSite};
 #[path = "auth_maid.rs"]
 mod maid;
 pub(crate) use maid::{MaidContractRow, MaidPay, MaidSettlement};
+#[path = "auth_mercenary.rs"]
+mod mercenary;
+pub(crate) use mercenary::{MercenaryContractRow, MercenaryOfferRow, MercenaryPay};
 #[path = "auth_watch_shift.rs"]
 mod watch_shift;
 pub(crate) use watch_shift::{WatchHire, WatchShiftRow};

@@ -317,3 +317,26 @@ id = "fenna"
 account = "npc_maid_fenna"
 gender = "female"
 llm = "codex"
+
+# Official mercenaries (doc/MERCENARY_HIRE.md): wait at the hiring office and
+# escort their employer for 8 hours when hired.
+[[npcs]]
+id = "cedric"
+account = "npc_merc_cedric"
+gender = "male"
+template_prompt = "data/templates/mercenary.txt"
+llm = "codex"
+
+[[npcs]]
+id = "cora"
+account = "npc_merc_cora"
+gender = "female"
+template_prompt = "data/templates/mercenary.txt"
+llm = "codex"
+
+[[npcs]]
+id = "alric"
+account = "npc_merc_alric"
+gender = "male"
+template_prompt = "data/templates/mercenary.txt"
+llm = "codex"

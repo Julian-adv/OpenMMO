@@ -505,6 +505,34 @@ export type ClientMessage =
       }
     }
   | { UniformWardrobeUse: { wardrobe_id: number } }
+  | { MercenaryDeskVisit: { npc_player_id: number } }
+  | {
+      MercenaryApply: {
+        npc_player_id: number
+        hourly_rate: number
+        intro: string
+      }
+    }
+  | 'MercenaryWithdraw'
+  | {
+      MercenaryOffer: {
+        npc_player_id: number
+        mercenary_character_id: number
+      }
+    }
+  | {
+      MercenaryOfferRespond: {
+        offer_id: number
+        accept: boolean
+      }
+    }
+  | { MercenaryEndContract: { contract_id: number } }
+  | {
+      MercenarySetStance: {
+        contract_id: number
+        stance: 'guard' | 'aggressive' | 'follow'
+      }
+    }
   | { ServeMeal: { seat_object_id: number; item_def_id: string } }
   | {
       ChangeAppearance: {

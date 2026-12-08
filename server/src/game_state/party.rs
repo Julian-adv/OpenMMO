@@ -438,15 +438,91 @@ impl super::GameState {
             .unwrap_or_default()
     }
 
-    /// Mates whose loot claims `player_id` shares; empty unless the party
-    /// shares loot.
     pub(super) async fn loot_sharing_mate_ids(&self, player_id: &PlayerId) -> Vec<PlayerId> {
+        let mates = {
+            let parties = self.parties.read().await;
+            parties
+                .party_of(player_id)
+                .filter(|party| party.loot_shared)
+                .map(|party| party.mates_of(player_id))
+                .unwrap_or_default()
+        };
+        if mates.is_empty() {
+            return mates;
+        }
+        let employer = self.mercenary_employer_of(player_id);
+        match employer {
+            Some(emp) => mates.into_iter().filter(|m| *m != emp).collect(),
+            None => mates,
+        }
+    }
+
+    pub(super) async fn can_join_mercenary_party(
+        &self,
+        employer_id: &PlayerId,
+        mercenary_id: &PlayerId,
+    ) -> Result<(), &'static str> {
         let parties = self.parties.read().await;
-        parties
-            .party_of(player_id)
-            .filter(|party| party.loot_shared)
-            .map(|party| party.mates_of(player_id))
-            .unwrap_or_default()
+        let emp_party = parties.member_of.get(employer_id).copied();
+        if let Some(mp) = parties.member_of.get(mercenary_id).copied() {
+            return if Some(mp) == emp_party {
+                Ok(())
+            } else {
+                Err("That mercenary is already in another party.")
+            };
+        }
+        if parties
+            .party_of(employer_id)
+            .is_some_and(|party| party.members.len() >= PARTY_MAX_MEMBERS)
+        {
+            return Err("Your party is full.");
+        }
+        Ok(())
+    }
+
+    pub(super) async fn join_mercenary_party(
+        &self,
+        employer_id: &PlayerId,
+        mercenary_id: &PlayerId,
+    ) {
+        let players = self.players.read().await;
+        if !players.contains_key(employer_id) || !players.contains_key(mercenary_id) {
+            return;
+        }
+        let roster = {
+            let mut parties = self.parties.write().await;
+            if parties.member_of.contains_key(mercenary_id) {
+                None
+            } else if let Some(ep) = parties.member_of.get(employer_id).copied() {
+                let party = parties.parties.get_mut(&ep).expect("indexed party");
+                if party.members.len() >= PARTY_MAX_MEMBERS {
+                    None
+                } else {
+                    party.members.push(*mercenary_id);
+                    let r = (party.leader, party.members.clone());
+                    parties.member_of.insert(*mercenary_id, ep);
+                    Some(r)
+                }
+            } else {
+                let party_id = parties.next_id;
+                parties.next_id += 1;
+                parties.parties.insert(
+                    party_id,
+                    Party {
+                        leader: *employer_id,
+                        members: vec![*employer_id, *mercenary_id],
+                        loot_shared: false,
+                    },
+                );
+                parties.member_of.insert(*employer_id, party_id);
+                parties.member_of.insert(*mercenary_id, party_id);
+                Some((*employer_id, vec![*employer_id, *mercenary_id]))
+            }
+        };
+        drop(players);
+        if let Some((leader, members)) = roster {
+            self.broadcast_party_state(leader, &members).await;
+        }
     }
 
     /// Other party members who are still online.
@@ -1181,14 +1257,13 @@ impl super::GameState {
         }
     }
 
-    pub(super) async fn broadcast_party_state(&self, leader_id: PlayerId, member_ids: &[PlayerId]) {
-        let loot_shared = self
-            .parties
-            .read()
-            .await
-            .party_of(&leader_id)
-            .is_some_and(|party| party.loot_shared);
-        let members: Vec<PartyMember> = {
+    async fn build_party_state_message(
+        &self,
+        leader_id: PlayerId,
+        member_ids: &[PlayerId],
+        loot_shared: bool,
+    ) -> ServerMessage {
+        let members = {
             let players = self.players.read().await;
             member_ids
                 .iter()
@@ -1200,21 +1275,60 @@ impl super::GameState {
                         max_hp: p.max_health,
                         class: p.class.clone(),
                         family: p.family.clone(),
+                        level: p.level,
                     })
                 })
                 .collect()
         };
-        let msg = ServerMessage::PartyState {
+        ServerMessage::PartyState {
             leader_id,
             members,
             loot_shared,
-        };
+        }
+    }
+
+    pub(super) async fn broadcast_party_state(&self, leader_id: PlayerId, member_ids: &[PlayerId]) {
+        let loot_shared = self
+            .parties
+            .read()
+            .await
+            .party_of(&leader_id)
+            .is_some_and(|party| party.loot_shared);
+        let msg = self
+            .build_party_state_message(leader_id, member_ids, loot_shared)
+            .await;
         self.send_direct_message_to_players(member_ids, msg).await;
-        // A reshaped party should not wait a relocation for fresh markers.
         self.party_position_dirty
             .write()
             .await
             .extend(member_ids.iter().copied());
+    }
+
+    pub(super) async fn party_state_message(&self, player_id: &PlayerId) -> Option<ServerMessage> {
+        let (leader_id, member_ids, loot_shared) = {
+            let parties = self.parties.read().await;
+            let party = parties.party_of(player_id)?;
+            (party.leader, party.members.clone(), party.loot_shared)
+        };
+        Some(
+            self.build_party_state_message(leader_id, &member_ids, loot_shared)
+                .await,
+        )
+    }
+
+    pub(super) async fn refresh_party_state(&self, player_id: &PlayerId) {
+        let state = {
+            let parties = self.parties.read().await;
+            parties
+                .party_of(player_id)
+                .map(|party| (party.leader, party.members.clone(), party.loot_shared))
+        };
+        if let Some((leader, members, loot_shared)) = state {
+            let msg = self
+                .build_party_state_message(leader, &members, loot_shared)
+                .await;
+            self.send_direct_message_to_players(&members, msg).await;
+        }
     }
 
     async fn send_party_cleared(&self, player_id: &PlayerId) {

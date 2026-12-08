@@ -603,6 +603,13 @@ fn is_maid_action(action: &AgentAction) -> bool {
             | AgentAction::MaidHire { .. }
             | AgentAction::MaidAccept { .. }
             | AgentAction::MaidQuit
+            | AgentAction::MercenaryOffice
+            | AgentAction::MercenaryApply { .. }
+            | AgentAction::MercenaryWithdraw
+            | AgentAction::MercenaryHire { .. }
+            | AgentAction::MercenaryAccept { .. }
+            | AgentAction::MercenaryQuit
+            | AgentAction::MercenaryStance { .. }
             | AgentAction::TakeSoup
             | AgentAction::Uniform
             | AgentAction::ServeSoup { .. }
@@ -634,19 +641,8 @@ fn maid_command(s: &SharedState, action: &AgentAction) -> Result<ClientMessage, 
                 "night" => onlinerpg_shared::maid::MaidShift::Night,
                 _ => return Err("Specify shift as \"day\" or \"night\".".to_string()),
             };
-            let needle = target.trim();
-            let maid_character_id = needle
-                .parse::<i64>()
-                .ok()
-                .or_else(|| {
-                    s.maid_roster
-                        .iter()
-                        .find(|(_, name)| name.eq_ignore_ascii_case(needle))
-                        .map(|(id, _)| *id)
-                })
-                .ok_or_else(|| {
-                    format!("Unknown maid '{needle}'; check the roster with maid_office first.")
-                })?;
+            let maid_character_id =
+                resolve_roster_target(&s.maid_roster, target, "maid", "maid_office")?;
             Ok(ClientMessage::MaidOffer {
                 npc_player_id,
                 maid_character_id,
@@ -668,6 +664,61 @@ fn maid_command(s: &SharedState, action: &AgentAction) -> Result<ClientMessage, 
             .maid_contract
             .map(|contract_id| ClientMessage::MaidEndContract { contract_id })
             .ok_or_else(|| "You work no maid contract.".to_string()),
+        AgentAction::MercenaryOffice => {
+            manager().map(|npc_player_id| ClientMessage::MercenaryDeskVisit { npc_player_id })
+        }
+        AgentAction::MercenaryApply { rate, intro } => {
+            manager().map(|npc_player_id| ClientMessage::MercenaryApply {
+                npc_player_id,
+                hourly_rate: *rate,
+                intro: intro.clone(),
+            })
+        }
+        AgentAction::MercenaryWithdraw => Ok(ClientMessage::MercenaryWithdraw),
+        AgentAction::MercenaryHire { target } => manager().and_then(|npc_player_id| {
+            let mercenary_character_id = resolve_roster_target(
+                &s.mercenary_roster,
+                target,
+                "mercenary",
+                "mercenary_office",
+            )?;
+            Ok(ClientMessage::MercenaryOffer {
+                npc_player_id,
+                mercenary_character_id,
+            })
+        }),
+        AgentAction::MercenaryAccept { offer } => {
+            let offer_id = offer
+                .or_else(|| s.mercenary_offers.first().copied())
+                .ok_or_else(|| "No mercenary offer is open to you.".to_string())?;
+            Ok(ClientMessage::MercenaryOfferRespond {
+                offer_id,
+                accept: true,
+            })
+        }
+        AgentAction::MercenaryQuit => s
+            .mercenary_contract
+            .map(|contract_id| ClientMessage::MercenaryEndContract { contract_id })
+            .ok_or_else(|| "You have no active mercenary contract.".to_string()),
+        AgentAction::MercenaryStance { stance } => {
+            let contract_id = s
+                .mercenary_contract
+                .ok_or_else(|| "You have no active mercenary contract.".to_string())?;
+            let stance = match stance.trim().to_ascii_lowercase().as_str() {
+                "guard" => onlinerpg_shared::mercenary::MercenaryStance::Guard,
+                "aggressive" => onlinerpg_shared::mercenary::MercenaryStance::Aggressive,
+                "follow" => onlinerpg_shared::mercenary::MercenaryStance::Follow,
+                _ => {
+                    return Err(
+                        "Specify stance as \"guard\", \"aggressive\", or \"follow\".".to_string(),
+                    )
+                }
+            };
+            Ok(ClientMessage::MercenarySetStance {
+                contract_id,
+                stance,
+            })
+        }
         AgentAction::TakeSoup => s
             .estate_furniture_near(onlinerpg_shared::maid::SOUP_POT, MAID_FURNITURE_REACH_M)
             .map(|furniture_id| ClientMessage::TakeMaidSoup { furniture_id })
@@ -695,4 +746,25 @@ fn maid_command(s: &SharedState, action: &AgentAction) -> Result<ClientMessage, 
             .ok_or_else(|| format!("{player} is not lying on an aid cot nearby.")),
         _ => unreachable!("guarded by is_maid_action"),
     }
+}
+
+fn resolve_roster_target(
+    roster: &[(i64, String)],
+    target: &str,
+    role: &str,
+    office_cmd: &str,
+) -> Result<i64, String> {
+    let needle = target.trim();
+    needle
+        .parse::<i64>()
+        .ok()
+        .or_else(|| {
+            roster
+                .iter()
+                .find(|(_, name)| name.eq_ignore_ascii_case(needle))
+                .map(|(id, _)| *id)
+        })
+        .ok_or_else(|| {
+            format!("Unknown {role} '{needle}'; check the roster with {office_cmd} first.")
+        })
 }
