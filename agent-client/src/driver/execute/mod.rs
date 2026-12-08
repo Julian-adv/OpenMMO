@@ -1,0 +1,369 @@
+mod combat;
+mod estate;
+mod items;
+mod movement;
+mod social;
+#[cfg(test)]
+mod tests;
+mod trade;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+use tracing::{debug, error, info, warn};
+
+use crate::state::{CarriedBagCopies, SharedState};
+use onlinerpg_shared::messages::BagLineItem;
+
+use super::action::{action_to_command, parse_turn_tolerant, AgentAction, ParsedTurn, Qty};
+use super::combat::walk_to_point;
+use super::outcome::{settle_action, ActionOutcome};
+use super::MEMORY_LINES;
+
+const BOARD_REACH_SEARCH_M: f32 = 64.0;
+const BOARD_ARRIVE_M: f32 = 1.8;
+
+#[derive(Default)]
+struct TurnCtx {
+    spent_units: HashMap<u64, u32>,
+    last_attack_target: Option<(String, Option<bool>)>,
+    lost_position: Option<&'static str>,
+}
+
+impl TurnCtx {
+    fn spend_lines(&mut self, lines: &[BagLineItem]) {
+        for line in lines {
+            *self.spent_units.entry(line.instance_id).or_default() += line.qty;
+        }
+    }
+}
+
+async fn send_or_log(
+    s: &mut SharedState,
+    cmd: onlinerpg_shared::ClientMessage,
+    label: &str,
+) -> bool {
+    match s.send_command(cmd).await {
+        Ok(()) => true,
+        Err(e) => {
+            error!("Failed to send {label}: {e}");
+            false
+        }
+    }
+}
+
+fn resolve_qty_lines(copies: &[(u64, u32)], qty: Option<&Qty>) -> Result<Vec<BagLineItem>, String> {
+    let available: u32 = copies.iter().map(|(_, q)| q).sum();
+    let requested = match qty {
+        None => 1,
+        Some(q) => q
+            .resolve(available)
+            .ok_or_else(|| "qty must be a positive number or \"all\"".to_string())?,
+    };
+    if requested > available {
+        return Err(format!("only {available} left, not {requested}"));
+    }
+    let mut need = requested;
+    let mut lines = Vec::new();
+    for (instance_id, remaining) in copies {
+        if need == 0 {
+            break;
+        }
+        let take = need.min(*remaining);
+        lines.push(BagLineItem {
+            instance_id: *instance_id,
+            qty: take,
+        });
+        need -= take;
+    }
+    Ok(lines)
+}
+
+fn resolve_bag_lines(
+    s: &SharedState,
+    item: &str,
+    qty: Option<&Qty>,
+    spent: &HashMap<u64, u32>,
+    worn_reason: &str,
+) -> Result<(String, Vec<BagLineItem>), String> {
+    match s.find_carried_bag_copies(item, spent) {
+        Some(CarriedBagCopies::InBag { def_id, copies }) => {
+            let lines =
+                resolve_qty_lines(&copies, qty).map_err(|reason| format!("{def_id}: {reason}"))?;
+            Ok((def_id, lines))
+        }
+        Some(CarriedBagCopies::WornOnly { def_id }) => {
+            Err(format!("{def_id} is equipped — {worn_reason}"))
+        }
+        None => Err(format!("Nothing called '{item}' is left in your bag")),
+    }
+}
+
+pub(in crate::driver) fn append_memory(path: &str, update: &str) {
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines: Vec<&str> = existing
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let before = lines.len();
+    for line in update.lines().map(str::trim) {
+        if !line.is_empty() && !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    if lines.len() == before {
+        debug!("Memory update skipped, all lines duplicate: {path}");
+        return;
+    }
+    let added = lines.len() - before;
+    let start = lines.len().saturating_sub(MEMORY_LINES);
+    match std::fs::write(path, lines[start..].join("\n") + "\n") {
+        Ok(()) => info!(
+            "Memory updated: {path} (+{added} lines, {} kept)",
+            lines.len() - start
+        ),
+        Err(e) => warn!("Failed to write memory file {path}: {e}"),
+    }
+}
+
+async fn wait_for_teleport(
+    state: &Arc<Mutex<SharedState>>,
+    s: tokio::sync::MutexGuard<'_, SharedState>,
+    ctx: &mut TurnCtx,
+) {
+    let requested_at = s.relocations;
+    drop(s);
+    loop {
+        let mut s = state.lock().await;
+        if !s.teleport_pending() {
+            if s.relocations == requested_at {
+                s.push_agent_event(
+                    "[TeleportFailed] Teleport was cancelled or did not complete in time. Recheck your position before moving.".to_string(),
+                );
+            }
+            ctx.lost_position = Some("teleport");
+            ctx.last_attack_target = None;
+            return;
+        }
+        drop(s);
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
+async fn walk_then_send(
+    state: &Arc<Mutex<SharedState>>,
+    pos: onlinerpg_shared::Position,
+    floor_level: i8,
+    sprint: Option<bool>,
+    cmd: onlinerpg_shared::ClientMessage,
+    failure: &str,
+) {
+    let shortfall = walk_to_point(state, pos, floor_level, BOARD_ARRIVE_M, sprint)
+        .await
+        .shortfall();
+    let mut s = state.lock().await;
+    match shortfall {
+        Some(why) => s.push_agent_event(format!("{failure}{why}.")),
+        None => {
+            send_or_log(&mut s, cmd, "board or mail action").await;
+        }
+    }
+}
+
+async fn wait_until(state: &Arc<Mutex<SharedState>>, ready: impl Fn(&SharedState) -> bool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        if ready(&*state.lock().await) {
+            return;
+        }
+    }
+}
+
+pub(in crate::driver) async fn wait_for_answer(
+    state: &Arc<Mutex<SharedState>>,
+    seen: u64,
+    answered: impl Fn(&SharedState) -> u64,
+) {
+    wait_until(state, |s| answered(s) != seen).await;
+}
+
+pub(in crate::driver) async fn handle_response(
+    state: &Arc<Mutex<SharedState>>,
+    response: &str,
+    memory_file: &Option<String>,
+    favor_file: &Option<String>,
+    skip_movement: bool,
+) -> Option<(String, Option<bool>)> {
+    let agent_resp = match parse_turn_tolerant(response) {
+        Ok(r) => r,
+        Err(e) => {
+            warn!("Failed to parse agent response: {e}");
+            warn!("Raw response: {response}");
+            let mut s = state.lock().await;
+            s.push_agent_event(format!(
+                "[BadResponse] Your last reply was not the required JSON object ({e}), so \
+                 nothing ran. Reply with only the JSON object — no prose, no code fences."
+            ));
+            return None;
+        }
+    };
+    run_turn(state, agent_resp, memory_file, favor_file, skip_movement).await
+}
+
+pub(in crate::driver) async fn run_turn(
+    state: &Arc<Mutex<SharedState>>,
+    agent_resp: ParsedTurn,
+    memory_file: &Option<String>,
+    favor_file: &Option<String>,
+    skip_movement: bool,
+) -> Option<(String, Option<bool>)> {
+    if !agent_resp.errors.is_empty() {
+        let mut s = state.lock().await;
+        for err in &agent_resp.errors {
+            s.push_agent_event(format!("[BadAction] {err}."));
+        }
+    }
+
+    if let (Some(update), Some(path)) = (agent_resp.memory_update.clone(), memory_file.clone()) {
+        let _ = tokio::task::spawn_blocking(move || append_memory(&path, &update)).await;
+    }
+
+    let deltas = agent_resp.favor_deltas();
+    if !deltas.is_empty() {
+        let mut s = state.lock().await;
+        let mut changed = false;
+        for (name, delta) in &deltas {
+            changed |= s.apply_favor(name, *delta);
+        }
+        if changed {
+            if let Some(path) = favor_file {
+                let json = serde_json::to_string_pretty(&s.favor).expect("favor map serializes");
+                drop(s);
+                if let Err(e) = tokio::fs::write(path, json).await {
+                    warn!("Failed to write favor file {path}: {e}");
+                } else {
+                    info!("Favor updated: {path}");
+                }
+            }
+        }
+    }
+
+    if skip_movement {
+        let mut s = state.lock().await;
+        if let Some(name) = s.cancel_follow() {
+            info!("Follow of {name} cancelled — NPC is holding position");
+        }
+    }
+
+    let mut ctx = TurnCtx::default();
+    let mut pending: Option<(&AgentAction, crate::state::ActionProgress)> = None;
+    let mut skipped: Vec<&str> = Vec::new();
+
+    for action in &agent_resp.actions {
+        if let Some((prev, mark)) = pending.take() {
+            if settle_action(state, prev, mark).await == ActionOutcome::Failed
+                && prev.takes_over_movement()
+            {
+                let s = state.lock().await;
+                warn!(
+                    npc = s.self_player.as_ref().map(|p| p.name.as_str()),
+                    player_id = s.self_player_id.map(onlinerpg_shared::PlayerId::get),
+                    action = prev.label(),
+                    "Position lost by a failed action"
+                );
+                ctx.lost_position = ctx.lost_position.or(Some(prev.label()));
+            }
+        }
+
+        if ctx.lost_position.is_some() && action.needs_position() {
+            skipped.push(action.label());
+            continue;
+        }
+
+        let progress = {
+            let mut s = state.lock().await;
+            let takes_movement = action.takes_over_movement();
+            let blocked = (skip_movement && action.blocked_while_holding_position())
+                || (takes_movement
+                    && !matches!(action, AgentAction::Respawn { .. })
+                    && s.player_trade_in_progress());
+            if blocked {
+                debug!("Skipping {:?} action — NPC is holding position", action);
+                s.push_agent_event(format!(
+                    "[ActionFailed] You are holding position right now, so your {} did not \
+                     run. Finish what you are doing first.",
+                    action.label()
+                ));
+                None
+            } else {
+                let mark = s.action_progress();
+                if takes_movement {
+                    if let Some(name) = s.cancel_follow() {
+                        info!("Follow of {name} cancelled by a new movement action");
+                    }
+                }
+                Some(mark)
+            }
+        };
+        let Some(mark) = progress else {
+            continue;
+        };
+        pending = Some((action, mark));
+
+        if movement::try_handle(state, action, &mut ctx).await
+            || combat::try_handle(state, action, &mut ctx).await
+            || trade::try_handle(state, action, &mut ctx).await
+            || estate::try_handle(state, action, &mut ctx).await
+            || social::try_handle(state, action, &mut ctx).await
+            || items::try_handle(state, action, &mut ctx).await
+        {
+            continue;
+        }
+
+        let mut s = state.lock().await;
+        if let AgentAction::Say { message } = action {
+            if s.refuses_play_command(message) {
+                continue;
+            }
+        }
+        if let AgentAction::Recite { verses } = action {
+            match s.begin_recital(verses) {
+                Ok(()) => s.recited_this_turn = true,
+                Err(reason) => s.push_agent_event(format!("[ActionFailed] recite: {reason}")),
+            }
+            continue;
+        }
+        if matches!(action, AgentAction::FriendsOnline) && s.friends.is_empty() {
+            s.push_agent_event(
+                "[FriendsOnline] Your friend list is empty — nobody to check on.".to_string(),
+            );
+            continue;
+        }
+        let player_pos = s.self_player.as_ref().map(|p| p.position);
+        if let Some(cmd) = action_to_command(action, player_pos.as_ref()) {
+            if matches!(action, AgentAction::UseAbility { .. }) {
+                combat::send_ability_and_wait(state, s, cmd, "agent command").await;
+            } else {
+                send_or_log(&mut s, cmd, "agent command").await;
+            }
+        }
+    }
+
+    if let Some((prev, mark)) = pending.take() {
+        settle_action(state, prev, mark).await;
+    }
+
+    if let Some(failed) = ctx.lost_position.filter(|_| !skipped.is_empty()) {
+        let mut s = state.lock().await;
+        s.push_agent_event(format!(
+            "[Aborted] Your {failed} invalidated the previous position, so the remaining \
+             position-dependent actions did not run: {}. Reissue what still applies.",
+            skipped.join(", ")
+        ));
+    }
+
+    ctx.last_attack_target
+}

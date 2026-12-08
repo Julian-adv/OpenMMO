@@ -1,0 +1,698 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+
+use crate::state::SharedState;
+use onlinerpg_shared::estate_storage::EstateChestState;
+use onlinerpg_shared::messages::BagLineItem;
+use onlinerpg_shared::notice_board::NoticeBoardRef;
+use onlinerpg_shared::ClientMessage;
+
+use super::super::action::{AgentAction, PickupRef, Qty};
+use super::super::combat::walk_to_point;
+use super::{
+    resolve_bag_lines, resolve_qty_lines, send_or_log, wait_for_answer, walk_then_send, TurnCtx,
+    BOARD_ARRIVE_M, BOARD_REACH_SEARCH_M,
+};
+
+const MAID_FURNITURE_REACH_M: f32 = 3.0;
+
+pub(super) async fn try_handle(
+    state: &Arc<Mutex<SharedState>>,
+    action: &AgentAction,
+    ctx: &mut TurnCtx,
+) -> bool {
+    if let AgentAction::WardrobeStore { item } = action {
+        handle_wardrobe_store(state, item, ctx).await;
+        return true;
+    }
+
+    if is_maid_action(action) {
+        let mut s = state.lock().await;
+        match maid_command(&s, action) {
+            Ok(cmd) => {
+                send_or_log(&mut s, cmd, action.label()).await;
+            }
+            Err(reason) => s.push_agent_event(format!("[Maid] {reason}")),
+        }
+        return true;
+    }
+
+    if let AgentAction::BuyFurniture { item, quantity } = action {
+        let mut s = state.lock().await;
+        match buy_furniture_command(&s, item, *quantity) {
+            Ok(cmd) => {
+                send_or_log(&mut s, cmd, action.label()).await;
+            }
+            Err(reason) => s.push_agent_event(format!("[FurnitureFailed] {reason}")),
+        }
+        return true;
+    }
+
+    if let AgentAction::PlaceFurniture {
+        item,
+        x,
+        z,
+        y,
+        rotation,
+        floor,
+    } = action
+    {
+        let res =
+            place_furniture_command(state, item, *x, *z, *y, *rotation, *floor, &ctx.spent_units)
+                .await;
+        let mut s = state.lock().await;
+        match res {
+            Ok((instance_id, cmd)) => {
+                if send_or_log(&mut s, cmd, action.label()).await {
+                    *ctx.spent_units.entry(instance_id).or_default() += 1;
+                }
+            }
+            Err(reason) => s.push_agent_event(format!("[FurnitureFailed] {reason}")),
+        }
+        return true;
+    }
+
+    if let Some((board, sprint)) = action.notice_board() {
+        let (board, cmd) = match board.and_then(|b| Ok((b, notice_board_command(action, b)?))) {
+            Ok(pair) => pair,
+            Err(reason) => {
+                state
+                    .lock()
+                    .await
+                    .push_agent_event(format!("[BoardFailed] {reason}."));
+                return true;
+            }
+        };
+        let spot = {
+            let mut s = state.lock().await;
+            let found = board_spot(&s, board);
+            if found.is_none() {
+                s.push_agent_event(match board {
+                    NoticeBoardRef::Village { object_id } => format!(
+                        "[BoardFailed] There is no notice board {object_id} nearby — use a \
+                         board_id the world state lists."
+                    ),
+                    NoticeBoardRef::Estate { furniture_id } => format!(
+                        "[BoardFailed] There is no family notice board {furniture_id} of your \
+                         family nearby — use a family_board_id the world state lists."
+                    ),
+                });
+            }
+            found
+        };
+        if let Some((pos, floor_level)) = spot {
+            let failure = match board {
+                NoticeBoardRef::Village { object_id } => {
+                    format!("[BoardFailed] You could not get to notice board {object_id}")
+                }
+                NoticeBoardRef::Estate { furniture_id } => {
+                    format!("[BoardFailed] You could not get to family notice board {furniture_id}")
+                }
+            };
+            walk_then_send(state, pos, floor_level, sprint, cmd, &failure).await;
+        }
+        return true;
+    }
+
+    if let Some(sprint) = action.mail() {
+        let ready = {
+            let mut s = state.lock().await;
+            let mailbox = s.self_player.as_ref().and_then(|p| {
+                s.world_cache
+                    .read()
+                    .unwrap()
+                    .mailboxes_near(&p.position, BOARD_REACH_SEARCH_M)
+                    .into_iter()
+                    .next()
+                    .map(|(_, m)| m)
+            });
+            match mailbox {
+                None => {
+                    s.push_agent_event(
+                        "[MailFailed] There is no mailbox nearby — go to one the world state lists."
+                            .to_string(),
+                    );
+                    None
+                }
+                Some(mailbox) => match mail_command(action, mailbox.mailbox) {
+                    Ok(cmd) => Some((mailbox.position, mailbox.floor_level, cmd)),
+                    Err(reason) => {
+                        s.push_agent_event(format!("[MailFailed] {reason}."));
+                        None
+                    }
+                },
+            }
+        };
+        if let Some((pos, floor_level, cmd)) = ready {
+            walk_then_send(
+                state,
+                pos,
+                floor_level,
+                sprint,
+                cmd,
+                "[MailFailed] You could not get to the mailbox",
+            )
+            .await;
+        }
+        return true;
+    }
+
+    if let Some((kind, asked, transfer, sprint)) = action.estate_chest() {
+        let tag = kind.fail_tag();
+        let noun = kind.noun();
+        let chest = {
+            let mut s = state.lock().await;
+            let opened = s.open_family_chest.as_ref().map(|p| p.state.chest_id);
+            match s.estate_chest_target(kind, asked, BOARD_REACH_SEARCH_M) {
+                None => {
+                    let reason = match kind {
+                        crate::state::EstateChestKind::Family => {
+                            "There is no family chest of your family nearby — use a chest_id the world state lists"
+                        }
+                        crate::state::EstateChestKind::Storage => {
+                            "There is no storage chest nearby — use a chest_id the world state lists"
+                        }
+                    };
+                    s.push_agent_event(format!("[{tag}] {reason}."));
+                    return true;
+                }
+                Some(c) if transfer && opened != Some(c.id) => {
+                    s.push_agent_event(format!(
+                        "[{tag}] Open {noun} {} first to see what it holds.",
+                        c.id
+                    ));
+                    return true;
+                }
+                Some(c) => c,
+            }
+        };
+        let shortfall = walk_to_point(
+            state,
+            chest.position,
+            chest.floor_level,
+            BOARD_ARRIVE_M,
+            sprint,
+        )
+        .await
+        .shortfall();
+        let mut s = state.lock().await;
+        if let Some(why) = shortfall {
+            s.push_agent_event(format!(
+                "[{tag}] You could not get to {noun} {}{why}.",
+                chest.id
+            ));
+            return true;
+        }
+        let cmd = match estate_chest_command(&s, action, chest.id, &ctx.spent_units) {
+            Ok(cmd) => cmd,
+            Err(reason) => {
+                s.push_agent_event(format!("[{tag}] {reason}."));
+                return true;
+            }
+        };
+        s.last_estate_chest_kind = Some(kind);
+        let answered = move |s: &SharedState| {
+            if transfer {
+                s.family_chest_updates
+            } else {
+                s.family_chest_replies
+            }
+        };
+        let seen = answered(&s);
+        if !send_or_log(&mut s, cmd, &format!("{noun} action")).await {
+            return true;
+        }
+        drop(s);
+        wait_for_answer(state, seen, answered).await;
+        return true;
+    }
+
+    false
+}
+
+async fn handle_wardrobe_store(state: &Arc<Mutex<SharedState>>, item: &str, ctx: &mut TurnCtx) {
+    let mut s = state.lock().await;
+    let Some(chest_id) = s.estate_furniture_near(
+        onlinerpg_shared::maid::UNIFORM_WARDROBE,
+        MAID_FURNITURE_REACH_M,
+    ) else {
+        s.push_agent_event(
+            "[Maid] No uniform wardrobe within reach; stand beside the estate's wardrobe."
+                .to_string(),
+        );
+        return;
+    };
+    if open_estate_chest(&s, chest_id).is_none() {
+        s.last_estate_chest_kind = None;
+        let seen = s.family_chest_replies;
+        let cmd = ClientMessage::OpenEstateChest { chest_id };
+        if !send_or_log(&mut s, cmd, "open uniform wardrobe").await {
+            return;
+        }
+        drop(s);
+        wait_for_answer(state, seen, |s| s.family_chest_replies).await;
+        s = state.lock().await;
+    }
+    let cmd = estate_chest_deposit_command(
+        &s,
+        chest_id,
+        item,
+        None,
+        &ctx.spent_units,
+        || "Could not open the uniform wardrobe.".to_string(),
+        || "You may not store items in this uniform wardrobe.".to_string(),
+    );
+    match cmd {
+        Ok((lines, transfer)) => {
+            s.last_estate_chest_kind = None;
+            let seen = s.family_chest_replies;
+            if send_or_log(&mut s, transfer, "store in uniform wardrobe").await {
+                drop(s);
+                ctx.spend_lines(&lines);
+                wait_for_answer(state, seen, |s| s.family_chest_replies).await;
+            }
+        }
+        Err(reason) => s.push_agent_event(format!("[Maid] {reason}")),
+    }
+}
+
+fn open_estate_chest(s: &SharedState, chest_id: i64) -> Option<&EstateChestState> {
+    s.open_family_chest
+        .as_ref()
+        .map(|p| &p.state)
+        .filter(|state| state.chest_id == chest_id)
+}
+
+fn estate_chest_deposit_command(
+    s: &SharedState,
+    chest_id: i64,
+    item: &str,
+    qty: Option<&Qty>,
+    spent: &HashMap<u64, u32>,
+    not_open_err: impl FnOnce() -> String,
+    blocked_err: impl FnOnce() -> String,
+) -> Result<(Vec<BagLineItem>, ClientMessage), String> {
+    let open = open_estate_chest(s, chest_id).ok_or_else(not_open_err)?;
+    if !open.can_deposit {
+        return Err(blocked_err());
+    }
+    let (_, lines) = resolve_bag_lines(s, item, qty, spent, "take it off first")?;
+    let msg = ClientMessage::TransferEstateItems {
+        chest_id,
+        deposits: lines.clone(),
+        withdrawals: Vec::new(),
+        expected_revision: open.revision,
+    };
+    Ok((lines, msg))
+}
+
+pub(super) fn estate_chest_command(
+    s: &SharedState,
+    action: &AgentAction,
+    chest_id: i64,
+    spent: &HashMap<u64, u32>,
+) -> Result<ClientMessage, String> {
+    let Some((kind, ..)) = action.estate_chest() else {
+        return Err("not an estate chest action".into());
+    };
+    let noun = kind.noun();
+    if matches!(
+        action,
+        AgentAction::OpenFamilyChest { .. } | AgentAction::OpenStorageChest { .. }
+    ) {
+        return Ok(ClientMessage::OpenEstateChest { chest_id });
+    }
+    if let AgentAction::FamilyChestDeposit { item, qty, .. }
+    | AgentAction::StorageChestDeposit { item, qty, .. } = action
+    {
+        return estate_chest_deposit_command(
+            s,
+            chest_id,
+            item,
+            qty.as_ref(),
+            spent,
+            || format!("Open {noun} {chest_id} first to see what it holds"),
+            || format!("You may not store items in {noun} {chest_id}"),
+        )
+        .map(|(_, msg)| msg);
+    }
+    let open = open_estate_chest(s, chest_id)
+        .ok_or_else(|| format!("Open {noun} {chest_id} first to see what it holds"))?;
+    match action {
+        AgentAction::FamilyChestWithdraw { item, qty, .. }
+        | AgentAction::StorageChestWithdraw { item, qty, .. } => {
+            if !open.can_withdraw {
+                return Err(match kind {
+                    crate::state::EstateChestKind::Family => {
+                        format!("Your family rank may not take items from family chest {chest_id}")
+                    }
+                    crate::state::EstateChestKind::Storage => {
+                        format!("You may not take items from storage chest {chest_id}")
+                    }
+                });
+            }
+            let item_id = item.as_id();
+            let def = match item {
+                PickupRef::Name(name) if item_id.is_none() => {
+                    let held: Vec<&str> =
+                        open.items.iter().map(|i| i.item_def_id.as_str()).collect();
+                    crate::item_defs::resolve_named(&held, name)
+                }
+                _ => None,
+            };
+            let copies: Vec<(u64, u32)> = if item_id.is_none() && def.is_none() {
+                Vec::new()
+            } else {
+                open.items
+                    .iter()
+                    .filter(|i| match item_id {
+                        Some(id) => i.instance_id == id,
+                        None => Some(i.item_def_id.as_str()) == def,
+                    })
+                    .map(|i| (i.instance_id, i.quantity))
+                    .collect()
+            };
+            if copies.is_empty() {
+                return Err(format!(
+                    "{} {chest_id} holds no '{item}' — use an id the open chest lists",
+                    kind.label()
+                ));
+            }
+            let lines =
+                resolve_qty_lines(&copies, qty.as_ref()).map_err(|r| format!("{item}: {r}"))?;
+            Ok(ClientMessage::TransferEstateItems {
+                chest_id,
+                deposits: Vec::new(),
+                withdrawals: lines,
+                expected_revision: open.revision,
+            })
+        }
+        _ => Err(format!("not a {noun} action")),
+    }
+}
+
+fn board_spot(s: &SharedState, board: NoticeBoardRef) -> Option<(onlinerpg_shared::Position, i8)> {
+    let player = s.self_player.as_ref()?;
+    match board {
+        NoticeBoardRef::Village { object_id } => s
+            .world_cache
+            .read()
+            .unwrap()
+            .notice_board(object_id, &player.position, BOARD_REACH_SEARCH_M)
+            .map(|b| {
+                (
+                    onlinerpg_shared::Position {
+                        x: b.x,
+                        y: b.y,
+                        z: b.z,
+                    },
+                    b.floor_level as i8,
+                )
+            }),
+        NoticeBoardRef::Estate { furniture_id } => s
+            .family_boards_near(BOARD_REACH_SEARCH_M)
+            .into_iter()
+            .find(|(_, b)| b.id == furniture_id)
+            .map(|(_, b)| (b.position, b.floor_level)),
+    }
+}
+
+pub(super) fn notice_board_command(
+    action: &AgentAction,
+    board: NoticeBoardRef,
+) -> Result<ClientMessage, &'static str> {
+    use onlinerpg_shared::notice_board::{
+        validate_notice_text, NOTICE_BODY_MAX_CHARS, NOTICE_COMMENT_MAX_CHARS,
+        NOTICE_TITLE_MAX_CHARS,
+    };
+    let checked = |text: &str, max: usize| {
+        validate_notice_text(text, max)
+            .map(str::to_string)
+            .map_err(crate::state::notice_board_refusal_text)
+    };
+    Ok(match action {
+        AgentAction::ReadPost { post_id, .. } => ClientMessage::ReadNoticePost {
+            board,
+            post_id: *post_id,
+        },
+        AgentAction::WritePost { title, body, .. } => ClientMessage::WriteNoticePost {
+            board,
+            title: checked(title, NOTICE_TITLE_MAX_CHARS)?,
+            body: checked(body, NOTICE_BODY_MAX_CHARS)?,
+            image: None,
+            position: None,
+        },
+        AgentAction::CommentPost { post_id, body, .. } => ClientMessage::WriteNoticeComment {
+            board,
+            post_id: *post_id,
+            body: checked(body, NOTICE_COMMENT_MAX_CHARS)?,
+        },
+        AgentAction::RemovePost { post_id, .. } => ClientMessage::RemoveNoticePost {
+            board,
+            post_id: *post_id,
+        },
+        AgentAction::OpenBoard { .. } => ClientMessage::OpenNoticeBoard { board },
+        _ => return Err("not a notice board action"),
+    })
+}
+
+pub(super) fn mail_command(
+    action: &AgentAction,
+    mailbox: onlinerpg_shared::mail::MailboxRef,
+) -> Result<ClientMessage, String> {
+    use onlinerpg_shared::mail::{validate_letter_body, MailRefusal};
+    let refused = crate::state::mail_refusal_text;
+    Ok(match action {
+        AgentAction::OpenMailbox { .. } => ClientMessage::OpenMailbox { mailbox },
+        AgentAction::ReadLetter { letter_id, .. } => ClientMessage::ReadMail {
+            mailbox,
+            letter_id: *letter_id,
+        },
+        AgentAction::DeleteLetter { letter_id, .. } => ClientMessage::DeleteMail {
+            mailbox,
+            letter_id: *letter_id,
+        },
+        AgentAction::SendLetter {
+            recipient, body, ..
+        } => {
+            let recipient = recipient.trim();
+            if recipient.is_empty() {
+                return Err(refused(MailRefusal::NoSuchRecipient));
+            }
+            ClientMessage::SendMail {
+                mailbox,
+                recipient: recipient.to_string(),
+                body: validate_letter_body(body).map_err(refused)?.to_string(),
+            }
+        }
+        _ => return Err("not a mail action".into()),
+    })
+}
+
+fn buy_furniture_command(
+    s: &SharedState,
+    item: &str,
+    quantity: u32,
+) -> Result<ClientMessage, String> {
+    use onlinerpg_shared::furniture_shop::{FurnitureOrderLine, SHOP};
+
+    if quantity == 0 || quantity > 64 {
+        return Err("Invalid furniture quantity.".to_string());
+    }
+    let needle = item.trim();
+    let Some(product) = SHOP.products.iter().find(|p| {
+        p.item_def_id.eq_ignore_ascii_case(needle) || p.object_type.eq_ignore_ascii_case(needle)
+    }) else {
+        return Err(format!("ORKEA does not sell '{needle}'."));
+    };
+    let Some(&display_id) = product.display_ids.first() else {
+        return Err(format!("No showroom display for '{needle}'."));
+    };
+    let expected_total = product.price * i64::from(quantity);
+    let Some(expected_gold) = s.self_gold else {
+        return Err("Gold state is not ready yet.".to_string());
+    };
+    Ok(ClientMessage::CheckoutFurniture {
+        items: vec![FurnitureOrderLine {
+            display_id,
+            quantity,
+        }],
+        expected_gold,
+        expected_total,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn place_furniture_command(
+    state: &Arc<Mutex<SharedState>>,
+    item: &str,
+    x: f32,
+    z: f32,
+    y: Option<f32>,
+    rotation: f32,
+    floor: Option<i8>,
+    spent_units: &HashMap<u64, u32>,
+) -> Result<(u64, ClientMessage), String> {
+    use onlinerpg_shared::estate_storage::estate_storage_def;
+
+    if !x.is_finite()
+        || !z.is_finite()
+        || !rotation.is_finite()
+        || y.is_some_and(|y| !y.is_finite())
+    {
+        return Err("Coordinates and rotation must be finite numbers.".to_string());
+    }
+    let needle = item.trim();
+    let parsed_id = needle.parse::<u64>().ok();
+    let (instance_id, floor_level, sampler, fallback_y) = {
+        let s = state.lock().await;
+        let available = |i: &onlinerpg_shared::inventory::ItemInstance| {
+            i.quantity > spent_units.get(&i.instance_id).copied().unwrap_or(0)
+        };
+        let matches_furniture = |i: &onlinerpg_shared::inventory::ItemInstance| {
+            estate_storage_def(&i.item_def_id).is_some_and(|def| {
+                i.item_def_id.eq_ignore_ascii_case(needle)
+                    || def.model_id.eq_ignore_ascii_case(needle)
+            })
+        };
+        let instance_id = parsed_id
+            .and_then(|id| {
+                s.self_bag.iter().find(|i| {
+                    i.instance_id == id
+                        && available(i)
+                        && estate_storage_def(&i.item_def_id).is_some()
+                })
+            })
+            .or_else(|| {
+                s.self_bag
+                    .iter()
+                    .find(|i| available(i) && matches_furniture(i))
+            })
+            .map(|i| i.instance_id);
+        let Some(instance_id) = instance_id else {
+            return Err(format!("You have no placeable '{needle}' in your bag."));
+        };
+        let floor_level = floor.unwrap_or(s.self_floor_level);
+        let fallback_y = s.self_player.as_ref().map_or(0.0, |p| p.position.y);
+        let sampler = (y.is_none() && floor_level == 0).then(|| Arc::clone(&s.height_sampler));
+        (instance_id, floor_level, sampler, fallback_y)
+    };
+    let y = match (y, sampler) {
+        (Some(y), _) => y,
+        (None, Some(sampler)) => sampler.sample_height(x, z).await.unwrap_or(fallback_y),
+        (None, None) => fallback_y,
+    };
+    Ok((
+        instance_id,
+        ClientMessage::PlaceEstateChest {
+            instance_id,
+            position: onlinerpg_shared::Position { x, y, z },
+            rotation_deg: rotation,
+            floor_level,
+        },
+    ))
+}
+
+fn is_maid_action(action: &AgentAction) -> bool {
+    matches!(
+        action,
+        AgentAction::MaidOffice
+            | AgentAction::MaidApply { .. }
+            | AgentAction::MaidHire { .. }
+            | AgentAction::MaidAccept { .. }
+            | AgentAction::MaidQuit
+            | AgentAction::TakeSoup
+            | AgentAction::Uniform
+            | AgentAction::ServeSoup { .. }
+    )
+}
+
+fn maid_command(s: &SharedState, action: &AgentAction) -> Result<ClientMessage, String> {
+    let manager = || {
+        s.nearby_maid_manager()
+            .ok_or_else(|| "Hortensia is not in sight; go to the hiring office first.".to_string())
+    };
+    match action {
+        AgentAction::MaidOffice => {
+            manager().map(|npc_player_id| ClientMessage::MaidDeskVisit { npc_player_id })
+        }
+        AgentAction::MaidApply { intro } => {
+            manager().map(|npc_player_id| ClientMessage::MaidApply {
+                npc_player_id,
+                intro: intro.clone(),
+            })
+        }
+        AgentAction::MaidHire {
+            target,
+            shift,
+            days,
+        } => manager().and_then(|npc_player_id| {
+            let shift = match shift.trim().to_ascii_lowercase().as_str() {
+                "day" => onlinerpg_shared::maid::MaidShift::Day,
+                "night" => onlinerpg_shared::maid::MaidShift::Night,
+                _ => return Err("Specify shift as \"day\" or \"night\".".to_string()),
+            };
+            let needle = target.trim();
+            let maid_character_id = needle
+                .parse::<i64>()
+                .ok()
+                .or_else(|| {
+                    s.maid_roster
+                        .iter()
+                        .find(|(_, name)| name.eq_ignore_ascii_case(needle))
+                        .map(|(id, _)| *id)
+                })
+                .ok_or_else(|| {
+                    format!("Unknown maid '{needle}'; check the roster with maid_office first.")
+                })?;
+            Ok(ClientMessage::MaidOffer {
+                npc_player_id,
+                maid_character_id,
+                shift,
+                days: *days,
+            })
+        }),
+        AgentAction::MaidAccept { offer } => manager().and_then(|npc_player_id| {
+            let offer_id = offer
+                .or_else(|| s.maid_offers.first().copied())
+                .ok_or_else(|| "No offer is open to you; look with maid_office.".to_string())?;
+            Ok(ClientMessage::MaidOfferRespond {
+                npc_player_id,
+                offer_id,
+                accept: true,
+            })
+        }),
+        AgentAction::MaidQuit => s
+            .maid_contract
+            .map(|contract_id| ClientMessage::MaidEndContract { contract_id })
+            .ok_or_else(|| "You work no maid contract.".to_string()),
+        AgentAction::TakeSoup => s
+            .estate_furniture_near(onlinerpg_shared::maid::SOUP_POT, MAID_FURNITURE_REACH_M)
+            .map(|furniture_id| ClientMessage::TakeMaidSoup { furniture_id })
+            .ok_or_else(|| "No soup pot within reach; stand beside the estate's pot.".to_string()),
+        AgentAction::Uniform => s
+            .estate_furniture_near(
+                onlinerpg_shared::maid::UNIFORM_WARDROBE,
+                MAID_FURNITURE_REACH_M,
+            )
+            .map(|wardrobe_id| ClientMessage::UniformWardrobeUse { wardrobe_id })
+            .ok_or_else(|| {
+                "No uniform wardrobe within reach; stand beside the estate's wardrobe.".to_string()
+            }),
+        AgentAction::ServeSoup { player } => s
+            .resolve_nearby_player(player)
+            .and_then(|(id, _)| s.nearby_players.get(&id))
+            .filter(|guest| {
+                guest.object_type.as_deref() == Some(onlinerpg_shared::respawn::AID_COT)
+            })
+            .and_then(|guest| guest.object_id)
+            .map(|seat_object_id| ClientMessage::ServeMeal {
+                seat_object_id,
+                item_def_id: onlinerpg_shared::maid::MAID_SOUP.to_string(),
+            })
+            .ok_or_else(|| format!("{player} is not lying on an aid cot nearby.")),
+        _ => unreachable!("guarded by is_maid_action"),
+    }
+}
