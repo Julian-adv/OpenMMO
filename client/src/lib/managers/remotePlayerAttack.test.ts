@@ -165,4 +165,45 @@ describe('remotePlayerManager attack sequencing', () => {
     remotePlayerManager.handleAttack(ID)
     expect(remotePlayerManager.players.get(ID)!.rotation).toBeCloseTo(2.4)
   })
+
+  it('keeps sprinting through a face-only rotation update before attack arrival', () => {
+    remotePlayerManager.setTargetPosition(ID, { x: 2, y: 0, z: 0 }, 0.4, true)
+    remotePlayerManager.update(16)
+    expect(remotePlayerManager.players.get(ID)!.movementMode).toBe('run')
+
+    // Face-only PlayerMoved before attacking carries sprinting=false at the same position.
+    remotePlayerManager.setTargetPosition(ID, { x: 2, y: 0, z: 0 }, 2.1, false)
+    remotePlayerManager.handleAttack(ID)
+
+    const modes: Array<string | undefined> = []
+    for (let i = 0; i < 120; i++) {
+      vi.advanceTimersByTime(16)
+      remotePlayerManager.update(16)
+      const p = remotePlayerManager.players.get(ID)!
+      if (p.state === 'moving') modes.push(p.movementMode)
+      if (p.state === 'attack') break
+    }
+
+    expect(modes.length).toBeGreaterThan(0)
+    expect(modes.every((m) => m === 'run')).toBe(true)
+    expect(remotePlayerManager.players.get(ID)).toMatchObject({
+      state: 'attack',
+      rotation: 2.1,
+    })
+    expect(remotePlayerManager.isSprinting(ID)).toBe(false)
+  })
+
+  it('clears sprint on authoritative pose snap and death', () => {
+    remotePlayerManager.setTargetPosition(ID, { x: 4, y: 0, z: 0 }, 0, true)
+    expect(remotePlayerManager.isSprinting(ID)).toBe(true)
+
+    remotePlayerManager.setAuthoritativePose(ID, { x: 4, y: 0, z: 0 }, 0)
+    expect(remotePlayerManager.isSprinting(ID)).toBe(false)
+
+    remotePlayerManager.setTargetPosition(ID, { x: 8, y: 0, z: 0 }, 0, true)
+    expect(remotePlayerManager.isSprinting(ID)).toBe(true)
+
+    remotePlayerManager.handleDead(ID)
+    expect(remotePlayerManager.isSprinting(ID)).toBe(false)
+  })
 })

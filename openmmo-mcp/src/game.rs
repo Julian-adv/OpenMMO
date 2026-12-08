@@ -799,6 +799,7 @@ impl Game {
         monster_id: &str,
         retreat_hp_percent: Option<u32>,
         continue_attackers: Option<bool>,
+        sprint: Option<bool>,
         on_skill: Option<HashMap<String, SkillReaction>>,
     ) -> anyhow::Result<String> {
         let reactions = match on_skill {
@@ -811,7 +812,7 @@ impl Game {
             &state,
             FightRequest {
                 monster_id,
-                sprint: None,
+                sprint,
                 retreat_hp_percent,
                 continue_attackers: continue_attackers.unwrap_or(true),
                 on_skill: &reactions,
@@ -969,6 +970,7 @@ impl Game {
         z: f32,
         storey: Option<i32>,
         stop_on_attack: bool,
+        sprint: Option<bool>,
     ) -> anyhow::Result<String> {
         let state = self.state().await?;
         self.cancel_skill_guard().await;
@@ -981,7 +983,7 @@ impl Game {
             &state,
             &WalkTo::Place { x, z, floor },
             false,
-            None,
+            sprint,
             stop_on_attack,
         )
         .await;
@@ -1367,6 +1369,26 @@ mod tests {
         }
     }
 
+    fn monster_dead(monster_id: &str) -> onlinerpg_shared::ServerMessage {
+        onlinerpg_shared::ServerMessage::MonsterDead {
+            monster_id: monster_id.into(),
+            dropped_weapon_item_def_id: None,
+        }
+    }
+
+    fn move_arrived(request_id: u32, x: f32, z: f32) -> onlinerpg_shared::ServerMessage {
+        onlinerpg_shared::ServerMessage::PlayerMoveProgress {
+            request_id,
+            position: onlinerpg_shared::Position { x, y: 0.0, z },
+            rotation: 0.0,
+            floor_level: 0,
+            next_waypoint: 0,
+            speed: 0.0,
+            server_time_ms: 0,
+            status: onlinerpg_shared::messages::MoveStatus::Arrived,
+        }
+    }
+
     fn spawn_kills(
         state: &std::sync::Arc<tokio::sync::Mutex<agent_client::state::SharedState>>,
         monster_ids: &'static [&'static str],
@@ -1375,13 +1397,7 @@ mod tests {
         tokio::spawn(async move {
             for &id in monster_ids {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                state
-                    .lock()
-                    .await
-                    .push_event(onlinerpg_shared::ServerMessage::MonsterDead {
-                        monster_id: id.into(),
-                        dropped_weapon_item_def_id: None,
-                    });
+                state.lock().await.push_event(monster_dead(id));
             }
         });
     }
@@ -1684,8 +1700,7 @@ MP: 55/55";
         rx: &mut tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
         kill_on_resume: bool,
     ) -> (bool, bool) {
-        use onlinerpg_shared::messages::MoveStatus;
-        use onlinerpg_shared::{ClientMessage, Position, ServerMessage};
+        use onlinerpg_shared::ClientMessage;
 
         let mut moved_behind = false;
         let mut resumed_attack = false;
@@ -1703,25 +1718,13 @@ MP: 55/55";
                     state
                         .lock()
                         .await
-                        .push_event(ServerMessage::PlayerMoveProgress {
-                            request_id,
-                            position: Position { x, y: 0.0, z },
-                            rotation: 0.0,
-                            floor_level: 0,
-                            next_waypoint: 0,
-                            speed: 0.0,
-                            server_time_ms: 0,
-                            status: MoveStatus::Arrived,
-                        });
+                        .push_event(move_arrived(request_id, x, z));
                 }
                 ClientMessage::StartPlayerAttack { monster_id, .. } if moved_behind => {
                     assert_eq!(monster_id, "m1");
                     resumed_attack = true;
                     if kill_on_resume {
-                        state.lock().await.push_event(ServerMessage::MonsterDead {
-                            monster_id: "m1".into(),
-                            dropped_weapon_item_def_id: None,
-                        });
+                        state.lock().await.push_event(monster_dead("m1"));
                     }
                     break;
                 }
@@ -1920,5 +1923,56 @@ MP: 55/55";
             events.contains("[SkillDodge] Stopped: m1 is winding up RuneSlash"),
             "{events}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_sprints_while_chasing_by_default_and_honors_sprint_false() {
+        use super::Game;
+        use onlinerpg_shared::hunger::HungerState;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+
+        for (sprint_arg, satiation, expected_sprint) in [
+            (None, 700, true),
+            (Some(true), 700, true),
+            (Some(false), 700, false),
+            (None, 300, false),
+        ] {
+            let (state, mut rx) = fight_test_state();
+            {
+                let mut s = state.lock().await;
+                s.self_hunger = Some((satiation, HungerState::Normal));
+                s.nearby_monsters
+                    .insert("far".into(), test_monster("far", 10.0));
+            }
+            let sim_state = Arc::clone(&state);
+            let sim = tokio::spawn(async move {
+                while let Some(cmd) = rx.recv().await {
+                    if let ClientMessage::PlayerMoveGoal {
+                        request_id,
+                        x,
+                        z,
+                        sprinting,
+                        ..
+                    } = cmd
+                    {
+                        let mut s = sim_state.lock().await;
+                        s.push_event(move_arrived(request_id, x, z));
+                        s.push_event(monster_dead("far"));
+                        return Some(sprinting);
+                    }
+                }
+                None
+            });
+
+            let outcome =
+                Game::fight(&state, "far", sprint_arg, None, false, &HashMap::new()).await;
+            assert_eq!(outcome, "The fight is over.");
+            assert_eq!(
+                sim.await.unwrap(),
+                Some(expected_sprint),
+                "sprint_arg={sprint_arg:?}, satiation={satiation}"
+            );
+        }
     }
 }

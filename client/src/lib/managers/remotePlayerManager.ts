@@ -95,7 +95,7 @@ class PlayerStateManager {
 
   /** Whether the player's current move is a sprint. */
   isSprinting(playerId: number): boolean {
-    return this.targetSprinting.get(playerId) ?? false
+    return this.targetSprinting.has(playerId)
   }
 
   isInterpolating(playerId: number): boolean {
@@ -140,7 +140,7 @@ class PlayerStateManager {
   // Server-authoritative target rotation for each remote player.
   private targetRotations = new SvelteMap<number, number>()
   // Only read inside the update loop — no reactivity needed.
-  private targetSprinting = new Map<number, boolean>()
+  private targetSprinting = new Set<number>()
 
   // Queue for pending attacks while moving or mid-swing
   private attackQueue = new Map<number, QueuedAttack[]>()
@@ -203,7 +203,7 @@ class PlayerStateManager {
       if (FROZEN_STATES.has(currentPlayer.state)) return
 
       const currentPos = currentPlayer.position
-      const sprinting = this.targetSprinting.get(playerId) ?? false
+      const sprinting = this.targetSprinting.has(playerId)
       const other = otherPlayers.get(playerId)
       const mount = other?.mount ?? null
       const floor = other?.floorLevel ?? 0
@@ -222,6 +222,7 @@ class PlayerStateManager {
         const reached = step.reachedAttacks
         if (reached && reached.length > 0) {
           this.movementData.delete(playerId)
+          if (!this.trails.has(playerId)) this.targetSprinting.delete(playerId)
           for (let i = 1; i < reached.length; i++) {
             this.enqueueAttack(playerId, reached[i])
           }
@@ -291,6 +292,7 @@ class PlayerStateManager {
       const currentState = result.arrived ? 'idle' : 'moving'
 
       if (result.arrived) {
+        if (sprinting) this.targetSprinting.delete(playerId)
         // Use server-authoritative rotation on arrival (handles face-only packets)
         const targetRotation = this.targetRotations.get(playerId)
         const arrivedRotation = mounted
@@ -500,6 +502,7 @@ class PlayerStateManager {
 
   handleDead(playerId: number) {
     this.flushQueuedAttacks(playerId)
+    this.targetSprinting.delete(playerId)
     const player = this.players.get(playerId)
     if (!player) return
 
@@ -536,7 +539,7 @@ class PlayerStateManager {
     this.movementData.delete(id)
     this.targetPositions.set(id, { ...charge.position })
     this.targetRotations.set(id, charge.rotation)
-    this.targetSprinting.set(id, true)
+    this.targetSprinting.add(id)
     const player = this.players.get(id)
     if (!player) return
     this.dashes.set(id, {
@@ -562,7 +565,10 @@ class PlayerStateManager {
       position,
       position.y
     )
-    if (done) this.dashes.delete(playerId)
+    if (done) {
+      this.dashes.delete(playerId)
+      this.targetSprinting.delete(playerId)
+    }
     this.players.set(playerId, {
       position,
       state: done ? 'idle' : 'moving',
@@ -619,6 +625,7 @@ class PlayerStateManager {
     this.flushQueuedAttacks(playerId)
     this.trails.delete(playerId)
     this.movementData.delete(playerId)
+    this.targetSprinting.delete(playerId)
     this.targetPositions.set(playerId, { ...position })
     this.targetRotations.set(playerId, rotation)
     this.players.set(playerId, {
@@ -698,21 +705,26 @@ class PlayerStateManager {
     sprinting = false
   ) {
     const player = this.players.get(playerId)
+    const pinAttackTrail =
+      player !== undefined &&
+      !FROZEN_STATES.has(player.state) &&
+      !this.trails.has(playerId) &&
+      this.attackQueue.has(playerId)
+    const clearingSprint = !sprinting && this.targetSprinting.has(playerId)
+    const prevTarget =
+      pinAttackTrail || clearingSprint
+        ? this.targetPositions.get(playerId)
+        : undefined
+    const positionChanged =
+      !prevTarget || movedFar(prevTarget, targetPosition, 0.01)
     if (player) {
       // If a move arrives while attacks are queued at the previous walk target,
       // pin that target into the trail first so those swings play at their own
       // spot before walking on.
-      if (
-        !FROZEN_STATES.has(player.state) &&
-        !this.trails.has(playerId) &&
-        this.attackQueue.has(playerId)
-      ) {
-        const prevTarget = this.targetPositions.get(playerId)
-        if (prevTarget && movedFar(prevTarget, targetPosition, 0.01)) {
-          const attacks = this.attackQueue.get(playerId)!
-          this.attackQueue.delete(playerId)
-          this.trails.set(playerId, [{ position: { ...prevTarget }, attacks }])
-        }
+      if (pinAttackTrail && prevTarget && positionChanged) {
+        const attacks = this.attackQueue.get(playerId)!
+        this.attackQueue.delete(playerId)
+        this.trails.set(playerId, [{ position: { ...prevTarget }, attacks }])
       }
 
       if (FROZEN_STATES.has(player.state) || this.trails.has(playerId)) {
@@ -735,7 +747,11 @@ class PlayerStateManager {
 
     this.targetPositions.set(playerId, { ...targetPosition })
     this.targetRotations.set(playerId, rotation)
-    this.targetSprinting.set(playerId, sprinting)
+    if (sprinting) {
+      this.targetSprinting.add(playerId)
+    } else if (clearingSprint && positionChanged) {
+      this.targetSprinting.delete(playerId)
+    }
   }
 
   private executeAttack(
