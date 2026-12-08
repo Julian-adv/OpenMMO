@@ -174,7 +174,8 @@ impl GameState {
                 else {
                     return;
                 };
-                self.publish_nearby(
+                self.publish_effect_with_actor(
+                    player_id,
                     &target.position,
                     target.floor_level,
                     ServerMessage::HealingPrayed {
@@ -183,7 +184,6 @@ impl GameState {
                         monster_id: None,
                         amount,
                     },
-                    None,
                 )
                 .await;
                 // Healing a fighter is fighting: no MP regen behind the lines.
@@ -192,7 +192,8 @@ impl GameState {
                 }
             }
             Target::Monster(id, monster) => {
-                self.publish_nearby(
+                self.publish_effect_with_actor(
+                    player_id,
                     &monster.position,
                     monster.floor_level,
                     ServerMessage::HealingPrayed {
@@ -201,7 +202,6 @@ impl GameState {
                         monster_id: Some(id.clone()),
                         amount: prayer.amount,
                     },
-                    None,
                 )
                 .await;
                 self.strike_monster(

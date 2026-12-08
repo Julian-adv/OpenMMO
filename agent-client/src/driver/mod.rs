@@ -63,9 +63,9 @@ use crate::state::SharedState;
 use onlinerpg_shared::schedule::ScheduleEntry;
 use onlinerpg_shared::ClientMessage;
 
-pub use action::parse_attack_action;
 pub(crate) use action::wants_reroll;
 pub(crate) use action::Roles;
+pub use action::{move_attacks_nearest, parse_attack_action};
 use backoff::PromptBackoff;
 use combat::{defend_self, load_attack_cooldown};
 use execute::{append_memory, handle_response};

@@ -25,7 +25,7 @@ impl PlanarDelta {
     }
 
     pub fn xz(from_x: f32, from_z: f32, to_x: f32, to_z: f32) -> Self {
-        let dx = to_x - from_x;
+        let dx = onlinerpg_shared::shortest_world_delta_x(from_x, to_x);
         let dz = to_z - from_z;
         Self {
             dx,

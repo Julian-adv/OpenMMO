@@ -426,6 +426,7 @@ pub struct SharedState {
     pub respawn_options: Option<RespawnOptions>,
     pub respawn_options_replies: u64,
     pub(crate) respawn_options_requested: bool,
+    pub ability_replies: u64,
     /// The fence the last scout found, and how many scouts were answered.
     pub patrol_target: Option<onlinerpg_shared::Position>,
     pub patrol_scouts: u64,
@@ -741,6 +742,7 @@ impl SharedState {
             respawn_options: None,
             respawn_options_replies: 0,
             respawn_options_requested: false,
+            ability_replies: 0,
             patrol_target: None,
             patrol_scouts: 0,
             patrol_shovels: 0,

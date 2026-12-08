@@ -86,6 +86,29 @@ impl SharedState {
         self.nearest_recent_combat(player, self.attack_reach().max(RETALIATE_RANGE_M), true)
     }
 
+    pub fn nearest_combat_target(&self) -> Option<String> {
+        self.next_attacker().or_else(|| self.nearest_live_monster())
+    }
+
+    fn nearest_live_monster(&self) -> Option<String> {
+        if self.player_trade_in_progress() {
+            return None;
+        }
+        let player = self
+            .self_player
+            .as_ref()
+            .filter(|p| p.health > 0 && !p.petrified)?;
+        self.nearby_monsters
+            .values()
+            .filter(|m| live_on_floor(m, self.self_floor_level))
+            .min_by(|a, b| {
+                a.position
+                    .dist_xz_sq(&player.position)
+                    .total_cmp(&b.position.dist_xz_sq(&player.position))
+            })
+            .map(|m| m.id.clone())
+    }
+
     /// The nearest live monster that recently struck a self-defending
     /// official NPC and is still within weapon reach on its floor.
     pub(crate) fn self_defense_target(&self) -> Option<String> {
@@ -344,21 +367,8 @@ impl SharedState {
             {
                 continue;
             }
-            let d = crate::geom::PlanarDelta::to_xz(&self_pos, m.position.x, m.position.z);
             if let Some(key) = track(format!("m:{id}")) {
-                newly.push((
-                    key,
-                    format!(
-                        "[Sighted] {} [{id}] {} — at ({:.0}, {:.0}), {:.0}m {}.",
-                        crate::monster_defs::monster_name(&m.monster_type),
-                        crate::state::hp_text(m.health, m.max_health),
-                        m.position.x,
-                        m.position.z,
-                        d.dist,
-                        compass(d.dx, d.dz),
-                    ),
-                    true,
-                ));
+                newly.push((key, format_monster_sighting(&self_pos, id, m), true));
             }
         }
 
@@ -366,28 +376,18 @@ impl SharedState {
             if item.floor_level != self_floor {
                 continue;
             }
-            // Our own drop: we put it there, announcing it is pure noise.
             if self.self_player_id.is_some() && item.dropped_by == self.self_player_id {
                 continue;
             }
-            let d = crate::geom::PlanarDelta::to_xz(&self_pos, item.position.x, item.position.z);
             if let Some(key) = track(format!("i:{iid}")) {
                 newly.push((
                     key,
-                    format!(
-                        "[Sighted] loot on the ground: {} [id {iid}] — at ({:.0}, {:.0}), {:.0}m {}.",
-                        item.item_def_id,
-                        item.position.x,
-                        item.position.z,
-                        d.dist,
-                        compass(d.dx, d.dz),
-                    ),
+                    format_ground_item_sighting(&self_pos, *iid, item),
                     false,
                 ));
             }
         }
 
-        // Dungeon entrances only matter above ground.
         if self_floor >= 0 {
             let wc = self.world_cache.read().unwrap();
             for dg in wc.all_dungeons() {
@@ -396,19 +396,7 @@ impl SharedState {
                     continue;
                 }
                 if let Some(key) = track(format!("d:{}", dg.name)) {
-                    newly.push((
-                        key,
-                        format!(
-                            "[Sighted] {} entrance ({} floors) — at ({:.0}, {:.0}), {:.0}m {}.",
-                            dg.name,
-                            dg.max_depth(),
-                            dg.entrance.x,
-                            dg.entrance.z,
-                            d.dist,
-                            compass(d.dx, d.dz)
-                        ),
-                        false,
-                    ));
+                    newly.push((key, format_dungeon_sighting(&self_pos, dg), false));
                 }
             }
         }
@@ -424,6 +412,47 @@ impl SharedState {
                 self.push_ambient_event_quiet(note);
             }
         }
+    }
+
+    pub(super) fn refresh_sighting_line(&self, line: String) -> String {
+        let Some(body) = line.strip_prefix("[Sighted] ") else {
+            return line;
+        };
+        let Some(self_pos) = self.self_player.as_ref().map(|p| p.position) else {
+            return line;
+        };
+        if let Some(rest) = body.strip_prefix("loot on the ground: ") {
+            return rest
+                .split_once("[id ")
+                .and_then(|(_, tail)| tail.split_once(']'))
+                .and_then(|(num, _)| num.parse::<u64>().ok())
+                .and_then(|iid| {
+                    self.ground_items
+                        .get(&iid)
+                        .filter(|item| item.floor_level == self.self_floor_level)
+                        .map(|item| format_ground_item_sighting(&self_pos, iid, item))
+                })
+                .unwrap_or(line);
+        }
+        if let Some((name, _)) = body.split_once(" entrance (") {
+            if self.self_floor_level >= 0 {
+                let wc = self.world_cache.read().unwrap();
+                if let Some(dg) = wc.all_dungeons().iter().find(|d| d.name == name) {
+                    return format_dungeon_sighting(&self_pos, dg);
+                }
+            }
+            return line;
+        }
+        body.split_once(" — ")
+            .and_then(|(head, _)| head.split_once(" ["))
+            .and_then(|(_, tail)| tail.split_once(']'))
+            .and_then(|(id, _)| {
+                self.nearby_monsters
+                    .get(id)
+                    .filter(|m| live_on_floor(m, self.self_floor_level))
+                    .map(|m| format_monster_sighting(&self_pos, id, m))
+            })
+            .unwrap_or(line)
     }
 
     /// Remember an item on the ground.
@@ -476,6 +505,46 @@ impl SharedState {
     }
 }
 
+fn format_sighting(self_pos: &Position, x: f32, z: f32, subject: String) -> String {
+    let d = crate::geom::PlanarDelta::to_xz(self_pos, x, z);
+    format!(
+        "[Sighted] {subject} — at ({x:.0}, {z:.0}), {:.0}m {}.",
+        d.dist,
+        compass(d.dx, d.dz),
+    )
+}
+
+fn format_monster_sighting(self_pos: &Position, id: &str, m: &Monster) -> String {
+    format_sighting(
+        self_pos,
+        m.position.x,
+        m.position.z,
+        format!(
+            "{} [{id}] {}",
+            crate::monster_defs::monster_name(&m.monster_type),
+            crate::state::hp_text(m.health, m.max_health),
+        ),
+    )
+}
+
+fn format_ground_item_sighting(self_pos: &Position, iid: u64, item: &GroundItem) -> String {
+    format_sighting(
+        self_pos,
+        item.position.x,
+        item.position.z,
+        format!("loot on the ground: {} [id {iid}]", item.item_def_id),
+    )
+}
+
+fn format_dungeon_sighting(self_pos: &Position, dg: &crate::dungeon::Dungeon) -> String {
+    format_sighting(
+        self_pos,
+        dg.entrance.x,
+        dg.entrance.z,
+        format!("{} entrance ({} floors)", dg.name, dg.max_depth()),
+    )
+}
+
 fn live_on_floor(monster: &Monster, floor: i8) -> bool {
-    monster.health > 0 && monster.state != MonsterState::Dead && monster.floor_level == floor
+    !monster.is_dead() && monster.floor_level == floor
 }

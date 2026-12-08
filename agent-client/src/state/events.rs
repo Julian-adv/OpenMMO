@@ -206,6 +206,13 @@ impl SharedState {
                 }
             }
 
+            ServerMessage::MonsterSpawned { monster } => {
+                if monster.is_dead() {
+                    EventUrgency::Noise
+                } else {
+                    EventUrgency::Routine
+                }
+            }
             // Routine: world state changes
             ServerMessage::JoinSuccess { .. }
             | ServerMessage::GameState { .. }
@@ -213,7 +220,6 @@ impl SharedState {
             | ServerMessage::PlayerLeft { .. }
             | ServerMessage::PlayerAppeared { .. }
             | ServerMessage::PlayerDisappeared { .. }
-            | ServerMessage::MonsterSpawned { .. }
             | ServerMessage::MonsterDead { .. }
             | ServerMessage::MonsterRemoved { .. }
             | ServerMessage::XpGained { .. }
@@ -707,6 +713,7 @@ impl SharedState {
                 if self.self_player_id.as_ref() == Some(player_id) {
                     self.apply_move_progress(*position, *rotation, *floor_level);
                     self.invalidate_position();
+                    self.ability_replies += 1;
                 }
                 self.apply_player_pose(player_id, *position, *rotation, *floor_level);
             }
@@ -1957,6 +1964,16 @@ impl SharedState {
                     })
                     .collect();
             }
+            ServerMessage::AbilityUsed { player_id, .. }
+            | ServerMessage::HealingPrayed { player_id, .. }
+            | ServerMessage::BattleHymnStarted { player_id, .. }
+                if self.self_player_id.as_ref() == Some(player_id) =>
+            {
+                self.ability_replies += 1;
+            }
+            ServerMessage::AbilityRejected { .. } => {
+                self.ability_replies += 1;
+            }
             ServerMessage::DaggerDoubleSlashStarted {
                 player_id,
                 cooldown_ms,
@@ -2097,6 +2114,9 @@ impl SharedState {
             ServerMessage::PartyPositions { .. } => return urgency,
             // Only a browser seeks a clip to the beat.
             ServerMessage::PlayerDanceSync { .. } => return urgency,
+            ServerMessage::MonsterSpawned { monster } if monster.is_dead() => {
+                return urgency;
+            }
             ServerMessage::PlayerAttackStopped { .. } => return urgency,
             // In-flight fishing beats: the reflex layer above already
             // answered them; the LLM only needs the FishingEnded outcome.
@@ -2227,7 +2247,11 @@ impl SharedState {
     /// Drain synthetic agent-side events (e.g. player proximity alerts).
     pub fn drain_agent_events(&mut self) -> Vec<String> {
         self.action_result_waiting = false;
-        std::mem::take(&mut self.agent_events)
+        let events = std::mem::take(&mut self.agent_events);
+        events
+            .into_iter()
+            .map(|line| self.refresh_sighting_line(line))
+            .collect()
     }
 
     pub fn action_result_pending(&self) -> bool {

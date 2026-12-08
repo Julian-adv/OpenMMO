@@ -93,6 +93,8 @@ pub(super) enum AgentAction {
         /// Stop moving immediately if a monster attacks you on the way.
         #[serde(default)]
         stop_on_attack: bool,
+        #[serde(default)]
+        then_attack_nearest: bool,
     },
     /// Keep following a character: re-approach whenever they move, until the
     /// LLM issues anything else that walks us somewhere, or the target is lost.
@@ -916,6 +918,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         aliases: &[],
         doc: r#"- Attack a monster:
   {"type": "attack", "target": "m21"}
+  Use "target": "nearest" to attack the nearest living monster on your floor
+  (preferring any monster already attacking you):
+  {"type": "attack", "target": "nearest"}
   You walk into range first, then strike. Add "sprint": false to walk that
   approach instead of sprinting it:
   {"type": "attack", "target": "m21", "sprint": false}
@@ -1016,6 +1021,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   whether you have it. Add "stop_on_attack": true to stop as soon as a monster
   attacks you on the way:
   {"type": "move", "depth": 2, "stop_on_attack": true}
+  Add "then_attack_nearest": true to immediately fight the nearest living monster
+  on arrival (or your attacker if stopped by an attack):
+  {"type": "move", "depth": 2, "then_attack_nearest": true}
   To come back up to the surface:
   {"type": "move", "depth": 0}"#,
     },
@@ -2457,6 +2465,14 @@ fn extract_json(text: &str) -> &str {
     trimmed
 }
 
+pub fn move_attacks_nearest(value: &serde_json::Value) -> bool {
+    value.get("type").and_then(serde_json::Value::as_str) == Some("move")
+        && value
+            .get("then_attack_nearest")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+}
+
 pub fn parse_attack_action(
     value: &serde_json::Value,
 ) -> Result<Option<(String, super::skill_dodge::SkillReactions)>, String> {
@@ -2513,6 +2529,21 @@ pub(super) enum GoalError {
     BadDirection(String),
     /// Nothing to go on: no coordinate pair, no direction with a distance.
     NoGoal,
+}
+
+pub(super) fn attack_command(monster_id: String, skill: Option<&AttackSkill>) -> ClientMessage {
+    match skill {
+        Some(AttackSkill::DoubleSlash) => ClientMessage::UseAbility {
+            ability: onlinerpg_shared::ability::AbilityId::DaggerDoubleSlash,
+            monster_id: Some(monster_id),
+            target_player_id: None,
+        },
+        None => ClientMessage::StartPlayerAttack {
+            monster_id,
+            dagger_skill: false,
+            request_id: 0,
+        },
+    }
 }
 
 /// Convert an AgentAction into a ClientMessage for the game server.
@@ -2582,18 +2613,7 @@ pub(super) fn action_to_command(
         }),
         AgentAction::Attack {
             monster_id, skill, ..
-        } => Some(match skill {
-            Some(AttackSkill::DoubleSlash) => ClientMessage::UseAbility {
-                ability: onlinerpg_shared::ability::AbilityId::DaggerDoubleSlash,
-                monster_id: Some(monster_id.clone()),
-                target_player_id: None,
-            },
-            None => ClientMessage::StartPlayerAttack {
-                monster_id: monster_id.clone(),
-                dagger_skill: false,
-                request_id: 0,
-            },
-        }),
+        } => Some(attack_command(monster_id.clone(), skill.as_ref())),
         AgentAction::UseAbility {
             ability,
             monster_id,
@@ -4418,6 +4438,7 @@ mod tests {
                 floor: None,
                 sprint: None,
                 stop_on_attack: false,
+                then_attack_nearest: false,
             },
             AgentAction::Attack {
                 monster_id: "m21".to_string(),

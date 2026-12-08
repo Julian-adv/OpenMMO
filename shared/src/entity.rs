@@ -346,6 +346,12 @@ pub struct Monster {
     pub siege: Option<Siege>,
 }
 
+impl Monster {
+    pub fn is_dead(&self) -> bool {
+        self.health == 0 || self.state == MonsterState::Dead
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -397,6 +397,32 @@ fn a_fresh_drop_is_sighted_immediately() {
     );
 }
 
+#[test]
+fn sighted_loot_distance_updates_to_current_player_position_on_drain() {
+    let (mut s, _rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    s.push_event(ServerMessage::GroundItemSpawned {
+        item: ground_item(77, "goblin_sword", 2.0, 2.0, 0),
+    });
+    assert!(
+        s.agent_events
+            .iter()
+            .any(|e| e.contains("goblin_sword [id 77]") && e.contains("3m southeast")),
+        "initial sighting: {:?}",
+        s.agent_events
+    );
+    s.self_player.as_mut().unwrap().position = p(-15.0, 0.0, 2.0);
+    let drained = s.drain_agent_events();
+    assert!(
+        drained
+            .iter()
+            .any(|e| e.contains("goblin_sword [id 77]") && e.contains("17m east")),
+        "drained sighting must use current player position: {drained:?}"
+    );
+}
+
 /// Monster damage arrives only via MonsterAttackedPlayer, MonsterSkillStruck
 /// and PlayerDead; each must land in the local health mirrors, or a dead body
 /// reads as alive to everything gated on it (auto-respawn, own-monster

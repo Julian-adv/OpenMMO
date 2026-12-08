@@ -4,6 +4,7 @@ Start with `login`, then `enter` with the character the user names, then `look`.
 
 Rules of thumb:
 - `attack` chases any monster in sight with a clear route and keeps fighting nearby attackers until they fall, health drops below the retreat threshold, or about 20 seconds pass. For bosses with telegraphed `[MonsterSkill]` attacks, pass `on_skill` (e.g. `{"rune_slash": "behind"}`) to pre-declare your reaction (`behind`, `front`, `side`, `away`, `off_spots`, `cover`, `face`, `stop`; no wildcards).
+- In dungeons, add `"then_attack_nearest": true` to a `move` (e.g. `{"type": "move", "depth": 2, "then_attack_nearest": true}`) or chain `{"type": "attack", "target": "nearest"}` in `act` to start fighting on floor arrival without waiting for another turn.
 - Without a stethoscope you only know that a monster is alive, not its HP.
 - Keep HP above half: in a dungeon back off with {"type": "move", "depth": 0}, eat food ({"type": "use", "target": "apple"}), or rest in town.
 - If you are defeated, {"type": "respawn"} wakes you in town; add "at": "estate", "family", or "nearby" to wake on an aid cot there when one is open to you.

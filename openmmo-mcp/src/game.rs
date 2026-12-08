@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use agent_client::driver::{
     adventurer_actions, combat_stop_reason, execute_skill_reaction, format_event,
-    next_threatening_skill, parse_attack_action, parse_skill_reactions, run_actions, tick_combat,
-    walk_stopping_on_attack, LostReason, SkillReaction, SkillReactionOutcome, SkillReactions,
-    WalkTo, Walked,
+    move_attacks_nearest, next_threatening_skill, parse_attack_action, parse_skill_reactions,
+    run_actions, tick_combat, walk_stopping_on_attack, LostReason, SkillReaction,
+    SkillReactionOutcome, SkillReactions, WalkTo, Walked,
 };
 use agent_client::google_auth::{
     home_dir, resolve_cache_path, DeviceSignIn, GoogleAuth, GoogleAuthConfig,
@@ -209,6 +209,9 @@ fn subject(line: &str) -> Option<&str> {
     if line.starts_with("[Sighted] ") {
         return line.split(" — ").next();
     }
+    if line.starts_with("[MonsterSpawned] ") {
+        return Some(line);
+    }
     None
 }
 
@@ -218,9 +221,12 @@ fn quiet(lines: Vec<String>, own_name: Option<&str>) -> Vec<String> {
         let rest = |prefix: &str| line.strip_prefix(prefix).map(str::trim);
         if let Some(monster) = rest("[MonsterSpawned] ").and_then(|r| r.split(' ').next()) {
             let tag = format!("[{monster}]");
-            return lines
+            if lines
                 .iter()
-                .any(|l| l.starts_with("[Sighted]") && l.contains(&tag));
+                .any(|l| l.starts_with("[Sighted]") && l.contains(&tag))
+            {
+                return true;
+            }
         }
         if let Some(name) = rest("[PlayerAppeared] ") {
             let nearby = format!("[PlayerNearby] {name} ");
@@ -242,6 +248,29 @@ fn quiet(lines: Vec<String>, own_name: Option<&str>) -> Vec<String> {
         .enumerate()
         .filter(|(index, line)| !covered(*index, line))
         .map(|(_, line)| line.clone())
+        .collect()
+}
+
+enum CombatSplit {
+    Attack {
+        target: String,
+        reactions: SkillReactions,
+    },
+    MoveThenAttack,
+}
+
+fn parse_combat_splits(actions: &[serde_json::Value]) -> Result<Vec<Option<CombatSplit>>, String> {
+    actions
+        .iter()
+        .map(|action| {
+            if let Some((target, reactions)) = parse_attack_action(action)? {
+                Ok(Some(CombatSplit::Attack { target, reactions }))
+            } else if move_attacks_nearest(action) {
+                Ok(Some(CombatSplit::MoveThenAttack))
+            } else {
+                Ok(None)
+            }
+        })
         .collect()
 }
 
@@ -842,17 +871,13 @@ impl Game {
         }
     }
 
-    /// Attacks in an `act` batch run sequentially within one turn budget.
+    /// Attacks (and moves with `then_attack_nearest`) in an `act` batch run sequentially within one turn budget.
     pub async fn act(&self, actions: &[serde_json::Value]) -> anyhow::Result<String> {
-        let parsed_attacks: Vec<Option<(String, SkillReactions)>> = actions
-            .iter()
-            .map(parse_attack_action)
-            .collect::<Result<_, _>>()
-            .map_err(anyhow::Error::msg)?;
+        let parsed_combat = parse_combat_splits(actions).map_err(anyhow::Error::msg)?;
         let state = self.state().await?;
         let waiting_cast = self.cancel_skill_guard().await;
         let (outcome, guard) =
-            Self::run_act_sequence_outcome(&state, actions, &parsed_attacks, waiting_cast).await;
+            Self::run_act_sequence_outcome(&state, actions, &parsed_combat, waiting_cast).await;
         if let Some(spec) = guard {
             self.arm_skill_guard(Arc::clone(&state), spec).await;
         }
@@ -864,10 +889,7 @@ impl Game {
         state: &Arc<Mutex<SharedState>>,
         actions: &[serde_json::Value],
     ) -> String {
-        let parsed: Vec<Option<(String, SkillReactions)>> = actions
-            .iter()
-            .map(|a| parse_attack_action(a).unwrap())
-            .collect();
+        let parsed = parse_combat_splits(actions).unwrap();
         Self::run_act_sequence_outcome(state, actions, &parsed, None)
             .await
             .0
@@ -876,7 +898,7 @@ impl Game {
     async fn run_act_sequence_outcome(
         state: &Arc<Mutex<SharedState>>,
         actions: &[serde_json::Value],
-        parsed_attacks: &[Option<(String, SkillReactions)>],
+        parsed_combat: &[Option<CombatSplit>],
         mut waiting_cast: Option<u64>,
     ) -> (String, Option<SkillGuardSpec>) {
         let empty_reactions = HashMap::new();
@@ -885,22 +907,27 @@ impl Game {
         let mut outcome = String::new();
         let mut start = 0;
         while start < actions.len() {
-            let next_attack =
-                parsed_attacks[start..]
-                    .iter()
-                    .enumerate()
-                    .find_map(|(offset, parsed)| {
-                        parsed
-                            .as_ref()
-                            .map(|(id, reactions)| (start + offset + 1, id.as_str(), reactions))
-                    });
-            let (end, trailing_target, reactions) = match next_attack {
-                Some((end, id, reactions)) => (end, Some(id), reactions),
+            let next_combat = parsed_combat[start..].iter().enumerate().find_map(
+                |(offset, parsed)| match parsed {
+                    Some(CombatSplit::Attack { target, reactions }) => {
+                        Some((start + offset + 1, Some(target.as_str()), reactions))
+                    }
+                    Some(CombatSplit::MoveThenAttack) => {
+                        Some((start + offset + 1, None, &empty_reactions))
+                    }
+                    None => None,
+                },
+            );
+            let (end, trailing_target, reactions) = match next_combat {
+                Some((end, id, reactions)) => (end, id, reactions),
                 None => (actions.len(), None, &empty_reactions),
             };
             let mut chunk = &actions[start..end];
             start = end;
-            if trailing_target.is_some_and(|id| cleared.contains(id)) {
+            if trailing_target
+                .filter(|id| !id.eq_ignore_ascii_case("nearest"))
+                .is_some_and(|id| cleared.contains(id))
+            {
                 chunk = &chunk[..chunk.len() - 1];
             }
             if chunk.is_empty() {
@@ -971,6 +998,7 @@ impl Game {
         storey: Option<i32>,
         stop_on_attack: bool,
         sprint: Option<bool>,
+        then_attack_nearest: bool,
     ) -> anyhow::Result<String> {
         let state = self.state().await?;
         self.cancel_skill_guard().await;
@@ -987,6 +1015,19 @@ impl Game {
             stop_on_attack,
         )
         .await;
+        if then_attack_nearest
+            && matches!(
+                outcome,
+                Walked::Arrived | Walked::Lost(LostReason::Attacked)
+            )
+        {
+            let target = state.lock().await.nearest_combat_target();
+            if let Some(monster_id) = target {
+                return self
+                    .attack(&monster_id, None, Some(true), sprint, None)
+                    .await;
+            }
+        }
         let (at, attacker) = {
             let s = state.lock().await;
             let attacker = matches!(outcome, Walked::Lost(LostReason::Attacked))
@@ -1141,6 +1182,7 @@ mod tests {
     fn repeats_and_covered_lines_are_dropped() {
         let lines = [
             "[MonsterSpawned] m1 (Kobold)",
+            "[MonsterSpawned] m2 (Kobold)",
             "[MonsterSpawned] m2 (Kobold)",
             "[PlayerAppeared] Wick",
             "[PlayerAppeared] jake3",
@@ -2111,5 +2153,197 @@ MP: 55/55";
                 .any(|c| matches!(c, ClientMessage::PlayerMoveGoal { .. })),
             "unexpected move toward dead monster: {cmds:?}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn guardian_ward_act_waits_for_server_result_and_updates_look_state() {
+        use super::Game;
+        use onlinerpg_shared::ability::{AbilityId, AbilityTimer};
+        use onlinerpg_shared::inventory::{EquipSlot, ItemInstance};
+        use onlinerpg_shared::{CharacterClass, ClientMessage, Position, ServerMessage};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let self_id = {
+            let mut s = state.lock().await;
+            let player = s.self_player.as_mut().unwrap();
+            player.class = CharacterClass::Knight;
+            let id = player.id;
+            s.self_mana = Some((10, 10));
+            s.self_equipped.insert(
+                EquipSlot::MainHand,
+                ItemInstance {
+                    instance_id: 1,
+                    item_def_id: "iron_sword".into(),
+                    quantity: 1,
+                    enchant: 0,
+                    cape_color: None,
+                    cape_texture: None,
+                    locked: false,
+                    lent: false,
+                },
+            );
+            s.self_equipped.insert(
+                EquipSlot::OffHand,
+                ItemInstance {
+                    instance_id: 2,
+                    item_def_id: "raven_shield".into(),
+                    quantity: 1,
+                    enchant: 0,
+                    cape_color: None,
+                    cape_texture: None,
+                    locked: false,
+                    lent: false,
+                },
+            );
+            id
+        };
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                if let ClientMessage::UseAbility {
+                    ability: AbilityId::GuardianWard,
+                    ..
+                } = cmd
+                {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    let mut s = sim_state.lock().await;
+                    s.push_event(ServerMessage::AbilityCooldowns {
+                        cooldowns: vec![AbilityTimer {
+                            ability: AbilityId::GuardianWard,
+                            remaining_ms: 45_000,
+                        }],
+                    });
+                    s.push_event(ServerMessage::BuffUpdate {
+                        buffs: vec![AbilityTimer {
+                            ability: AbilityId::GuardianWard,
+                            remaining_ms: 60_000,
+                        }],
+                    });
+                    s.push_event(ServerMessage::AbilityUsed {
+                        ability: AbilityId::GuardianWard,
+                        player_id: self_id,
+                        position: Position {
+                            x: 0.0,
+                            y: 0.0,
+                            z: 0.0,
+                        },
+                        floor_level: 0,
+                        targets: vec![self_id],
+                    });
+                    break;
+                }
+            }
+        });
+
+        let actions = [serde_json::json!({
+            "type": "use_ability",
+            "ability": "guardian_ward"
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        sim.await.unwrap();
+        let report = Game::report(&state, &outcome).await;
+        assert!(
+            report.contains("[GuardianWard]"),
+            "expected GuardianWard result line in act reply: {report}"
+        );
+        let world = state.lock().await.format_world_state();
+        assert!(
+            world.contains("Your ward: active for"),
+            "expected active ward status immediately after act: {world}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn move_with_then_attack_nearest_engages_closest_monster_on_arrival() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters.clear();
+            s.nearby_monsters
+                .insert("far".into(), test_monster("far", 20.0));
+            s.nearby_monsters
+                .insert("near".into(), test_monster("near", 6.0));
+        }
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut attacked = None;
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        sim_state
+                            .lock()
+                            .await
+                            .push_event(move_arrived(request_id, x, z));
+                    }
+                    ClientMessage::StartPlayerAttack { monster_id, .. } => {
+                        attacked = Some(monster_id.clone());
+                        sim_state.lock().await.push_event(monster_dead(&monster_id));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            attacked
+        });
+
+        let actions = [serde_json::json!({
+            "type": "move",
+            "x": 5.0,
+            "z": 0.0,
+            "then_attack_nearest": true
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        let attacked = sim.await.unwrap();
+        assert_eq!(outcome, "The fight is over.");
+        assert_eq!(attacked.as_deref(), Some("near"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn attack_nearest_engages_closest_monster_in_act_sequence() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters.clear();
+            s.nearby_monsters
+                .insert("far".into(), test_monster("far", 15.0));
+            s.nearby_monsters
+                .insert("near".into(), test_monster("near", 1.5));
+        }
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut attacked = None;
+            while let Some(cmd) = rx.recv().await {
+                if let ClientMessage::StartPlayerAttack { monster_id, .. } = cmd {
+                    attacked = Some(monster_id.clone());
+                    sim_state.lock().await.push_event(monster_dead(&monster_id));
+                    break;
+                }
+            }
+            attacked
+        });
+
+        let actions = [serde_json::json!({
+            "type": "attack",
+            "target": "nearest"
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        let attacked = sim.await.unwrap();
+        assert_eq!(outcome, "The fight is over.");
+        assert_eq!(attacked.as_deref(), Some("near"));
     }
 }

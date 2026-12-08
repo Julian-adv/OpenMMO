@@ -511,11 +511,16 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             position.y,
             position.z
         )),
-        ServerMessage::MonsterSpawned { monster } => Some(format!(
-            "[MonsterSpawned] {} ({})",
-            monster.id,
-            crate::monster_defs::monster_name(&monster.monster_type)
-        )),
+        ServerMessage::MonsterSpawned { monster } => {
+            if monster.is_dead() {
+                return None;
+            }
+            Some(format!(
+                "[MonsterSpawned] {} ({})",
+                monster.id,
+                crate::monster_defs::monster_name(&monster.monster_type)
+            ))
+        }
         ServerMessage::MonsterDead { monster_id, .. } => {
             Some(format!("[MonsterDead] {monster_id}"))
         }
@@ -1430,6 +1435,23 @@ mod tests {
         let prompt = build_prompt(&state, &[world, spawned], &[], &[], None, None, None, None);
         assert!(prompt.contains("Monster: Stalker [m21]"), "{prompt}");
         assert!(!prompt.contains("scp939"), "{prompt}");
+    }
+
+    #[test]
+    fn dead_monster_spawned_is_ignored() {
+        let (mut state, _rx) = test_state();
+        let mut corpse = crate::state::tests::monster("m1");
+        corpse.monster_type = "stone_golem".into();
+        corpse.health = 0;
+        corpse.state = onlinerpg_shared::MonsterState::Dead;
+        let msg = ServerMessage::MonsterSpawned { monster: corpse };
+        assert_eq!(format_event(&state, &msg), None);
+        assert_eq!(state.push_event(msg), crate::state::EventUrgency::Noise);
+        assert!(state.drain_events().is_empty());
+        assert_eq!(
+            state.nearby_monsters.get("m1").map(|m| m.state),
+            Some(onlinerpg_shared::MonsterState::Dead)
+        );
     }
 
     #[test]

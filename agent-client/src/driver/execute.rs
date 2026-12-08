@@ -18,8 +18,9 @@ use onlinerpg_shared::messages::BagLineItem;
 use onlinerpg_shared::notice_board::NoticeBoardRef;
 
 use super::action::{
-    action_to_command, asks_for_great_chest, parse_turn_tolerant, resolve_move_goal, AgentAbility,
-    AgentAction, BookmarkRef, GoalError, MoveBasis, ParsedTurn, PickupRef, Qty,
+    action_to_command, asks_for_great_chest, attack_command, parse_turn_tolerant,
+    resolve_move_goal, AgentAbility, AgentAction, BookmarkRef, GoalError, MoveBasis, ParsedTurn,
+    PickupRef, Qty,
 };
 use super::combat::{
     approach_player, chase_monster, chest_arrive_range, follow_player, no_ammo_note,
@@ -83,7 +84,7 @@ async fn execute_move_and_report(
     floor: u8,
     sprint: Option<bool>,
     stop_after: Option<u64>,
-) {
+) -> bool {
     let coords = format!("({gx:.1}, {gz:.1})");
     let dest = name.unwrap_or(&coords);
     let arrived_dest = match name {
@@ -97,6 +98,7 @@ async fn execute_move_and_report(
             s.push_agent_event(format!(
                 "[Arrived] You reached {arrived_dest}. Look around and decide your next move."
             ));
+            true
         }
         MoveResult::Blocked(LostReason::Attacked) => {
             let mut s = state.lock().await;
@@ -109,20 +111,26 @@ async fn execute_move_and_report(
                 }
             };
             s.push_agent_event(note);
+            true
         }
         MoveResult::Blocked(reason) => {
             warn!("Path blocked to {arrived_dest}");
             let mut s = state.lock().await;
             let at = s.self_player.as_ref().map(|p| p.position);
             s.push_agent_event(stopped_short_note((gx, gz), at, &reason));
+            false
         }
-        MoveResult::Died => warn!("Died on the way to {dest}"),
+        MoveResult::Died => {
+            warn!("Died on the way to {dest}");
+            false
+        }
         MoveResult::Error => {
             error!("Move error to {arrived_dest}");
             let mut s = state.lock().await;
             s.push_agent_event(format!(
                 "[MoveFailed] Something went wrong on the way to {dest}."
             ));
+            false
         }
     }
 }
@@ -241,24 +249,27 @@ async fn walk_to_sighting(
     approach: Option<Approach>,
     what: &str,
     sprint: Option<bool>,
-) {
+) -> bool {
     let Some((pos, floor, range)) = approach else {
         let mut s = state.lock().await;
         s.push_agent_event(format!(
             "[MoveFailed] {what} is no longer in this room to walk to."
         ));
-        return;
+        return false;
     };
-    let outcome = match walk_to_point(state, pos, floor, range, sprint).await {
-        ChaseResult::InRange => format!("[Arrived] You stand next to {what}."),
-        ChaseResult::Lost(loss) => {
-            format!("[MoveFailed] You did not reach {what} — {}.", loss.clause())
-        }
-        ChaseResult::Error => {
-            format!("[MoveFailed] Something went wrong walking to {what}.")
-        }
+    let (reached, outcome) = match walk_to_point(state, pos, floor, range, sprint).await {
+        ChaseResult::InRange => (true, format!("[Arrived] You stand next to {what}.")),
+        ChaseResult::Lost(loss) => (
+            false,
+            format!("[MoveFailed] You did not reach {what} — {}.", loss.clause()),
+        ),
+        ChaseResult::Error => (
+            false,
+            format!("[MoveFailed] Something went wrong walking to {what}."),
+        ),
     };
     state.lock().await.push_agent_event(outcome);
+    reached
 }
 
 /// Where a walk to a place ended, and why: it may have changed floors on
@@ -611,45 +622,64 @@ pub(super) async fn run_turn(
 
         // For attack actions, chase the monster and attack
         if let AgentAction::Attack {
-            monster_id, sprint, ..
+            monster_id,
+            sprint,
+            skill,
+            ..
         } = action
         {
-            {
+            let resolved_id = {
                 let mut s = state.lock().await;
+                let id = if monster_id.eq_ignore_ascii_case("nearest") {
+                    let Some(id) = s.nearest_combat_target() else {
+                        s.push_agent_event(
+                            "[AttackFailed] No living monster in sight to attack.".to_string(),
+                        );
+                        continue;
+                    };
+                    id
+                } else {
+                    monster_id.clone()
+                };
                 if let Some(kind) = s.missing_ammo() {
-                    info!("Agent has no {kind}, skipping attack on {monster_id}");
-                    s.push_agent_event(no_ammo_note(monster_id, kind));
+                    info!("Agent has no {kind}, skipping attack on {id}");
+                    s.push_agent_event(no_ammo_note(&id, kind));
                     continue;
                 }
-            }
-            info!("Agent attacking monster {monster_id}, chasing...");
-            match chase_monster(state, monster_id, *sprint).await {
+                id
+            };
+            info!("Agent attacking monster {resolved_id}, chasing...");
+            match chase_monster(state, &resolved_id, *sprint).await {
                 ChaseResult::InRange => {
-                    // Face the monster before attacking
                     let mut s = state.lock().await;
-                    if let Some(face_cmd) = s.face_monster_command(monster_id) {
+                    if let Some(face_cmd) = s.face_monster_command(&resolved_id) {
                         if let Err(e) = s.send_command(face_cmd).await {
                             error!("Failed to send face-monster move: {e}");
                         }
                     }
+                    let cmd = attack_command(resolved_id.clone(), skill.as_ref());
+                    if let Err(e) = s.send_command(cmd).await {
+                        error!("Failed to send attack command: {e}");
+                    }
                 }
                 ChaseResult::Lost(loss) => {
-                    warn!("Could not reach monster {monster_id} ({loss:?}), skipping attack");
+                    warn!("Could not reach monster {resolved_id} ({loss:?}), skipping attack");
                     let mut s = state.lock().await;
-                    s.push_agent_event(unreachable_note(monster_id, &loss));
+                    s.push_agent_event(unreachable_note(&resolved_id, &loss));
                     continue;
                 }
                 ChaseResult::Error => {
-                    warn!("Error while chasing monster {monster_id}, skipping attack");
+                    warn!("Error while chasing monster {resolved_id}, skipping attack");
                     let mut s = state.lock().await;
                     s.push_agent_event(format!(
-                        "[Unreachable] Could not reach monster {monster_id}: something went \
+                        "[Unreachable] Could not reach monster {resolved_id}: something went \
                          wrong on the way."
                     ));
                     continue;
                 }
             }
-            last_attack_target = Some((monster_id.clone(), *sprint));
+            last_attack_target = Some((resolved_id, *sprint));
+            continue;
         }
 
         let player_trade = match action {
@@ -706,28 +736,28 @@ pub(super) async fn run_turn(
             monster_id: target,
         } = action
         {
-            let mut s = state.lock().await;
-            let target = target.as_deref().map(str::trim).unwrap_or_default();
-            let (monster_id, target_player_id) = if target.is_empty() || s.names_self(target) {
-                (None, None)
-            } else if s.nearby_monsters.contains_key(target) {
-                (Some(target.to_string()), None)
-            } else if let Some((id, _)) = s.resolve_nearby_player(target) {
-                (None, Some(id))
-            } else {
-                s.push_agent_event(format!(
-                    "[HealingPrayerFailed] No player or monster '{target}' is nearby; nothing was sent."
-                ));
-                continue;
+            let cmd = {
+                let mut s = state.lock().await;
+                let target = target.as_deref().map(str::trim).unwrap_or_default();
+                let (monster_id, target_player_id) = if target.is_empty() || s.names_self(target) {
+                    (None, None)
+                } else if s.nearby_monsters.contains_key(target) {
+                    (Some(target.to_string()), None)
+                } else if let Some((id, _)) = s.resolve_nearby_player(target) {
+                    (None, Some(id))
+                } else {
+                    s.push_agent_event(format!(
+                        "[HealingPrayerFailed] No player or monster '{target}' is nearby; nothing was sent."
+                    ));
+                    continue;
+                };
+                onlinerpg_shared::ClientMessage::UseAbility {
+                    ability: onlinerpg_shared::ability::AbilityId::HealingPrayer,
+                    monster_id,
+                    target_player_id,
+                }
             };
-            let cmd = onlinerpg_shared::ClientMessage::UseAbility {
-                ability: onlinerpg_shared::ability::AbilityId::HealingPrayer,
-                monster_id,
-                target_player_id,
-            };
-            if let Err(e) = s.send_command(cmd).await {
-                error!("Failed to send healing_prayer: {e}");
-            }
+            send_ability_and_wait(state, cmd, "healing_prayer").await;
             continue;
         }
 
@@ -2277,10 +2307,17 @@ pub(super) async fn run_turn(
             floor,
             sprint,
             stop_on_attack,
+            then_attack_nearest,
         } = action
         {
             let sprint = *sprint;
             let stop_on_attack = *stop_on_attack;
+            let then_attack_nearest = *then_attack_nearest;
+            let start_floor = if then_attack_nearest {
+                Some(state.lock().await.self_floor_level)
+            } else {
+                None
+            };
             // A name resolves across every namespace the world state prints,
             // and that decides which mover runs.
             let named = target.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -2299,27 +2336,21 @@ pub(super) async fn run_turn(
                 None => None,
             };
 
-            // A depth names a dungeon floor: walk to the entrance, then
-            // descend to that floor's landing (a cross-floor A* from across
-            // the map would blow its node budget). Only explicit coordinates
-            // override the landing.
-            match (&resolved, depth) {
-                (Some(MoveTarget::Dungeon { id, .. }), _) => {
+            let reached_for_combat = match (resolved, *depth) {
+                (Some(MoveTarget::Dungeon { id, .. }), depth) => {
                     move_to_dungeon_floor(
                         state,
-                        *depth,
+                        depth,
                         x.zip(*z),
-                        Some(id),
+                        Some(&id),
                         sprint,
                         stop_on_attack,
                     )
-                    .await;
-                    continue;
+                    .await
                 }
-                (None, Some(_)) => {
-                    move_to_dungeon_floor(state, *depth, x.zip(*z), None, sprint, stop_on_attack)
-                        .await;
-                    continue;
+                (None, Some(d)) => {
+                    move_to_dungeon_floor(state, Some(d), x.zip(*z), None, sprint, stop_on_attack)
+                        .await
                 }
                 (Some(other), Some(d)) => {
                     let mut s = state.lock().await;
@@ -2327,17 +2358,11 @@ pub(super) async fn run_turn(
                         "[MoveFailed] \"depth\": {d} only goes with a dungeon name, but \
                          '{}' is {}. Move to it without a depth, or name a dungeon.",
                         named.unwrap_or_default(),
-                        describe_target(other)
+                        describe_target(&other)
                     ));
                     continue;
                 }
-                (_, None) => {}
-            }
-
-            match resolved {
-                // Stop a polite distance short instead of pathing onto their
-                // exact position, which would overlap the models.
-                Some(MoveTarget::Character { id, name }) => {
+                (Some(MoveTarget::Character { id, name }), None) => {
                     match approach_player(state, &id, sprint).await {
                         ChaseResult::InRange => {
                             info!("Agent walked up to {name}");
@@ -2352,6 +2377,7 @@ pub(super) async fn run_turn(
                                  right next to them. No further movement is needed to interact.",
                                 id.get()
                             ));
+                            true
                         }
                         ChaseResult::Lost(loss) => {
                             warn!("move: could not reach '{name}' ({loss:?})");
@@ -2366,6 +2392,7 @@ pub(super) async fn run_turn(
                             s.push_agent_event(format!(
                                 "[MoveFailed] You could not reach {name} — {why}."
                             ));
+                            false
                         }
                         ChaseResult::Error => {
                             error!("move: error while approaching '{name}'");
@@ -2373,39 +2400,43 @@ pub(super) async fn run_turn(
                             s.push_agent_event(format!(
                                 "[MoveFailed] Something went wrong walking to {name}."
                             ));
+                            false
                         }
                     }
                 }
-                // Walking to a monster is the same chase an attack runs, minus
-                // the swing: it closes the gap so the next attack lands.
-                Some(MoveTarget::Monster { id }) => match chase_monster(state, &id, sprint).await {
-                    ChaseResult::InRange => {
-                        info!("Agent walked up to monster {id}");
-                        let mut s = state.lock().await;
-                        if let Some(face_cmd) = s.face_monster_command(&id) {
-                            if let Err(e) = s.send_command(face_cmd).await {
-                                error!("Failed to send face-monster move: {e}");
+                (Some(MoveTarget::Monster { id }), None) => {
+                    match chase_monster(state, &id, sprint).await {
+                        ChaseResult::InRange => {
+                            info!("Agent walked up to monster {id}");
+                            let mut s = state.lock().await;
+                            if let Some(face_cmd) = s.face_monster_command(&id) {
+                                if let Err(e) = s.send_command(face_cmd).await {
+                                    error!("Failed to send face-monster move: {e}");
+                                }
                             }
+                            s.push_agent_event(format!(
+                                "[Arrived] You stand within striking distance of {id}. \
+                                 Attack it with {{\"type\": \"attack\", \"target\": \"{id}\"}}."
+                            ));
+                            true
                         }
-                        s.push_agent_event(format!(
-                            "[Arrived] You stand within striking distance of {id}. \
-                             Attack it with {{\"type\": \"attack\", \"target\": \"{id}\"}}."
-                        ));
+                        ChaseResult::Lost(loss) => {
+                            warn!("move: could not reach monster {id} ({loss:?})");
+                            let mut s = state.lock().await;
+                            s.push_agent_event(unreachable_note(&id, &loss));
+                            false
+                        }
+                        ChaseResult::Error => {
+                            error!("move: error while chasing monster {id}");
+                            let mut s = state.lock().await;
+                            s.push_agent_event(format!(
+                                "[MoveFailed] Something went wrong walking to {id}."
+                            ));
+                            false
+                        }
                     }
-                    ChaseResult::Lost(loss) => {
-                        warn!("move: could not reach monster {id} ({loss:?})");
-                        let mut s = state.lock().await;
-                        s.push_agent_event(unreachable_note(&id, &loss));
-                    }
-                    ChaseResult::Error => {
-                        error!("move: error while chasing monster {id}");
-                        let mut s = state.lock().await;
-                        s.push_agent_event(format!(
-                            "[MoveFailed] Something went wrong walking to {id}."
-                        ));
-                    }
-                },
-                Some(MoveTarget::GroundItem { instance_id, name }) => {
+                }
+                (Some(MoveTarget::GroundItem { instance_id, name }), None) => {
                     match walk_to_ground_item(state, instance_id, sprint).await {
                         ChaseResult::InRange => {
                             info!("Agent walked to ground item {name} [{instance_id}]");
@@ -2415,6 +2446,7 @@ pub(super) async fn run_turn(
                                  Take it with {{\"type\": \"pickup\", \"target\": \
                                  {instance_id}}}."
                             ));
+                            true
                         }
                         ChaseResult::Lost(loss) => {
                             let mut s = state.lock().await;
@@ -2422,36 +2454,35 @@ pub(super) async fn run_turn(
                                 "[MoveFailed] You did not reach {name} [id {instance_id}] — {}.",
                                 loss.clause()
                             ));
+                            false
                         }
                         ChaseResult::Error => {
                             let mut s = state.lock().await;
                             s.push_agent_event(format!(
                                 "[MoveFailed] Something went wrong walking to {name}."
                             ));
+                            false
                         }
                     }
                 }
-                Some(MoveTarget::Prop { prop_id }) => {
+                (Some(MoveTarget::Prop { prop_id }), None) => {
                     walk_to_sighting(
                         state,
                         prop_approach(state, prop_id).await,
                         &format!("prop {prop_id}"),
                         sprint,
                     )
-                    .await;
+                    .await
                 }
-                Some(MoveTarget::Chest { selector }) => {
+                (Some(MoveTarget::Chest { selector }), None) => {
                     match chest_approach(state, &selector).await {
                         Some((approach, label)) => {
-                            walk_to_sighting(state, Some(approach), label, sprint).await;
+                            walk_to_sighting(state, Some(approach), label, sprint).await
                         }
-                        None => {
-                            walk_to_sighting(state, None, "the selected chest", sprint).await;
-                        }
+                        None => walk_to_sighting(state, None, "the selected chest", sprint).await,
                     }
                 }
-                Some(MoveTarget::Dungeon { .. }) => unreachable!("handled above"),
-                Some(MoveTarget::Place { name, x, z, floor }) => {
+                (Some(MoveTarget::Place { name, x, z, floor }), None) => {
                     let resolved = {
                         let mut s = state.lock().await;
                         if s.self_floor_level < 0 {
@@ -2474,10 +2505,12 @@ pub(super) async fn run_turn(
                             sprint,
                             stop_after,
                         )
-                        .await;
+                        .await
+                    } else {
+                        false
                     }
                 }
-                None => {
+                (None, None) => {
                     let goal = {
                         let s = state.lock().await;
                         let pp = s.self_player.as_ref().map(|p| &p.position);
@@ -2518,7 +2551,9 @@ pub(super) async fn run_turn(
                                     sprint,
                                     stop_after,
                                 )
-                                .await;
+                                .await
+                            } else {
+                                false
                             }
                         }
                         Err(GoalError::BadDirection(dir)) => {
@@ -2530,6 +2565,7 @@ pub(super) async fn run_turn(
                                  directions (up, down, left, right, up-right, ..., 1oclock..12oclock), \
                                  or facing directions (forward, back)."
                             ));
+                            false
                         }
                         Err(GoalError::NoGoal) => {
                             warn!("move: no usable goal (x={x:?} z={z:?} dir={direction:?} dist={distance:?})");
@@ -2539,8 +2575,15 @@ pub(super) async fn run_turn(
                                  both x and z, or a direction with a distance."
                                     .to_string(),
                             );
+                            false
                         }
                     }
+                }
+            };
+            if let Some(start_floor) = start_floor.filter(|_| reached_for_combat) {
+                let floor_changed = state.lock().await.self_floor_level != start_floor;
+                if let Some(monster_id) = pick_nearest_after_move(state, floor_changed).await {
+                    last_attack_target = Some((monster_id, sprint));
                 }
             }
             continue;
@@ -2600,7 +2643,7 @@ pub(super) async fn run_turn(
             continue;
         }
 
-        {
+        let ability_cmd = {
             let mut s = state.lock().await;
             if let AgentAction::Say { message } = action {
                 if s.refuses_play_command(message) {
@@ -2624,10 +2667,20 @@ pub(super) async fn run_turn(
             }
             let player_pos = s.self_player.as_ref().map(|p| &p.position).cloned();
             if let Some(cmd) = action_to_command(action, player_pos.as_ref()) {
-                if let Err(e) = s.send_command(cmd).await {
-                    error!("Failed to send agent command: {e}");
+                if matches!(action, AgentAction::UseAbility { .. }) {
+                    Some(cmd)
+                } else {
+                    if let Err(e) = s.send_command(cmd).await {
+                        error!("Failed to send agent command: {e}");
+                    }
+                    None
                 }
+            } else {
+                None
             }
+        };
+        if let Some(cmd) = ability_cmd {
+            send_ability_and_wait(state, cmd, "agent command").await;
         }
     }
 
@@ -2742,6 +2795,53 @@ async fn reach_merchant(
     }
 }
 
+async fn send_ability_and_wait(
+    state: &Arc<Mutex<SharedState>>,
+    cmd: onlinerpg_shared::ClientMessage,
+    label: &str,
+) {
+    let wait_seen = {
+        let mut s = state.lock().await;
+        let seen = s.ability_replies;
+        let sent_before = s.action_progress().commands_sent;
+        if let Err(e) = s.send_command(cmd).await {
+            error!("Failed to send {label}: {e}");
+            None
+        } else {
+            (s.action_progress().commands_sent > sent_before).then_some(seen)
+        }
+    };
+    if let Some(seen) = wait_seen {
+        wait_for_answer(state, seen, |s| s.ability_replies).await;
+    }
+}
+
+async fn pick_nearest_after_move(
+    state: &Arc<Mutex<SharedState>>,
+    floor_changed: bool,
+) -> Option<String> {
+    let deadline =
+        floor_changed.then(|| tokio::time::Instant::now() + std::time::Duration::from_millis(250));
+    loop {
+        {
+            let mut s = state.lock().await;
+            if let Some(id) = s.nearest_combat_target() {
+                if let Some(kind) = s.missing_ammo() {
+                    info!("Agent has no {kind}, skipping post-move attack on {id}");
+                    s.push_agent_event(no_ammo_note(&id, kind));
+                    return None;
+                }
+                return Some(id);
+            }
+            if deadline.is_none_or(|d| tokio::time::Instant::now() >= d) {
+                s.push_agent_event("[Combat] No living monster in sight on arrival.".to_string());
+                return None;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
 /// Walk to a dungeon floor. `depth` counts downward from the surface (1 is the
 /// first floor below ground, 0 leaves the dungeon); the sign the LLM writes is
 /// ignored. Runs in two legs — surface approach, then descent — because a
@@ -2754,7 +2854,7 @@ async fn move_to_dungeon_floor(
     named: Option<&str>,
     sprint: Option<bool>,
     stop_on_attack: bool,
-) {
+) -> bool {
     // No depth means "walk to that entrance and stop there", which only a
     // named dungeon can ask for.
     let depth = depth.map(|d| d.unsigned_abs().min(u8::MAX as u32) as u8);
@@ -2762,14 +2862,14 @@ async fn move_to_dungeon_floor(
     let (dungeon, outside, floor_level, stop_after) = {
         let mut s = state.lock().await;
         let Some(position) = s.self_player.as_ref().map(|p| p.position) else {
-            return;
+            return false;
         };
         if depth == Some(0) && s.self_floor_level >= 0 {
             s.push_agent_event(
                 "[Arrived] You are already above ground — there is no dungeon to leave."
                     .to_string(),
             );
-            return;
+            return true;
         }
         let dungeon = {
             let world = s.world_cache.read().unwrap();
@@ -2782,7 +2882,7 @@ async fn move_to_dungeon_floor(
         };
         let Some(dungeon) = dungeon else {
             s.push_agent_event("[MoveFailed] There is no dungeon here to go into.".to_string());
-            return;
+            return false;
         };
         if depth.is_some_and(|d| d > dungeon.max_depth()) {
             s.push_agent_event(format!(
@@ -2790,7 +2890,7 @@ async fn move_to_dungeon_floor(
                 dungeon.name,
                 dungeon.max_depth()
             ));
-            return;
+            return false;
         }
         s.request_dungeon_doors_here();
         let outside = !dungeon.footprint_contains(position.x, position.z);
@@ -2803,6 +2903,7 @@ async fn move_to_dungeon_floor(
     // opposite of what happened.
     if depth.is_none() && floor_level < 0 {
         let mut s = state.lock().await;
+        let ok = !outside;
         s.push_agent_event(if outside {
             format!(
                 "[MoveFailed] You are on floor {} of another dungeon. Come back up with \
@@ -2818,7 +2919,7 @@ async fn move_to_dungeon_floor(
                 floor_level.abs()
             )
         });
-        return;
+        return ok;
     }
 
     // Leg 1: get onto the dungeon's own grid on the surface.
@@ -2839,7 +2940,7 @@ async fn move_to_dungeon_floor(
             match execute_move(state, x, z, floor, sprint, stop_after).await {
                 MoveResult::Blocked(LostReason::Attacked) => {
                     push_dungeon_attack_stop(state, &dungeon.name).await;
-                    return;
+                    return true;
                 }
                 MoveResult::Blocked(_) => {
                     warn!("Could not reach the {} entrance", dungeon.name);
@@ -2848,9 +2949,9 @@ async fn move_to_dungeon_floor(
                         "[MoveFailed] You could not reach the entrance of {}.",
                         dungeon.name
                     ));
-                    return;
+                    return false;
                 }
-                MoveResult::Died => return,
+                MoveResult::Died => return false,
                 MoveResult::Arrived | MoveResult::Error => {}
             }
         }
@@ -2860,7 +2961,7 @@ async fn move_to_dungeon_floor(
                 info!("Agent left {}", dungeon.name);
                 let mut s = state.lock().await;
                 s.push_agent_event(format!("[Arrived] You are back outside {}.", dungeon.name));
-                return;
+                return true;
             }
             None => {
                 info!("Agent reached the {} entrance", dungeon.name);
@@ -2872,7 +2973,7 @@ async fn move_to_dungeon_floor(
                     dungeon.max_depth(),
                     dungeon.name
                 ));
-                return;
+                return true;
             }
             Some(_) => {}
         }
@@ -2891,7 +2992,7 @@ async fn move_to_dungeon_floor(
     let mut final_result = MoveResult::Arrived;
     while cur_depth != depth {
         let Some((next, pos, floor)) = dungeon.step_towards(cur_depth, depth) else {
-            return;
+            return false;
         };
         final_result = execute_move(state, pos.x, pos.z, floor, sprint, stop_after).await;
         match final_result {
@@ -2912,7 +3013,7 @@ async fn move_to_dungeon_floor(
             .await;
         } else if start_depth == depth {
             let Some(landing) = dungeon.arrival_position(depth) else {
-                return;
+                return false;
             };
             final_result = execute_move(
                 state,
@@ -2933,9 +3034,11 @@ async fn move_to_dungeon_floor(
                 "[Arrived] You are on floor {depth} of {}.",
                 dungeon.name
             ));
+            true
         }
         MoveResult::Blocked(LostReason::Attacked) => {
             push_dungeon_attack_stop(state, &dungeon.name).await;
+            true
         }
         MoveResult::Blocked(_) => {
             warn!("Descent to {} floor {depth} blocked", dungeon.name);
@@ -2945,8 +3048,9 @@ async fn move_to_dungeon_floor(
                  sealed. Try a floor closer to where you are.",
                 dungeon.name
             ));
+            false
         }
-        MoveResult::Died => {}
+        MoveResult::Died => false,
         MoveResult::Error => {
             error!("Descent to {} floor {depth} errored", dungeon.name);
             let mut s = state.lock().await;
@@ -2954,6 +3058,7 @@ async fn move_to_dungeon_floor(
                 "[MoveFailed] Something went wrong on the way to floor {depth} of {}.",
                 dungeon.name
             ));
+            false
         }
     }
 }

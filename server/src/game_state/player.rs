@@ -191,6 +191,30 @@ impl super::GameState {
         }
     }
 
+    pub(crate) async fn publish_effect_with_actor(
+        &self,
+        actor: &PlayerId,
+        position: &Position,
+        floor_level: i8,
+        msg: ServerMessage,
+    ) {
+        let Some(bytes) = super::encode_server_msg(&msg) else {
+            return;
+        };
+        {
+            let channels = self.direct_channels.read().await;
+            if let Some(tx) = channels.get(actor) {
+                let _ = tx.send(bytes.clone());
+            }
+        }
+        self.interest_lock().publish_effect_encoded(
+            onlinerpg_shared::interest::SubjectArea::point(*position, floor_level),
+            &msg,
+            &bytes,
+            Some(actor),
+        );
+    }
+
     pub async fn register_player_character(
         &self,
         player_id: &PlayerId,
