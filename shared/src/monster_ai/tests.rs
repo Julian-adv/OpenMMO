@@ -2660,3 +2660,51 @@ fn a_slow_reacting_brain_watches_instead_of_wandering() {
     );
     assert_eq!(idle.position, start);
 }
+
+#[test]
+fn stagger_expiry_without_targets_emits_idle_move() {
+    let mut brain = make_brain();
+    let mut rng = SmallRng::seed_from_u64(42);
+    let tree = chase_tree();
+    let players = attacker_at(15.0, 10.0);
+    brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+    assert_eq!(brain.state(), AiState::Chase);
+    assert!(!brain.waypoints.is_empty());
+
+    let hit_cmds = brain.handle_hit_with_behavior_tree(&1.into(), true, 1);
+    assert!(matches!(
+        hit_cmds.as_slice(),
+        [AiCommand::Move {
+            state: MonsterState::Hit,
+            ..
+        }]
+    ));
+
+    let before_expiry = brain.tick_with_behavior_tree(
+        DEFAULT_HIT_STAGGER_MS - 1.0,
+        &[],
+        &[],
+        &tree,
+        &DirectPath,
+        &mut rng,
+    );
+    assert!(before_expiry.is_empty());
+    assert_eq!(brain.state(), AiState::Hit);
+
+    let after_expiry = brain.tick_with_behavior_tree(1.0, &[], &[], &tree, &DirectPath, &mut rng);
+    assert_eq!(brain.state(), AiState::Idle);
+    assert!(brain.waypoints.is_empty());
+    assert!(
+        matches!(
+            after_expiry.as_slice(),
+            [AiCommand::Move {
+                state: MonsterState::Idle,
+                position,
+                target_position,
+                chasing: None,
+                ..
+            }] if *position == brain.position && *target_position == brain.position
+        ),
+        "expected Idle sync after stagger ended, got {after_expiry:?}"
+    );
+}

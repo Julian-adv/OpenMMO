@@ -506,7 +506,7 @@ fn is_door_state(message: &ServerMessage, id: &DoorId, open: bool) -> bool {
         if *door == id.to_string() && *is_open == Some(open))
 }
 
-fn drain(rx: &mut DirectRx) -> Vec<ServerMessage> {
+pub(crate) fn drain(rx: &mut DirectRx) -> Vec<ServerMessage> {
     let mut msgs = Vec::new();
     while let Ok(msg) = rx.try_recv() {
         msgs.push(msg);

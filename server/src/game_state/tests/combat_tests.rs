@@ -1976,3 +1976,79 @@ async fn back_attacks_on_an_engaged_monster_are_not_guaranteed() {
     }
     assert!(crits < 20);
 }
+
+#[tokio::test]
+async fn out_of_range_attack_resyncs_stationary_monster_on_rejection() {
+    let game_state = make_test_game_state("out_of_range_resync");
+    let player_id = pid("attacker");
+    game_state
+        .add_player(make_player("attacker", 0.0, 0.0))
+        .await;
+    let mut rx = game_state.register_direct_channel(&player_id).await;
+
+    let idle_pos = pos(3.5);
+    let mut running = make_monster("running_monster", pos(3.5), 0);
+    running.state = MonsterState::Run;
+    {
+        let mut monsters = game_state.monsters.write().await;
+        monsters.insert(
+            "idle_monster".to_string(),
+            make_monster("idle_monster", idle_pos, 0),
+        );
+        monsters.insert("running_monster".to_string(), running);
+    }
+
+    game_state
+        .broadcast_player_attack(&player_id, "idle_monster".to_string())
+        .await;
+    let msgs = drain(&mut rx);
+    let reject_idx = msgs
+        .iter()
+        .position(|m| {
+            matches!(
+                m,
+                ServerMessage::PlayerAttackRejected {
+                    monster_id,
+                    reason: AttackRejectReason::OutOfRange,
+                } if monster_id == "idle_monster"
+            )
+        })
+        .expect("OutOfRange rejection must be sent");
+    let moved_idx = msgs
+        .iter()
+        .position(|m| {
+            matches!(
+                m,
+                ServerMessage::MonsterMoved {
+                    monster_id,
+                    position,
+                    state: MonsterState::Idle,
+                    target_position,
+                    chasing: None,
+                    ..
+                } if monster_id == "idle_monster"
+                    && *position == idle_pos
+                    && *target_position == idle_pos
+            )
+        })
+        .expect("stationary monster must be resynced on OutOfRange");
+    assert!(reject_idx < moved_idx);
+
+    game_state
+        .broadcast_player_attack(&player_id, "running_monster".to_string())
+        .await;
+    let msgs = drain(&mut rx);
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| matches!(m, ServerMessage::MonsterMoved { .. })),
+        "moving monster must not have its interpolation snapped: {msgs:?}"
+    );
+    assert!(msgs.iter().any(|m| matches!(
+        m,
+        ServerMessage::PlayerAttackRejected {
+            monster_id,
+            reason: AttackRejectReason::OutOfRange,
+        } if monster_id == "running_monster"
+    )));
+}

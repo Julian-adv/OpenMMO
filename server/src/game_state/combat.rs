@@ -964,11 +964,24 @@ impl super::GameState {
                 if let Some(audit) = audit {
                     audit.finish(reason.to_string(), Some(detail), None);
                 }
+                let resync = if matches!(reason, AttackRejectReason::OutOfRange) {
+                    self.monsters
+                        .read()
+                        .await
+                        .get(&monster_id)
+                        .filter(|m| m.state.is_stationary())
+                        .map(super::monster_ai::stationary_monster_moved)
+                } else {
+                    None
+                };
                 self.send_direct_message(
                     player_id,
                     ServerMessage::PlayerAttackRejected { monster_id, reason },
                 )
                 .await;
+                if let Some(msg) = resync {
+                    self.send_direct_message(player_id, msg).await;
+                }
                 return false;
             }
         };
