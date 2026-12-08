@@ -244,6 +244,28 @@ impl super::GameState {
         self.character_session_lock.lock().await
     }
 
+    pub(crate) const SESSION_REPLACEMENT_COOLDOWN: std::time::Duration =
+        std::time::Duration::from_secs(2);
+
+    fn replacement_cooldown_remaining(
+        session: &super::AccountSession,
+        now: tokio::time::Instant,
+    ) -> Option<std::time::Duration> {
+        let replaced_at = session.replaced_at?;
+        let elapsed = now.saturating_duration_since(replaced_at);
+        (elapsed < Self::SESSION_REPLACEMENT_COOLDOWN)
+            .then(|| Self::SESSION_REPLACEMENT_COOLDOWN - elapsed)
+    }
+
+    pub(crate) async fn account_replacement_cooldown(
+        &self,
+        account_name: &str,
+    ) -> Option<std::time::Duration> {
+        let sessions = self.account_sessions.read().await;
+        let session = sessions.get(&account_name.to_ascii_lowercase())?;
+        Self::replacement_cooldown_remaining(session, tokio::time::Instant::now())
+    }
+
     #[cfg(test)]
     pub(crate) async fn register_account_session(
         &self,
@@ -254,6 +276,7 @@ impl super::GameState {
         let _sessions = self.character_session_lock.lock().await;
         self.register_account_session_locked(account_name, kick_tx, auth)
             .await
+            .expect("test session registration blocked by replacement cooldown")
     }
 
     /// Body of `register_account_session` for callers already holding
@@ -264,19 +287,41 @@ impl super::GameState {
         account_name: &str,
         kick_tx: mpsc::UnboundedSender<KickNotice>,
         auth: &AuthService,
-    ) -> u64 {
+    ) -> Result<u64, std::time::Duration> {
+        use std::collections::hash_map::Entry;
         use std::sync::atomic::Ordering;
 
-        let session_id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
         let key = account_name.to_ascii_lowercase();
-        let replaced = self.account_sessions.write().await.insert(
-            key,
-            super::AccountSession {
-                id: session_id,
-                player_id: None,
-                kick_tx,
-            },
-        );
+        let (session_id, replaced) = {
+            let mut sessions = self.account_sessions.write().await;
+            match sessions.entry(key) {
+                Entry::Occupied(mut entry) => {
+                    let now = tokio::time::Instant::now();
+                    if let Some(remaining) = Self::replacement_cooldown_remaining(entry.get(), now)
+                    {
+                        return Err(remaining);
+                    }
+                    let session_id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
+                    let replaced = entry.insert(super::AccountSession {
+                        id: session_id,
+                        player_id: None,
+                        kick_tx,
+                        replaced_at: Some(now),
+                    });
+                    (session_id, Some(replaced))
+                }
+                Entry::Vacant(entry) => {
+                    let session_id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
+                    entry.insert(super::AccountSession {
+                        id: session_id,
+                        player_id: None,
+                        kick_tx,
+                        replaced_at: None,
+                    });
+                    (session_id, None)
+                }
+            }
+        };
 
         if let Some(replaced) = replaced {
             info!("Replacing active session for account '{}'", account_name);
@@ -294,7 +339,7 @@ impl super::GameState {
             }
         }
 
-        session_id
+        Ok(session_id)
     }
 
     /// The account's character in the world, if a session is playing one.

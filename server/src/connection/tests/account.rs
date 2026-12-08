@@ -182,3 +182,96 @@ fn operator_only_classes_are_refused_for_players() {
         .require_selectable_class(&CharacterClass::Merchant)
         .is_ok());
 }
+
+async fn login_ok(game_state: &GameState, auth: &AuthService, account: &str) -> ConnectionState {
+    let mut state = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
+    let responses = finish_auth(game_state, auth, &mut state, account.to_string(), false).await;
+    assert!(matches!(
+        responses.as_slice(),
+        [ServerMessage::AuthSuccess { .. }]
+    ));
+    state
+}
+
+fn assert_kicked(state: &mut ConnectionState) {
+    assert!(matches!(
+        state.account_rx.as_mut().unwrap().try_recv(),
+        Ok(kick) if matches!(kick.message, ServerMessage::Kicked { .. })
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn rapid_second_session_replacement_is_blocked_until_cooldown_or_disconnect() {
+    let game_state = crate::game_state::tests::make_test_game_state("rapid_replace");
+    let auth = crate::game_state::tests::make_test_auth("rapid_replace");
+    let account = auth.login_npc("npc_rapid_replace").unwrap();
+
+    let mut first = login_ok(&game_state, &auth, &account).await;
+    let mut second = login_ok(&game_state, &auth, &account).await;
+    assert_kicked(&mut first);
+
+    let mut third = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
+    let refused = finish_auth(&game_state, &auth, &mut third, account.clone(), false).await;
+    assert!(matches!(
+        refused.as_slice(),
+        [ServerMessage::AuthError { message }] if message.contains("wait a moment")
+    ));
+    assert!(third.account_name.is_none());
+    assert!(second.account_rx.as_mut().unwrap().try_recv().is_err());
+
+    tokio::time::advance(GameState::SESSION_REPLACEMENT_COOLDOWN).await;
+    let fourth = login_ok(&game_state, &auth, &account).await;
+    assert_kicked(&mut second);
+
+    game_state
+        .end_account_session(&account, fourth.account_session_id.unwrap(), &auth)
+        .await;
+    let _fifth = login_ok(&game_state, &auth, &account).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn deferred_claim_respects_replacement_cooldown_and_retries_after() {
+    let game_state = crate::game_state::tests::make_test_game_state("rapid_claim");
+    let auth = crate::game_state::tests::make_test_auth("rapid_claim");
+    let account = auth.login_npc("npc_rapid_claim").unwrap();
+
+    let _first = login_ok(&game_state, &auth, &account).await;
+    let mut second = login_ok(&game_state, &auth, &account).await;
+    let player = crate::game_state::tests::make_player("hero", 0.0, 0.0);
+    let pid = player.id;
+    game_state.add_player(player).await;
+    assert!(
+        game_state
+            .attach_player_to_account_session(&account, second.account_session_id.unwrap(), pid)
+            .await
+    );
+
+    let mut third = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
+    assert!(matches!(
+        finish_auth(&game_state, &auth, &mut third, account.clone(), false)
+            .await
+            .as_slice(),
+        [ServerMessage::AuthSuccess {
+            playing: Some(_),
+            ..
+        }]
+    ));
+    assert!(third.deferred_kick_tx.is_some());
+
+    let refused = claim_account_session(&game_state, &auth, &mut third)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        refused.as_slice(),
+        [ServerMessage::AuthError { message }] if message.contains("wait a moment")
+    ));
+    assert!(third.deferred_kick_tx.is_some());
+    assert!(second.account_rx.as_mut().unwrap().try_recv().is_err());
+
+    tokio::time::advance(GameState::SESSION_REPLACEMENT_COOLDOWN).await;
+    assert!(claim_account_session(&game_state, &auth, &mut third)
+        .await
+        .is_ok());
+    assert!(third.deferred_kick_tx.is_none());
+    assert_kicked(&mut second);
+}

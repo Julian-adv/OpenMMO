@@ -327,6 +327,7 @@ struct AccountSession {
     id: u64,
     player_id: Option<PlayerId>,
     kick_tx: mpsc::UnboundedSender<KickNotice>,
+    replaced_at: Option<tokio::time::Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

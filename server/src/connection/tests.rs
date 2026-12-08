@@ -1,4 +1,4 @@
-use super::account::finish_auth;
+use super::account::{claim_account_session, finish_auth};
 #[cfg(debug_assertions)]
 use super::auth_context::{dev_login_secret, parse_dev_login};
 use super::*;
