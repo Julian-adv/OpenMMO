@@ -507,6 +507,8 @@
   "characterCreate.rollRequired": "먼저 주사위를 굴려 능력치를 정해 주세요.",
   "characterCreate.createFailed": "캐릭터를 생성하지 못했습니다.",
   "characterCreate.missingCharacterData": "캐릭터가 생성되었지만 캐릭터 정보를 받지 못했습니다.",
+  "characterCreate.reconnecting": "서버에 다시 연결하는 중입니다. 잠시만 기다려 주세요.",
+  "characterCreate.rerollAfterReconnect": "연결이 복구되었습니다. 능력치를 다시 굴려 주세요.",
   "class.knight": "기사",
   "class.barbarian": "야만용사",
   "class.rogue": "도적",

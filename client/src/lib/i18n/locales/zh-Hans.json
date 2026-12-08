@@ -507,6 +507,8 @@
   "characterCreate.rollRequired": "请先掷骰生成属性。",
   "characterCreate.createFailed": "创建角色失败。",
   "characterCreate.missingCharacterData": "角色已创建，但未收到角色数据。",
+  "characterCreate.reconnecting": "正在重新连接服务器，请稍候...",
+  "characterCreate.rerollAfterReconnect": "连接已恢复，请重新掷骰生成属性。",
   "class.knight": "骑士",
   "class.barbarian": "野蛮人",
   "class.rogue": "盗贼",

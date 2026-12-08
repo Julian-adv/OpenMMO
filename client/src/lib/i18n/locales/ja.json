@@ -507,6 +507,8 @@
   "characterCreate.rollRequired": "先にダイスを振って能力値を決めてください。",
   "characterCreate.createFailed": "キャラクターを作成できませんでした。",
   "characterCreate.missingCharacterData": "キャラクターは作成されましたが、キャラクター情報を受信できませんでした。",
+  "characterCreate.reconnecting": "サーバーに再接続しています。しばらくお待ちください。",
+  "characterCreate.rerollAfterReconnect": "接続が復旧しました。能力値をもう一度振り直してください。",
   "class.knight": "騎士",
   "class.barbarian": "蛮族",
   "class.rogue": "盗賊",

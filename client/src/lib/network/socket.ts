@@ -155,6 +155,7 @@ class NetworkManager {
   /// Reset per socket: the handshake is per connection, not per session.
   private handshakeSent = false
   private authenticated = false
+  private reconnectAuthCleanup: (() => void) | null = null
   /// Server refused this build at the handshake. Reconnecting cannot fix a
   /// stale bundle, so every path stops trying until the page is reloaded.
   private refusedPermanently = false
@@ -168,6 +169,7 @@ class NetworkManager {
   readonly playerRespawned = createEvent<(playerId: number) => void>()
   readonly authSuccess = createEvent<(payload: AuthSuccessPayload) => void>()
   readonly authError = createEvent<(message: string) => void>()
+  readonly authStateChanged = createEvent<(authenticated: boolean) => void>()
   readonly joinSuccess = createEvent<() => void>()
   readonly watchWaiting = createEvent<() => void>()
   readonly watchTarget = createEvent<(character: AccountCharacter) => void>()
@@ -200,7 +202,8 @@ class NetworkManager {
   constructor() {
     // Reset backoff only after authentication succeeds.
     this.authSuccess.on(() => {
-      this.authenticated = true
+      this.lastAuthErrorMessage = null
+      this.setAuthenticated(true)
       this.reconnectAttempts = 0
       this.lastKickReason = null
       // This build is current, so a later refusal deserves its own reload.
@@ -211,8 +214,8 @@ class NetworkManager {
       }
     })
     this.authError.on((message) => {
-      this.authenticated = false
       this.lastAuthErrorMessage = message
+      this.setAuthenticated(false)
     })
     // The reason arrives as a message just before the close frame that says
     // what to do about it, so hold it for the handler that has the code.
@@ -256,7 +259,49 @@ class NetworkManager {
     }
   }
 
-  connect(serverUrl?: string) {
+  isAuthenticated(): boolean {
+    return this.authenticated
+  }
+
+  private setAuthenticated(value: boolean) {
+    if (this.authenticated === value) return
+    this.authenticated = value
+    this.authStateChanged.emit(value)
+  }
+
+  private clearReconnectAuth() {
+    this.reconnectAuthCleanup?.()
+    this.reconnectAuthCleanup = null
+  }
+
+  private beginReconnectAuth(socket: WebSocket, googleIdToken: string) {
+    if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
+    if (this.authenticated || this.reconnectAuthCleanup) return
+
+    const unsubSuccess = this.authSuccess.on(() => {
+      this.clearReconnectAuth()
+      if (this.lastCharacterId) {
+        // The scene stayed mounted, so a rejoin has nothing to load.
+        void this.requestEnterGame(this.lastCharacterId).then((result) => {
+          if (result.ok) this.sendWorldReady()
+        })
+      }
+    })
+    // Prompt for sign-in when the cached token is no longer valid.
+    const unsubError = this.authError.on((message) => {
+      this.clearReconnectAuth()
+      console.warn('Reconnect auth failed:', message)
+      this.disconnect()
+      this.kicked.emit('Your session expired. Please sign in again.')
+    })
+    this.reconnectAuthCleanup = () => {
+      unsubSuccess()
+      unsubError()
+    }
+    this.authenticateWithGoogle(googleIdToken)
+  }
+
+  connect(serverUrl?: string, reconnectToken?: string) {
     if (this.refusedPermanently) {
       console.warn('Not connecting: the server refused this client build')
       return
@@ -281,19 +326,25 @@ class NetworkManager {
     }
 
     console.log('Attempting to connect to:', targetUrl)
+    this.clearReconnectAuth()
     this.handshakeSent = false
-    this.authenticated = false
     this.lastAuthErrorMessage = null
-    this.socket = new WebSocket(targetUrl)
-    this.socket.binaryType = 'arraybuffer'
+    this.setAuthenticated(false)
+    const socket = new WebSocket(targetUrl)
+    this.socket = socket
+    socket.binaryType = 'arraybuffer'
 
-    this.socket.onopen = () => {
+    socket.onopen = () => {
+      if (this.socket !== socket) return
       console.log('Connected to server')
       // Mandatory first message. Sending it here covers the idle case; the
       // send path calls ensureHandshake() too, so a first message that races
       // this callback still goes out second.
       void this.ensureWasm().then(() => {
-        if (this.socket?.readyState === WebSocket.OPEN) this.ensureHandshake()
+        if (this.socket !== socket || socket.readyState !== WebSocket.OPEN)
+          return
+        this.ensureHandshake()
+        if (reconnectToken) this.beginReconnectAuth(socket, reconnectToken)
       })
       gameStore.update((state) => ({ ...state, isConnected: true }))
       serverNotice.set(null)
@@ -304,7 +355,12 @@ class NetworkManager {
       }
     }
 
-    this.socket.onclose = (event) => {
+    socket.onclose = (event) => {
+      if (this.socket !== socket) return
+      const closeError = this.lastAuthErrorMessage
+      this.clearReconnectAuth()
+      this.lastAuthErrorMessage = null
+      this.setAuthenticated(false)
       clearWatchMarker()
       resetTeleportEffects()
       worldView.synchronized = false
@@ -328,7 +384,7 @@ class NetworkManager {
           this.reconnectTimer = null
         }
         serverNotice.set(
-          (desynced ? this.lastKickReason : this.lastAuthErrorMessage) ??
+          (desynced ? this.lastKickReason : closeError) ??
             'This client is out of date. Please reload the page.'
         )
         reloadOnceForStaleBuild()
@@ -340,12 +396,14 @@ class NetworkManager {
       }
     }
 
-    this.socket.onerror = (error) => {
+    socket.onerror = (error) => {
+      if (this.socket !== socket) return
       console.error('WebSocket error:', error)
       this.handleReconnect()
     }
 
-    this.socket.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (this.socket !== socket) return
       try {
         const bytes = new Uint8Array(event.data as ArrayBuffer)
         const message = deserialize_server_message(bytes)
@@ -380,7 +438,8 @@ class NetworkManager {
   }
 
   private handleReconnect() {
-    if (this.refusedPermanently || this.reconnectTimer) return
+    if (this.refusedPermanently || this.reconnectTimer || !getApiAuthToken())
+      return
 
     if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
       serverNotice.set('Lost connection to the server. Please reload the page.')
@@ -392,7 +451,7 @@ class NetworkManager {
     console.log(
       `Reconnection attempt ${this.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`
     )
-    this.reconnectTimer = setTimeout(async () => {
+    this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       monsterManager.reset()
       remotePlayerManager.reset()
@@ -411,36 +470,16 @@ class NetworkManager {
         this.rewatch()
         return
       }
-      this.connect()
       const googleIdToken = getApiAuthToken()
       if (!googleIdToken) return
 
-      const opened = await this.waitForSocketOpen(5000)
-      if (!opened) return
-
-      this.authenticateWithGoogle(googleIdToken)
-      let unsubSuccess = () => {}
-      let unsubError = () => {}
-      const cleanup = () => {
-        unsubSuccess()
-        unsubError()
+      this.connect(undefined, googleIdToken)
+      if (this.socket?.readyState === WebSocket.OPEN) {
+        const openSocket = this.socket
+        void this.ensureWasm().then(() => {
+          this.beginReconnectAuth(openSocket, googleIdToken)
+        })
       }
-      unsubSuccess = this.authSuccess.on(() => {
-        cleanup()
-        if (this.lastCharacterId) {
-          // The scene stayed mounted, so a rejoin has nothing to load.
-          void this.requestEnterGame(this.lastCharacterId).then((result) => {
-            if (result.ok) this.sendWorldReady()
-          })
-        }
-      })
-      // Prompt for sign-in when the cached token is no longer valid.
-      unsubError = this.authError.on((message) => {
-        cleanup()
-        console.warn('Reconnect auth failed:', message)
-        this.disconnect()
-        this.kicked.emit('Your session expired. Please sign in again.')
-      })
     }, delay)
   }
 
@@ -1733,7 +1772,8 @@ class NetworkManager {
   /// Call on logout/kick, not on transient disconnects (which must reconnect).
   clearSession() {
     setWatchMode(false)
-    this.authenticated = false
+    this.clearReconnectAuth()
+    this.setAuthenticated(false)
     this.lastCharacterId = null
     setApiAuthToken(null)
   }
@@ -1782,48 +1822,74 @@ class NetworkManager {
     )
   }
 
+  private async requestAuthenticatedCharacter<
+    T extends { ok: boolean; message?: string },
+  >(
+    timeoutMessage: string,
+    msg: ClientMessage,
+    subscribe: (
+      settle: (result: T) => void,
+      onCleanup: (unsub: () => void) => void
+    ) => void
+  ): Promise<T> {
+    await this.ensureWasm()
+    if (!this.isConnected()) {
+      return { ok: false, message: 'Socket is not connected' } as T
+    }
+    if (!this.authenticated) {
+      return { ok: false, message: 'Authenticate first' } as T
+    }
+
+    return this.requestWithTimeout(
+      8000,
+      timeoutMessage,
+      (settle, onCleanup) => {
+        subscribe(settle, onCleanup)
+        onCleanup(
+          this.characterError.on((message) => {
+            settle({ ok: false, message } as T)
+          })
+        )
+        onCleanup(
+          this.authStateChanged.on((authenticated) => {
+            if (!authenticated) {
+              settle({
+                ok: false,
+                message: this.lastAuthErrorMessage ?? 'Socket is not connected',
+              } as T)
+            }
+          })
+        )
+        return {
+          send: () => this.sendAndSerialize(msg),
+          notSentResult: { ok: false, message: 'Socket is not connected' } as T,
+        }
+      }
+    )
+  }
+
   async requestCreateCharacter(
     characterName: string,
     characterClass: CharacterClass,
     gender: Gender,
     appearance: CharacterAppearance = { face: 'default', hair: 'crop' }
   ): Promise<{ ok: boolean; message?: string; character?: AccountCharacter }> {
-    await this.ensureWasm()
-    if (!this.isConnected()) {
-      return { ok: false, message: 'Socket is not connected' }
-    }
-
-    return this.requestWithTimeout(
-      8000,
+    return this.requestAuthenticatedCharacter(
       'Character creation timed out',
+      {
+        CreateCharacter: {
+          character_name: characterName,
+          character_class: characterClass,
+          gender,
+          appearance,
+        },
+      },
       (settle, onCleanup) => {
         onCleanup(
           this.characterCreated.on((character) => {
             settle({ ok: true, character })
           })
         )
-        onCleanup(
-          this.characterError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        onCleanup(
-          this.authError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        return {
-          send: () =>
-            this.sendAndSerialize({
-              CreateCharacter: {
-                character_name: characterName,
-                character_class: characterClass,
-                gender,
-                appearance,
-              },
-            }),
-          notSentResult: { ok: false, message: 'Socket is not connected' },
-        }
       }
     )
   }
@@ -1838,17 +1904,16 @@ class NetworkManager {
     deletionDueAt?: number | null
     deleted?: boolean
   }> {
-    await this.ensureWasm()
-    if (!this.isConnected()) {
-      return { ok: false, message: 'Socket is not connected' }
-    }
-    if (!this.authenticated) {
-      return { ok: false, message: 'Authenticate first' }
-    }
-
-    return this.requestWithTimeout(
-      8000,
+    return this.requestAuthenticatedCharacter(
       'Character deletion timed out',
+      cancel
+        ? { CancelCharacterDeletion: { character_id: characterId } }
+        : {
+            DeleteCharacter: {
+              character_id: characterId,
+              confirm_name: confirmName,
+            },
+          },
       (settle, onCleanup) => {
         onCleanup(
           this.characterDeletionChanged.on((payload) => {
@@ -1862,30 +1927,6 @@ class NetworkManager {
             if (deletedId === characterId) settle({ ok: true, deleted: true })
           })
         )
-        onCleanup(
-          this.characterError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        onCleanup(
-          this.authError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        return {
-          send: () =>
-            this.sendAndSerialize(
-              cancel
-                ? { CancelCharacterDeletion: { character_id: characterId } }
-                : {
-                    DeleteCharacter: {
-                      character_id: characterId,
-                      confirm_name: confirmName,
-                    },
-                  }
-            ),
-          notSentResult: { ok: false, message: 'Socket is not connected' },
-        }
       }
     )
   }
@@ -1894,14 +1935,11 @@ class NetworkManager {
     characterClass: CharacterClass,
     gender: Gender
   ): Promise<RollCharacterStatsResult> {
-    await this.ensureWasm()
-    if (!this.isConnected()) {
-      return { ok: false, message: 'Socket is not connected' }
-    }
-
-    return this.requestWithTimeout(
-      8000,
+    return this.requestAuthenticatedCharacter(
       'Stat roll timed out',
+      {
+        RollCharacterStats: { character_class: characterClass, gender },
+      },
       (settle, onCleanup) => {
         onCleanup(
           this.characterStatsRolled.on((result) => {
@@ -1912,23 +1950,6 @@ class NetworkManager {
             })
           })
         )
-        onCleanup(
-          this.characterError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        onCleanup(
-          this.authError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        return {
-          send: () =>
-            this.sendAndSerialize({
-              RollCharacterStats: { character_class: characterClass, gender },
-            }),
-          notSentResult: { ok: false, message: 'Socket is not connected' },
-        }
       }
     )
   }
@@ -1937,40 +1958,20 @@ class NetworkManager {
     characterId: number,
     newName: string
   ): Promise<{ ok: boolean; message?: string; name?: string }> {
-    await this.ensureWasm()
-    if (!this.isConnected()) {
-      return { ok: false, message: 'Socket is not connected' }
-    }
-
-    return this.requestWithTimeout(
-      8000,
+    return this.requestAuthenticatedCharacter(
       'Character rename timed out',
+      {
+        RenameCharacter: {
+          character_id: characterId,
+          new_name: newName,
+        },
+      },
       (settle, onCleanup) => {
         onCleanup(
           this.characterRenamed.on(({ name }) => {
             settle({ ok: true, name })
           })
         )
-        onCleanup(
-          this.characterError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        onCleanup(
-          this.authError.on((message) => {
-            settle({ ok: false, message })
-          })
-        )
-        return {
-          send: () =>
-            this.sendAndSerialize({
-              RenameCharacter: {
-                character_id: characterId,
-                new_name: newName,
-              },
-            }),
-          notSentResult: { ok: false, message: 'Socket is not connected' },
-        }
       }
     )
   }
@@ -2022,6 +2023,9 @@ class NetworkManager {
   // --- Connection management ---
 
   disconnect() {
+    this.clearReconnectAuth()
+    this.lastAuthErrorMessage = null
+    this.setAuthenticated(false)
     clearWatchMarker()
     resetTeleportEffects()
     worldView.synchronized = false

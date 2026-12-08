@@ -46,6 +46,24 @@ class TestWebSocket {
   close() {
     this.readyState = TestWebSocket.CLOSED
   }
+
+  closeWith(code = 1000, reason = '') {
+    this.close()
+    this.onclose?.({ code, reason })
+  }
+}
+
+function useTestSocket() {
+  beforeEach(async () => {
+    vi.stubGlobal('WebSocket', TestWebSocket)
+    await networkManager.ensureWasm()
+    networkManager.connect('ws://test')
+  })
+
+  afterEach(() => {
+    networkManager.disconnect()
+    vi.unstubAllGlobals()
+  })
 }
 
 const authenticate = () =>
@@ -64,16 +82,7 @@ async function expectBlocked(cancel = false) {
 }
 
 describe('character deletion authentication', () => {
-  beforeEach(async () => {
-    vi.stubGlobal('WebSocket', TestWebSocket)
-    await networkManager.ensureWasm()
-    networkManager.connect('ws://test')
-  })
-
-  afterEach(() => {
-    networkManager.disconnect()
-    vi.unstubAllGlobals()
-  })
+  useTestSocket()
 
   it.each([false, true])(
     'blocks deletion (cancel=%s) until the open socket is authenticated',
@@ -117,8 +126,7 @@ describe('character deletion authentication', () => {
 
   it('requires fresh authentication after a connection closes and reopens', async () => {
     authenticate()
-    TestWebSocket.current.close()
-    TestWebSocket.current.onclose?.({ code: 1000, reason: '' })
+    TestWebSocket.current.closeWith(1000)
     networkManager.connect()
     await expectBlocked()
   })
@@ -131,16 +139,7 @@ describe('character deletion authentication', () => {
 })
 
 describe('movement during teleport', () => {
-  beforeEach(async () => {
-    vi.stubGlobal('WebSocket', TestWebSocket)
-    await networkManager.ensureWasm()
-    networkManager.connect('ws://test')
-  })
-
-  afterEach(() => {
-    networkManager.disconnect()
-    vi.unstubAllGlobals()
-  })
+  useTestSocket()
 
   it('drops goals and keyboard movement while allowing stop and fresh movement after arrival', () => {
     const goal = { request_id: 1, x: 10, z: 20, y: 3.1, sprinting: false }
@@ -250,5 +249,125 @@ describe('automatic rejoin', () => {
     await vi.runOnlyPendingTimersAsync()
     expect(sent()).toContainEqual(expect.stringContaining('Authenticate'))
     expect(sent()).not.toContainEqual(expect.stringContaining('EnterGame'))
+  })
+
+  it('authenticates a reconnect socket that opens after more than 5 seconds', async () => {
+    class SlowWebSocket extends TestWebSocket {
+      constructor() {
+        super()
+        this.readyState = TestWebSocket.CONNECTING
+      }
+
+      open() {
+        this.readyState = TestWebSocket.OPEN
+        this.onopen?.()
+      }
+    }
+
+    authenticate()
+    const states: boolean[] = []
+    const unsub = networkManager.authStateChanged.on((authed) =>
+      states.push(authed)
+    )
+
+    try {
+      vi.stubGlobal('WebSocket', SlowWebSocket)
+      TestWebSocket.current.closeWith(1006)
+      expect(states).toEqual([false])
+
+      await vi.runOnlyPendingTimersAsync()
+      const slowSocket = TestWebSocket.current as SlowWebSocket
+      expect(slowSocket.readyState).toBe(TestWebSocket.CONNECTING)
+
+      await vi.advanceTimersByTimeAsync(8000)
+      slowSocket.open()
+      await vi.waitFor(() =>
+        expect(sent()).toContainEqual(expect.stringContaining('Authenticate'))
+      )
+
+      authenticate()
+      expect(states).toEqual([false, true])
+    } finally {
+      unsub()
+    }
+  })
+
+  it('does not open a reconnect socket when no auth token is cached', async () => {
+    const socketsCreated = vi.fn()
+    class CountingWebSocket extends TestWebSocket {
+      constructor() {
+        super()
+        socketsCreated()
+      }
+    }
+
+    vi.stubGlobal('WebSocket', CountingWebSocket)
+    setApiAuthToken(null)
+    TestWebSocket.current.closeWith(1006)
+    await vi.runOnlyPendingTimersAsync()
+    expect(socketsCreated).not.toHaveBeenCalled()
+  })
+})
+
+describe('character creation and stat roll authentication', () => {
+  useTestSocket()
+
+  it('blocks create, roll, and rename until authenticated', async () => {
+    expect(
+      await networkManager.requestRollCharacterStats('knight', 'male')
+    ).toEqual({
+      ok: false,
+      message: 'Authenticate first',
+    })
+    expect(
+      await networkManager.requestCreateCharacter('Hero', 'knight', 'male')
+    ).toEqual({
+      ok: false,
+      message: 'Authenticate first',
+    })
+    expect(await networkManager.requestRenameCharacter(1, 'Hero')).toEqual({
+      ok: false,
+      message: 'Authenticate first',
+    })
+    expect(TestWebSocket.current.send).not.toHaveBeenCalled()
+  })
+
+  it('preserves AuthError messages for in-flight character requests', async () => {
+    authenticate()
+    const create = networkManager.requestCreateCharacter(
+      'Hero',
+      'knight',
+      'male'
+    )
+    await Promise.resolve()
+
+    networkManager.authError.emit('Account suspended')
+
+    expect(await create).toEqual({
+      ok: false,
+      message: 'Account suspended',
+    })
+  })
+
+  it('settles in-flight create and roll requests immediately when the socket closes', async () => {
+    authenticate()
+    const create = networkManager.requestCreateCharacter(
+      'Hero',
+      'knight',
+      'male'
+    )
+    const roll = networkManager.requestRollCharacterStats('knight', 'male')
+    await Promise.resolve()
+
+    TestWebSocket.current.closeWith(1000)
+
+    expect(await create).toEqual({
+      ok: false,
+      message: 'Socket is not connected',
+    })
+    expect(await roll).toEqual({
+      ok: false,
+      message: 'Socket is not connected',
+    })
   })
 })

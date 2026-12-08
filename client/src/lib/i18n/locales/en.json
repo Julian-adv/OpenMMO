@@ -507,6 +507,8 @@
   "characterCreate.rollRequired": "Roll attributes first",
   "characterCreate.createFailed": "Failed to create character",
   "characterCreate.missingCharacterData": "Character created but no character data returned",
+  "characterCreate.reconnecting": "Reconnecting to server. Please wait...",
+  "characterCreate.rerollAfterReconnect": "Connection was restored. Please roll attributes again.",
   "class.knight": "Knight",
   "class.barbarian": "Barbarian",
   "class.rogue": "Rogue",
