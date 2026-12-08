@@ -1975,4 +1975,141 @@ MP: 55/55";
             );
         }
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_walks_to_last_seen_spot_and_reacquires_monster_removed_at_sight_edge() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("edge".into(), test_monster("edge", 32.0));
+            s.push_event(ServerMessage::MonsterRemoved {
+                monster_id: "edge".into(),
+            });
+            assert!(!s.monster_alive("edge"));
+            assert!(s.recent_monster("edge").is_some());
+        }
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut reacquired = false;
+            let mut attacked = false;
+            for _ in 0..20 {
+                let Some(cmd) = rx.recv().await else {
+                    break;
+                };
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        let mut s = sim_state.lock().await;
+                        s.push_event(move_arrived(request_id, x, z));
+                        if !reacquired {
+                            reacquired = true;
+                            s.push_event(ServerMessage::MonsterSpawned {
+                                monster: test_monster("edge", 33.0),
+                            });
+                        }
+                    }
+                    ClientMessage::StartPlayerAttack { monster_id, .. } => {
+                        assert_eq!(monster_id, "edge");
+                        attacked = true;
+                        sim_state.lock().await.push_event(monster_dead("edge"));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            (reacquired, attacked)
+        });
+
+        let outcome = Game::fight(&state, "edge", None, None, false, &HashMap::new()).await;
+        let (reacquired, attacked) = sim.await.unwrap();
+        assert_eq!(outcome, "The fight is over.");
+        assert!(reacquired, "expected walk toward last-seen position");
+        assert!(attacked, "expected attack after reacquiring monster");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_ends_as_gone_when_last_seen_monster_is_absent_on_arrival() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("gone".into(), test_monster("gone", 10.0));
+            s.push_event(ServerMessage::MonsterRemoved {
+                monster_id: "gone".into(),
+            });
+        }
+
+        let walked = Arc::new(AtomicBool::new(false));
+        let attacked = Arc::new(AtomicBool::new(false));
+        let sim_state = Arc::clone(&state);
+        let sim_walked = Arc::clone(&walked);
+        let sim_attacked = Arc::clone(&attacked);
+        let sim = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        sim_walked.store(true, Ordering::Relaxed);
+                        sim_state
+                            .lock()
+                            .await
+                            .push_event(move_arrived(request_id, x, z));
+                    }
+                    ClientMessage::StartPlayerAttack { .. } => {
+                        sim_attacked.store(true, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        let outcome = Game::fight(&state, "gone", None, None, false, &HashMap::new()).await;
+        sim.abort();
+        assert_eq!(outcome, "The fight is over.");
+        assert!(walked.load(Ordering::Relaxed));
+        assert!(!attacked.load(Ordering::Relaxed));
+        assert!(state.lock().await.recent_monster("gone").is_none());
+        let events = Game::take_events(&mut *state.lock().await);
+        assert!(events.contains("gone is no longer there"), "{events}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_does_not_chase_dead_monster_after_removal() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("dead".into(), test_monster("dead", 10.0));
+            s.push_event(monster_dead("dead"));
+            s.push_event(ServerMessage::MonsterRemoved {
+                monster_id: "dead".into(),
+            });
+        }
+
+        let outcome = Game::fight(&state, "dead", None, None, false, &HashMap::new()).await;
+        assert_eq!(outcome, "The fight is over.");
+        let cmds = drain_commands(&mut rx);
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, ClientMessage::PlayerMoveGoal { .. })),
+            "unexpected move toward dead monster: {cmds:?}"
+        );
+    }
 }

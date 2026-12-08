@@ -271,7 +271,26 @@ pub(crate) struct PickupOutcome {
 }
 
 pub const WATCH_MARKER_TTL: std::time::Duration = std::time::Duration::from_secs(120);
+pub const RECENT_MONSTER_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_RECENT_MONSTERS: usize = 64;
 pub const DEFAULT_CAMERA_YAW: f32 = -std::f32::consts::FRAC_PI_4;
+
+#[derive(Debug, Clone, Copy)]
+struct RecentMonster {
+    position: Position,
+    floor_level: i8,
+    seen_at: tokio::time::Instant,
+}
+
+impl RecentMonster {
+    fn is_fresh(&self, now: tokio::time::Instant) -> bool {
+        now.saturating_duration_since(self.seen_at) < RECENT_MONSTER_TTL
+    }
+
+    fn is_active(&self, floor_level: i8) -> bool {
+        self.floor_level == floor_level && self.seen_at.elapsed() < RECENT_MONSTER_TTL
+    }
+}
 
 const COMPASS_16: [&str; 16] = [
     "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW",
@@ -637,6 +656,7 @@ pub struct SharedState {
     pub combat_notify: Arc<Notify>,
     active_monster_skills: HashMap<String, ActiveMonsterSkill>,
     next_skill_cast_id: u64,
+    recent_monsters: HashMap<String, RecentMonster>,
     ability_ready_at: HashMap<AbilityId, tokio::time::Instant>,
     buff_expires_at: HashMap<AbilityId, tokio::time::Instant>,
     /// Notified when an urgent event arrives
@@ -837,6 +857,7 @@ impl SharedState {
             combat_notify: Arc::new(Notify::new()),
             active_monster_skills: HashMap::new(),
             next_skill_cast_id: 0,
+            recent_monsters: HashMap::new(),
             ability_ready_at: HashMap::new(),
             buff_expires_at: HashMap::new(),
             urgent_notify: Arc::new(Notify::new()),
@@ -868,6 +889,62 @@ impl SharedState {
         self.active_monster_skills
             .values()
             .find(|cast| cast.cast_id == cast_id && now < cast.settle_at())
+    }
+
+    pub(super) fn remember_recent_monster(&mut self, monster_id: String, monster: Monster) {
+        if monster.state == MonsterState::Dead || monster.floor_level != self.self_floor_level {
+            return;
+        }
+        let now = tokio::time::Instant::now();
+        let entry = RecentMonster {
+            position: monster.position,
+            floor_level: monster.floor_level,
+            seen_at: now,
+        };
+        if let Some(slot) = self.recent_monsters.get_mut(&monster_id) {
+            *slot = entry;
+            return;
+        }
+        if self.recent_monsters.len() >= MAX_RECENT_MONSTERS {
+            self.recent_monsters.retain(|_, r| r.is_fresh(now));
+            if self.recent_monsters.len() >= MAX_RECENT_MONSTERS {
+                if let Some(oldest) = self
+                    .recent_monsters
+                    .iter()
+                    .min_by_key(|(_, r)| r.seen_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    self.recent_monsters.remove(&oldest);
+                }
+            }
+        }
+        self.recent_monsters.insert(monster_id, entry);
+    }
+
+    pub fn recent_monster(&self, monster_id: &str) -> Option<(Position, i8)> {
+        self.recent_monsters
+            .get(monster_id)
+            .filter(|r| r.is_active(self.self_floor_level))
+            .map(|r| (r.position, r.floor_level))
+    }
+
+    pub fn chase_monster_location(&self, monster_id: &str) -> Option<(Position, i8, bool)> {
+        if let Some(m) = self.live_monster(monster_id) {
+            return Some((m.position, m.floor_level, true));
+        }
+        self.recent_monster(monster_id)
+            .map(|(pos, floor)| (pos, floor, false))
+    }
+
+    pub fn recent_monster_id_ci(&self, asked: &str) -> Option<String> {
+        self.recent_monsters
+            .iter()
+            .find(|(id, r)| id.eq_ignore_ascii_case(asked) && r.is_active(self.self_floor_level))
+            .map(|(id, _)| id.clone())
+    }
+
+    pub fn forget_recent_monster(&mut self, monster_id: &str) {
+        self.recent_monsters.remove(monster_id);
     }
 
     pub fn active_watch_marker(&self) -> Option<&WatchMarker> {

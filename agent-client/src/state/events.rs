@@ -494,6 +494,7 @@ impl SharedState {
                     drop(world);
                     self.nearby_players.clear();
                     self.nearby_monsters.clear();
+                    self.recent_monsters.clear();
                     self.active_monster_skills.clear();
                     self.ground_items.clear();
                     self.campfires.clear();
@@ -632,6 +633,7 @@ impl SharedState {
                 self.ability_ready_at.clear();
                 self.buff_expires_at.clear();
                 self.active_monster_skills.clear();
+                self.recent_monsters.clear();
                 self.player_trade = Default::default();
                 self.set_self_fishing(false);
                 self.fishing_retry_at = None;
@@ -891,6 +893,7 @@ impl SharedState {
             } => {
                 self.nearby_players = players.iter().map(|p| (p.id, p.clone())).collect();
                 self.nearby_monsters = monsters.clone();
+                self.recent_monsters.clear();
                 self.ground_items.clear();
                 for item in ground_items {
                     self.remember_ground_item(item.clone());
@@ -1370,11 +1373,13 @@ impl SharedState {
                 }
             }
             ServerMessage::MonsterSpawned { monster } => {
+                self.recent_monsters.remove(&monster.id);
                 self.nearby_monsters
                     .insert(monster.id.clone(), monster.clone());
             }
             ServerMessage::MonsterDead { monster_id, .. } => {
                 self.combat_monsters.remove(monster_id);
+                self.recent_monsters.remove(monster_id);
                 let had_skill = self.active_monster_skills.remove(monster_id).is_some();
                 if let Some(monster) = self.nearby_monsters.get_mut(monster_id) {
                     monster.health = 0;
@@ -1392,7 +1397,9 @@ impl SharedState {
             ServerMessage::MonsterRemoved { monster_id } => {
                 self.combat_monsters.remove(monster_id);
                 let had_skill = self.active_monster_skills.remove(monster_id).is_some();
-                self.forget_monster(monster_id);
+                if let Some((id, monster)) = self.forget_monster(monster_id) {
+                    self.remember_recent_monster(id, monster);
+                }
                 if had_skill
                     || self
                         .active_auto_attack
@@ -1405,6 +1412,7 @@ impl SharedState {
             ServerMessage::PlayerAttackRejected { monster_id, reason } => {
                 self.last_attack_rejected = Some((monster_id.clone(), *reason));
                 if matches!(reason, onlinerpg_shared::AttackRejectReason::InvalidTarget) {
+                    self.recent_monsters.remove(monster_id);
                     self.forget_monster(monster_id);
                     self.combat_notify.notify_one();
                 }

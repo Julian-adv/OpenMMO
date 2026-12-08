@@ -19,6 +19,8 @@ use crate::state::{SharedState, WorldCache};
 
 const APPROACH_RANGE: f32 = 1.0;
 
+const LAST_SEEN_ARRIVE_RANGE: f32 = 2.0;
+
 const PICKUP_ARRIVE_RANGE: f32 = 2.0;
 /// The server stands bodies on a 1 m grid, so a walk to an exact point can
 /// end up to half a cell diagonal away from it.
@@ -93,29 +95,37 @@ struct Tuning {
 }
 
 impl WalkTo<'_> {
-    fn position(&self, s: &SharedState) -> Option<Position> {
-        match self {
-            Self::Monster(id) => s.live_monster(id).map(|m| m.position),
-            Self::Character(id) => s.nearby_players.get(*id).map(|p| p.position),
-            Self::GroundItem(id) => s.ground_item(*id).map(|i| i.position),
-            Self::Point { pos, .. } => Some(*pos),
-            Self::Place { x, z, .. } | Self::Schedule { x, z, .. } => Some(Position {
-                x: *x,
-                y: 0.0,
-                z: *z,
-            }),
-        }
-    }
-
-    fn floor(&self, s: &SharedState) -> u8 {
-        let level = match self {
-            Self::Monster(id) => s.nearby_monsters.get(*id).map(|m| m.floor_level),
-            Self::Character(id) => s.nearby_players.get(*id).map(|p| p.floor_level),
-            Self::GroundItem(id) => s.ground_item(*id).map(|i| i.floor_level),
-            Self::Point { floor_level, .. } => Some(*floor_level),
-            Self::Place { floor, .. } | Self::Schedule { floor, .. } => return *floor,
+    fn resolve(&self, s: &SharedState) -> Option<(Position, u8, bool)> {
+        let (pos, level, is_live) = match self {
+            Self::Monster(id) => s.chase_monster_location(id)?,
+            Self::Character(id) => {
+                let p = s.nearby_players.get(*id)?;
+                (p.position, p.floor_level, true)
+            }
+            Self::GroundItem(id) => {
+                let i = s.ground_item(*id)?;
+                (i.position, i.floor_level, true)
+            }
+            Self::Point {
+                pos, floor_level, ..
+            } => (*pos, *floor_level, true),
+            Self::Place { x, z, floor } | Self::Schedule { x, z, floor } => {
+                return Some((
+                    Position {
+                        x: *x,
+                        y: 0.0,
+                        z: *z,
+                    },
+                    *floor,
+                    true,
+                ));
+            }
         };
-        onlinerpg_shared::dungeon::passability_floor_for_level(level.unwrap_or(0))
+        Some((
+            pos,
+            onlinerpg_shared::dungeon::passability_floor_for_level(level),
+            is_live,
+        ))
     }
 
     fn tuning(&self, s: &SharedState) -> Tuning {
@@ -320,9 +330,11 @@ async fn walk_inner(
             shortcut_checked = true;
             let target = {
                 let s = state.lock().await;
-                (s.passability_floor() == to.floor(&s) && !s.schedule_combat_active())
-                    .then(|| to.position(&s))
+                (!s.schedule_combat_active())
+                    .then(|| to.resolve(&s))
                     .flatten()
+                    .filter(|(_, floor, _)| s.passability_floor() == *floor)
+                    .map(|(pos, _, _)| pos)
             };
             if let Some(target) = target {
                 if doors_opened < tuning.max_doors
@@ -365,14 +377,13 @@ async fn walk_inner(
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         }
-        let Some(target) = to.position(&s) else {
+        let Some((target, target_floor, is_live)) = to.resolve(&s) else {
             return Walked::Lost(LostReason::TargetGone);
         };
         let Some(me) = s.self_player.as_ref().filter(|p| p.health > 0) else {
             return Walked::Lost(LostReason::PlayerDied);
         };
         let delta = PlanarDelta::between(&me.position, &target);
-        let target_floor = to.floor(&s);
         let server_floor =
             onlinerpg_shared::dungeon::passability_floor_for_level(s.self_floor_level);
         let current_floor = s.passability_floor();
@@ -382,7 +393,21 @@ async fn walk_inner(
                 s.move_status,
                 Some(MoveStatus::Moving | MoveStatus::Searching)
             );
-        if (!schedule || already_stopped)
+        let status = (request_id == Some(s.move_request_id))
+            .then_some(s.move_status)
+            .flatten();
+        if let (false, WalkTo::Monster(id)) = (is_live, to) {
+            let arrived_at_last_seen = status == Some(MoveStatus::Arrived)
+                && request_is_final
+                && last_goal.is_some_and(|(x, z)| {
+                    let goal = s.clamp_goal_to_floor(target.x, target.z, server_floor);
+                    PlanarDelta::xz(x, z, goal.0, goal.1).dist <= REROUTE_THRESHOLD
+                });
+            if on_target_floor && (delta.dist <= LAST_SEEN_ARRIVE_RANGE || arrived_at_last_seen) {
+                s.forget_recent_monster(id);
+                return Walked::Lost(LostReason::TargetGone);
+            }
+        } else if (!schedule || already_stopped)
             && delta.dist <= tuning.arrive_range
             && on_target_floor
             && !(tuning.needs_clear_line && s.attack_line_blocked(target.x, target.z))
@@ -392,9 +417,6 @@ async fn walk_inner(
         if delta.dist > tuning.max_distance {
             return Walked::Lost(LostReason::TooFar(delta.dist));
         }
-        let status = (request_id == Some(s.move_request_id))
-            .then_some(s.move_status)
-            .flatten();
         if request_id.is_some() && request_id != Some(s.move_request_id) {
             return Walked::Lost(LostReason::Desynced);
         }

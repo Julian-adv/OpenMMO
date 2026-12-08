@@ -392,3 +392,54 @@ async fn furniture_positions_change_only_on_server_approval_and_exit() {
     assert_eq!(s.self_player.as_ref().unwrap().position, exit);
     assert!(s.self_player.as_ref().unwrap().object_id.is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn recently_removed_live_monster_remains_addressable_until_dead_expired_or_floor_changed() {
+    let (mut s, _rx) = targetable_state();
+
+    // Live monster drifts out of sight -> remembered and addressable via move target.
+    s.push_event(ServerMessage::MonsterRemoved {
+        monster_id: "m21".into(),
+    });
+    assert!(s.live_monster("m21").is_none());
+    assert!(s.recent_monster("m21").is_some());
+    assert_eq!(
+        s.resolve_move_target("M21"),
+        Ok(MoveTarget::Monster { id: "m21".into() })
+    );
+
+    // Dead monster removed -> never remembered.
+    s.push_event(ServerMessage::MonsterDead {
+        monster_id: "m27".into(),
+        dropped_weapon_item_def_id: None,
+    });
+    s.push_event(ServerMessage::MonsterRemoved {
+        monster_id: "m27".into(),
+    });
+    assert!(s.recent_monster("m27").is_none());
+    assert_eq!(
+        s.resolve_move_target("m27"),
+        Err(MoveTargetError::MonsterGone { id: "m27".into() })
+    );
+
+    // Floor change clears remembered monsters from the old floor.
+    s.adopt_floor_level(-1);
+    assert!(s.recent_monster("m21").is_none());
+    assert_eq!(
+        s.resolve_move_target("m21"),
+        Err(MoveTargetError::MonsterGone { id: "m21".into() })
+    );
+
+    // TTL expiration drops stale sightings.
+    s.adopt_floor_level(0);
+    s.push_event(ServerMessage::MonsterSpawned {
+        monster: monster("m33"),
+    });
+    s.push_event(ServerMessage::MonsterRemoved {
+        monster_id: "m33".into(),
+    });
+    assert!(s.recent_monster("m33").is_some());
+    tokio::time::advance(crate::state::RECENT_MONSTER_TTL + std::time::Duration::from_secs(1))
+        .await;
+    assert!(s.recent_monster("m33").is_none());
+}
