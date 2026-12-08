@@ -560,6 +560,8 @@
   "fishing.junk": "{{name}} 낚시에 성공했습니다.",
   "combat.hit": "주사위 {{roll}}: 명중! 피해 {{damage}}!",
   "combat.critical": "주사위 {{roll}}: 치명타! 피해 {{damage}}!",
+  "combat.weaknessHit": "주사위 {{roll}}: 약점 명중! 피해 {{damage}}!",
+  "combat.weaknessCritical": "주사위 {{roll}}: 약점 치명타! 피해 {{damage}}!",
   "combat.miss": "주사위 {{roll}}: 빗나감!",
   "combat.missLabel": "빗나감",
   "currency.copperGained": "+{{amount, copper}}",

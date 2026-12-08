@@ -560,6 +560,8 @@
   "fishing.junk": "{{name}}を釣り上げました。",
   "combat.hit": "出目{{roll}}：命中！ {{damage}}ダメージ！",
   "combat.critical": "出目{{roll}}：会心の一撃！ {{damage}}ダメージ！",
+  "combat.weaknessHit": "出目{{roll}}：弱点命中！ {{damage}}ダメージ！",
+  "combat.weaknessCritical": "出目{{roll}}：弱点会心の一撃！ {{damage}}ダメージ！",
   "combat.miss": "出目{{roll}}：ミス！",
   "combat.missLabel": "ミス",
   "currency.copperGained": "+{{amount, copper}}",

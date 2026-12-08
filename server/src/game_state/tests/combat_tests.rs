@@ -2052,3 +2052,51 @@ async fn out_of_range_attack_resyncs_stationary_monster_on_rejection() {
         } if monster_id == "running_monster"
     )));
 }
+
+#[tokio::test]
+async fn weapon_weakness_marks_effective_hits_and_boosts_damage() {
+    for (weapon, monster_type, expected_effective) in [
+        ("morningstar", "skeleton", true),
+        ("greatclub", "skeleton_knight", true),
+        ("miner_pickaxe", "skeleton", false),
+        ("iron_sword", "skeleton", false),
+        ("morningstar", "stone_golem", true),
+        ("miner_pickaxe", "stone_golem", true),
+        ("foreman_pickaxe", "mine_crystal", true),
+        ("foreman_pickaxe", "garden_statue", true),
+        ("iron_sword", "stone_golem", false),
+    ] {
+        let game = make_test_game_state(&format!("weakness_{weapon}_{monster_type}"));
+        let mut rx = setup_archer(&game, weapon, attrs_with(100, 10)).await;
+        let id = pid("archer");
+        let mut monster = make_monster("target", at(1.0), 0);
+        monster.monster_type = monster_type.to_string();
+        monster.health = 1000;
+        monster.max_health = 1000;
+        game.monsters.write().await.insert("target".into(), monster);
+
+        game.broadcast_player_attack(&id, "target".into()).await;
+        let attacked = drain(&mut rx)
+            .into_iter()
+            .find_map(|m| match m {
+                ServerMessage::PlayerAttacked {
+                    hit,
+                    damage,
+                    effective,
+                    ..
+                } => Some((hit, damage, effective)),
+                _ => None,
+            })
+            .expect("PlayerAttacked broadcast");
+        assert!(attacked.0, "{weapon} vs {monster_type} should hit");
+        assert_eq!(attacked.2, expected_effective, "{weapon} vs {monster_type}");
+        // STR 100 gives +45 mod; normal min is 46, weakness min is 69.
+        if expected_effective {
+            assert!(
+                attacked.1 >= 69,
+                "{weapon} vs {monster_type} damage {}",
+                attacked.1
+            );
+        }
+    }
+}

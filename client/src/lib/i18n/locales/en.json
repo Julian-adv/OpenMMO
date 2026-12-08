@@ -560,6 +560,8 @@
   "fishing.junk": "You fished up {{name}}.",
   "combat.hit": "rolled {{roll}}: HIT for {{damage}} damage!",
   "combat.critical": "rolled {{roll}}: CRITICAL HIT for {{damage}} damage!",
+  "combat.weaknessHit": "rolled {{roll}}: WEAKNESS HIT for {{damage}} damage!",
+  "combat.weaknessCritical": "rolled {{roll}}: WEAKNESS CRITICAL HIT for {{damage}} damage!",
   "combat.miss": "rolled {{roll}}: MISSED!",
   "combat.missLabel": "Miss",
   "currency.copperGained": "+{{amount, copper}}",

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use agent_client::driver::{
@@ -10,15 +10,17 @@ use agent_client::driver::{
     run_actions, tick_combat, walk_stopping_on_attack, LostReason, SkillReaction,
     SkillReactionOutcome, SkillReactions, WalkTo, Walked,
 };
+use agent_client::dungeon::Dungeon;
 use agent_client::google_auth::{
     home_dir, resolve_cache_path, DeviceSignIn, GoogleAuth, GoogleAuthConfig,
 };
 use agent_client::session::{self, AuthSource, Session, World};
 use agent_client::state::SharedState;
 use agent_client::ws::ClientIdentity;
+use onlinerpg_shared::dungeon::cell_center;
 use onlinerpg_shared::entity::ClientKind;
 use onlinerpg_shared::messages::strip_command;
-use onlinerpg_shared::{ClientMessage, ServerMessage};
+use onlinerpg_shared::{ClientMessage, Position, ServerMessage};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
@@ -173,6 +175,188 @@ fn parse_time_command(message: &str) -> Option<Result<(u8, u8), &'static str>> {
     let hour = h_str.parse::<u8>().unwrap_or(23).min(23);
     let minute = m_str.map_or(0, |m| m.parse::<u8>().unwrap_or(59).min(59));
     Some(Ok((hour, minute)))
+}
+
+const TP_USAGE: &str =
+    "Usage: /tp <x> <z> [y] | /tp <place|dungeon[-boss]> | /tp <dungeon> <floor>";
+const SNOWPEAK_POS: Position = Position {
+    x: -1078.0,
+    y: 0.0,
+    z: 5067.0,
+};
+
+static SPAWN_POS: LazyLock<Position> = LazyLock::new(|| {
+    #[derive(serde::Deserialize)]
+    struct WorldSpawn {
+        #[serde(rename = "spawnPosition")]
+        spawn_position: SpawnCoords,
+    }
+    #[derive(serde::Deserialize)]
+    struct SpawnCoords {
+        x: f32,
+        z: f32,
+    }
+    let world: WorldSpawn =
+        serde_json::from_str(include_str!("../../data-src/world.json")).expect("world.json");
+    Position {
+        x: world.spawn_position.x,
+        y: 0.0,
+        z: world.spawn_position.z,
+    }
+});
+
+enum TpAction {
+    List(String),
+    Teleport { position: Position, label: String },
+}
+
+fn match_dungeons<'a>(token: &str, dungeons: &'a [Arc<Dungeon>]) -> Vec<&'a Arc<Dungeon>> {
+    let lower = token.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix('d') {
+        if let Ok(index) = rest.parse::<usize>() {
+            if let Some(d) = index.checked_sub(1).and_then(|i| dungeons.get(i)) {
+                return vec![d];
+            }
+        }
+    }
+    let exact: Vec<_> = dungeons.iter().filter(|d| d.id == lower).collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    dungeons
+        .iter()
+        .filter(|d| d.id.split('_').any(|word| word == lower))
+        .collect()
+}
+
+fn resolve_unique_dungeon<'a>(
+    token: &str,
+    dungeons: &'a [Arc<Dungeon>],
+    kind: &str,
+    shown: &str,
+) -> Result<&'a Arc<Dungeon>, String> {
+    let matches = match_dungeons(token, dungeons);
+    if matches.len() == 1 {
+        return Ok(matches[0]);
+    }
+    let ids = dungeons
+        .iter()
+        .map(|d| d.id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(format!("Unknown {kind} '{shown}'. Dungeons: {ids}"))
+}
+
+fn dungeon_short_names(dungeons: &[Arc<Dungeon>]) -> Vec<&str> {
+    let lasts: Vec<&str> = dungeons
+        .iter()
+        .map(|d| d.id.rsplit('_').next().unwrap_or(d.id.as_str()))
+        .collect();
+    dungeons
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let shared = lasts
+                .iter()
+                .enumerate()
+                .any(|(j, l)| j != i && *l == lasts[i]);
+            if shared {
+                d.id.split('_').next().unwrap_or(d.id.as_str())
+            } else {
+                lasts[i]
+            }
+        })
+        .collect()
+}
+
+fn parse_tp_coords(parts: &[&str]) -> Option<Position> {
+    if parts.len() != 2 && parts.len() != 3 {
+        return None;
+    }
+    let x: f32 = parts[0].parse().ok()?;
+    let z: f32 = parts[1].parse().ok()?;
+    let y: f32 = parts.get(2).map_or(Ok(0.0), |s| s.parse()).ok()?;
+    let pos = Position { x, y, z };
+    pos.is_finite().then_some(pos)
+}
+
+fn resolve_tp_command(args: &str, dungeons: &[Arc<Dungeon>]) -> Result<TpAction, String> {
+    let trimmed = args.trim();
+    if trimmed.is_empty() {
+        let shorts = dungeon_short_names(dungeons);
+        let mut out = format!("{TP_USAGE}\nDestinations: spawn, snowpeak");
+        for (i, (d, short)) in dungeons.iter().zip(&shorts).enumerate() {
+            let _ = write!(out, ", {short}/d{} ({} floors)", i + 1, d.max_depth());
+        }
+        return Ok(TpAction::List(out));
+    }
+
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if let Some(position) = parse_tp_coords(&parts) {
+        return Ok(TpAction::Teleport {
+            position,
+            label: format!("({:.1}, {:.1}, {:.1})", position.x, position.y, position.z),
+        });
+    }
+
+    if parts.len() == 1 {
+        let lower = parts[0].to_ascii_lowercase();
+        if lower == "spawn" {
+            return Ok(TpAction::Teleport {
+                position: *SPAWN_POS,
+                label: "spawn".to_string(),
+            });
+        }
+        if lower == "snowpeak" {
+            return Ok(TpAction::Teleport {
+                position: SNOWPEAK_POS,
+                label: "snowpeak".to_string(),
+            });
+        }
+        let (base, boss) = match lower.strip_suffix("-boss") {
+            Some(base) => (base, true),
+            None => (lower.as_str(), false),
+        };
+        let d = resolve_unique_dungeon(base, dungeons, "destination", trimmed)?;
+        if boss {
+            let last = d
+                .layouts()
+                .last()
+                .ok_or_else(|| format!("{} has no floors", d.id))?;
+            let spawn = last
+                .spawns
+                .iter()
+                .find(|s| s.is_boss)
+                .ok_or_else(|| format!("{} has no boss room", d.id))?;
+            let position = cell_center(&d.entrance, last.depth, (spawn.x, spawn.z));
+            return Ok(TpAction::Teleport {
+                position,
+                label: format!("{} boss (floor {})", d.name, last.depth),
+            });
+        }
+        let position = Position {
+            x: d.entrance.x,
+            y: 0.0,
+            z: d.entrance.z,
+        };
+        return Ok(TpAction::Teleport {
+            position,
+            label: format!("{} entrance", d.name),
+        });
+    }
+
+    if parts.len() == 2 && parts[0].parse::<f32>().is_err() {
+        let d = resolve_unique_dungeon(parts[0], dungeons, "dungeon", parts[0])?;
+        let bad_floor = || format!("{} has floors 1..={}", d.id, d.max_depth());
+        let floor: u8 = parts[1].parse().map_err(|_| bad_floor())?;
+        let position = d.arrival_position(floor).ok_or_else(bad_floor)?;
+        return Ok(TpAction::Teleport {
+            position,
+            label: format!("{} floor {floor}", d.name),
+        });
+    }
+
+    Err(TP_USAGE.to_string())
 }
 
 fn lines_of(view: &str) -> HashSet<String> {
@@ -1073,6 +1257,26 @@ impl Game {
                 )
                 .await;
         }
+        if let Some(args) = strip_command(&message, "/tp") {
+            let state = self.state().await?;
+            let action = {
+                let s = state.lock().await;
+                anyhow::ensure!(s.self_is_admin, "only admin characters may use /tp");
+                let wc = s.world_cache.read().unwrap();
+                resolve_tp_command(args, wc.all_dungeons()).map_err(|e| anyhow::anyhow!("{e}"))?
+            };
+            return match action {
+                TpAction::List(text) => Ok(text),
+                TpAction::Teleport { position, label } => {
+                    self.admin_command(
+                        "/tp",
+                        ClientMessage::DebugTeleport { position },
+                        &format!("Teleported to {label}."),
+                    )
+                    .await
+                }
+            };
+        }
         if let Some(rest) = strip_command(&message, "/god") {
             anyhow::ensure!(
                 rest.is_empty(),
@@ -1243,6 +1447,77 @@ mod tests {
         assert_eq!(parse_time_command("/time 25:99"), Some(Ok((23, 59))));
         assert!(matches!(parse_time_command("/time nope"), Some(Err(_))));
         assert!(matches!(parse_time_command("/time"), Some(Err(_))));
+    }
+
+    #[tokio::test]
+    async fn tp_command_resolves_coords_places_and_dungeons() {
+        use super::{resolve_tp_command, TpAction};
+
+        let (state, _rx) = test_state();
+        let wc = state.world_cache.read().unwrap();
+        let dungeons = wc.all_dungeons();
+
+        match resolve_tp_command("", dungeons).unwrap() {
+            TpAction::List(text) => {
+                assert!(text.contains("spawn"));
+                assert!(text.contains("skeleton"));
+            }
+            TpAction::Teleport { .. } => panic!("expected destination list"),
+        }
+
+        match resolve_tp_command("-1064 4248", dungeons).unwrap() {
+            TpAction::Teleport { position, .. } => {
+                assert_eq!(position.x, -1064.0);
+                assert_eq!(position.y, 0.0);
+                assert_eq!(position.z, 4248.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("10 20 -5.5", dungeons).unwrap() {
+            TpAction::Teleport { position, .. } => {
+                assert_eq!(position.x, 10.0);
+                assert_eq!(position.y, -5.5);
+                assert_eq!(position.z, 20.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("spawn", dungeons).unwrap() {
+            TpAction::Teleport { position, label } => {
+                assert_eq!(label, "spawn");
+                assert_eq!(position.x, -1475.2);
+                assert_eq!(position.z, 4741.6);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("skeleton 1", dungeons).unwrap() {
+            TpAction::Teleport { position, label } => {
+                assert!(label.contains("floor 1"));
+                assert!(position.y < 0.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("d4-boss", dungeons).unwrap() {
+            TpAction::Teleport { position, label } => {
+                assert!(label.contains("boss"));
+                assert!(position.y < 0.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        assert!(resolve_tp_command("skeleton 99", dungeons).is_err());
+        assert!(resolve_tp_command("nowhere", dungeons).is_err());
+        assert_eq!(
+            resolve_tp_command("1e39 0", dungeons).err().as_deref(),
+            Some(super::TP_USAGE)
+        );
+        assert_eq!(
+            resolve_tp_command("100 abc", dungeons).err().as_deref(),
+            Some(super::TP_USAGE)
+        );
     }
 
     fn test_state() -> (
@@ -1545,6 +1820,7 @@ mod tests {
                 ammo_item_def_id: None,
                 dagger_strike: None,
                 charge: false,
+                effective: false,
             });
         }
         spawn_kills(&state, &["m1", "m2"]);

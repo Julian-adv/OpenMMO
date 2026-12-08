@@ -5,10 +5,18 @@ export function attackLog(
   hit: boolean,
   damage: number,
   strike?: number | null,
-  critical = false
+  critical = false,
+  effective = false
 ) {
+  const hitKey: MessageKey = critical
+    ? effective
+      ? 'combat.weaknessCritical'
+      : 'combat.critical'
+    : effective
+      ? 'combat.weaknessHit'
+      : 'combat.hit'
   const result = hit
-    ? translate(critical ? 'combat.critical' : 'combat.hit', { roll, damage })
+    ? translate(hitKey, { roll, damage })
     : translate('combat.miss', { roll })
   return strike == null
     ? result

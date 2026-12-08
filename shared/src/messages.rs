@@ -2190,6 +2190,8 @@ pub enum ServerMessage {
         /// Valhalla Charge's arrival blow, landing as the dash does.
         #[serde(default)]
         charge: bool,
+        #[serde(default)]
+        effective: bool,
     },
     DaggerDoubleSlashStarted {
         player_id: PlayerId,

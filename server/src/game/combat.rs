@@ -6,6 +6,7 @@ pub struct AttackResult {
     pub roll: u8,
     pub damage: u32,
     pub critical: bool,
+    pub effective: bool,
 }
 
 pub const BASE_CRITICAL_CHANCE_PERCENT: u8 = 5;
@@ -25,6 +26,13 @@ impl AttackResult {
         if self.hit && !self.critical && rng.gen_range(0..100u8) < chance_percent.min(100) {
             self.critical = true;
             self.damage = self.damage.saturating_mul(2);
+        }
+    }
+
+    pub fn apply_weakness(&mut self, weak: bool) {
+        if self.hit && weak && !self.effective {
+            self.effective = true;
+            self.damage = self.damage.saturating_mul(3).div_ceil(2);
         }
     }
 }
@@ -190,6 +198,7 @@ pub fn roll_attack_with_accuracy(
         roll,
         damage,
         critical: false,
+        effective: false,
     }
 }
 
@@ -243,11 +252,62 @@ mod tests {
             roll: 20,
             damage: 0,
             critical: false,
+            effective: false,
         };
         result.apply_critical(100, &mut rand::thread_rng());
         assert!(!result.hit);
         assert!(!result.critical);
         assert_eq!(result.damage, 0);
+    }
+
+    #[test]
+    fn weakness_adds_fifty_percent_damage_and_stacks_with_critical() {
+        let mut odd = AttackResult {
+            hit: true,
+            roll: 12,
+            damage: 11,
+            critical: false,
+            effective: false,
+        };
+        odd.apply_weakness(true);
+        assert!(odd.effective);
+        assert_eq!(odd.damage, 17);
+        odd.apply_weakness(true);
+        assert_eq!(odd.damage, 17);
+
+        let mut min = AttackResult {
+            hit: true,
+            roll: 12,
+            damage: 1,
+            critical: false,
+            effective: false,
+        };
+        min.apply_weakness(true);
+        assert_eq!(min.damage, 2);
+
+        let mut crit = AttackResult {
+            hit: true,
+            roll: 12,
+            damage: 11,
+            critical: false,
+            effective: false,
+        };
+        crit.apply_critical(100, &mut rand::thread_rng());
+        crit.apply_weakness(true);
+        assert!(crit.critical);
+        assert!(crit.effective);
+        assert_eq!(crit.damage, 33);
+
+        let mut miss = AttackResult {
+            hit: false,
+            roll: 1,
+            damage: 0,
+            critical: false,
+            effective: false,
+        };
+        miss.apply_weakness(true);
+        assert!(!miss.effective);
+        assert_eq!(miss.damage, 0);
     }
 
     #[test]
@@ -262,6 +322,7 @@ mod tests {
                     roll: 1,
                     damage: 7,
                     critical: false,
+                    effective: false,
                 };
                 result.apply_critical(chance, &mut rng);
                 assert_eq!(result.damage, if result.critical { 14 } else { 7 });

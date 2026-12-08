@@ -560,6 +560,8 @@
   "fishing.junk": "你钓到了{{name}}。",
   "combat.hit": "掷出{{roll}}：命中！造成{{damage}}点伤害！",
   "combat.critical": "掷出{{roll}}：暴击！造成{{damage}}点伤害！",
+  "combat.weaknessHit": "掷出{{roll}}：弱点命中！造成{{damage}}点伤害！",
+  "combat.weaknessCritical": "掷出{{roll}}：弱点暴击！造成{{damage}}点伤害！",
   "combat.miss": "掷出{{roll}}：未命中！",
   "combat.missLabel": "未命中",
   "currency.copperGained": "+{{amount, copper}}",

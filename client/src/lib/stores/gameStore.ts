@@ -48,6 +48,7 @@ import { refreshBardZone } from '../managers/bardZone'
 
 export interface PlayerDamageInfo {
   critical?: boolean
+  effective?: boolean
   damage: number
   hit: boolean
   trigger: number
@@ -321,6 +322,11 @@ const addMessageTo = (
     }
   })
 }
+
+export const isFocalPlayer = (
+  playerId: number,
+  state: GameState = get(gameStore)
+) => state.currentPlayer?.id === playerId || playerId === get(watchedPlayerId)
 
 export const addChatMessage = (entry: ChatEntry) =>
   addMessageTo('chatMessages', entry)

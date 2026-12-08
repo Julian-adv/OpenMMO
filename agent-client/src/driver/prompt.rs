@@ -531,10 +531,12 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             damage,
             critical,
             dagger_strike,
+            effective,
             ..
         } => Some(format!(
-            "[Attack] {} -> {monster_id}: hit={hit} dmg={damage} critical={critical}{}",
+            "[Attack] {} -> {monster_id}: hit={hit} dmg={damage} critical={critical}{}{}",
             player_name(state, player_id),
+            if *effective { " effective=true" } else { "" },
             dagger_strike.map_or_else(String::new, |strike| format!(
                 " (Double Slash strike {strike})"
             ))

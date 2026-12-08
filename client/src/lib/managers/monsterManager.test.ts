@@ -53,3 +53,33 @@ describe('hit flinch', () => {
     expect(landHit('terraclash_2')).toBe('hit')
   })
 })
+
+describe('watch mode damage numbers', () => {
+  it('shows monster damage text for the watched player including weakness hits', async () => {
+    const { watchedPlayerId } = await import('../stores/watchStore')
+    watchedPlayerId.set(77)
+    try {
+      spawn('skel_watch', 'skeleton')
+      monsterManager.handleMonsterAttacked('skel_watch', 77, true, 9, {
+        effective: true,
+      })
+      const monster = monsterManager.monsters.get('skel_watch')!
+      expect(monster.pendingDamageText).toMatchObject({
+        damage: 9,
+        hit: true,
+        critical: false,
+        effective: true,
+      })
+
+      spawn('skel_other', 'skeleton')
+      monsterManager.handleMonsterAttacked('skel_other', 88, true, 9, {
+        effective: true,
+      })
+      expect(
+        monsterManager.monsters.get('skel_other')!.pendingDamageText
+      ).toBeUndefined()
+    } finally {
+      watchedPlayerId.set(null)
+    }
+  })
+})

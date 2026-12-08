@@ -2,7 +2,7 @@ import { SvelteMap } from 'svelte/reactivity'
 import { hmrSingleton } from '../utils/hmr'
 import * as THREE from 'three'
 import { get } from 'svelte/store'
-import { gameStore, type GameState } from '../stores/gameStore'
+import { gameStore, isFocalPlayer, type GameState } from '../stores/gameStore'
 import { inventoryStore } from '../stores/inventoryStore'
 import { remotePlayerManager } from './remotePlayerManager'
 import type { MonsterData } from '../types/Monster'
@@ -350,20 +350,31 @@ class MonsterManager {
     playerId: number,
     hit: boolean,
     damage: number,
-    /** The round the server spent, so the arrow drawn is the one that left
-     *  the quiver — a remote shooter's bag is not visible from here. */
-    ammoItemDefId?: string | null,
-    daggerSkill = false,
-    critical = false,
-    /** Valhalla Charge: the blade lands as the dash arrives. */
-    chargeImpactMs?: number
+    options: {
+      /** The round the server spent, so the arrow drawn is the one that left
+       *  the quiver — a remote shooter's bag is not visible from here. */
+      ammoItemDefId?: string | null
+      daggerSkill?: boolean
+      critical?: boolean
+      /** Valhalla Charge: the blade lands as the dash arrives. */
+      chargeImpactMs?: number
+      effective?: boolean
+    } = {}
   ) {
+    const {
+      ammoItemDefId,
+      daggerSkill = false,
+      critical = false,
+      chargeImpactMs,
+      effective = false,
+    } = options
     const monster = this.monsters.get(monsterId)
     if (!monster || monster.state === 'dead') return
 
     // Resolve the attacker's weapon from local inventory or remote state.
     const state = get(gameStore)
     const isLocalPlayerAttack = playerId === state.currentPlayer?.id
+    const isFocalPlayerAttack = isFocalPlayer(playerId, state)
     const weaponItemDefId = isLocalPlayerAttack
       ? get(inventoryStore).equipped.main_hand?.item_def_id
       : (state.otherPlayers.get(playerId)?.gear.main_hand ?? undefined)
@@ -372,8 +383,8 @@ class MonsterManager {
     if (daggerSkill) {
       monster.targetPlayerId = playerId
       monster.isLastHitSuccess = hit
-      if (isLocalPlayerAttack) {
-        this.emitDamageText(monster, damage, hit, critical)
+      if (isFocalPlayerAttack) {
+        this.emitDamageText(monster, damage, hit, critical, effective)
         if (hit)
           playSwordHitSound(
             getMaterialHitSoundUrl(
@@ -418,7 +429,7 @@ class MonsterManager {
       ? getItemDef(weaponItemDefId)?.material
       : undefined
     // Bow material describes the stave, so skip melee impact sounds for arrows.
-    if (hit && isLocalPlayerAttack && !ranged) {
+    if (hit && isFocalPlayerAttack && !ranged) {
       const monsterMaterial = getMonsterDef(monster.type)?.material
       monster.pendingSwordHitSoundUrl = getMaterialHitSoundUrl(
         weaponMaterial,
@@ -443,12 +454,13 @@ class MonsterManager {
         chargeImpactMs ?? SWORD_MISS_DELAY_MS
       )
     }
-    if (isLocalPlayerAttack) {
+    if (isFocalPlayerAttack) {
       monster.pendingDamageText = {
         delay: monster.impactDelay + DAMAGE_TEXT_AFTER_IMPACT_MS,
         damage,
         hit,
         critical,
+        effective,
       }
     }
 
@@ -470,7 +482,7 @@ class MonsterManager {
     monster.targetPlayerId = playerId
     monster.isLastHitSuccess = true
     monster.pendingSwordHitSoundUrl = undefined
-    if (playerId === get(gameStore).currentPlayer?.id)
+    if (isFocalPlayer(playerId))
       monster.pendingDamageText = {
         delay: monster.impactDelay + DAMAGE_TEXT_AFTER_IMPACT_MS,
         damage,
@@ -598,12 +610,14 @@ class MonsterManager {
     monster: MonsterData,
     damage: number,
     hit: boolean,
-    critical = false
+    critical = false,
+    effective = false
   ) {
     monster.lastDamageInfo = {
       damage,
       hit,
       critical,
+      effective,
       trigger: (monster.lastDamageInfo?.trigger || 0) + 1,
     }
   }
@@ -719,9 +733,9 @@ class MonsterManager {
       if (monster.pendingDamageText) {
         monster.pendingDamageText.delay -= deltaTime
         if (monster.pendingDamageText.delay <= 0) {
-          const { damage, hit, critical } = monster.pendingDamageText
+          const { damage, hit, critical, effective } = monster.pendingDamageText
           monster.pendingDamageText = undefined
-          this.emitDamageText(monster, damage, hit, critical)
+          this.emitDamageText(monster, damage, hit, critical, effective)
           damageTextFired = true
         }
       }

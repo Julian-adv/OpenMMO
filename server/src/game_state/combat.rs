@@ -273,6 +273,7 @@ pub(super) struct StruckMonster<'a> {
 /// under the one `inventories` read the range gate already needs.
 pub(super) struct EquippedWeapon {
     dagger_instance: Option<u64>,
+    weapon_type: Option<crate::item_defs::WeaponType>,
     /// Unarmed falls back to D&D 5e improvised 1d2.
     dice: String,
     /// An enchanted weapon (+N) adds its enchant to attack and damage rolls.
@@ -305,6 +306,7 @@ impl Default for EquippedWeapon {
     fn default() -> Self {
         Self {
             dagger_instance: None,
+            weapon_type: None,
             dice: "1d2".to_string(),
             enchant: 0,
             range: None,
@@ -690,6 +692,7 @@ impl super::GameState {
                         dagger_instance: (def.weapon_type
                             == Some(crate::item_defs::WeaponType::Dagger))
                         .then_some(item.instance_id),
+                        weapon_type: def.weapon_type,
                         dice: dice.to_string(),
                         enchant: item.enchant,
                         range: def.weapon_range(),
@@ -1282,7 +1285,7 @@ impl super::GameState {
                 .map(|inv| self.equipped_critical_chance_percent(inv))
                 .unwrap_or(combat::BASE_CRITICAL_CHANCE_PERCENT)
         };
-        let result = {
+        let (result, stare) = {
             let def = self.monster_defs.get(&monster_type);
             let target_guard = def.map(|d| i32::from(d.guard)).unwrap_or(10);
             let attack_bonus =
@@ -1295,8 +1298,15 @@ impl super::GameState {
                 ability_mod + weapon.enchant + rage_bonus,
                 guaranteed,
             );
-            result.apply_critical(critical_chance_percent, &mut rand::thread_rng());
-            result
+            if result.hit {
+                result.apply_critical(critical_chance_percent, &mut rand::thread_rng());
+                result.apply_weakness(def.is_some_and(|d| d.is_weak_to(weapon.weapon_type)));
+            }
+            let stare = def
+                .and_then(|d| d.stare_debuff.as_deref())
+                .filter(|_| !weapon.ranged)
+                .map(str::to_string);
+            (result, stare)
         };
 
         debug!(
@@ -1321,6 +1331,7 @@ impl super::GameState {
                 ammo_item_def_id: ammo.map(|round| round.item_def_id),
                 dagger_strike,
                 charge,
+                effective: result.effective,
             },
             None,
         )
@@ -1330,11 +1341,6 @@ impl super::GameState {
             self.brain_hit(&monster_id, player_id, false, 0).await;
             return false;
         }
-        let stare = self
-            .monster_defs
-            .get(&monster_type)
-            .and_then(|d| d.stare_debuff.as_deref())
-            .filter(|_| !weapon.ranged);
         let impact_delay = if dagger_strike.is_some() || charge {
             Duration::ZERO
         } else if weapon.ranged {
@@ -1346,7 +1352,6 @@ impl super::GameState {
             let game_state = self.clone();
             let player_id = *player_id;
             let monster_id = monster_id.clone();
-            let debuff = debuff.to_string();
             tokio::spawn(async move {
                 tokio::time::sleep(impact_delay).await;
                 game_state
@@ -2359,6 +2364,7 @@ impl super::GameState {
             roll: 0,
             damage,
             critical: false,
+            effective: false,
         };
         let result = match damage {
             SkillDamage::Fixed(damage) => sure_hit(damage),

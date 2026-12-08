@@ -41,6 +41,7 @@ import {
   updatePlayer,
   reportSkillFailure,
   addCombatMessage,
+  isFocalPlayer,
 } from '../../stores/gameStore'
 import { remotePlayerManager } from '../../managers/remotePlayerManager'
 import {
@@ -67,27 +68,30 @@ import {
 } from './context'
 import { listenerGain, playBattleHymnTune } from './audio'
 
-function emitCurrentPlayerDamageInfo(
+function emitFocalPlayerDamageInfo(
   playerId: number,
   damage: number,
   hit: boolean,
   currentHealth: number,
   delayMs: number
 ) {
-  const applyImpact = playerHealthDisplay.prepareImpact(
-    playerId,
-    hit,
-    currentHealth
-  )
+  const applyImpact = isSelfPlayer(playerId)
+    ? playerHealthDisplay.prepareImpact(playerId, hit, currentHealth)
+    : null
   const emit = () => {
     const state = getGameState()
-    if (state.currentPlayer?.id !== playerId || !applyImpact()) return
+    if (!isFocalPlayer(playerId, state)) return
+    const target =
+      state.currentPlayer?.id === playerId
+        ? state.currentPlayer
+        : state.otherPlayers.get(playerId)
+    if (!target || (applyImpact && !applyImpact())) return
 
     updatePlayer(playerId, {
       lastDamageInfo: {
         damage,
         hit,
-        trigger: (state.currentPlayer.lastDamageInfo?.trigger ?? 0) + 1,
+        trigger: (target.lastDamageInfo?.trigger ?? 0) + 1,
       },
     })
   }
@@ -178,8 +182,8 @@ export function reactToMonsterBlow(
   const target = isCurrentPlayer
     ? gameState.currentPlayer
     : gameState.otherPlayers.get(playerId)
-  if (isCurrentPlayer) {
-    emitCurrentPlayerDamageInfo(playerId, damage, hit, currentHealth, delayMs)
+  if (isFocalPlayer(playerId, gameState)) {
+    emitFocalPlayerDamageInfo(playerId, damage, hit, currentHealth, delayMs)
   }
   if (!hit || damage <= 0 || !target) return
   if (currentHealth <= 0) {
@@ -339,7 +343,8 @@ export const combatHandlers: HandlerMap = {
         data.hit,
         data.damage,
         data.dagger_strike,
-        data.critical
+        data.critical,
+        data.effective
       ),
       data.hit
     )
@@ -349,10 +354,15 @@ export const combatHandlers: HandlerMap = {
       data.player_id,
       data.hit,
       data.damage,
-      data.ammo_item_def_id,
-      data.dagger_strike != null,
-      data.critical,
-      data.charge ? chargeImpactMs(data.player_id) : undefined
+      {
+        ammoItemDefId: data.ammo_item_def_id,
+        daggerSkill: data.dagger_strike != null,
+        critical: data.critical,
+        chargeImpactMs: data.charge
+          ? chargeImpactMs(data.player_id)
+          : undefined,
+        effective: data.effective,
+      }
     )
   },
   PlayerSwung(data) {
@@ -481,10 +491,7 @@ export const combatHandlers: HandlerMap = {
       data.player_id,
       true,
       data.damage,
-      null,
-      false,
-      false,
-      0
+      { chargeImpactMs: 0 }
     )
   },
   MonsterDormant(data) {
