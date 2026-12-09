@@ -39,7 +39,7 @@ fn parse_weaknesses<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Err
 }
 
 fn default_weapon_drop_chance() -> f32 {
-    0.1
+    0.09
 }
 
 /// Parse a `drops` column ("id:chance|id:chance"); a malformed entry fails
