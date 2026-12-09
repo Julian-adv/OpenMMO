@@ -37,6 +37,8 @@ pub(super) async fn finish_auth(
             if let Some(refusal) = ban_refusal(auth_service, &account_name).await {
                 return refusal;
             }
+            state.deferred_session_id =
+                Some(game_state.register_deferred_account_session(&account_name, kick_tx.clone()));
             state.deferred_kick_tx = Some(kick_tx);
         } else if let Err(refusal) =
             register_session_locked(game_state, auth_service, state, &account_name, kick_tx).await
@@ -118,6 +120,9 @@ pub(super) async fn claim_account_session(
     let _sessions = game_state.lock_character_sessions().await;
     register_session_locked(game_state, auth_service, state, &account_name, kick_tx).await?;
     state.deferred_kick_tx = None;
+    if let Some(deferred_id) = state.deferred_session_id.take() {
+        game_state.unregister_deferred_account_session(&account_name, deferred_id);
+    }
     info!(ip = %state.client_ip, account = account_name, "Login takes over the playing session");
     Ok(())
 }
@@ -181,6 +186,9 @@ pub(super) async fn watch_playing(
         game_state
             .end_account_session(&account_name, session_id, auth_service)
             .await;
+    }
+    if let Some(deferred_id) = state.deferred_session_id.take() {
+        game_state.unregister_deferred_account_session(&account_name, deferred_id);
     }
     state.deferred_kick_tx = None;
     state.account_rx = None;

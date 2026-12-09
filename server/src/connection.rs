@@ -394,6 +394,9 @@ pub async fn handle_connection(
         if let Some(watcher) = state.watcher.take() {
             game_state.release_account_watch(account_name, watcher.watch);
         }
+        if let Some(deferred_id) = state.deferred_session_id.take() {
+            game_state.unregister_deferred_account_session(account_name, deferred_id);
+        }
     }
 
     // Once the drain starts, `persist_shutdown_snapshot` owns persistence for

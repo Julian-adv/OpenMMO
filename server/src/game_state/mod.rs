@@ -331,6 +331,11 @@ struct AccountSession {
     replaced_at: Option<tokio::time::Instant>,
 }
 
+struct DeferredAccountSession {
+    id: u64,
+    kick_tx: mpsc::UnboundedSender<KickNotice>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CharacterDeletionChange {
     Deleted,
@@ -426,6 +431,8 @@ pub struct GameState {
     world_drop_defs: crate::world_drop_defs::WorldDropDefs,
     id_state: Arc<RwLock<IdState>>,
     account_sessions: Arc<RwLock<HashMap<String, AccountSession>>>,
+    deferred_account_sessions:
+        Arc<std::sync::Mutex<HashMap<String, std::collections::VecDeque<DeferredAccountSession>>>>,
     /// Characters left in the world after a disconnect mid-fight
     /// (doc/COMBAT_LOGOUT.md). Mutated only under `character_session_lock`.
     lingering_bodies: Arc<RwLock<HashMap<PlayerId, combat_logout::LingeringBody>>>,
@@ -857,6 +864,7 @@ impl GameState {
             world_drop_defs,
             id_state: Arc::new(RwLock::new(IdState::default())),
             account_sessions: Arc::new(RwLock::new(HashMap::new())),
+            deferred_account_sessions: Arc::default(),
             lingering_bodies: Arc::new(RwLock::new(HashMap::new())),
             account_activities: Arc::new(RwLock::new(HashMap::new())),
             pending_gold_sources: Arc::new(RwLock::new(HashMap::new())),

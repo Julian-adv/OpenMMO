@@ -270,6 +270,94 @@ impl super::GameState {
 
     pub(crate) const SESSION_REPLACEMENT_COOLDOWN: std::time::Duration =
         std::time::Duration::from_secs(2);
+    pub(crate) const MAX_DEFERRED_SESSIONS_PER_ACCOUNT: usize = 2;
+
+    pub(crate) fn register_deferred_account_session(
+        &self,
+        account_name: &str,
+        kick_tx: mpsc::UnboundedSender<KickNotice>,
+    ) -> u64 {
+        use std::sync::atomic::Ordering;
+
+        let id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
+        let key = account_name.to_ascii_lowercase();
+        let evicted = {
+            let mut map = self
+                .deferred_account_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let queue = map.entry(key).or_default();
+            queue.retain(|session| !session.kick_tx.is_closed());
+            let mut evicted = Vec::new();
+            while queue.len() >= Self::MAX_DEFERRED_SESSIONS_PER_ACCOUNT {
+                if let Some(old) = queue.pop_front() {
+                    evicted.push(old);
+                }
+            }
+            queue.push_back(super::DeferredAccountSession { id, kick_tx });
+            evicted
+        };
+
+        if !evicted.is_empty() {
+            info!(
+                account = account_name,
+                evicted = evicted.len(),
+                "Evicted oldest deferred login session(s)"
+            );
+            for old in evicted {
+                let _ = old.kick_tx.send(KickNotice {
+                    keep_open: false,
+                    message: ServerMessage::Kicked {
+                        player_id: PlayerId::from(0),
+                        reason: "Another login session opened for this account".to_string(),
+                    },
+                    close_code: None,
+                });
+            }
+        }
+        id
+    }
+
+    pub(crate) fn unregister_deferred_account_session(&self, account_name: &str, session_id: u64) {
+        let key = account_name.to_ascii_lowercase();
+        let mut map = self
+            .deferred_account_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(queue) = map.get_mut(&key) else {
+            return;
+        };
+        queue.retain(|session| session.id != session_id && !session.kick_tx.is_closed());
+        if queue.is_empty() {
+            map.remove(&key);
+        }
+    }
+
+    pub(crate) fn evict_deferred_account_sessions(
+        &self,
+        account_name: &str,
+        reason: &str,
+        close_code: Option<u16>,
+    ) {
+        let removed = self
+            .deferred_account_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&account_name.to_ascii_lowercase());
+        let Some(queue) = removed else {
+            return;
+        };
+        for session in queue {
+            let _ = session.kick_tx.send(KickNotice {
+                keep_open: false,
+                message: ServerMessage::Kicked {
+                    player_id: PlayerId::from(0),
+                    reason: reason.to_string(),
+                },
+                close_code,
+            });
+        }
+    }
 
     fn replacement_cooldown_remaining(
         session: &super::AccountSession,
@@ -794,6 +882,7 @@ impl super::GameState {
             .write()
             .await
             .remove(&account_name.to_ascii_lowercase());
+        self.evict_deferred_account_sessions(account_name, reason, close_code);
         self.close_account_watch(account_name);
         if let Some(body) = self.lingering_body_of_account(account_name).await {
             self.cleanup_player_session(&body.id, auth).await;
