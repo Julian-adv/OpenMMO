@@ -92,6 +92,8 @@ async fn thinking_configuration_respects_model_capabilities_in_both_protocols() 
             ("custom-model", Some(MiniMaxThinking::Disabled)),
             ("MiniMax-M2.7", None),
             ("MiniMax-M3", None),
+            ("MiniMax-M4", None),
+            ("MiniMax-M4", Some(MiniMaxThinking::Adaptive)),
             ("MiniMax-M3", Some(MiniMaxThinking::Adaptive)),
             ("MiniMax-M3", Some(MiniMaxThinking::Disabled)),
         ] {
