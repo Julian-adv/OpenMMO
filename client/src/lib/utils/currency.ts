@@ -1,7 +1,7 @@
 /** Currency is stored as a single integer in the smallest unit (copper).
  *  Gold/silver/copper is purely a display format: 1g = 100s = 10,000c. */
 const COPPER_PER_SILVER = 100
-const COPPER_PER_GOLD = 10_000
+export const COPPER_PER_GOLD = 10_000
 
 export interface GoldParts {
   negative: boolean

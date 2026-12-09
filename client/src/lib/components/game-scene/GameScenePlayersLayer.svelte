@@ -949,6 +949,7 @@
           appearance={player.appearance}
           health={player.health}
           maxHealth={player.maxHealth}
+          lastDamageInfo={player.lastDamageInfo}
           lastRegenInfo={player.lastRegenInfo}
           mount={player.mount}
           gear={player.gear}

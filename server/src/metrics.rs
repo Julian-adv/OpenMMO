@@ -138,6 +138,10 @@ pub enum GoldSink {
     MaidWage,
     /// The hiring office's fee on an applicant's contract.
     MaidOfficeFee,
+    /// An official mercenary's wages (doc/MERCENARY_HIRE.md).
+    MercenaryWage,
+    /// The hiring office's fee on a player mercenary's contract.
+    MercenaryOfficeFee,
     /// Report only: stored kinds no longer recorded, such as NPC outfit sales, summed into one row.
     Other,
 }
@@ -155,6 +159,8 @@ impl GoldSink {
             Self::Blessing => ("blessing", ""),
             Self::MaidWage => ("maid_wage", ""),
             Self::MaidOfficeFee => ("maid_office_fee", ""),
+            Self::MercenaryWage => ("mercenary_wage", ""),
+            Self::MercenaryOfficeFee => ("mercenary_office_fee", ""),
             Self::Other => ("other", ""),
         }
     }

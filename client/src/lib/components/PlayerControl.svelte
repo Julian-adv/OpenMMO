@@ -2249,6 +2249,14 @@
                 () => networkManager.sendMaidDeskVisit(intent.playerId)
               ),
           })
+          entries.push({
+            label: translate('mercenary.menu'),
+            action: () =>
+              approachAndAct(
+                { position: intent.position, ...NPC_TRADE_APPROACH },
+                () => networkManager.sendMercenaryDeskVisit(intent.playerId)
+              ),
+          })
         }
         if (npc.name === GUARD_CAPTAIN) {
           entries.push({

@@ -8,6 +8,7 @@
 //! What stays here is the one genuinely server-side part: validating
 //! `chestDrops` and `chestRolls` against the item table.
 
+use std::sync::OnceLock;
 use tracing::info;
 
 pub use onlinerpg_shared::dungeon::DungeonEntranceDef;
@@ -18,6 +19,16 @@ use onlinerpg_shared::Position;
 
 #[derive(Debug, Clone)]
 pub struct DungeonDefs;
+
+pub fn dungeon_defs() -> &'static DungeonDefs {
+    static DEFS: OnceLock<DungeonDefs> = OnceLock::new();
+    DEFS.get_or_init(|| {
+        DungeonDefs::load(
+            crate::item_defs::item_defs(),
+            crate::monster_defs::monster_defs(),
+        )
+    })
+}
 
 impl DungeonDefs {
     /// Validate against the item and monster tables: every `chestDrops` and

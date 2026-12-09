@@ -284,6 +284,7 @@ async fn double_slash_readiness_and_feedback_follow_server_events() {
         ammo_item_def_id: None,
         dagger_strike: Some(1),
         charge: false,
+        effective: false,
     };
     assert!(prompt::format_event(&state, &hit)
         .unwrap()
@@ -440,6 +441,7 @@ async fn landed_hit_resets_out_of_range_retries() {
             ammo_item_def_id: None,
             dagger_strike: None,
             charge: false,
+            effective: false,
         });
     assert!(!state.lock().await.retry_closer_for("first"));
 }

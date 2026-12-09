@@ -163,6 +163,7 @@ impl AuthService {
         Self::ensure_road_patrol_schema(conn)?;
         Self::ensure_watch_shift_schema(conn)?;
         Self::ensure_maid_schema(conn)?;
+        Self::ensure_mercenary_schema(conn)?;
         Self::merge_item_tables(conn)?;
 
         Ok(())

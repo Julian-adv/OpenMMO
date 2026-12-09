@@ -38,6 +38,16 @@ describe('combat logs', () => {
     )
   })
 
+  it('distinguishes weakness hits and weakness critical hits', () => {
+    expect(attackLog(14, true, 18, null, false, true)).toBe(
+      'rolled 14: WEAKNESS HIT for 18 damage!'
+    )
+    expect(attackLog(19, true, 36, null, true, true)).toBe(
+      'rolled 19: WEAKNESS CRITICAL HIT for 36 damage!'
+    )
+    expect(attackLog(4, false, 0, null, false, true)).toBe('rolled 4: MISSED!')
+  })
+
   it('preserves normal attack logs', () => {
     expect(attackLog(16, true, 12, null)).toBe('rolled 16: HIT for 12 damage!')
     expect(attackLog(2, false, 0)).toBe('rolled 2: MISSED!')

@@ -929,25 +929,48 @@ impl super::GameState {
             is_movement_blocked_for_mover(&cache, from.x, from.z, to_x, position.z, floor, None)
         };
         if blocked {
-            let mut brains = self.monster_brains.lock().await;
-            let entry = brains.entries.get_mut(monster_id);
-            let trace = entry.as_ref().map(|e| {
-                format!(
-                    "brain_pos=({:.3},{:.3}) since_tick_ms={:.0} {}",
-                    e.brain.position.x,
-                    e.brain.position.z,
-                    e.last_tick.elapsed().as_secs_f32() * 1000.0,
-                    e.brain.move_trace()
-                )
-            });
+            let (trace, corrected_state) = {
+                let mut brains = self.monster_brains.lock().await;
+                let entry = brains.entries.get_mut(monster_id);
+                let trace = entry.as_ref().map(|e| {
+                    format!(
+                        "brain_pos=({:.3},{:.3}) since_tick_ms={:.0} {}",
+                        e.brain.position.x,
+                        e.brain.position.z,
+                        e.last_tick.elapsed().as_secs_f32() * 1000.0,
+                        e.brain.move_trace()
+                    )
+                });
+                let state = match entry {
+                    Some(entry) if entry.brain.is_dead() => None,
+                    Some(entry) => {
+                        entry.brain.apply_authoritative_position(from);
+                        Some(match entry.brain.network_state() {
+                            s if s.is_stationary() => s,
+                            _ => MonsterState::Idle,
+                        })
+                    }
+                    None => Some(MonsterState::Idle),
+                };
+                (trace, state)
+            };
             warn!(
                 "Refused wall-crossing brain move for {monster_id} on floor {floor_level}: {from:?} -> {position:?} sent_state={state:?} sent_target=({:.2},{:.2}) {}",
                 target_position.x,
                 target_position.z,
                 trace.as_deref().unwrap_or("brain=none")
             );
-            if let Some(entry) = entry {
-                entry.brain.apply_authoritative_position(from);
+            let Some(corrected_state) = corrected_state else {
+                return;
+            };
+            let mut monsters = self.monsters.write().await;
+            if let Some(m) = monsters
+                .get_mut(monster_id)
+                .filter(|m| m.state != MonsterState::Dead)
+            {
+                m.state = corrected_state;
+                self.interest_lock()
+                    .publish_monster_movement(m, stationary_monster_moved(m));
             }
             return;
         }
@@ -1107,6 +1130,17 @@ impl super::GameState {
     }
 }
 
+pub(super) fn stationary_monster_moved(monster: &crate::types::Monster) -> ServerMessage {
+    ServerMessage::MonsterMoved {
+        monster_id: monster.id.clone(),
+        position: monster.position,
+        rotation: monster.rotation,
+        state: monster.state,
+        target_position: monster.position,
+        chasing: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1243,6 +1277,7 @@ mod tests {
     /// on thieves_den depth 17.
     #[tokio::test]
     async fn a_refused_wall_crossing_logs_what_the_brain_was_doing() {
+        use super::super::tests::{drain, RegisterDirectChannel};
         use onlinerpg_shared::dungeon::{
             dungeon_cache_key, dungeon_passability, generate_dungeon_for,
         };
@@ -1257,6 +1292,7 @@ mod tests {
         let mut player = super::super::tests::make_player("prey", -871.6, 3818.6);
         player.position.y = from.y;
         player.floor_level = -17;
+        let mut prey_rx = game.register_direct_channel(&player.id).await;
         game.add_player(player).await;
         let monster = game
             .spawn_monster(
@@ -1272,6 +1308,7 @@ mod tests {
             .unwrap();
         game.tick_monster_ai_by(1.0).await;
         let from = game.monsters.read().await[&monster.id].position;
+        drain(&mut prey_rx);
 
         let (subscriber, buffer) = crate::test_util::capture_logs();
         let guard = tracing::subscriber::set_default(subscriber);
@@ -1293,6 +1330,27 @@ mod tests {
             assert!(logs.contains(field), "{logs}");
         }
         assert_eq!(game.monsters.read().await[&monster.id].position, from);
+        assert_eq!(
+            game.monsters.read().await[&monster.id].state,
+            MonsterState::Idle
+        );
+        let msgs = drain(&mut prey_rx);
+        assert!(
+            msgs.iter().any(|msg| matches!(
+                msg,
+                ServerMessage::MonsterMoved {
+                    monster_id,
+                    position,
+                    state: MonsterState::Idle,
+                    target_position,
+                    chasing: None,
+                    ..
+                } if monster_id == &monster.id
+                    && *position == from
+                    && *target_position == from
+            )),
+            "expected authoritative MonsterMoved at {from:?}, got {msgs:?}"
+        );
     }
 
     #[test]

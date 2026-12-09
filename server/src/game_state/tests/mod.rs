@@ -2,7 +2,6 @@ use super::*;
 use crate::housing::HousingIO;
 use crate::item_defs::ItemDefs;
 use crate::metrics::{GoldSink, GoldSource};
-use crate::monster_defs::MonsterDefs;
 use crate::types::{
     AttackRejectReason, CharacterClass, ClientKind, Gender, MonsterLifecycle, MonsterState,
     PlayerId, Position, ServerMessage,
@@ -50,6 +49,7 @@ mod maid_tests;
 mod mail_tests;
 mod mana_tests;
 mod meal_tests;
+mod mercenary_tests;
 mod metrics_tests;
 mod monster_ai_tests;
 mod monster_lifecycle_tests;
@@ -506,7 +506,7 @@ fn is_door_state(message: &ServerMessage, id: &DoorId, open: bool) -> bool {
         if *door == id.to_string() && *is_open == Some(open))
 }
 
-fn drain(rx: &mut DirectRx) -> Vec<ServerMessage> {
+pub(crate) fn drain(rx: &mut DirectRx) -> Vec<ServerMessage> {
     let mut msgs = Vec::new();
     while let Ok(msg) = rx.try_recv() {
         msgs.push(msg);
@@ -611,15 +611,10 @@ pub(super) fn make_monster(id: &str, position: Position, floor_level: i8) -> cra
     }
 }
 
-/// Raw u16 heightmap buffer whose every vertex sits at `meters`.
 fn uniform_heightmap(meters: f32) -> Vec<u8> {
     let encoded = ((meters + 500.0) / 0.05) as u16;
     let verts = onlinerpg_terrain::defaults::VERTS_PER_SIDE;
-    let mut buf = Vec::with_capacity(verts * verts * 2);
-    for _ in 0..(verts * verts) {
-        buf.extend_from_slice(&encoded.to_le_bytes());
-    }
-    buf
+    encoded.to_le_bytes().repeat(verts * verts)
 }
 
 /// Terrain for tests: negative-x tiles are 5 m under water, the rest 5 m
@@ -693,9 +688,9 @@ fn make_game_state_with_zones(
     ));
     let housing_io = Arc::new(HousingIO::new(housing_dir));
     let item_defs = crate::item_defs::item_defs().clone();
-    let world_drop_defs = crate::world_drop_defs::WorldDropDefs::load(&item_defs);
-    let monster_defs = MonsterDefs::load();
-    let dungeon_defs = crate::dungeon_defs::DungeonDefs::load(&item_defs, &monster_defs);
+    let world_drop_defs = crate::world_drop_defs::world_drop_defs().clone();
+    let monster_defs = crate::monster_defs::monster_defs().clone();
+    let dungeon_defs = crate::dungeon_defs::dungeon_defs().clone();
     let game = GameState::new(
         monster_defs,
         item_defs,

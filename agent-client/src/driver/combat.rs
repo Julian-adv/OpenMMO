@@ -95,7 +95,7 @@ pub async fn tick_combat(
             s.push_agent_event(no_ammo_note(monster_id, kind));
             return false;
         }
-        if !s.monster_alive(monster_id) {
+        if s.chase_monster_location(monster_id).is_none() {
             let _ = s.stop_auto_attack().await;
             s.push_agent_event(target_gone_note(monster_id));
             return false;

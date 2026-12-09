@@ -518,48 +518,136 @@ fn carve_corridor(carved: &mut [bool], from: (i32, i32), to: (i32, i32), x_first
     }
 }
 
-/// Cells reachable from the up-shaft exit landing over a given edge-bitmask
-/// grid. Walks the same edges real collision uses and treats stair-shaft
-/// interior cells as blocked (they're only traversable vertically). Taking
-/// `cells` as a parameter lets prop placement re-run this with props sealed in.
+fn is_shaft_interior(layout: &FloorLayout, x: i32, z: i32) -> bool {
+    if layout.up_shaft.contains(x, z) {
+        let exit = layout.up_shaft.exit_cell();
+        let on_exit_row = if layout.up_shaft.along_z {
+            z == exit.1
+        } else {
+            x == exit.0
+        };
+        if !on_exit_row {
+            return true;
+        }
+    }
+    if let Some(ref down) = layout.down_shaft {
+        if down.contains(x, z) {
+            let entry = down.entry_cell();
+            let on_entry_row = if down.along_z {
+                z == entry.1
+            } else {
+                x == entry.0
+            };
+            if !on_entry_row {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Fast local sufficient check: if sealing `(x, z)` cannot disconnect its
+/// cardinal neighbors within the 3x3 ring and `(x, z)` is not a target cell,
+/// all floor targets remain reachable without running a full-grid BFS.
+fn sealing_cell_keeps_targets_reachable(
+    layout: &FloorLayout,
+    cells: &[u8],
+    x: i32,
+    z: i32,
+) -> bool {
+    let cell = (x, z);
+    if cell == layout.up_shaft.exit_cell()
+        || layout.rooms.iter().any(|r| r.center() == cell)
+        || layout
+            .down_shaft
+            .as_ref()
+            .is_some_and(|d| d.entry_cell() == cell)
+        || layout
+            .chest
+            .is_some_and(|c| c == cell || layout.approach_cells(c).any(|a| a == cell))
+    {
+        return false;
+    }
+
+    let walkable = |cx: i32, cz: i32| -> bool {
+        (0..GRID).contains(&cx)
+            && (0..GRID).contains(&cz)
+            && layout.carved[(cx + cz * GRID) as usize]
+            && !is_shaft_interior(layout, cx, cz)
+    };
+    let open = |ax: i32, az: i32, bx: i32, bz: i32, leave: u8, enter: u8| -> bool {
+        cells[(ax + az * GRID) as usize] & leave == 0
+            && cells[(bx + bz * GRID) as usize] & enter == 0
+    };
+
+    const CARD: [(i32, i32, u8, u8); 4] = [
+        (0, -1, super::EDGE_N, super::EDGE_S),
+        (1, 0, super::EDGE_E, super::EDGE_W),
+        (0, 1, super::EDGE_S, super::EDGE_N),
+        (-1, 0, super::EDGE_W, super::EDGE_E),
+    ];
+    let mut card_ok = [false; 4];
+    let mut active: u8 = 0;
+    for (i, &(dx, dz, leave, enter)) in CARD.iter().enumerate() {
+        let (nx, nz) = (x + dx, z + dz);
+        if walkable(nx, nz) {
+            card_ok[i] = true;
+            if open(x, z, nx, nz, leave, enter) {
+                active |= 1 << i;
+            }
+        }
+    }
+    if active.count_ones() <= 1 {
+        return true;
+    }
+
+    let arcs = [
+        card_ok[0]
+            && card_ok[1]
+            && walkable(x + 1, z - 1)
+            && open(x, z - 1, x + 1, z - 1, super::EDGE_E, super::EDGE_W)
+            && open(x + 1, z - 1, x + 1, z, super::EDGE_S, super::EDGE_N),
+        card_ok[1]
+            && card_ok[2]
+            && walkable(x + 1, z + 1)
+            && open(x + 1, z, x + 1, z + 1, super::EDGE_S, super::EDGE_N)
+            && open(x + 1, z + 1, x, z + 1, super::EDGE_W, super::EDGE_E),
+        card_ok[2]
+            && card_ok[3]
+            && walkable(x - 1, z + 1)
+            && open(x, z + 1, x - 1, z + 1, super::EDGE_W, super::EDGE_E)
+            && open(x - 1, z + 1, x - 1, z, super::EDGE_N, super::EDGE_S),
+        card_ok[3]
+            && card_ok[0]
+            && walkable(x - 1, z - 1)
+            && open(x - 1, z, x - 1, z - 1, super::EDGE_N, super::EDGE_S)
+            && open(x - 1, z - 1, x, z - 1, super::EDGE_E, super::EDGE_W),
+    ];
+    let mut reached: u8 = 1 << active.trailing_zeros();
+    for _ in 0..3 {
+        for (i, &connected) in arcs.iter().enumerate() {
+            if !connected {
+                continue;
+            }
+            let a = 1u8 << i;
+            let b = 1u8 << ((i + 1) & 3);
+            if reached & (a | b) != 0 {
+                reached |= a | b;
+            }
+        }
+    }
+    (reached & active) == active
+}
+
 fn floor_reachable(
     layout: &FloorLayout,
     cells: &[u8],
     visited: &mut [bool],
     queue: &mut std::collections::VecDeque<(i32, i32)>,
 ) {
-    visited.iter_mut().for_each(|v| *v = false);
+    visited.fill(false);
     queue.clear();
     let start = layout.up_shaft.exit_cell();
-
-    let is_interior = |x: i32, z: i32| -> bool {
-        // Up shaft: only the exit row is a landing on this floor.
-        if layout.up_shaft.contains(x, z) {
-            let exit = layout.up_shaft.exit_cell();
-            let on_exit_row = if layout.up_shaft.along_z {
-                z == exit.1
-            } else {
-                x == exit.0
-            };
-            if !on_exit_row {
-                return true;
-            }
-        }
-        if let Some(ref down) = layout.down_shaft {
-            if down.contains(x, z) {
-                let entry = down.entry_cell();
-                let on_entry_row = if down.along_z {
-                    z == entry.1
-                } else {
-                    x == entry.0
-                };
-                if !on_entry_row {
-                    return true;
-                }
-            }
-        }
-        false
-    };
 
     visited[(start.0 + start.1 * GRID) as usize] = true;
     queue.push_back(start);
@@ -585,7 +673,7 @@ fn floor_reachable(
             if cells[(x + z * GRID) as usize] & leave != 0 || cells[nidx] & enter != 0 {
                 continue;
             }
-            if is_interior(nx, nz) {
+            if is_shaft_interior(layout, nx, nz) {
                 continue;
             }
             visited[nidx] = true;
@@ -941,9 +1029,27 @@ impl<'a> PropPlacer<'a> {
             .all(|(x, z)| prop_cell_ok(self.layout, &self.landings, &self.taken, x, z))
     }
 
-    /// Keeps a fitting `spec` unless it closes a route; true when kept.
     pub fn place(&mut self, spec: PropSpec) -> bool {
         debug_assert!(self.fits(&spec));
+        if spec.size() == (1, 1) {
+            let i = (spec.x + spec.z * GRID) as usize;
+            if sealing_cell_keeps_targets_reachable(self.layout, &self.cells, spec.x, spec.z) {
+                self.cells[i] |= super::EDGE_ALL;
+                self.taken[i] = true;
+                self.placed.push(spec);
+                return true;
+            }
+            let saved = self.cells[i];
+            self.cells[i] |= super::EDGE_ALL;
+            floor_reachable(self.layout, &self.cells, &mut self.visited, &mut self.queue);
+            if !floor_targets_reachable(self.layout, &self.visited) {
+                self.cells[i] = saved;
+                return false;
+            }
+            self.taken[i] = true;
+            self.placed.push(spec);
+            return true;
+        }
         let idx: Vec<usize> = spec.cells().map(|(x, z)| (x + z * GRID) as usize).collect();
         let saved: Vec<u8> = idx.iter().map(|&i| self.cells[i]).collect();
         for &i in &idx {
@@ -1046,17 +1152,16 @@ fn roll_props(rng: &mut ChaCha8Rng, layout: &FloorLayout) -> Vec<PropSpec> {
             let idx = (x + z * GRID) as usize;
             taken[idx] = true;
 
-            // Backstop: don't let this prop seal off any room/chest/stairs.
-            // Tentatively wall the cell and re-check reachability; restore the
-            // cell's original edges and skip if it disconnects something. (No
-            // RNG drawn for a rejected prop, so the stream stays deterministic
-            // across server/client.)
             let saved = cells[idx];
-            cells[idx] |= super::EDGE_ALL;
-            floor_reachable(layout, &cells, &mut visited, &mut queue);
-            if !floor_targets_reachable(layout, &visited) {
-                cells[idx] = saved;
-                continue;
+            if !sealing_cell_keeps_targets_reachable(layout, &cells, x, z) {
+                cells[idx] |= super::EDGE_ALL;
+                floor_reachable(layout, &cells, &mut visited, &mut queue);
+                if !floor_targets_reachable(layout, &visited) {
+                    cells[idx] = saved;
+                    continue;
+                }
+            } else {
+                cells[idx] |= super::EDGE_ALL;
             }
 
             // Reserve the chest's flanks and front, or fall back to a crate.
@@ -1196,4 +1301,41 @@ fn fallback_floor(
     layout.props = roll_props(rng, &layout);
     layout.props.extend(roll_wall_torches(rng, &layout));
     layout
+}
+
+#[cfg(test)]
+mod fast_reachability_tests {
+    use super::*;
+
+    #[test]
+    fn local_ring_check_never_false_positives() {
+        let styles = [LayoutStyle::Rooms, LayoutStyle::Mine, LayoutStyle::Temple];
+        let mut visited = vec![false; (GRID * GRID) as usize];
+        let mut queue = std::collections::VecDeque::new();
+        for style in styles {
+            let floors = generate_dungeon_with(7, 7, Some(3), BOSS_MONSTER_TYPE, None, "", style);
+            for layout in &floors {
+                let mut cells = super::super::floor_passability_cells(layout);
+                for z in 1..GRID - 1 {
+                    for x in 1..GRID - 1 {
+                        let idx = (x + z * GRID) as usize;
+                        if !layout.carved[idx]
+                            || !sealing_cell_keeps_targets_reachable(layout, &cells, x, z)
+                        {
+                            continue;
+                        }
+                        let saved = cells[idx];
+                        cells[idx] |= super::super::EDGE_ALL;
+                        floor_reachable(layout, &cells, &mut visited, &mut queue);
+                        assert!(
+                            floor_targets_reachable(layout, &visited),
+                            "style={style:?} depth={} cell=({x}, {z}) disconnected floor",
+                            layout.depth
+                        );
+                        cells[idx] = saved;
+                    }
+                }
+            }
+        }
+    }
 }

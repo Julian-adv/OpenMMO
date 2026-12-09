@@ -251,7 +251,8 @@ impl GameState {
                 }
                 self.log_ability_use(player_id, ability, targets.len())
                     .await;
-                self.publish_nearby(
+                self.publish_effect_with_actor(
+                    player_id,
                     &position,
                     floor_level,
                     ServerMessage::AbilityUsed {
@@ -261,7 +262,6 @@ impl GameState {
                         floor_level,
                         targets,
                     },
-                    None,
                 )
                 .await;
             }

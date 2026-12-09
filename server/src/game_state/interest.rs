@@ -405,6 +405,19 @@ impl Interest {
         message: &ServerMessage,
         skip: Option<&PlayerId>,
     ) {
+        let Some(bytes) = encode_server_msg(message) else {
+            return;
+        };
+        self.publish_effect_encoded(area, message, &bytes, skip);
+    }
+
+    pub(super) fn publish_effect_encoded(
+        &self,
+        area: SubjectArea,
+        message: &ServerMessage,
+        bytes: &Bytes,
+        skip: Option<&PlayerId>,
+    ) {
         let speaker = match message {
             ServerMessage::ChatMessage { player_id, .. }
             | ServerMessage::Recital { player_id, .. }
@@ -433,9 +446,6 @@ impl Interest {
                     .filter(|actor| self.hidden.contains_key(&format!("player:{actor}")))
             }
             _ => None,
-        };
-        let Some(bytes) = encode_server_msg(message) else {
-            return;
         };
         let health_owners = message.health_owners();
         let carries_health = !health_owners.is_empty() || message.carries_monster_health();

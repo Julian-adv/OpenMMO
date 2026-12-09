@@ -351,6 +351,19 @@ guard 40짜리 플레이어를 코볼트가 한 번 맞히려면 평균 400회, 
 - 플레이어의 치명타는 이 결과를 2배로 만든다.
 - 구현: [server/src/game/combat.rs](../server/src/game/combat.rs) (`roll_attack_with_accuracy`)
 
+### 무기 약점 (Weakness)
+
+`data-src/monsters.csv`의 `weakness` 열에 `|`로 구분한 약점 태그를 적는다. 플레이어가 약점에 맞는 무기로 명중시키면 **+50% 추가 피해**(`ceil(damage * 3 / 2)`)를 준다. 치명타가 함께 터지면 치명타 2배 후 약점 1.5배를 적용해 정확히 3배가 된다.
+
+| 약점 태그 | 적용 무기 타입 (`weaponType`) | 대상 몬스터 |
+|---|---|---|
+| `blunt` | `mace`, `club` | `skeleton_weak`, `skeleton`, `skeleton_warrior`, `skeleton_knight`, `stone_golem`, `garden_statue`, `mine_crystal` |
+| `pickaxe` | `pickaxe` | `stone_golem`, `garden_statue`, `mine_crystal` |
+
+- 서버는 `PlayerAttacked.effective`로 약점 적중 여부를 알린다(프로토콜 v202).
+- 클라이언트는 약점 적중 시 전투 로그에 별도 문구를 남기고, 데미지 숫자를 주황색(약점 치명타는 밝은 금색 `!`)으로 강조한다.
+- 구현: [server/src/monster_defs.rs](../server/src/monster_defs.rs), [server/src/game/combat.rs](../server/src/game/combat.rs), [server/src/game_state/combat.rs](../server/src/game_state/combat.rs)
+
 ---
 
 ## 원거리 전투 (Ranged Combat)

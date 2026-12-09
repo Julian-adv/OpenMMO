@@ -38,11 +38,9 @@ async fn kill_monsters_in_reach(game_state: &GameState, player_id: &PlayerId) ->
     doomed.len()
 }
 
-/// One tick of roaming: turn a little, then walk `ROAM_PER_TICK` — through the
-/// real move path, which is what grants spawns.
 async fn roam(game_state: &GameState, player_id: &PlayerId, seed: &mut u64, heading: &mut f32) {
     *heading += (lcg(seed) - 1.0) * 0.4;
-    let from = game_state.get_all_players().await[player_id].position;
+    let from = game_state.players.read().await[player_id].position;
     walk_player_to(
         game_state,
         player_id,
@@ -113,8 +111,25 @@ async fn abandoned_monsters_do_not_accumulate_across_many_bots() {
     for _ in 0..TWO_HOURS_TICKS {
         game_state.tick_monster_despawns().await;
         for (id, heading) in bot_state.iter_mut() {
-            roam(&game_state, id, &mut seed, heading).await;
+            *heading += (lcg(&mut seed) - 1.0) * 0.4;
+            let from = game_state.players.read().await[id].position;
+            let target = Position {
+                x: onlinerpg_shared::wrap_world_x(from.x + heading.cos() * ROAM_PER_TICK),
+                y: from.y,
+                z: from.z + heading.sin() * ROAM_PER_TICK,
+            };
+            game_state
+                .request_test_move(
+                    id,
+                    TestMove {
+                        position: target,
+                        sprinting: false,
+                    },
+                    false,
+                )
+                .await;
         }
+        game_state.advance_test_movement(60.0).await;
     }
 
     let peak = monster_count(&game_state).await;

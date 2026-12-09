@@ -179,14 +179,23 @@
             {/if}
             <div class="member-body">
               <div class="member-row">
-                <span
-                  class="member-name"
-                  class:self={member.id === selfId}
-                  title={member.name}
-                >
-                  {member.name}{#if familyOf(member)}<span class="member-family"
-                      >{familyOf(member)}</span
-                    >{/if}
+                <span class="member-lead">
+                  {#if member.level}
+                    <span
+                      class="member-level"
+                      title={`${$t('stat.level')} ${member.level}`}
+                      >{member.level}</span
+                    >
+                  {/if}
+                  <span
+                    class="member-name"
+                    class:self={member.id === selfId}
+                    title={member.name}
+                  >
+                    {member.name}{#if familyOf(member)}<span
+                        class="member-family">{familyOf(member)}</span
+                      >{/if}
+                  </span>
                 </span>
                 {#if member.id === roster.leaderId}
                   <img
@@ -398,6 +407,22 @@
     justify-content: space-between;
     gap: 6px;
     line-height: 1.4;
+  }
+
+  .member-lead {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .member-level {
+    flex: none;
+    min-width: 1.4em;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: #9fb2c3;
+    text-align: right;
   }
 
   .member-name {

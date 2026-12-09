@@ -1,24 +1,26 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use agent_client::driver::{
     adventurer_actions, combat_stop_reason, execute_skill_reaction, format_event,
-    next_threatening_skill, parse_attack_action, parse_skill_reactions, run_actions, tick_combat,
-    walk_stopping_on_attack, LostReason, SkillReaction, SkillReactionOutcome, SkillReactions,
-    WalkTo, Walked,
+    move_attacks_nearest, next_threatening_skill, parse_attack_action, parse_skill_reactions,
+    run_actions, tick_combat, walk_stopping_on_attack, LostReason, SkillReaction,
+    SkillReactionOutcome, SkillReactions, WalkTo, Walked,
 };
+use agent_client::dungeon::Dungeon;
 use agent_client::google_auth::{
     home_dir, resolve_cache_path, DeviceSignIn, GoogleAuth, GoogleAuthConfig,
 };
 use agent_client::session::{self, AuthSource, Session, World};
 use agent_client::state::SharedState;
 use agent_client::ws::ClientIdentity;
+use onlinerpg_shared::dungeon::cell_center;
 use onlinerpg_shared::entity::ClientKind;
 use onlinerpg_shared::messages::strip_command;
-use onlinerpg_shared::{ClientMessage, ServerMessage};
+use onlinerpg_shared::{ClientMessage, Position, ServerMessage};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
@@ -175,6 +177,188 @@ fn parse_time_command(message: &str) -> Option<Result<(u8, u8), &'static str>> {
     Some(Ok((hour, minute)))
 }
 
+const TP_USAGE: &str =
+    "Usage: /tp <x> <z> [y] | /tp <place|dungeon[-boss]> | /tp <dungeon> <floor>";
+const SNOWPEAK_POS: Position = Position {
+    x: -1078.0,
+    y: 0.0,
+    z: 5067.0,
+};
+
+static SPAWN_POS: LazyLock<Position> = LazyLock::new(|| {
+    #[derive(serde::Deserialize)]
+    struct WorldSpawn {
+        #[serde(rename = "spawnPosition")]
+        spawn_position: SpawnCoords,
+    }
+    #[derive(serde::Deserialize)]
+    struct SpawnCoords {
+        x: f32,
+        z: f32,
+    }
+    let world: WorldSpawn =
+        serde_json::from_str(include_str!("../../data-src/world.json")).expect("world.json");
+    Position {
+        x: world.spawn_position.x,
+        y: 0.0,
+        z: world.spawn_position.z,
+    }
+});
+
+enum TpAction {
+    List(String),
+    Teleport { position: Position, label: String },
+}
+
+fn match_dungeons<'a>(token: &str, dungeons: &'a [Arc<Dungeon>]) -> Vec<&'a Arc<Dungeon>> {
+    let lower = token.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix('d') {
+        if let Ok(index) = rest.parse::<usize>() {
+            if let Some(d) = index.checked_sub(1).and_then(|i| dungeons.get(i)) {
+                return vec![d];
+            }
+        }
+    }
+    let exact: Vec<_> = dungeons.iter().filter(|d| d.id == lower).collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    dungeons
+        .iter()
+        .filter(|d| d.id.split('_').any(|word| word == lower))
+        .collect()
+}
+
+fn resolve_unique_dungeon<'a>(
+    token: &str,
+    dungeons: &'a [Arc<Dungeon>],
+    kind: &str,
+    shown: &str,
+) -> Result<&'a Arc<Dungeon>, String> {
+    let matches = match_dungeons(token, dungeons);
+    if matches.len() == 1 {
+        return Ok(matches[0]);
+    }
+    let ids = dungeons
+        .iter()
+        .map(|d| d.id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(format!("Unknown {kind} '{shown}'. Dungeons: {ids}"))
+}
+
+fn dungeon_short_names(dungeons: &[Arc<Dungeon>]) -> Vec<&str> {
+    let lasts: Vec<&str> = dungeons
+        .iter()
+        .map(|d| d.id.rsplit('_').next().unwrap_or(d.id.as_str()))
+        .collect();
+    dungeons
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let shared = lasts
+                .iter()
+                .enumerate()
+                .any(|(j, l)| j != i && *l == lasts[i]);
+            if shared {
+                d.id.split('_').next().unwrap_or(d.id.as_str())
+            } else {
+                lasts[i]
+            }
+        })
+        .collect()
+}
+
+fn parse_tp_coords(parts: &[&str]) -> Option<Position> {
+    if parts.len() != 2 && parts.len() != 3 {
+        return None;
+    }
+    let x: f32 = parts[0].parse().ok()?;
+    let z: f32 = parts[1].parse().ok()?;
+    let y: f32 = parts.get(2).map_or(Ok(0.0), |s| s.parse()).ok()?;
+    let pos = Position { x, y, z };
+    pos.is_finite().then_some(pos)
+}
+
+fn resolve_tp_command(args: &str, dungeons: &[Arc<Dungeon>]) -> Result<TpAction, String> {
+    let trimmed = args.trim();
+    if trimmed.is_empty() {
+        let shorts = dungeon_short_names(dungeons);
+        let mut out = format!("{TP_USAGE}\nDestinations: spawn, snowpeak");
+        for (i, (d, short)) in dungeons.iter().zip(&shorts).enumerate() {
+            let _ = write!(out, ", {short}/d{} ({} floors)", i + 1, d.max_depth());
+        }
+        return Ok(TpAction::List(out));
+    }
+
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if let Some(position) = parse_tp_coords(&parts) {
+        return Ok(TpAction::Teleport {
+            position,
+            label: format!("({:.1}, {:.1}, {:.1})", position.x, position.y, position.z),
+        });
+    }
+
+    if parts.len() == 1 {
+        let lower = parts[0].to_ascii_lowercase();
+        if lower == "spawn" {
+            return Ok(TpAction::Teleport {
+                position: *SPAWN_POS,
+                label: "spawn".to_string(),
+            });
+        }
+        if lower == "snowpeak" {
+            return Ok(TpAction::Teleport {
+                position: SNOWPEAK_POS,
+                label: "snowpeak".to_string(),
+            });
+        }
+        let (base, boss) = match lower.strip_suffix("-boss") {
+            Some(base) => (base, true),
+            None => (lower.as_str(), false),
+        };
+        let d = resolve_unique_dungeon(base, dungeons, "destination", trimmed)?;
+        if boss {
+            let last = d
+                .layouts()
+                .last()
+                .ok_or_else(|| format!("{} has no floors", d.id))?;
+            let spawn = last
+                .spawns
+                .iter()
+                .find(|s| s.is_boss)
+                .ok_or_else(|| format!("{} has no boss room", d.id))?;
+            let position = cell_center(&d.entrance, last.depth, (spawn.x, spawn.z));
+            return Ok(TpAction::Teleport {
+                position,
+                label: format!("{} boss (floor {})", d.name, last.depth),
+            });
+        }
+        let position = Position {
+            x: d.entrance.x,
+            y: 0.0,
+            z: d.entrance.z,
+        };
+        return Ok(TpAction::Teleport {
+            position,
+            label: format!("{} entrance", d.name),
+        });
+    }
+
+    if parts.len() == 2 && parts[0].parse::<f32>().is_err() {
+        let d = resolve_unique_dungeon(parts[0], dungeons, "dungeon", parts[0])?;
+        let bad_floor = || format!("{} has floors 1..={}", d.id, d.max_depth());
+        let floor: u8 = parts[1].parse().map_err(|_| bad_floor())?;
+        let position = d.arrival_position(floor).ok_or_else(bad_floor)?;
+        return Ok(TpAction::Teleport {
+            position,
+            label: format!("{} floor {floor}", d.name),
+        });
+    }
+
+    Err(TP_USAGE.to_string())
+}
+
 fn lines_of(view: &str) -> HashSet<String> {
     view.lines().map(str::to_string).collect()
 }
@@ -209,6 +393,9 @@ fn subject(line: &str) -> Option<&str> {
     if line.starts_with("[Sighted] ") {
         return line.split(" — ").next();
     }
+    if line.starts_with("[MonsterSpawned] ") {
+        return Some(line);
+    }
     None
 }
 
@@ -218,9 +405,12 @@ fn quiet(lines: Vec<String>, own_name: Option<&str>) -> Vec<String> {
         let rest = |prefix: &str| line.strip_prefix(prefix).map(str::trim);
         if let Some(monster) = rest("[MonsterSpawned] ").and_then(|r| r.split(' ').next()) {
             let tag = format!("[{monster}]");
-            return lines
+            if lines
                 .iter()
-                .any(|l| l.starts_with("[Sighted]") && l.contains(&tag));
+                .any(|l| l.starts_with("[Sighted]") && l.contains(&tag))
+            {
+                return true;
+            }
         }
         if let Some(name) = rest("[PlayerAppeared] ") {
             let nearby = format!("[PlayerNearby] {name} ");
@@ -242,6 +432,29 @@ fn quiet(lines: Vec<String>, own_name: Option<&str>) -> Vec<String> {
         .enumerate()
         .filter(|(index, line)| !covered(*index, line))
         .map(|(_, line)| line.clone())
+        .collect()
+}
+
+enum CombatSplit {
+    Attack {
+        target: String,
+        reactions: SkillReactions,
+    },
+    MoveThenAttack,
+}
+
+fn parse_combat_splits(actions: &[serde_json::Value]) -> Result<Vec<Option<CombatSplit>>, String> {
+    actions
+        .iter()
+        .map(|action| {
+            if let Some((target, reactions)) = parse_attack_action(action)? {
+                Ok(Some(CombatSplit::Attack { target, reactions }))
+            } else if move_attacks_nearest(action) {
+                Ok(Some(CombatSplit::MoveThenAttack))
+            } else {
+                Ok(None)
+            }
+        })
         .collect()
 }
 
@@ -842,17 +1055,13 @@ impl Game {
         }
     }
 
-    /// Attacks in an `act` batch run sequentially within one turn budget.
+    /// Attacks (and moves with `then_attack_nearest`) in an `act` batch run sequentially within one turn budget.
     pub async fn act(&self, actions: &[serde_json::Value]) -> anyhow::Result<String> {
-        let parsed_attacks: Vec<Option<(String, SkillReactions)>> = actions
-            .iter()
-            .map(parse_attack_action)
-            .collect::<Result<_, _>>()
-            .map_err(anyhow::Error::msg)?;
+        let parsed_combat = parse_combat_splits(actions).map_err(anyhow::Error::msg)?;
         let state = self.state().await?;
         let waiting_cast = self.cancel_skill_guard().await;
         let (outcome, guard) =
-            Self::run_act_sequence_outcome(&state, actions, &parsed_attacks, waiting_cast).await;
+            Self::run_act_sequence_outcome(&state, actions, &parsed_combat, waiting_cast).await;
         if let Some(spec) = guard {
             self.arm_skill_guard(Arc::clone(&state), spec).await;
         }
@@ -864,10 +1073,7 @@ impl Game {
         state: &Arc<Mutex<SharedState>>,
         actions: &[serde_json::Value],
     ) -> String {
-        let parsed: Vec<Option<(String, SkillReactions)>> = actions
-            .iter()
-            .map(|a| parse_attack_action(a).unwrap())
-            .collect();
+        let parsed = parse_combat_splits(actions).unwrap();
         Self::run_act_sequence_outcome(state, actions, &parsed, None)
             .await
             .0
@@ -876,7 +1082,7 @@ impl Game {
     async fn run_act_sequence_outcome(
         state: &Arc<Mutex<SharedState>>,
         actions: &[serde_json::Value],
-        parsed_attacks: &[Option<(String, SkillReactions)>],
+        parsed_combat: &[Option<CombatSplit>],
         mut waiting_cast: Option<u64>,
     ) -> (String, Option<SkillGuardSpec>) {
         let empty_reactions = HashMap::new();
@@ -885,22 +1091,27 @@ impl Game {
         let mut outcome = String::new();
         let mut start = 0;
         while start < actions.len() {
-            let next_attack =
-                parsed_attacks[start..]
-                    .iter()
-                    .enumerate()
-                    .find_map(|(offset, parsed)| {
-                        parsed
-                            .as_ref()
-                            .map(|(id, reactions)| (start + offset + 1, id.as_str(), reactions))
-                    });
-            let (end, trailing_target, reactions) = match next_attack {
-                Some((end, id, reactions)) => (end, Some(id), reactions),
+            let next_combat = parsed_combat[start..].iter().enumerate().find_map(
+                |(offset, parsed)| match parsed {
+                    Some(CombatSplit::Attack { target, reactions }) => {
+                        Some((start + offset + 1, Some(target.as_str()), reactions))
+                    }
+                    Some(CombatSplit::MoveThenAttack) => {
+                        Some((start + offset + 1, None, &empty_reactions))
+                    }
+                    None => None,
+                },
+            );
+            let (end, trailing_target, reactions) = match next_combat {
+                Some((end, id, reactions)) => (end, id, reactions),
                 None => (actions.len(), None, &empty_reactions),
             };
             let mut chunk = &actions[start..end];
             start = end;
-            if trailing_target.is_some_and(|id| cleared.contains(id)) {
+            if trailing_target
+                .filter(|id| !id.eq_ignore_ascii_case("nearest"))
+                .is_some_and(|id| cleared.contains(id))
+            {
                 chunk = &chunk[..chunk.len() - 1];
             }
             if chunk.is_empty() {
@@ -971,6 +1182,7 @@ impl Game {
         storey: Option<i32>,
         stop_on_attack: bool,
         sprint: Option<bool>,
+        then_attack_nearest: bool,
     ) -> anyhow::Result<String> {
         let state = self.state().await?;
         self.cancel_skill_guard().await;
@@ -987,6 +1199,19 @@ impl Game {
             stop_on_attack,
         )
         .await;
+        if then_attack_nearest
+            && matches!(
+                outcome,
+                Walked::Arrived | Walked::Lost(LostReason::Attacked)
+            )
+        {
+            let target = state.lock().await.nearest_combat_target();
+            if let Some(monster_id) = target {
+                return self
+                    .attack(&monster_id, None, Some(true), sprint, None)
+                    .await;
+            }
+        }
         let (at, attacker) = {
             let s = state.lock().await;
             let attacker = matches!(outcome, Walked::Lost(LostReason::Attacked))
@@ -1031,6 +1256,26 @@ impl Game {
                     &format!("Time set to {hour:02}:{minute:02}."),
                 )
                 .await;
+        }
+        if let Some(args) = strip_command(&message, "/tp") {
+            let state = self.state().await?;
+            let action = {
+                let s = state.lock().await;
+                anyhow::ensure!(s.self_is_admin, "only admin characters may use /tp");
+                let wc = s.world_cache.read().unwrap();
+                resolve_tp_command(args, wc.all_dungeons()).map_err(|e| anyhow::anyhow!("{e}"))?
+            };
+            return match action {
+                TpAction::List(text) => Ok(text),
+                TpAction::Teleport { position, label } => {
+                    self.admin_command(
+                        "/tp",
+                        ClientMessage::DebugTeleport { position },
+                        &format!("Teleported to {label}."),
+                    )
+                    .await
+                }
+            };
         }
         if let Some(rest) = strip_command(&message, "/god") {
             anyhow::ensure!(
@@ -1142,6 +1387,7 @@ mod tests {
         let lines = [
             "[MonsterSpawned] m1 (Kobold)",
             "[MonsterSpawned] m2 (Kobold)",
+            "[MonsterSpawned] m2 (Kobold)",
             "[PlayerAppeared] Wick",
             "[PlayerAppeared] jake3",
             "[PlayerDisappeared] 5",
@@ -1201,6 +1447,77 @@ mod tests {
         assert_eq!(parse_time_command("/time 25:99"), Some(Ok((23, 59))));
         assert!(matches!(parse_time_command("/time nope"), Some(Err(_))));
         assert!(matches!(parse_time_command("/time"), Some(Err(_))));
+    }
+
+    #[tokio::test]
+    async fn tp_command_resolves_coords_places_and_dungeons() {
+        use super::{resolve_tp_command, TpAction};
+
+        let (state, _rx) = test_state();
+        let wc = state.world_cache.read().unwrap();
+        let dungeons = wc.all_dungeons();
+
+        match resolve_tp_command("", dungeons).unwrap() {
+            TpAction::List(text) => {
+                assert!(text.contains("spawn"));
+                assert!(text.contains("skeleton"));
+            }
+            TpAction::Teleport { .. } => panic!("expected destination list"),
+        }
+
+        match resolve_tp_command("-1064 4248", dungeons).unwrap() {
+            TpAction::Teleport { position, .. } => {
+                assert_eq!(position.x, -1064.0);
+                assert_eq!(position.y, 0.0);
+                assert_eq!(position.z, 4248.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("10 20 -5.5", dungeons).unwrap() {
+            TpAction::Teleport { position, .. } => {
+                assert_eq!(position.x, 10.0);
+                assert_eq!(position.y, -5.5);
+                assert_eq!(position.z, 20.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("spawn", dungeons).unwrap() {
+            TpAction::Teleport { position, label } => {
+                assert_eq!(label, "spawn");
+                assert_eq!(position.x, -1475.2);
+                assert_eq!(position.z, 4741.6);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("skeleton 1", dungeons).unwrap() {
+            TpAction::Teleport { position, label } => {
+                assert!(label.contains("floor 1"));
+                assert!(position.y < 0.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        match resolve_tp_command("d4-boss", dungeons).unwrap() {
+            TpAction::Teleport { position, label } => {
+                assert!(label.contains("boss"));
+                assert!(position.y < 0.0);
+            }
+            TpAction::List(_) => panic!("expected teleport"),
+        }
+
+        assert!(resolve_tp_command("skeleton 99", dungeons).is_err());
+        assert!(resolve_tp_command("nowhere", dungeons).is_err());
+        assert_eq!(
+            resolve_tp_command("1e39 0", dungeons).err().as_deref(),
+            Some(super::TP_USAGE)
+        );
+        assert_eq!(
+            resolve_tp_command("100 abc", dungeons).err().as_deref(),
+            Some(super::TP_USAGE)
+        );
     }
 
     fn test_state() -> (
@@ -1503,6 +1820,7 @@ mod tests {
                 ammo_item_def_id: None,
                 dagger_strike: None,
                 charge: false,
+                effective: false,
             });
         }
         spawn_kills(&state, &["m1", "m2"]);
@@ -1974,5 +2292,334 @@ MP: 55/55";
                 "sprint_arg={sprint_arg:?}, satiation={satiation}"
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_walks_to_last_seen_spot_and_reacquires_monster_removed_at_sight_edge() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("edge".into(), test_monster("edge", 32.0));
+            s.push_event(ServerMessage::MonsterRemoved {
+                monster_id: "edge".into(),
+            });
+            assert!(!s.monster_alive("edge"));
+            assert!(s.recent_monster("edge").is_some());
+        }
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut reacquired = false;
+            let mut attacked = false;
+            for _ in 0..20 {
+                let Some(cmd) = rx.recv().await else {
+                    break;
+                };
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        let mut s = sim_state.lock().await;
+                        s.push_event(move_arrived(request_id, x, z));
+                        if !reacquired {
+                            reacquired = true;
+                            s.push_event(ServerMessage::MonsterSpawned {
+                                monster: test_monster("edge", 33.0),
+                            });
+                        }
+                    }
+                    ClientMessage::StartPlayerAttack { monster_id, .. } => {
+                        assert_eq!(monster_id, "edge");
+                        attacked = true;
+                        sim_state.lock().await.push_event(monster_dead("edge"));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            (reacquired, attacked)
+        });
+
+        let outcome = Game::fight(&state, "edge", None, None, false, &HashMap::new()).await;
+        let (reacquired, attacked) = sim.await.unwrap();
+        assert_eq!(outcome, "The fight is over.");
+        assert!(reacquired, "expected walk toward last-seen position");
+        assert!(attacked, "expected attack after reacquiring monster");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_ends_as_gone_when_last_seen_monster_is_absent_on_arrival() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("gone".into(), test_monster("gone", 10.0));
+            s.push_event(ServerMessage::MonsterRemoved {
+                monster_id: "gone".into(),
+            });
+        }
+
+        let walked = Arc::new(AtomicBool::new(false));
+        let attacked = Arc::new(AtomicBool::new(false));
+        let sim_state = Arc::clone(&state);
+        let sim_walked = Arc::clone(&walked);
+        let sim_attacked = Arc::clone(&attacked);
+        let sim = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        sim_walked.store(true, Ordering::Relaxed);
+                        sim_state
+                            .lock()
+                            .await
+                            .push_event(move_arrived(request_id, x, z));
+                    }
+                    ClientMessage::StartPlayerAttack { .. } => {
+                        sim_attacked.store(true, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        let outcome = Game::fight(&state, "gone", None, None, false, &HashMap::new()).await;
+        sim.abort();
+        assert_eq!(outcome, "The fight is over.");
+        assert!(walked.load(Ordering::Relaxed));
+        assert!(!attacked.load(Ordering::Relaxed));
+        assert!(state.lock().await.recent_monster("gone").is_none());
+        let events = Game::take_events(&mut *state.lock().await);
+        assert!(events.contains("gone is no longer there"), "{events}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_does_not_chase_dead_monster_after_removal() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("dead".into(), test_monster("dead", 10.0));
+            s.push_event(monster_dead("dead"));
+            s.push_event(ServerMessage::MonsterRemoved {
+                monster_id: "dead".into(),
+            });
+        }
+
+        let outcome = Game::fight(&state, "dead", None, None, false, &HashMap::new()).await;
+        assert_eq!(outcome, "The fight is over.");
+        let cmds = drain_commands(&mut rx);
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, ClientMessage::PlayerMoveGoal { .. })),
+            "unexpected move toward dead monster: {cmds:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn guardian_ward_act_waits_for_server_result_and_updates_look_state() {
+        use super::Game;
+        use onlinerpg_shared::ability::{AbilityId, AbilityTimer};
+        use onlinerpg_shared::inventory::{EquipSlot, ItemInstance};
+        use onlinerpg_shared::{CharacterClass, ClientMessage, Position, ServerMessage};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let self_id = {
+            let mut s = state.lock().await;
+            let player = s.self_player.as_mut().unwrap();
+            player.class = CharacterClass::Knight;
+            let id = player.id;
+            s.self_mana = Some((10, 10));
+            s.self_equipped.insert(
+                EquipSlot::MainHand,
+                ItemInstance {
+                    instance_id: 1,
+                    item_def_id: "iron_sword".into(),
+                    quantity: 1,
+                    enchant: 0,
+                    cape_color: None,
+                    cape_texture: None,
+                    locked: false,
+                    lent: false,
+                },
+            );
+            s.self_equipped.insert(
+                EquipSlot::OffHand,
+                ItemInstance {
+                    instance_id: 2,
+                    item_def_id: "raven_shield".into(),
+                    quantity: 1,
+                    enchant: 0,
+                    cape_color: None,
+                    cape_texture: None,
+                    locked: false,
+                    lent: false,
+                },
+            );
+            id
+        };
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                if let ClientMessage::UseAbility {
+                    ability: AbilityId::GuardianWard,
+                    ..
+                } = cmd
+                {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    let mut s = sim_state.lock().await;
+                    s.push_event(ServerMessage::AbilityCooldowns {
+                        cooldowns: vec![AbilityTimer {
+                            ability: AbilityId::GuardianWard,
+                            remaining_ms: 45_000,
+                        }],
+                    });
+                    s.push_event(ServerMessage::BuffUpdate {
+                        buffs: vec![AbilityTimer {
+                            ability: AbilityId::GuardianWard,
+                            remaining_ms: 60_000,
+                        }],
+                    });
+                    s.push_event(ServerMessage::AbilityUsed {
+                        ability: AbilityId::GuardianWard,
+                        player_id: self_id,
+                        position: Position {
+                            x: 0.0,
+                            y: 0.0,
+                            z: 0.0,
+                        },
+                        floor_level: 0,
+                        targets: vec![self_id],
+                    });
+                    break;
+                }
+            }
+        });
+
+        let actions = [serde_json::json!({
+            "type": "use_ability",
+            "ability": "guardian_ward"
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        sim.await.unwrap();
+        let report = Game::report(&state, &outcome).await;
+        assert!(
+            report.contains("[GuardianWard]"),
+            "expected GuardianWard result line in act reply: {report}"
+        );
+        let world = state.lock().await.format_world_state();
+        assert!(
+            world.contains("Your ward: active for"),
+            "expected active ward status immediately after act: {world}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn move_with_then_attack_nearest_engages_closest_monster_on_arrival() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters.clear();
+            s.nearby_monsters
+                .insert("far".into(), test_monster("far", 20.0));
+            s.nearby_monsters
+                .insert("near".into(), test_monster("near", 6.0));
+        }
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut attacked = None;
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        sim_state
+                            .lock()
+                            .await
+                            .push_event(move_arrived(request_id, x, z));
+                    }
+                    ClientMessage::StartPlayerAttack { monster_id, .. } => {
+                        attacked = Some(monster_id.clone());
+                        sim_state.lock().await.push_event(monster_dead(&monster_id));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            attacked
+        });
+
+        let actions = [serde_json::json!({
+            "type": "move",
+            "x": 5.0,
+            "z": 0.0,
+            "then_attack_nearest": true
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        let attacked = sim.await.unwrap();
+        assert_eq!(outcome, "The fight is over.");
+        assert_eq!(attacked.as_deref(), Some("near"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn attack_nearest_engages_closest_monster_in_act_sequence() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters.clear();
+            s.nearby_monsters
+                .insert("far".into(), test_monster("far", 15.0));
+            s.nearby_monsters
+                .insert("near".into(), test_monster("near", 1.5));
+        }
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut attacked = None;
+            while let Some(cmd) = rx.recv().await {
+                if let ClientMessage::StartPlayerAttack { monster_id, .. } = cmd {
+                    attacked = Some(monster_id.clone());
+                    sim_state.lock().await.push_event(monster_dead(&monster_id));
+                    break;
+                }
+            }
+            attacked
+        });
+
+        let actions = [serde_json::json!({
+            "type": "attack",
+            "target": "nearest"
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        let attacked = sim.await.unwrap();
+        assert_eq!(outcome, "The fight is over.");
+        assert_eq!(attacked.as_deref(), Some("near"));
     }
 }

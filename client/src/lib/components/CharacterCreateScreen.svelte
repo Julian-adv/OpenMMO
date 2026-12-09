@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import {
     FACE_OPTIONS,
     FEMALE_FACE_OPTIONS,
@@ -40,6 +41,7 @@
   interface Props {
     accountName: string
     characters: AccountCharacter[]
+    isAuthenticated?: boolean
     selectedClass: CharacterClass
     selectedGender: Gender
     appearance: CharacterAppearance
@@ -69,6 +71,7 @@
   let {
     accountName,
     characters,
+    isAuthenticated = true,
     selectedClass,
     selectedGender,
     appearance,
@@ -92,6 +95,31 @@
   let isCreating = $state(false)
   let isRolling = $state(false)
   let errorMessage = $state('')
+  let wasDisconnected = false
+  let hadRolledBeforeDisconnect = false
+
+  $effect(() => {
+    const authenticated = isAuthenticated
+    untrack(() => {
+      if (!authenticated) {
+        wasDisconnected = true
+        if (rolledStats !== null) {
+          rolledStats = null
+          hadRolledBeforeDisconnect = true
+        }
+        errorMessage = $t('characterCreate.reconnecting')
+        return
+      }
+      if (!wasDisconnected) return
+      wasDisconnected = false
+      if (hadRolledBeforeDisconnect) {
+        hadRolledBeforeDisconnect = false
+        errorMessage = $t('characterCreate.rerollAfterReconnect')
+      } else {
+        errorMessage = ''
+      }
+    })
+  })
 
   function isBusy() {
     return isCreating || isRolling
@@ -157,7 +185,7 @@
   }
 
   async function handleRoll() {
-    if (isBusy()) return
+    if (isBusy() || !isAuthenticated) return
     if (atSlotLimit()) {
       errorMessage = $t('characterCreate.slotLimit', {
         max: MAX_CHARACTER_SLOTS,
@@ -171,7 +199,15 @@
     isRolling = false
 
     if (!result.ok) {
-      errorMessage = result.message
+      errorMessage = isAuthenticated
+        ? result.message
+        : $t('characterCreate.reconnecting')
+      return
+    }
+
+    if (!isAuthenticated) {
+      hadRolledBeforeDisconnect = true
+      errorMessage = $t('characterCreate.reconnecting')
       return
     }
 
@@ -180,7 +216,7 @@
 
   async function submitCreateCharacter(event: Event) {
     event.preventDefault()
-    if (isBusy()) return
+    if (isBusy() || !isAuthenticated) return
 
     if (atSlotLimit()) {
       errorMessage = $t('characterCreate.slotLimit', {
@@ -210,7 +246,14 @@
     isCreating = false
 
     if (!result.ok) {
-      errorMessage = result.message ?? $t('characterCreate.createFailed')
+      if (result.message === 'Roll attributes first') {
+        rolledStats = null
+        errorMessage = $t('characterCreate.rerollAfterReconnect')
+        return
+      }
+      errorMessage = isAuthenticated
+        ? (result.message ?? $t('characterCreate.createFailed'))
+        : $t('characterCreate.reconnecting')
       return
     }
 
@@ -366,7 +409,7 @@
           <button
             type="button"
             class="secondary"
-            disabled={isBusy()}
+            disabled={isBusy() || !isAuthenticated}
             onclick={handleRoll}
           >
             {isRolling
@@ -376,7 +419,10 @@
           <button
             type="submit"
             class="primary"
-            disabled={isBusy() || !rolledStats || atSlotLimit()}
+            disabled={isBusy() ||
+              !isAuthenticated ||
+              !rolledStats ||
+              atSlotLimit()}
           >
             {isCreating
               ? $t('characterCreate.creating')

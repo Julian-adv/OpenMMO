@@ -1,5 +1,5 @@
 use crate::game_state::watch::AccountWatch;
-use crate::game_state::KickNotice;
+use crate::game_state::{GameState, KickNotice};
 use crate::rate_limit::RateLimiter;
 use crate::types::{CharacterAttributes, CharacterClass, ClientKind, PlayerId, ServerMessage};
 use bytes::Bytes;
@@ -18,6 +18,11 @@ pub(super) struct Watcher {
     pub(super) rx: mpsc::Receiver<Bytes>,
 }
 
+pub(super) struct DeferredSession {
+    pub(super) id: u64,
+    pub(super) kick_tx: mpsc::UnboundedSender<KickNotice>,
+}
+
 pub(super) struct ConnectionState {
     /// Address the client is held accountable for; see `resolve_client_ip`.
     pub(super) client_ip: IpAddr,
@@ -34,7 +39,7 @@ pub(super) struct ConnectionState {
     pub(super) account_rx: Option<mpsc::UnboundedReceiver<KickNotice>>,
     /// Signed in while another connection plays the account: the session is
     /// taken over only when this one enters or edits a character.
-    pub(super) deferred_kick_tx: Option<mpsc::UnboundedSender<KickNotice>>,
+    pub(super) deferred_session: Option<DeferredSession>,
     pub(super) player_id: Option<PlayerId>,
     /// In game but no `WorldReady` yet; spares the per-message gate a lock.
     pub(super) awaiting_world_ready: bool,
@@ -102,7 +107,7 @@ impl ConnectionState {
             account_name: None,
             account_session_id: None,
             account_rx: None,
-            deferred_kick_tx: None,
+            deferred_session: None,
             player_id: None,
             awaiting_world_ready: false,
             character_name: None,
@@ -125,6 +130,14 @@ impl ConnectionState {
                 INSTRUMENT_BATCHES_PER_SEC,
                 INSTRUMENT_BATCH_BURST,
             ),
+        }
+    }
+
+    pub(super) fn clear_deferred_session(&mut self, game_state: &GameState) {
+        if let Some(deferred) = self.deferred_session.take() {
+            if let Some(account_name) = self.account_name.as_deref() {
+                game_state.unregister_deferred_account_session(account_name, deferred.id);
+            }
         }
     }
 

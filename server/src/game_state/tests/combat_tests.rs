@@ -1976,3 +1976,127 @@ async fn back_attacks_on_an_engaged_monster_are_not_guaranteed() {
     }
     assert!(crits < 20);
 }
+
+#[tokio::test]
+async fn out_of_range_attack_resyncs_stationary_monster_on_rejection() {
+    let game_state = make_test_game_state("out_of_range_resync");
+    let player_id = pid("attacker");
+    game_state
+        .add_player(make_player("attacker", 0.0, 0.0))
+        .await;
+    let mut rx = game_state.register_direct_channel(&player_id).await;
+
+    let idle_pos = pos(3.5);
+    let mut running = make_monster("running_monster", pos(3.5), 0);
+    running.state = MonsterState::Run;
+    {
+        let mut monsters = game_state.monsters.write().await;
+        monsters.insert(
+            "idle_monster".to_string(),
+            make_monster("idle_monster", idle_pos, 0),
+        );
+        monsters.insert("running_monster".to_string(), running);
+    }
+
+    game_state
+        .broadcast_player_attack(&player_id, "idle_monster".to_string())
+        .await;
+    let msgs = drain(&mut rx);
+    let reject_idx = msgs
+        .iter()
+        .position(|m| {
+            matches!(
+                m,
+                ServerMessage::PlayerAttackRejected {
+                    monster_id,
+                    reason: AttackRejectReason::OutOfRange,
+                } if monster_id == "idle_monster"
+            )
+        })
+        .expect("OutOfRange rejection must be sent");
+    let moved_idx = msgs
+        .iter()
+        .position(|m| {
+            matches!(
+                m,
+                ServerMessage::MonsterMoved {
+                    monster_id,
+                    position,
+                    state: MonsterState::Idle,
+                    target_position,
+                    chasing: None,
+                    ..
+                } if monster_id == "idle_monster"
+                    && *position == idle_pos
+                    && *target_position == idle_pos
+            )
+        })
+        .expect("stationary monster must be resynced on OutOfRange");
+    assert!(reject_idx < moved_idx);
+
+    game_state
+        .broadcast_player_attack(&player_id, "running_monster".to_string())
+        .await;
+    let msgs = drain(&mut rx);
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| matches!(m, ServerMessage::MonsterMoved { .. })),
+        "moving monster must not have its interpolation snapped: {msgs:?}"
+    );
+    assert!(msgs.iter().any(|m| matches!(
+        m,
+        ServerMessage::PlayerAttackRejected {
+            monster_id,
+            reason: AttackRejectReason::OutOfRange,
+        } if monster_id == "running_monster"
+    )));
+}
+
+#[tokio::test]
+async fn weapon_weakness_marks_effective_hits_and_boosts_damage() {
+    for (weapon, monster_type, expected_effective) in [
+        ("morningstar", "skeleton", true),
+        ("greatclub", "skeleton_knight", true),
+        ("miner_pickaxe", "skeleton", false),
+        ("iron_sword", "skeleton", false),
+        ("morningstar", "stone_golem", true),
+        ("miner_pickaxe", "stone_golem", true),
+        ("foreman_pickaxe", "mine_crystal", true),
+        ("foreman_pickaxe", "garden_statue", true),
+        ("iron_sword", "stone_golem", false),
+    ] {
+        let game = make_test_game_state(&format!("weakness_{weapon}_{monster_type}"));
+        let mut rx = setup_archer(&game, weapon, attrs_with(100, 10)).await;
+        let id = pid("archer");
+        let mut monster = make_monster("target", at(1.0), 0);
+        monster.monster_type = monster_type.to_string();
+        monster.health = 1000;
+        monster.max_health = 1000;
+        game.monsters.write().await.insert("target".into(), monster);
+
+        game.broadcast_player_attack(&id, "target".into()).await;
+        let attacked = drain(&mut rx)
+            .into_iter()
+            .find_map(|m| match m {
+                ServerMessage::PlayerAttacked {
+                    hit,
+                    damage,
+                    effective,
+                    ..
+                } => Some((hit, damage, effective)),
+                _ => None,
+            })
+            .expect("PlayerAttacked broadcast");
+        assert!(attacked.0, "{weapon} vs {monster_type} should hit");
+        assert_eq!(attacked.2, expected_effective, "{weapon} vs {monster_type}");
+        // STR 100 gives +45 mod; normal min is 46, weakness min is 69.
+        if expected_effective {
+            assert!(
+                attacked.1 >= 69,
+                "{weapon} vs {monster_type} damage {}",
+                attacked.1
+            );
+        }
+    }
+}

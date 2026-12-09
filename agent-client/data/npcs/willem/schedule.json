@@ -1,0 +1,22 @@
+{
+  "schedule": [
+    {
+      "at": "day",
+      "pos": [-1480.8, 1.25, 4758.2],
+      "rotation": 270.0,
+      "floor_level": 0,
+      "label": "sitting at the hiring office, waiting for a mercenary contract",
+      "action": "chair",
+      "object_id": 175
+    },
+    {
+      "at": "night",
+      "pos": [-1480.8, 1.25, 4758.2],
+      "rotation": 270.0,
+      "floor_level": 0,
+      "label": "sitting at the hiring office, waiting for a mercenary contract",
+      "action": "chair",
+      "object_id": 175
+    }
+  ]
+}

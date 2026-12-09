@@ -447,6 +447,8 @@ pub struct PartyMember {
     pub class: crate::character::CharacterClass,
     #[serde(default)]
     pub family: Option<String>,
+    #[serde(default)]
+    pub level: u32,
 }
 
 /// One member's health as listed in `PartyVitals`. No name or class: the
@@ -1572,6 +1574,37 @@ pub enum ClientMessage {
     ViewEstateTrophy {
         item_id: u64,
     },
+    /// Open the hiring office mercenary roster at the manager (doc/MERCENARY_HIRE.md).
+    MercenaryDeskVisit {
+        npc_player_id: PlayerId,
+    },
+    /// Register or update oneself on the mercenary roster, at the manager.
+    MercenaryApply {
+        npc_player_id: PlayerId,
+        hourly_rate: i64,
+        intro: String,
+    },
+    /// Leave the mercenary roster.
+    MercenaryWithdraw,
+    /// Offer an immediate mercenary contract, at the manager.
+    MercenaryOffer {
+        npc_player_id: PlayerId,
+        mercenary_character_id: i64,
+    },
+    /// An online applicant answers a mercenary offer.
+    MercenaryOfferRespond {
+        offer_id: i64,
+        accept: bool,
+    },
+    /// The employer ends a mercenary contract or the mercenary quits.
+    MercenaryEndContract {
+        contract_id: i64,
+    },
+    /// Employer sets an official mercenary's combat stance.
+    MercenarySetStance {
+        contract_id: i64,
+        stance: crate::mercenary::MercenaryStance,
+    },
 }
 
 impl ClientMessage {
@@ -2157,6 +2190,8 @@ pub enum ServerMessage {
         /// Valhalla Charge's arrival blow, landing as the dash does.
         #[serde(default)]
         charge: bool,
+        #[serde(default)]
+        effective: bool,
     },
     DaggerDoubleSlashStarted {
         player_id: PlayerId,
@@ -2954,6 +2989,31 @@ pub enum ServerMessage {
         state: Option<crate::maid::UniformWardrobeView>,
         error: Option<String>,
     },
+    /// Direct: hiring office mercenary roster, listing, pending offers, and active contract.
+    MercenaryRoster {
+        npc_player_id: PlayerId,
+        employer_level: u32,
+        entries: Vec<crate::mercenary::MercenaryRosterEntry>,
+        listed: bool,
+        hourly_rate: i64,
+        min_rate: i64,
+        max_rate: i64,
+        intro: Option<String>,
+        offers: Vec<crate::mercenary::MercenaryOfferView>,
+        contracts: Vec<crate::mercenary::MercenaryContractView>,
+    },
+    /// Direct to an online applicant: incoming immediate hire offer.
+    MercenaryOfferReceived {
+        offer: crate::mercenary::MercenaryOfferView,
+    },
+    /// Direct to employer or mercenary: active contract chip, `None` when none.
+    MercenaryDuty {
+        duty: Option<crate::mercenary::MercenaryDutyView>,
+    },
+    /// Direct to an official mercenary's agent: active assignment, `None` when idle.
+    MercenaryPosting {
+        posting: Option<crate::mercenary::MercenaryPosting>,
+    },
     /// Direct to an admin (and watchers): open a client-side debug UI preview.
     DebugPreviewUi {
         name: String,
@@ -3572,6 +3632,10 @@ impl ServerMessage {
             | Self::MaidDuty { .. }
             | Self::MaidPosting { .. }
             | Self::UniformWardrobeState { .. }
+            | Self::MercenaryRoster { .. }
+            | Self::MercenaryOfferReceived { .. }
+            | Self::MercenaryDuty { .. }
+            | Self::MercenaryPosting { .. }
             | Self::DebugPreviewUi { .. }
             | Self::AdminFollowChanged { .. }
             | Self::FamilyEmblemShown { .. }

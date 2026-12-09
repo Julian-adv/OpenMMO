@@ -79,6 +79,7 @@ export interface MonsterDefinition {
   boss?: boolean
   /** Healing Prayer harms it instead of healing. */
   undead?: boolean
+  weakness?: string
   /** Optional weapon item id, or legacy model path relative to /models/. */
   weapon?: string
   /** Chance from 0-1 that the weapon is dropped on death. */

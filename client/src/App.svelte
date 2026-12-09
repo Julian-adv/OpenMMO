@@ -76,6 +76,7 @@
   let isCurrentPlayerLoading = $state(false)
   let isSceneCompiling = $state(true)
   let kickedMessage = $state('')
+  let isSessionAuthenticated = $state(networkManager.isAuthenticated())
 
   // Start buttons and Canvas double-clicks share the rename dialog.
   let renameCharacterId = $state<number | null>(null)
@@ -252,6 +253,21 @@
     })
   )
 
+  $effect(() =>
+    networkManager.authStateChanged.on((authenticated) => {
+      isSessionAuthenticated = authenticated
+    })
+  )
+
+  $effect(() =>
+    networkManager.authSuccess.on((payload) => {
+      if (screen !== 'character-select' && screen !== 'character-create') return
+      accountName = payload.accountName
+      accountCharacters = payload.characters
+      accountPlaying = payload.playing
+    })
+  )
+
   async function handleDeleteCharacter(
     characterId: number,
     cancel = false,
@@ -341,23 +357,7 @@
   async function handleBackToCharacterSelect() {
     screen = 'character-select'
     const result = await networkManager.requestReauthenticate()
-    if (result.ok) {
-      accountCharacters = result.characters ?? []
-      accountPlaying = result.playing ?? null
-      if (result.accountName) accountName = result.accountName
-      if (accountCharacters.length > 0) {
-        const stillExists = accountCharacters.some(
-          (c) => c.id === selectedCharacterId
-        )
-        if (!stillExists) {
-          selectedCharacterId = accountCharacters[0].id
-        }
-      } else {
-        selectedCharacterId = null
-      }
-    } else {
-      handleLogoutToLogin()
-    }
+    if (!result.ok) handleLogoutToLogin()
   }
 
   function handleLogoutToLogin() {
@@ -513,6 +513,7 @@
     <CharacterCreateScreen
       {accountName}
       characters={accountCharacters}
+      isAuthenticated={isSessionAuthenticated}
       selectedClass={createSelectedClass}
       selectedGender={createSelectedGender}
       appearance={createAppearance}

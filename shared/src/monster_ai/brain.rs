@@ -294,6 +294,9 @@ impl MonsterBrain {
         self.waypoints.clear();
         self.current_waypoint_idx = 0;
         self.pending_bend_sync = false;
+        if self.state.is_on_the_move() {
+            self.last_synced_state = AiState::Idle;
+        }
         self.retry_chase();
     }
 
@@ -797,13 +800,16 @@ impl MonsterBrain {
             }
         }
 
-        if self.state == AiState::Hit {
+        let hit_ended = if self.state == AiState::Hit {
             if self.stagger_left_ms > 0.0 {
                 return commands;
             }
             self.state = AiState::Idle;
             self.state_timer_ms = 0.0;
-        }
+            true
+        } else {
+            false
+        };
 
         if self.ambush_range > 0.0 && self.tick_ambush(delta_ms, nearby_players, &mut commands) {
             return commands;
@@ -839,6 +845,10 @@ impl MonsterBrain {
             if !was_noticing && self.noticing.is_some() && commands.is_empty() {
                 commands.push(self.make_move_cmd());
             }
+        }
+
+        if hit_ended && commands.is_empty() && self.state == AiState::Idle {
+            self.transition_to_idle(&mut commands);
         }
 
         commands

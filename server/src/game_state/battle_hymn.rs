@@ -83,7 +83,8 @@ impl GameState {
             return;
         };
         let tune = rand::thread_rng().gen_range(0..BATTLE_HYMN_TUNES);
-        self.publish_nearby(
+        self.publish_effect_with_actor(
+            player_id,
             &position,
             floor_level,
             ServerMessage::BattleHymnStarted {
@@ -92,7 +93,6 @@ impl GameState {
                 floor_level,
                 tune,
             },
-            None,
         )
         .await;
     }
@@ -161,7 +161,8 @@ impl GameState {
         self.hear_battle_hymn(&listeners).await;
         self.log_ability_use(bard, AbilityId::BattleHymn, listeners.len())
             .await;
-        self.publish_nearby(
+        self.publish_effect_with_actor(
+            bard,
             &position,
             floor_level,
             ServerMessage::AbilityUsed {
@@ -171,7 +172,6 @@ impl GameState {
                 floor_level,
                 targets: listeners,
             },
-            None,
         )
         .await;
     }

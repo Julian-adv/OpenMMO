@@ -86,6 +86,32 @@ pub(super) fn build_save_data(
     }
 }
 
+const MAX_DEFERRED_SESSIONS_PER_ACCOUNT: usize = 2;
+
+fn account_key(account_name: &str) -> std::borrow::Cow<'_, str> {
+    if account_name.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(account_name.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(account_name)
+    }
+}
+
+fn send_kick(
+    kick_tx: &mpsc::UnboundedSender<KickNotice>,
+    player_id: Option<PlayerId>,
+    reason: &str,
+    close_code: Option<u16>,
+) {
+    let _ = kick_tx.send(KickNotice {
+        keep_open: false,
+        message: ServerMessage::Kicked {
+            player_id: player_id.unwrap_or(PlayerId::from(0)),
+            reason: reason.to_string(),
+        },
+        close_code,
+    });
+}
+
 impl super::GameState {
     pub async fn get_or_assign_player_number(&self, player_id: &PlayerId) -> u32 {
         let mut id_state = self.id_state.write().await;
@@ -191,6 +217,30 @@ impl super::GameState {
         }
     }
 
+    pub(crate) async fn publish_effect_with_actor(
+        &self,
+        actor: &PlayerId,
+        position: &Position,
+        floor_level: i8,
+        msg: ServerMessage,
+    ) {
+        let Some(bytes) = super::encode_server_msg(&msg) else {
+            return;
+        };
+        {
+            let channels = self.direct_channels.read().await;
+            if let Some(tx) = channels.get(actor) {
+                let _ = tx.send(bytes.clone());
+            }
+        }
+        self.interest_lock().publish_effect_encoded(
+            onlinerpg_shared::interest::SubjectArea::point(*position, floor_level),
+            &msg,
+            &bytes,
+            Some(actor),
+        );
+    }
+
     pub async fn register_player_character(
         &self,
         player_id: &PlayerId,
@@ -244,6 +294,118 @@ impl super::GameState {
         self.character_session_lock.lock().await
     }
 
+    pub(crate) const SESSION_REPLACEMENT_COOLDOWN: std::time::Duration =
+        std::time::Duration::from_secs(2);
+
+    pub(crate) fn register_deferred_account_session(
+        &self,
+        account_name: &str,
+        kick_tx: mpsc::UnboundedSender<KickNotice>,
+    ) -> u64 {
+        use std::sync::atomic::Ordering;
+
+        let id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
+        let key = account_key(account_name);
+        let evicted = {
+            let mut map = self
+                .deferred_account_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let queue = if let Some(queue) = map.get_mut(key.as_ref()) {
+                queue
+            } else {
+                map.entry(key.into_owned())
+                    .or_insert_with(|| Vec::with_capacity(MAX_DEFERRED_SESSIONS_PER_ACCOUNT))
+            };
+            queue.retain(|session| !session.kick_tx.is_closed());
+            let evicted =
+                (queue.len() >= MAX_DEFERRED_SESSIONS_PER_ACCOUNT).then(|| queue.remove(0));
+            queue.push(super::DeferredAccountSession { id, kick_tx });
+            evicted
+        };
+
+        if let Some(old) = evicted {
+            info!(
+                account = account_name,
+                "Evicted oldest deferred login session"
+            );
+            send_kick(
+                &old.kick_tx,
+                None,
+                "Another login session opened for this account",
+                None,
+            );
+        }
+        id
+    }
+
+    pub(crate) fn has_deferred_account_session(&self, account_name: &str, session_id: u64) -> bool {
+        let key = account_key(account_name);
+        let map = self
+            .deferred_account_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.get(key.as_ref()).is_some_and(|queue| {
+            queue
+                .iter()
+                .any(|session| session.id == session_id && !session.kick_tx.is_closed())
+        })
+    }
+
+    pub(crate) fn unregister_deferred_account_session(&self, account_name: &str, session_id: u64) {
+        let key = account_key(account_name);
+        let mut map = self
+            .deferred_account_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(queue) = map.get_mut(key.as_ref()) else {
+            return;
+        };
+        queue.retain(|session| session.id != session_id && !session.kick_tx.is_closed());
+        if queue.is_empty() {
+            map.remove(key.as_ref());
+        }
+    }
+
+    fn evict_deferred_account_sessions(
+        &self,
+        account_name: &str,
+        reason: &str,
+        close_code: Option<u16>,
+    ) {
+        let key = account_key(account_name);
+        let removed = self
+            .deferred_account_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key.as_ref());
+        let Some(queue) = removed else {
+            return;
+        };
+        for session in queue {
+            send_kick(&session.kick_tx, None, reason, close_code);
+        }
+    }
+
+    fn replacement_cooldown_remaining(
+        session: &super::AccountSession,
+        now: tokio::time::Instant,
+    ) -> Option<std::time::Duration> {
+        let replaced_at = session.replaced_at?;
+        let elapsed = now.saturating_duration_since(replaced_at);
+        (elapsed < Self::SESSION_REPLACEMENT_COOLDOWN)
+            .then(|| Self::SESSION_REPLACEMENT_COOLDOWN - elapsed)
+    }
+
+    pub(crate) async fn account_replacement_cooldown(
+        &self,
+        account_name: &str,
+    ) -> Option<std::time::Duration> {
+        let sessions = self.account_sessions.read().await;
+        let session = sessions.get(&account_name.to_ascii_lowercase())?;
+        Self::replacement_cooldown_remaining(session, tokio::time::Instant::now())
+    }
+
     #[cfg(test)]
     pub(crate) async fn register_account_session(
         &self,
@@ -254,6 +416,7 @@ impl super::GameState {
         let _sessions = self.character_session_lock.lock().await;
         self.register_account_session_locked(account_name, kick_tx, auth)
             .await
+            .expect("test session registration blocked by replacement cooldown")
     }
 
     /// Body of `register_account_session` for callers already holding
@@ -264,37 +427,57 @@ impl super::GameState {
         account_name: &str,
         kick_tx: mpsc::UnboundedSender<KickNotice>,
         auth: &AuthService,
-    ) -> u64 {
+    ) -> Result<u64, std::time::Duration> {
+        use std::collections::hash_map::Entry;
         use std::sync::atomic::Ordering;
 
-        let session_id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
         let key = account_name.to_ascii_lowercase();
-        let replaced = self.account_sessions.write().await.insert(
-            key,
-            super::AccountSession {
-                id: session_id,
-                player_id: None,
-                kick_tx,
-            },
-        );
+        let (session_id, replaced) = {
+            let mut sessions = self.account_sessions.write().await;
+            match sessions.entry(key) {
+                Entry::Occupied(mut entry) => {
+                    let now = tokio::time::Instant::now();
+                    if let Some(remaining) = Self::replacement_cooldown_remaining(entry.get(), now)
+                    {
+                        return Err(remaining);
+                    }
+                    let session_id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
+                    let replaced = entry.insert(super::AccountSession {
+                        id: session_id,
+                        player_id: None,
+                        kick_tx,
+                        replaced_at: Some(now),
+                    });
+                    (session_id, Some(replaced))
+                }
+                Entry::Vacant(entry) => {
+                    let session_id = self.next_account_session.fetch_add(1, Ordering::Relaxed);
+                    entry.insert(super::AccountSession {
+                        id: session_id,
+                        player_id: None,
+                        kick_tx,
+                        replaced_at: None,
+                    });
+                    (session_id, None)
+                }
+            }
+        };
 
         if let Some(replaced) = replaced {
             info!("Replacing active session for account '{}'", account_name);
-            let _ = replaced.kick_tx.send(KickNotice {
-                keep_open: false,
-                message: ServerMessage::Kicked {
-                    player_id: replaced.player_id.unwrap_or(PlayerId::from(0)),
-                    reason: "Another session logged in with the same account".to_string(),
-                },
-                close_code: None,
-            });
+            send_kick(
+                &replaced.kick_tx,
+                replaced.player_id,
+                "Another session logged in with the same account",
+                None,
+            );
             if let Some(player_id) = replaced.player_id {
                 self.end_player_session(&player_id, account_name, auth)
                     .await;
             }
         }
 
-        session_id
+        Ok(session_id)
     }
 
     /// The account's character in the world, if a session is playing one.
@@ -410,6 +593,12 @@ impl super::GameState {
             .map(|hunger| hunger.status_msgs(tokio::time::Instant::now()));
         messages.extend(status.into_iter().flatten());
         messages.push(self.friend_list_message(id).await);
+        if let Some(party) = self.party_state_message(id).await {
+            messages.push(party);
+        }
+        if let Some(duty) = self.mercenary_duty_message(id).await {
+            messages.push(duty);
+        }
         messages
     }
 
@@ -719,6 +908,7 @@ impl super::GameState {
             .write()
             .await
             .remove(&account_name.to_ascii_lowercase());
+        self.evict_deferred_account_sessions(account_name, reason, close_code);
         self.close_account_watch(account_name);
         if let Some(body) = self.lingering_body_of_account(account_name).await {
             self.cleanup_player_session(&body.id, auth).await;
@@ -726,14 +916,7 @@ impl super::GameState {
         let Some(session) = session else {
             return;
         };
-        let _ = session.kick_tx.send(KickNotice {
-            keep_open: false,
-            message: ServerMessage::Kicked {
-                player_id: session.player_id.unwrap_or(PlayerId::from(0)),
-                reason: reason.to_string(),
-            },
-            close_code,
-        });
+        send_kick(&session.kick_tx, session.player_id, reason, close_code);
         // Only a session that reached the game has per-player state to clear.
         if let Some(player_id) = session.player_id {
             self.cleanup_player_session(&player_id, auth).await;

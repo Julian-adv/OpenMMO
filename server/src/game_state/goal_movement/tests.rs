@@ -91,14 +91,17 @@ async fn advance(game: &GameState, id: PlayerId, seconds: f32) {
 
 pub(super) async fn search_finished(game: &GameState, id: PlayerId) {
     tokio::time::timeout(Duration::from_secs(5), async {
-        while game
-            .goal_moves
-            .lock(id)
-            .await
-            .as_ref()
-            .is_some_and(|s| s.running)
-        {
-            tokio::time::sleep(Duration::from_millis(1)).await;
+        loop {
+            let mut rx = {
+                let guard = game.goal_moves.lock(id).await;
+                let Some(state) = guard.as_ref().filter(|s| s.running) else {
+                    return;
+                };
+                state.running_tx.subscribe()
+            };
+            if rx.wait_for(|&running| !running).await.is_err() {
+                return;
+            }
         }
     })
     .await

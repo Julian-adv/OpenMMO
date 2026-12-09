@@ -277,6 +277,7 @@ mod cart;
 mod inn_recovery;
 mod maid;
 mod meal;
+mod mercenary;
 mod mining;
 mod stall;
 mod statues;
@@ -326,6 +327,12 @@ struct IdState {
 struct AccountSession {
     id: u64,
     player_id: Option<PlayerId>,
+    kick_tx: mpsc::UnboundedSender<KickNotice>,
+    replaced_at: Option<tokio::time::Instant>,
+}
+
+struct DeferredAccountSession {
+    id: u64,
     kick_tx: mpsc::UnboundedSender<KickNotice>,
 }
 
@@ -424,6 +431,7 @@ pub struct GameState {
     world_drop_defs: crate::world_drop_defs::WorldDropDefs,
     id_state: Arc<RwLock<IdState>>,
     account_sessions: Arc<RwLock<HashMap<String, AccountSession>>>,
+    deferred_account_sessions: Arc<std::sync::Mutex<HashMap<String, Vec<DeferredAccountSession>>>>,
     /// Characters left in the world after a disconnect mid-fight
     /// (doc/COMBAT_LOGOUT.md). Mutated only under `character_session_lock`.
     lingering_bodies: Arc<RwLock<HashMap<PlayerId, combat_logout::LingeringBody>>>,
@@ -563,6 +571,9 @@ pub struct GameState {
     watch_roll: Arc<tokio::sync::OnceCell<watch_shift::WatchRoll>>,
     /// Maid contracts under way (doc/MAID_HIRE.md). A leaf lock.
     maid_office: Arc<tokio::sync::Mutex<maid::MaidOfficeState>>,
+    /// Active mercenary contracts (doc/MERCENARY_HIRE.md). Leaf lock, never held across `.await`.
+    mercenary_office: Arc<std::sync::RwLock<mercenary::MercenaryOfficeState>>,
+    mercenary_office_loaded: Arc<std::sync::atomic::AtomicBool>,
     /// Admin → the player they `/follow`. Leaf lock, never held across an await.
     admin_follows: Arc<admin_follow::AdminFollows>,
     /// Price index + meeting bookkeeping (doc/PRICING.md), mirrored in DB.
@@ -852,6 +863,7 @@ impl GameState {
             world_drop_defs,
             id_state: Arc::new(RwLock::new(IdState::default())),
             account_sessions: Arc::new(RwLock::new(HashMap::new())),
+            deferred_account_sessions: Arc::default(),
             lingering_bodies: Arc::new(RwLock::new(HashMap::new())),
             account_activities: Arc::new(RwLock::new(HashMap::new())),
             pending_gold_sources: Arc::new(RwLock::new(HashMap::new())),
@@ -928,6 +940,8 @@ impl GameState {
             road_snow: Arc::default(),
             watch_roll: Arc::default(),
             maid_office: Arc::default(),
+            mercenary_office: Arc::default(),
+            mercenary_office_loaded: Arc::default(),
             admin_follows: Arc::default(),
             pricing: Arc::new(RwLock::new(Default::default())),
             dungeon_reset: Arc::new(RwLock::new(Default::default())),

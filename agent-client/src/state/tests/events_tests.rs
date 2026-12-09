@@ -18,6 +18,7 @@ async fn schedule_combat_survives_event_drains_and_expires_when_fighting_stops()
         ammo_item_def_id: None,
         dagger_strike: None,
         charge: false,
+        effective: false,
     };
     s.push_event(attack(PlayerId::from(id.get() + 1), "m_other"));
     assert!(!s.schedule_combat_active());
@@ -394,6 +395,32 @@ fn a_fresh_drop_is_sighted_immediately() {
             .any(|e| e.starts_with("[Sighted]") && e.contains("goblin_sword")),
         "events: {:?}",
         s.agent_events
+    );
+}
+
+#[test]
+fn sighted_loot_distance_updates_to_current_player_position_on_drain() {
+    let (mut s, _rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    s.push_event(ServerMessage::GroundItemSpawned {
+        item: ground_item(77, "goblin_sword", 2.0, 2.0, 0),
+    });
+    assert!(
+        s.agent_events
+            .iter()
+            .any(|e| e.contains("goblin_sword [id 77]") && e.contains("3m southeast")),
+        "initial sighting: {:?}",
+        s.agent_events
+    );
+    s.self_player.as_mut().unwrap().position = p(-15.0, 0.0, 2.0);
+    let drained = s.drain_agent_events();
+    assert!(
+        drained
+            .iter()
+            .any(|e| e.contains("goblin_sword [id 77]") && e.contains("17m east")),
+        "drained sighting must use current player position: {drained:?}"
     );
 }
 

@@ -64,15 +64,18 @@ impl SharedState {
         let asked = raw.trim();
 
         if looks_like_monster_id(asked) {
-            return match self
+            if let Some(m) = self
                 .monsters_on_my_floor()
                 .find(|m| m.id.eq_ignore_ascii_case(asked))
             {
-                Some(m) => Ok(MoveTarget::Monster { id: m.id.clone() }),
-                None => Err(MoveTargetError::MonsterGone {
-                    id: asked.to_string(),
-                }),
-            };
+                return Ok(MoveTarget::Monster { id: m.id.clone() });
+            }
+            if let Some(id) = self.recent_monster_id_ci(asked) {
+                return Ok(MoveTarget::Monster { id });
+            }
+            return Err(MoveTargetError::MonsterGone {
+                id: asked.to_string(),
+            });
         }
 
         if let Ok(n) = asked.parse::<u64>() {
@@ -357,19 +360,27 @@ impl SharedState {
 
     /// Visibility updates remove monsters from the previous floor.
     pub(crate) fn adopt_floor_level(&mut self, floor_level: i8) {
+        if self.self_floor_level != floor_level {
+            self.recent_monsters.clear();
+        }
         self.self_floor_level = floor_level;
     }
 
     /// Clear the monster, pending movement, and sighting on every removal path.
-    pub(super) fn forget_monster(&mut self, id: &str) {
-        self.nearby_monsters.remove(id);
+    pub(super) fn forget_monster(
+        &mut self,
+        id: &str,
+    ) -> Option<(String, onlinerpg_shared::Monster)> {
+        let removed = self.nearby_monsters.remove_entry(id);
         self.latest_monster_moves.remove(id);
         self.sighted_pois.remove(&format!("m:{id}"));
+        removed
     }
 
     /// Relocation invalidates any active walk.
     pub(super) fn relocate_self(&mut self, position: Position, rotation: f32, floor_level: i8) {
         self.combat_monsters.clear();
+        self.recent_monsters.clear();
         self.last_attacker_id = None;
         self.apply_move_progress(position, rotation, floor_level);
         self.invalidate_position();

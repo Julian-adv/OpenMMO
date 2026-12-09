@@ -1,14 +1,45 @@
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tracing::info;
 
 use crate::game::combat;
+use crate::item_defs::WeaponType;
 use onlinerpg_shared::monster_body::BodyFootprint;
 use onlinerpg_shared::occupancy::BODY_RADIUS_M;
 
+const WEAKNESS_BLUNT: u8 = 1 << 0;
+const WEAKNESS_PICKAXE: u8 = 1 << 1;
+
+fn weapon_weakness_bit(weapon_type: WeaponType) -> u8 {
+    match weapon_type {
+        WeaponType::Mace | WeaponType::Club => WEAKNESS_BLUNT,
+        WeaponType::Pickaxe => WEAKNESS_PICKAXE,
+        _ => 0,
+    }
+}
+
+fn parse_weaknesses<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let Some(raw) = Option::<String>::deserialize(d)? else {
+        return Ok(0);
+    };
+    let mut mask = 0u8;
+    for token in raw.split('|').filter(|s| !s.is_empty()) {
+        mask |= match token {
+            "blunt" => WEAKNESS_BLUNT,
+            "pickaxe" => WEAKNESS_PICKAXE,
+            _ => {
+                return Err(serde::de::Error::custom(format!(
+                    "unknown weakness '{token}'"
+                )))
+            }
+        };
+    }
+    Ok(mask)
+}
+
 fn default_weapon_drop_chance() -> f32 {
-    0.1
+    0.09
 }
 
 /// Parse a `drops` column ("id:chance|id:chance"); a malformed entry fails
@@ -130,6 +161,8 @@ pub struct MonsterDefinition {
     /// csv `hoverRadius` m: the body's footprint on the ground.
     #[serde(rename = "hoverRadius", default)]
     pub hover_radius: f32,
+    #[serde(rename = "weakness", default, deserialize_with = "parse_weaknesses")]
+    weakness_mask: u8,
 }
 
 fn parse_footprint<'de, D: serde::Deserializer<'de>>(
@@ -176,6 +209,10 @@ impl MonsterDefinition {
         &self.drop_entries
     }
 
+    pub fn is_weak_to(&self, weapon_type: Option<WeaponType>) -> bool {
+        weapon_type.is_some_and(|wt| (self.weakness_mask & weapon_weakness_bit(wt)) != 0)
+    }
+
     pub fn damage_roll(&self) -> String {
         self.damage_roll
             .clone()
@@ -195,6 +232,11 @@ impl MonsterDefinition {
 pub struct MonsterDefs {
     defs: Arc<HashMap<String, MonsterDefinition>>,
     max_standing_radius: f32,
+}
+
+pub fn monster_defs() -> &'static MonsterDefs {
+    static DEFS: OnceLock<MonsterDefs> = OnceLock::new();
+    DEFS.get_or_init(MonsterDefs::load)
 }
 
 impl MonsterDefs {
@@ -357,5 +399,42 @@ mod tests {
             kobold.damage_roll_at(9),
             combat::monster_damage_roll_for_level(9)
         );
+    }
+
+    #[test]
+    fn weapon_weaknesses_match_expected_monsters() {
+        let defs = MonsterDefs::load();
+        for id in [
+            "skeleton_weak",
+            "skeleton",
+            "skeleton_warrior",
+            "skeleton_knight",
+        ] {
+            let def = defs.get(id).unwrap();
+            assert!(def.is_weak_to(Some(WeaponType::Mace)), "{id}");
+            assert!(def.is_weak_to(Some(WeaponType::Club)), "{id}");
+            assert!(!def.is_weak_to(Some(WeaponType::Pickaxe)), "{id}");
+            assert!(!def.is_weak_to(Some(WeaponType::Sword)), "{id}");
+            assert!(!def.is_weak_to(None), "{id}");
+        }
+        for id in ["stone_golem", "garden_statue", "mine_crystal"] {
+            let def = defs.get(id).unwrap();
+            assert!(def.is_weak_to(Some(WeaponType::Mace)), "{id}");
+            assert!(def.is_weak_to(Some(WeaponType::Club)), "{id}");
+            assert!(def.is_weak_to(Some(WeaponType::Pickaxe)), "{id}");
+            assert!(!def.is_weak_to(Some(WeaponType::Sword)), "{id}");
+        }
+        for id in [
+            "goblin",
+            "orc",
+            "garden_digger",
+            "garden_guardian",
+            "mine_veinfused",
+            "terraclash",
+        ] {
+            let def = defs.get(id).unwrap();
+            assert!(!def.is_weak_to(Some(WeaponType::Mace)), "{id}");
+            assert!(!def.is_weak_to(Some(WeaponType::Pickaxe)), "{id}");
+        }
     }
 }

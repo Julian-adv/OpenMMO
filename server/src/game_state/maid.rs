@@ -1637,7 +1637,11 @@ impl GameState {
 
     // ---- The office: roster, applications, offers ----
 
-    async fn before_the_manager(&self, player_id: &PlayerId, npc_player_id: &PlayerId) -> bool {
+    pub(super) async fn before_the_manager(
+        &self,
+        player_id: &PlayerId,
+        npc_player_id: &PlayerId,
+    ) -> bool {
         match self
             .at_registry_npc(player_id, npc_player_id, MAID_MANAGER)
             .await

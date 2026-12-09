@@ -525,6 +525,7 @@ fn party_vitals_keep_member_hp_exact() {
         max_hp: 20,
         class: player.class.clone(),
         family: None,
+        level: player.level,
     };
     s.push_event(ServerMessage::PartyState {
         leader_id: me.id,

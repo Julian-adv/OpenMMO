@@ -86,6 +86,29 @@ impl SharedState {
         self.nearest_recent_combat(player, self.attack_reach().max(RETALIATE_RANGE_M), true)
     }
 
+    pub fn nearest_combat_target(&self) -> Option<String> {
+        self.next_attacker().or_else(|| self.nearest_live_monster())
+    }
+
+    fn nearest_live_monster(&self) -> Option<String> {
+        if self.player_trade_in_progress() {
+            return None;
+        }
+        let player = self
+            .self_player
+            .as_ref()
+            .filter(|p| p.health > 0 && !p.petrified)?;
+        self.nearby_monsters
+            .values()
+            .filter(|m| live_on_floor(m, self.self_floor_level))
+            .min_by(|a, b| {
+                a.position
+                    .dist_xz_sq(&player.position)
+                    .total_cmp(&b.position.dist_xz_sq(&player.position))
+            })
+            .map(|m| m.id.clone())
+    }
+
     /// The nearest live monster that recently struck a self-defending
     /// official NPC and is still within weapon reach on its floor.
     pub(crate) fn self_defense_target(&self) -> Option<String> {
@@ -113,6 +136,96 @@ impl SharedState {
     pub(crate) fn assist_target(&self) -> Option<String> {
         let player = self.live_official_npc().filter(|_| self.protects())?;
         self.nearest_recent_combat(player, ASSIST_RANGE_M, false)
+    }
+
+    pub(crate) fn mercenary_employer_location(&self) -> Option<(Position, i8)> {
+        let emp_id = self.mercenary_posting.as_ref()?.employer_id;
+        if let Some(p) = self.nearby_players.get(&emp_id) {
+            return Some((p.position, p.floor_level));
+        }
+        self.party_positions.get(&emp_id).copied()
+    }
+
+    pub(crate) fn mercenary_should_break_combat(&self) -> bool {
+        const MERCENARY_LEASH_SQ: f32 = 20.0 * 20.0;
+        let Some((emp_pos, emp_floor)) = self.mercenary_employer_location() else {
+            return false;
+        };
+        let Some(me) = self.live_official_npc() else {
+            return false;
+        };
+        emp_floor != me.floor_level || emp_pos.dist_xz_sq(&me.position) > MERCENARY_LEASH_SQ
+    }
+
+    pub(crate) fn mercenary_combat_target(&self) -> Option<String> {
+        let post = self.mercenary_posting.as_ref()?;
+        if post.stance == onlinerpg_shared::mercenary::MercenaryStance::Follow
+            || self.mercenary_should_break_combat()
+        {
+            return None;
+        }
+        let me = self.live_official_npc()?;
+        if let Some(id) = self.nearest_recent_combat(me, ASSIST_RANGE_M, false) {
+            return Some(id);
+        }
+        if post.stance != onlinerpg_shared::mercenary::MercenaryStance::Aggressive {
+            return None;
+        }
+        let anchor = self
+            .nearby_players
+            .get(&post.employer_id)
+            .filter(|e| e.floor_level == me.floor_level)
+            .map(|e| e.position)
+            .unwrap_or(me.position);
+        const AGGRESSIVE_RANGE_SQ: f32 = 12.0 * 12.0;
+        self.nearby_monsters
+            .iter()
+            .filter(|(_, m)| live_on_floor(m, me.floor_level))
+            .filter_map(|(id, m)| {
+                let d = anchor.dist_xz_sq(&m.position);
+                (d <= AGGRESSIVE_RANGE_SQ).then_some((d, id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id.clone())
+    }
+
+    pub(crate) fn mercenary_ability(
+        &self,
+        in_combat: bool,
+    ) -> Option<(onlinerpg_shared::ability::AbilityId, Option<PlayerId>)> {
+        use onlinerpg_shared::ability::AbilityId;
+        use onlinerpg_shared::CharacterClass;
+        let post = self.mercenary_posting.as_ref()?;
+        let me = self.live_official_npc()?;
+        let now = tokio::time::Instant::now();
+        let ready = |a: AbilityId| {
+            self.self_mana
+                .is_some_and(|(mana, _)| mana >= a.mana_cost())
+                && self.ability_wait(a).is_zero()
+                && self.buff_expires_at.get(&a).is_none_or(|&end| end <= now)
+        };
+        match me.class {
+            CharacterClass::Knight if in_combat && ready(AbilityId::GuardianWard) => {
+                Some((AbilityId::GuardianWard, None))
+            }
+            CharacterClass::Barbarian if in_combat && ready(AbilityId::Rage) => {
+                Some((AbilityId::Rage, None))
+            }
+            CharacterClass::Priest if ready(AbilityId::HealingPrayer) => {
+                let emp_low = self.nearby_players.get(&post.employer_id).is_some_and(|e| {
+                    e.floor_level == me.floor_level
+                        && e.health > 0
+                        && e.max_health > 0
+                        && e.health * 4 < e.max_health * 3
+                });
+                if emp_low {
+                    return Some((AbilityId::HealingPrayer, Some(post.employer_id)));
+                }
+                let self_low = me.max_health > 0 && me.health * 4 < me.max_health * 3;
+                self_low.then_some((AbilityId::HealingPrayer, self.self_player_id))
+            }
+            _ => None,
+        }
     }
 
     fn live_official_npc(&self) -> Option<&Player> {
@@ -158,9 +271,12 @@ impl SharedState {
             .live_official_npc()
             .filter(|p| crate::shop_info::protects(&p.name))
             .map(|p| (p.floor_level, p.position));
+        let merc_employer = self.mercenary_posting.as_ref().map(|p| p.employer_id);
         for player_id in victims {
             if self.self_player_id.as_ref() == Some(player_id) {
                 hit_self = true;
+            } else if merc_employer == Some(*player_id) {
+                assist = true;
             } else if !hit_self && !assist {
                 if let (Some((floor, pos)), Some(other)) =
                     (protector, self.nearby_players.get(player_id))
@@ -196,9 +312,13 @@ impl SharedState {
                     && other.position.dist_xz_sq(&me.position) <= ASSIST_RANGE_M.powi(2),
             )
         };
+        let merc_employer = self
+            .mercenary_posting
+            .as_ref()
+            .is_some_and(|p| p.employer_id == *player_id);
         if mine {
             self.record_self_combat(monster_id, monster_attacked);
-        } else if self.protects() && near() == Some(true) {
+        } else if (self.protects() || merc_employer) && near() == Some(true) {
             self.record_self_combat(monster_id, false);
         }
     }
@@ -344,21 +464,8 @@ impl SharedState {
             {
                 continue;
             }
-            let d = crate::geom::PlanarDelta::to_xz(&self_pos, m.position.x, m.position.z);
             if let Some(key) = track(format!("m:{id}")) {
-                newly.push((
-                    key,
-                    format!(
-                        "[Sighted] {} [{id}] {} — at ({:.0}, {:.0}), {:.0}m {}.",
-                        crate::monster_defs::monster_name(&m.monster_type),
-                        crate::state::hp_text(m.health, m.max_health),
-                        m.position.x,
-                        m.position.z,
-                        d.dist,
-                        compass(d.dx, d.dz),
-                    ),
-                    true,
-                ));
+                newly.push((key, format_monster_sighting(&self_pos, id, m), true));
             }
         }
 
@@ -366,28 +473,18 @@ impl SharedState {
             if item.floor_level != self_floor {
                 continue;
             }
-            // Our own drop: we put it there, announcing it is pure noise.
             if self.self_player_id.is_some() && item.dropped_by == self.self_player_id {
                 continue;
             }
-            let d = crate::geom::PlanarDelta::to_xz(&self_pos, item.position.x, item.position.z);
             if let Some(key) = track(format!("i:{iid}")) {
                 newly.push((
                     key,
-                    format!(
-                        "[Sighted] loot on the ground: {} [id {iid}] — at ({:.0}, {:.0}), {:.0}m {}.",
-                        item.item_def_id,
-                        item.position.x,
-                        item.position.z,
-                        d.dist,
-                        compass(d.dx, d.dz),
-                    ),
+                    format_ground_item_sighting(&self_pos, *iid, item),
                     false,
                 ));
             }
         }
 
-        // Dungeon entrances only matter above ground.
         if self_floor >= 0 {
             let wc = self.world_cache.read().unwrap();
             for dg in wc.all_dungeons() {
@@ -396,19 +493,7 @@ impl SharedState {
                     continue;
                 }
                 if let Some(key) = track(format!("d:{}", dg.name)) {
-                    newly.push((
-                        key,
-                        format!(
-                            "[Sighted] {} entrance ({} floors) — at ({:.0}, {:.0}), {:.0}m {}.",
-                            dg.name,
-                            dg.max_depth(),
-                            dg.entrance.x,
-                            dg.entrance.z,
-                            d.dist,
-                            compass(d.dx, d.dz)
-                        ),
-                        false,
-                    ));
+                    newly.push((key, format_dungeon_sighting(&self_pos, dg), false));
                 }
             }
         }
@@ -424,6 +509,47 @@ impl SharedState {
                 self.push_ambient_event_quiet(note);
             }
         }
+    }
+
+    pub(super) fn refresh_sighting_line(&self, line: String) -> String {
+        let Some(body) = line.strip_prefix("[Sighted] ") else {
+            return line;
+        };
+        let Some(self_pos) = self.self_player.as_ref().map(|p| p.position) else {
+            return line;
+        };
+        if let Some(rest) = body.strip_prefix("loot on the ground: ") {
+            return rest
+                .split_once("[id ")
+                .and_then(|(_, tail)| tail.split_once(']'))
+                .and_then(|(num, _)| num.parse::<u64>().ok())
+                .and_then(|iid| {
+                    self.ground_items
+                        .get(&iid)
+                        .filter(|item| item.floor_level == self.self_floor_level)
+                        .map(|item| format_ground_item_sighting(&self_pos, iid, item))
+                })
+                .unwrap_or(line);
+        }
+        if let Some((name, _)) = body.split_once(" entrance (") {
+            if self.self_floor_level >= 0 {
+                let wc = self.world_cache.read().unwrap();
+                if let Some(dg) = wc.all_dungeons().iter().find(|d| d.name == name) {
+                    return format_dungeon_sighting(&self_pos, dg);
+                }
+            }
+            return line;
+        }
+        body.split_once(" — ")
+            .and_then(|(head, _)| head.split_once(" ["))
+            .and_then(|(_, tail)| tail.split_once(']'))
+            .and_then(|(id, _)| {
+                self.nearby_monsters
+                    .get(id)
+                    .filter(|m| live_on_floor(m, self.self_floor_level))
+                    .map(|m| format_monster_sighting(&self_pos, id, m))
+            })
+            .unwrap_or(line)
     }
 
     /// Remember an item on the ground.
@@ -476,6 +602,46 @@ impl SharedState {
     }
 }
 
+fn format_sighting(self_pos: &Position, x: f32, z: f32, subject: String) -> String {
+    let d = crate::geom::PlanarDelta::to_xz(self_pos, x, z);
+    format!(
+        "[Sighted] {subject} — at ({x:.0}, {z:.0}), {:.0}m {}.",
+        d.dist,
+        compass(d.dx, d.dz),
+    )
+}
+
+fn format_monster_sighting(self_pos: &Position, id: &str, m: &Monster) -> String {
+    format_sighting(
+        self_pos,
+        m.position.x,
+        m.position.z,
+        format!(
+            "{} [{id}] {}",
+            crate::monster_defs::monster_name(&m.monster_type),
+            crate::state::hp_text(m.health, m.max_health),
+        ),
+    )
+}
+
+fn format_ground_item_sighting(self_pos: &Position, iid: u64, item: &GroundItem) -> String {
+    format_sighting(
+        self_pos,
+        item.position.x,
+        item.position.z,
+        format!("loot on the ground: {} [id {iid}]", item.item_def_id),
+    )
+}
+
+fn format_dungeon_sighting(self_pos: &Position, dg: &crate::dungeon::Dungeon) -> String {
+    format_sighting(
+        self_pos,
+        dg.entrance.x,
+        dg.entrance.z,
+        format!("{} entrance ({} floors)", dg.name, dg.max_depth()),
+    )
+}
+
 fn live_on_floor(monster: &Monster, floor: i8) -> bool {
-    monster.health > 0 && monster.state != MonsterState::Dead && monster.floor_level == floor
+    !monster.is_dead() && monster.floor_level == floor
 }

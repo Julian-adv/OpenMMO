@@ -94,6 +94,22 @@
         >
       </div>
 
+      <div class="office-switch" role="tablist">
+        <button type="button" role="tab" class="active" aria-selected="true"
+          >{$t('maid.officeTabMaids')}</button
+        >
+        <button
+          type="button"
+          role="tab"
+          aria-selected="false"
+          onclick={() => {
+            const targetNpc = roster.npcPlayerId
+            close()
+            networkManager.sendMercenaryDeskVisit(targetNpc)
+          }}>{$t('maid.officeTabMercenaries')}</button
+        >
+      </div>
+
       <div class="tabs" role="tablist">
         <button
           type="button"
@@ -337,10 +353,12 @@
   .intro {
     color: #d5e5f6;
   }
+  .office-switch,
   .tabs {
     display: flex;
     gap: 6px;
   }
+  .office-switch button,
   .tabs button {
     flex: 1;
     padding: 5px 8px;
@@ -351,6 +369,11 @@
     font: inherit;
     font-weight: 700;
     cursor: pointer;
+  }
+  .office-switch button.active {
+    border-color: rgba(126, 200, 255, 0.65);
+    background: rgba(126, 200, 255, 0.14);
+    color: #9cd6ff;
   }
   .tabs button:hover:not(.active) {
     color: #fff;

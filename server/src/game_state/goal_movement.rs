@@ -31,6 +31,8 @@ pub(super) struct GoalMovement {
     owned: bool,
     pending: Option<MoveGoal>,
     running: bool,
+    #[cfg(test)]
+    running_tx: Arc<tokio::sync::watch::Sender<bool>>,
     next_search: Instant,
     plan: Option<Plan>,
     direction: Option<direction::Direction>,
@@ -57,12 +59,20 @@ impl GoalMovement {
             owned: false,
             pending: None,
             running: false,
+            #[cfg(test)]
+            running_tx: Arc::new(tokio::sync::watch::channel(false).0),
             next_search: Instant::now(),
             plan: None,
             direction: None,
             last_diagnostic: None,
             invalid_requests: 0,
         }
+    }
+
+    fn set_running(&mut self, running: bool) {
+        self.running = running;
+        #[cfg(test)]
+        self.running_tx.send_replace(running);
     }
 
     fn newer(&self, id: u32) -> bool {
@@ -239,7 +249,7 @@ impl GameState {
         )
         .await;
         if !state.running {
-            state.running = true;
+            state.set_running(true);
             let game = self.clone();
             tokio::spawn(async move {
                 game.run_goal_search(id).await;
@@ -329,7 +339,7 @@ impl GameState {
                     return;
                 };
                 if state.pending.is_none() {
-                    state.running = false;
+                    state.set_running(false);
                     return;
                 }
                 state.next_search
@@ -341,7 +351,7 @@ impl GameState {
                     return;
                 };
                 let Some(goal) = state.pending.take() else {
-                    state.running = false;
+                    state.set_running(false);
                     return;
                 };
                 let Some(player) = self.players.read().await.get(&id).cloned() else {

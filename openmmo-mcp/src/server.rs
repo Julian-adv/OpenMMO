@@ -49,6 +49,8 @@ struct WalkParams {
     stop_on_attack: Option<bool>,
     /// Sprint while moving when satiation allows (> 300). Defaults to true; pass false to walk and save satiation.
     sprint: Option<bool>,
+    /// Immediately attack the nearest living monster on arrival (or your attacker if stopped on attack). Defaults to false.
+    then_attack_nearest: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -129,7 +131,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Walk to world coordinates (metres on the x and z axes), routing around obstacles and through doors (sprinting by default when satiation allows; pass sprint=false to walk). Returns once the character arrives or gives up."
+        description = "Walk to world coordinates (metres on the x and z axes), routing around obstacles and through doors (sprinting by default when satiation allows; pass sprint=false to walk). Pass then_attack_nearest=true to immediately fight the nearest living monster on arrival. Returns once the character arrives, finishes fighting, or gives up."
     )]
     async fn walk_to(&self, Parameters(p): Parameters<WalkParams>) -> CallToolResult {
         reply(
@@ -140,6 +142,7 @@ impl Server {
                     p.floor,
                     p.stop_on_attack.unwrap_or(false),
                     p.sprint,
+                    p.then_attack_nearest.unwrap_or(false),
                 )
                 .await,
         )

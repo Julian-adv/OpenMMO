@@ -488,6 +488,7 @@ pub(super) async fn enter_game(
     // Stamps last_seen_at at the next flush.
     game_state.mark_dirty(&id).await;
     game_state.resend_maid_duty(&id).await;
+    game_state.resend_mercenary_state(&id, auth_service).await;
 
     if dungeon_reset_on_login {
         responses.push(ServerMessage::SystemMessage {

@@ -206,6 +206,13 @@ impl SharedState {
                 }
             }
 
+            ServerMessage::MonsterSpawned { monster } => {
+                if monster.is_dead() {
+                    EventUrgency::Noise
+                } else {
+                    EventUrgency::Routine
+                }
+            }
             // Routine: world state changes
             ServerMessage::JoinSuccess { .. }
             | ServerMessage::GameState { .. }
@@ -213,7 +220,6 @@ impl SharedState {
             | ServerMessage::PlayerLeft { .. }
             | ServerMessage::PlayerAppeared { .. }
             | ServerMessage::PlayerDisappeared { .. }
-            | ServerMessage::MonsterSpawned { .. }
             | ServerMessage::MonsterDead { .. }
             | ServerMessage::MonsterRemoved { .. }
             | ServerMessage::XpGained { .. }
@@ -494,6 +500,7 @@ impl SharedState {
                     drop(world);
                     self.nearby_players.clear();
                     self.nearby_monsters.clear();
+                    self.recent_monsters.clear();
                     self.active_monster_skills.clear();
                     self.ground_items.clear();
                     self.campfires.clear();
@@ -632,6 +639,7 @@ impl SharedState {
                 self.ability_ready_at.clear();
                 self.buff_expires_at.clear();
                 self.active_monster_skills.clear();
+                self.recent_monsters.clear();
                 self.player_trade = Default::default();
                 self.set_self_fishing(false);
                 self.fishing_retry_at = None;
@@ -705,6 +713,7 @@ impl SharedState {
                 if self.self_player_id.as_ref() == Some(player_id) {
                     self.apply_move_progress(*position, *rotation, *floor_level);
                     self.invalidate_position();
+                    self.ability_replies += 1;
                 }
                 self.apply_player_pose(player_id, *position, *rotation, *floor_level);
             }
@@ -891,6 +900,7 @@ impl SharedState {
             } => {
                 self.nearby_players = players.iter().map(|p| (p.id, p.clone())).collect();
                 self.nearby_monsters = monsters.clone();
+                self.recent_monsters.clear();
                 self.ground_items.clear();
                 for item in ground_items {
                     self.remember_ground_item(item.clone());
@@ -1333,6 +1343,82 @@ impl SharedState {
                 }
                 self.maid_posting = posting.clone();
             }
+            ServerMessage::MercenaryRoster {
+                entries,
+                offers,
+                contracts,
+                ..
+            } => {
+                self.mercenary_offers = offers.iter().map(|o| o.offer_id).collect();
+                self.mercenary_roster = entries
+                    .iter()
+                    .map(|e| (e.character_id, e.name.clone()))
+                    .collect();
+                if let Some(c) = contracts.first() {
+                    self.mercenary_contract = Some(c.contract_id);
+                }
+                let listed = entries
+                    .iter()
+                    .map(|e| {
+                        let status = if e.hired {
+                            "hired"
+                        } else if e.online {
+                            "online"
+                        } else {
+                            "offline"
+                        };
+                        format!(
+                            "{}{} {:?} Lv.{} Guard {} {}c ({status})",
+                            e.name,
+                            if e.official { " [office]" } else { "" },
+                            e.class,
+                            e.level,
+                            e.guard,
+                            e.hourly_rate
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                self.push_agent_event(format!(
+                    "[Mercenary] Roster: {listed}. Offers: {}, active contracts: {}.",
+                    offers.len(),
+                    contracts.len()
+                ));
+            }
+            ServerMessage::MercenaryOfferReceived { offer } => {
+                if !self.mercenary_offers.contains(&offer.offer_id) {
+                    self.mercenary_offers.push(offer.offer_id);
+                }
+                self.push_agent_event(format!(
+                    "[Mercenary] Offer #{}: {} (Lv.{}) wants to hire you for {} copper ({}s left). Accept with mercenary_accept.",
+                    offer.offer_id,
+                    offer.employer_name,
+                    offer.employer_level,
+                    offer.hourly_rate,
+                    offer.expires_in_secs
+                ));
+            }
+            ServerMessage::MercenaryDuty { duty } => {
+                self.mercenary_contract = duty.as_ref().map(|d| d.contract_id);
+            }
+            ServerMessage::MercenaryPosting { posting } => {
+                if self.mercenary_posting != *posting {
+                    if let Some(post) = posting {
+                        self.push_agent_event(format!(
+                            "[Mercenary] Hired by {} (stance: {}). Your driver follows and fights alongside them automatically.",
+                            post.employer_name,
+                            post.stance.as_str()
+                        ));
+                    } else {
+                        self.cancel_follow();
+                        self.push_agent_event(
+                            "[Mercenary] Your escort contract has ended; returning to the hiring office."
+                                .to_string(),
+                        );
+                    }
+                }
+                self.mercenary_posting = posting.clone();
+            }
             ServerMessage::PlayerInteractionChanged {
                 player_id,
                 object_type,
@@ -1370,11 +1456,13 @@ impl SharedState {
                 }
             }
             ServerMessage::MonsterSpawned { monster } => {
+                self.recent_monsters.remove(&monster.id);
                 self.nearby_monsters
                     .insert(monster.id.clone(), monster.clone());
             }
             ServerMessage::MonsterDead { monster_id, .. } => {
                 self.combat_monsters.remove(monster_id);
+                self.recent_monsters.remove(monster_id);
                 let had_skill = self.active_monster_skills.remove(monster_id).is_some();
                 if let Some(monster) = self.nearby_monsters.get_mut(monster_id) {
                     monster.health = 0;
@@ -1392,7 +1480,9 @@ impl SharedState {
             ServerMessage::MonsterRemoved { monster_id } => {
                 self.combat_monsters.remove(monster_id);
                 let had_skill = self.active_monster_skills.remove(monster_id).is_some();
-                self.forget_monster(monster_id);
+                if let Some((id, monster)) = self.forget_monster(monster_id) {
+                    self.remember_recent_monster(id, monster);
+                }
                 if had_skill
                     || self
                         .active_auto_attack
@@ -1405,6 +1495,7 @@ impl SharedState {
             ServerMessage::PlayerAttackRejected { monster_id, reason } => {
                 self.last_attack_rejected = Some((monster_id.clone(), *reason));
                 if matches!(reason, onlinerpg_shared::AttackRejectReason::InvalidTarget) {
+                    self.recent_monsters.remove(monster_id);
                     self.forget_monster(monster_id);
                     self.combat_notify.notify_one();
                 }
@@ -1840,6 +1931,8 @@ impl SharedState {
             } => {
                 self.party_leader = (!members.is_empty()).then_some(*leader_id);
                 self.party_members = members.clone();
+                self.party_positions
+                    .retain(|id, _| members.iter().any(|m| m.id == *id));
                 // Joining a party settles whichever invite led to it.
                 if !members.is_empty() {
                     self.pending_party_invites.clear();
@@ -1948,6 +2041,16 @@ impl SharedState {
                         )
                     })
                     .collect();
+            }
+            ServerMessage::AbilityUsed { player_id, .. }
+            | ServerMessage::HealingPrayed { player_id, .. }
+            | ServerMessage::BattleHymnStarted { player_id, .. }
+                if self.self_player_id.as_ref() == Some(player_id) =>
+            {
+                self.ability_replies += 1;
+            }
+            ServerMessage::AbilityRejected { .. } => {
+                self.ability_replies += 1;
             }
             ServerMessage::DaggerDoubleSlashStarted {
                 player_id,
@@ -2086,9 +2189,27 @@ impl SharedState {
             ServerMessage::TradeBusy { .. } => return urgency,
             ServerMessage::WatchCamera { .. } => return urgency,
             ServerMessage::HungerUpdate { .. } if quiet_hunger_tick => return EventUrgency::Noise,
-            ServerMessage::PartyPositions { .. } => return urgency,
+            ServerMessage::PartyPositions { members } => {
+                for m in members {
+                    self.party_positions.insert(
+                        m.id,
+                        (
+                            Position {
+                                x: m.x,
+                                y: 0.0,
+                                z: m.z,
+                            },
+                            m.floor_level,
+                        ),
+                    );
+                }
+                return urgency;
+            }
             // Only a browser seeks a clip to the beat.
             ServerMessage::PlayerDanceSync { .. } => return urgency,
+            ServerMessage::MonsterSpawned { monster } if monster.is_dead() => {
+                return urgency;
+            }
             ServerMessage::PlayerAttackStopped { .. } => return urgency,
             // In-flight fishing beats: the reflex layer above already
             // answered them; the LLM only needs the FishingEnded outcome.
@@ -2219,7 +2340,11 @@ impl SharedState {
     /// Drain synthetic agent-side events (e.g. player proximity alerts).
     pub fn drain_agent_events(&mut self) -> Vec<String> {
         self.action_result_waiting = false;
-        std::mem::take(&mut self.agent_events)
+        let events = std::mem::take(&mut self.agent_events);
+        events
+            .into_iter()
+            .map(|line| self.refresh_sighting_line(line))
+            .collect()
     }
 
     pub fn action_result_pending(&self) -> bool {

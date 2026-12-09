@@ -93,6 +93,24 @@ export interface DamageTextInfos {
   gold?: PlayerGoldInfo
 }
 
+export function formatDamageLabel(
+  damage: Pick<PlayerDamageInfo, 'hit' | 'damage' | 'critical' | 'effective'>
+): { text: string; color: string } {
+  if (!damage.hit) {
+    return { text: translate('combat.missLabel'), color: '#a0aec0' }
+  }
+  if (damage.critical && damage.effective) {
+    return { text: `${damage.damage}!`, color: '#ffe066' }
+  }
+  if (damage.critical) {
+    return { text: `${damage.damage}!`, color: '#ffbf47' }
+  }
+  if (damage.effective) {
+    return { text: `${damage.damage}`, color: '#ff8c42' }
+  }
+  return { text: `${damage.damage}`, color: '#ff4d4d' }
+}
+
 /** One entity's floating numbers: spawns a label whenever an info trigger
  *  advances and animates only the slots it owns. */
 export class DamageTextEmitter {
@@ -113,13 +131,8 @@ export class DamageTextEmitter {
     const { damage, regen, gold } = infos
     if (damage && damage.trigger !== this.lastDamageTrigger) {
       this.lastDamageTrigger = damage.trigger
-      this.spawn(
-        damage.hit
-          ? `${damage.damage}${damage.critical ? '!' : ''}`
-          : translate('combat.missLabel'),
-        damage.hit ? (damage.critical ? '#ffbf47' : '#ff4d4d') : '#a0aec0',
-        yOffset
-      )
+      const label = formatDamageLabel(damage)
+      this.spawn(label.text, label.color, yOffset)
     }
     if (regen && regen.trigger !== this.lastRegenTrigger) {
       this.lastRegenTrigger = regen.trigger
