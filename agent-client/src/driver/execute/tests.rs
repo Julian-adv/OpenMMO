@@ -1492,3 +1492,57 @@ async fn buy_and_place_furniture_send_checkout_and_place_commands() {
         }) if (rotation_deg - 90.0).abs() < 1e-4
     ));
 }
+
+#[tokio::test]
+async fn buy_furniture_resolves_display_names_and_distinct_chests() {
+    use onlinerpg_shared::furniture_shop::FurnitureOrderLine;
+    use onlinerpg_shared::ClientMessage;
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(-1452.0, 4777.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    s.self_gold = Some(100_000);
+    let state = Arc::new(Mutex::new(s));
+
+    for (asked, expected_display) in [
+        ("Storage Chest", 94u32),
+        ("Estate Chest", 94u32),
+        ("Family Chest", 120u32),
+        ("rustic  bed", 98u32),
+        ("bed", 85u32),
+    ] {
+        let buy = serde_json::json!({
+            "actions": [{"type": "buy_furniture", "item": asked, "quantity": 1}]
+        })
+        .to_string();
+        handle_response(&state, &buy, &None, &None, false).await;
+        assert!(
+            matches!(
+                rx.try_recv(),
+                Ok(ClientMessage::CheckoutFurniture { items, .. })
+                    if matches!(items.as_slice(), [FurnitureOrderLine { display_id, quantity: 1 }] if *display_id == expected_display)
+            ),
+            "failed to resolve '{asked}' to display {expected_display}"
+        );
+    }
+
+    for invalid in ["flying_carpet", "   "] {
+        let missing = serde_json::json!({
+            "actions": [{"type": "buy_furniture", "item": invalid, "quantity": 1}]
+        })
+        .to_string();
+        handle_response(&state, &missing, &None, &None, false).await;
+        assert!(
+            rx.try_recv().is_err(),
+            "expected no checkout for '{invalid}'"
+        );
+        let events = state.lock().await.drain_agent_events();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.contains("ORKEA does not sell") && e.contains("Grida")),
+            "{events:?}"
+        );
+    }
+}

@@ -212,24 +212,48 @@ fn id_list(field: &str) -> impl Iterator<Item = &str> {
     field.split(';').map(str::trim).filter(|id| !id.is_empty())
 }
 
+fn furniture_shop_stock() -> &'static str {
+    static STOCK: OnceLock<String> = OnceLock::new();
+    STOCK.get_or_init(|| {
+        onlinerpg_shared::furniture_shop::SHOP
+            .products
+            .iter()
+            .filter(|p| !p.display_ids.is_empty())
+            .map(|p| format!("{} {}", p.item_def_id, format_price(p.price)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
 /// What a customer standing near a merchant sees: the shelf, with prices, and
 /// the rate they buy at. Without it the LLM has to guess item ids for `buy`,
 /// since a shop window is something only the web client opens.
 pub fn shop_line_for(npc_name: &str, index_percent: u32) -> Option<String> {
+    use onlinerpg_shared::furniture_shop::SHOP;
+    use std::borrow::Cow;
+
     let (catalog, sell_rate_percent) = merchant_shop(npc_name)?;
-    let stock: Vec<String> = catalog
-        .iter()
-        .filter_map(|id| {
-            let price = shelf_price(npc_name, id, index_percent)?;
-            Some(format!("{id} {}", format_shop_price(npc_name, price)))
-        })
-        .collect();
+    let (action_hint, stock): (&str, Cow<'static, str>) =
+        if catalog.is_empty() && npc_name.eq_ignore_ascii_case(&SHOP.clerk_npc_name) {
+            (
+                " (use buy_furniture)",
+                Cow::Borrowed(furniture_shop_stock()),
+            )
+        } else {
+            let items: Vec<String> = catalog
+                .iter()
+                .filter_map(|id| {
+                    let price = shelf_price(npc_name, id, index_percent)?;
+                    Some(format!("{id} {}", format_shop_price(npc_name, price)))
+                })
+                .collect();
+            ("", Cow::Owned(items.join(", ")))
+        };
     if stock.is_empty() {
         return None;
     }
     Some(format!(
-        "{npc_name} offers: {} — {}",
-        stock.join(", "),
+        "{npc_name} offers{action_hint}: {stock} — {}",
         if sell_rate_percent == 0 {
             "does not buy items.".to_string()
         } else {
@@ -456,6 +480,14 @@ mod tests {
     fn showroom_clerk_has_no_standard_catalog_prompt() {
         assert_eq!(merchant_shop("Grida"), Some((Vec::new(), 40)));
         assert!(merchant_prompt_for("Grida").is_none());
+        let line = shop_line_for("Grida", 150).expect("Grida shows ORKEA showroom catalog");
+        assert!(
+            line.starts_with("Grida offers (use buy_furniture): "),
+            "{line}"
+        );
+        assert!(line.contains("furniture_bed 40s"), "{line}");
+        assert!(line.contains("storage_chest 12s"), "{line}");
+        assert!(line.contains("40%"), "{line}");
     }
 
     #[test]

@@ -491,6 +491,44 @@ pub(super) fn mail_command(
     })
 }
 
+fn resolve_furniture_product(
+    needle: &str,
+) -> Option<&'static onlinerpg_shared::furniture_shop::FurnitureProduct> {
+    use onlinerpg_shared::furniture_shop::SHOP;
+    use std::sync::OnceLock;
+
+    let needle = needle.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    let normalized = needle
+        .split(|c: char| c.is_whitespace() || c == '-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("_");
+    let mut by_object_type = None;
+    for p in &SHOP.products {
+        if p.item_def_id.eq_ignore_ascii_case(&normalized) {
+            return Some(p);
+        }
+        if by_object_type.is_none() && p.object_type.eq_ignore_ascii_case(&normalized) {
+            by_object_type = Some(p);
+        }
+    }
+    if by_object_type.is_some() {
+        return by_object_type;
+    }
+    static PRODUCT_DEFS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let defs = PRODUCT_DEFS.get_or_init(|| {
+        SHOP.products
+            .iter()
+            .map(|p| p.item_def_id.as_str())
+            .collect()
+    });
+    let matched = crate::item_defs::resolve_named(defs, needle)?;
+    SHOP.products.iter().find(|p| p.item_def_id == matched)
+}
+
 fn buy_furniture_command(
     s: &SharedState,
     item: &str,
@@ -502,10 +540,11 @@ fn buy_furniture_command(
         return Err("Invalid furniture quantity.".to_string());
     }
     let needle = item.trim();
-    let Some(product) = SHOP.products.iter().find(|p| {
-        p.item_def_id.eq_ignore_ascii_case(needle) || p.object_type.eq_ignore_ascii_case(needle)
-    }) else {
-        return Err(format!("ORKEA does not sell '{needle}'."));
+    let Some(product) = resolve_furniture_product(needle) else {
+        return Err(format!(
+            "ORKEA does not sell '{needle}' — look near {} to see the catalog.",
+            SHOP.clerk_npc_name
+        ));
     };
     let Some(&display_id) = product.display_ids.first() else {
         return Err(format!("No showroom display for '{needle}'."));
