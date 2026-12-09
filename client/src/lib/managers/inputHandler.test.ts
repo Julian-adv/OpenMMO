@@ -84,7 +84,7 @@ describe('movement keys', () => {
   })
 
   it.each(['ctrlKey', 'altKey', 'metaKey'])(
-    'ignores modified pickup shortcuts with %s',
+    'ignores modified pickup and interact shortcuts with %s',
     (modifier) => {
       inputHandler.handleKeyDown({
         code: 'Comma',
@@ -92,8 +92,23 @@ describe('movement keys', () => {
         [modifier]: true,
       } as unknown as KeyboardEvent)
       expect(inputHandler.consumePickup()).toBe(false)
+      inputHandler.handleKeyDown({
+        code: 'KeyE',
+        target: null,
+        [modifier]: true,
+      } as unknown as KeyboardEvent)
+      expect(inputHandler.consumeInteract()).toBe(false)
     }
   )
+
+  it('consumes unmodified E once per press', () => {
+    const press = { code: 'KeyE', target: null } as KeyboardEvent
+    inputHandler.handleKeyDown(press)
+    expect(inputHandler.consumeInteract()).toBe(true)
+    expect(inputHandler.consumeInteract()).toBe(false)
+    inputHandler.handleKeyDown({ ...press, repeat: true } as KeyboardEvent)
+    expect(inputHandler.consumeInteract()).toBe(false)
+  })
 
   it('ignores pickup while typing or playing an instrument', () => {
     const input = new HTMLElement()

@@ -400,7 +400,7 @@ describe('handleInteractKey', () => {
   })
 
   it('picks up nearby items only when no door is in reach', () => {
-    const pickupNearby = vi.fn()
+    const pickupNearby = vi.fn(() => true)
     const press = {
       currentPlayer,
       consumeInteract: () => true,
@@ -408,35 +408,53 @@ describe('handleInteractKey', () => {
       pickupNearby,
     }
 
-    handleInteractKey({
-      ...press,
-      findNearestDoor: () => ({
-        houseId: 'house-1',
-        roomIndex: 2,
-        wallDir: 'north' as const,
-        segmentIndex: 3,
-      }),
-    })
-    handleInteractKey({
-      ...press,
-      findNearestDoor: () => null,
-      toggleNearestObjectDoor: () => true,
-    })
+    expect(
+      handleInteractKey({
+        ...press,
+        findNearestDoor: () => ({
+          houseId: 'house-1',
+          roomIndex: 2,
+          wallDir: 'north' as const,
+          segmentIndex: 3,
+        }),
+      })
+    ).toBe(true)
+    expect(
+      handleInteractKey({
+        ...press,
+        findNearestDoor: () => null,
+        toggleNearestObjectDoor: () => true,
+      })
+    ).toBe(true)
     expect(pickupNearby).not.toHaveBeenCalled()
 
-    handleInteractKey({
-      ...press,
-      findNearestDoor: () => null,
-      toggleNearestObjectDoor: () => false,
-    })
+    expect(
+      handleInteractKey({
+        ...press,
+        findNearestDoor: () => null,
+        toggleNearestObjectDoor: () => false,
+      })
+    ).toBe(true)
     expect(pickupNearby).toHaveBeenCalledOnce()
 
-    handleInteractKey({
-      ...press,
-      consumeInteract: () => false,
-      findNearestDoor: () => null,
-    })
-    expect(pickupNearby).toHaveBeenCalledOnce()
+    pickupNearby.mockReturnValueOnce(false)
+    expect(
+      handleInteractKey({
+        ...press,
+        findNearestDoor: () => null,
+        toggleNearestObjectDoor: () => false,
+      })
+    ).toBe(false)
+    expect(pickupNearby).toHaveBeenCalledTimes(2)
+
+    expect(
+      handleInteractKey({
+        ...press,
+        consumeInteract: () => false,
+        findNearestDoor: () => null,
+      })
+    ).toBe(false)
+    expect(pickupNearby).toHaveBeenCalledTimes(2)
   })
 })
 

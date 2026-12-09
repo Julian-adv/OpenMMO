@@ -1503,7 +1503,7 @@
     }
   })
 
-  function pickupNearbyItems() {
+  function pickupNearbyItems(): boolean {
     if (
       !currentPlayer ||
       currentPlayer.health <= 0 ||
@@ -1511,7 +1511,7 @@
       isMounted(currentPlayer) ||
       get(myFishing).phase !== 'idle'
     )
-      return
+      return false
 
     let nearestId: number | null = null
     let nearestDistanceSq = Infinity
@@ -1539,8 +1539,15 @@
         nearestDistanceSq = distanceSq
       }
     }
-    if (nearestId !== null) enterPickup(nearestId, true)
-    else if (refused) refusePickup(refused.item, refused.reason)
+    if (nearestId !== null) {
+      enterPickup(nearestId, true)
+      return true
+    }
+    if (refused) {
+      refusePickup(refused.item, refused.reason)
+      return true
+    }
+    return false
   }
 
   function sharesLootWith(playerId: number): boolean {

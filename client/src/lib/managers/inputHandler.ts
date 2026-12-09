@@ -984,7 +984,12 @@ class InputHandler {
       return true
     }
 
-    if (event.code === 'KeyE' && !event.repeat) {
+    if (
+      event.code === 'KeyE' &&
+      !event.repeat &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
       this._interactJustPressed = true
     }
     if (
