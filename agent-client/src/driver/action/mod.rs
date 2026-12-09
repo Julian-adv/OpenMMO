@@ -12,7 +12,7 @@ pub(in crate::driver) use command::{
 };
 pub(in crate::driver) use meta::asks_for_great_chest;
 pub(crate) use parse::wants_reroll;
-pub use parse::{move_attacks_nearest, parse_attack_action};
+pub use parse::{move_attacks_nearest, parse_attack_action, ParsedAttackAction};
 pub(in crate::driver) use parse::{parse_turn_tolerant, ParsedTurn};
 pub(crate) use specs::Roles;
 pub(in crate::driver) use specs::{action_docs, action_reference, role_action_reference};
@@ -58,6 +58,12 @@ pub(in crate::driver) enum AgentAction {
         skill: Option<AttackSkill>,
         #[serde(default)]
         on_skill: std::collections::HashMap<String, super::skill_dodge::SkillReaction>,
+        #[serde(default)]
+        retreat_hp_percent: Option<u32>,
+        #[serde(default, alias = "heal_hp_percent", alias = "auto_potion_hp_percent")]
+        potion_hp_percent: Option<u32>,
+        #[serde(default, alias = "potion_item")]
+        potion: Option<String>,
     },
     #[serde(rename = "use_ability")]
     UseAbility {

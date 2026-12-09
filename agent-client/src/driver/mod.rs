@@ -45,7 +45,8 @@ pub use prompt::format_event;
 pub(crate) use prompt::player_within_event_range;
 pub use skill_dodge::{
     combat_stop_reason, execute_skill_reaction, next_threatening_skill, parse_skill_reactions,
-    SkillReaction, SkillReactionOutcome, SkillReactions,
+    try_auto_drink_potion, wait_for_combat_tick, AutoPotion, SkillReaction, SkillReactionOutcome,
+    SkillReactions,
 };
 pub use walk::{walk, walk_stopping_on_attack, LostReason, WalkTo, Walked};
 
@@ -65,7 +66,7 @@ use onlinerpg_shared::ClientMessage;
 
 pub(crate) use action::wants_reroll;
 pub(crate) use action::Roles;
-pub use action::{move_attacks_nearest, parse_attack_action};
+pub use action::{move_attacks_nearest, parse_attack_action, ParsedAttackAction};
 use backoff::PromptBackoff;
 use combat::{defend_self, load_attack_cooldown};
 use execute::{append_memory, handle_response};

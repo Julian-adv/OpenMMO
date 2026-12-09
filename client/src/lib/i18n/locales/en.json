@@ -749,6 +749,7 @@
   "server.learnedTelepathy": "Your mind opens. With your eyes covered you still sense the living around you.",
   "server.drinkDefeated": "You can't drink while defeated",
   "server.drinkCooldown": "You can't drink another potion yet (ready in {{seconds}}s)",
+  "server.drankPotion": "You drank {{item, item}} (HP {{health}}/{{max_health}}).",
   "server.readCombat": "You can't read this while in combat",
   "server.talismanAlive": "The talisman only stirs for the fallen",
   "server.campfire": "You light a campfire.",

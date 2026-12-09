@@ -749,6 +749,7 @@
   "server.learnedTelepathy": "정신이 열립니다. 눈을 가려도 주변의 살아 있는 것들이 느껴집니다.",
   "server.drinkDefeated": "쓰러진 상태에서는 마실 수 없습니다",
   "server.drinkCooldown": "아직 물약을 다시 마실 수 없습니다 ({{seconds}}초 후 사용 가능)",
+  "server.drankPotion": "{{item, item}}$을 마셨습니다 (HP {{health}}/{{max_health}}).",
   "server.readCombat": "전투 중에는 읽을 수 없습니다",
   "server.talismanAlive": "쓰러져야 부적이 반응합니다",
   "server.campfire": "모닥불을 피웠습니다.",

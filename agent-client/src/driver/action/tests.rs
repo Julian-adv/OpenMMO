@@ -1542,6 +1542,9 @@ fn only_speech_and_waiting_report_themselves() {
             sprint: None,
             skill: None,
             on_skill: std::collections::HashMap::new(),
+            retreat_hp_percent: None,
+            potion_hp_percent: None,
+            potion: None,
         },
         AgentAction::Use {
             item: "torch".to_string(),

@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use agent_client::driver::{
     adventurer_actions, combat_stop_reason, execute_skill_reaction, format_event,
     move_attacks_nearest, next_threatening_skill, parse_attack_action, parse_skill_reactions,
-    run_actions, tick_combat, walk_stopping_on_attack, LostReason, SkillReaction,
-    SkillReactionOutcome, SkillReactions, WalkTo, Walked,
+    run_actions, tick_combat, try_auto_drink_potion, wait_for_combat_tick, walk_stopping_on_attack,
+    AutoPotion, LostReason, ParsedAttackAction, SkillReaction, SkillReactionOutcome,
+    SkillReactions, WalkTo, Walked,
 };
 use agent_client::dungeon::Dungeon;
 use agent_client::google_auth::{
@@ -436,10 +437,7 @@ fn quiet(lines: Vec<String>, own_name: Option<&str>) -> Vec<String> {
 }
 
 enum CombatSplit {
-    Attack {
-        target: String,
-        reactions: SkillReactions,
-    },
+    Attack(ParsedAttackAction),
     MoveThenAttack,
 }
 
@@ -447,8 +445,8 @@ fn parse_combat_splits(actions: &[serde_json::Value]) -> Result<Vec<Option<Comba
     actions
         .iter()
         .map(|action| {
-            if let Some((target, reactions)) = parse_attack_action(action)? {
-                Ok(Some(CombatSplit::Attack { target, reactions }))
+            if let Some(parsed) = parse_attack_action(action)? {
+                Ok(Some(CombatSplit::Attack(parsed)))
             } else if move_attacks_nearest(action) {
                 Ok(Some(CombatSplit::MoveThenAttack))
             } else {
@@ -478,12 +476,25 @@ struct Accounts {
     entries: HashMap<Option<String>, SignIn>,
 }
 
+#[derive(Default)]
+pub struct AttackOptions {
+    pub retreat_hp_percent: Option<u32>,
+    pub continue_attackers: Option<bool>,
+    pub sprint: Option<bool>,
+    pub on_skill: Option<HashMap<String, SkillReaction>>,
+    pub potion_hp_percent: Option<u32>,
+    pub potion: Option<String>,
+}
+
 struct SkillGuardSpec {
     target: String,
     sprint: Option<bool>,
     retreat: u32,
     on_skill: SkillReactions,
+    auto_potion: Option<AutoPotion>,
     handled_casts: HashSet<u64>,
+    warned_no_potion: bool,
+    waiting_cast: Option<u64>,
 }
 
 impl SkillGuardSpec {
@@ -495,9 +506,20 @@ impl SkillGuardSpec {
     }
 }
 
+struct SkillGuardRuntime {
+    in_flight_cast: Option<u64>,
+    handled_casts: HashSet<u64>,
+    warned_no_potion: bool,
+}
+
 struct SkillGuard {
     task: JoinHandle<()>,
-    in_flight_cast: Arc<Mutex<Option<u64>>>,
+    runtime: Arc<Mutex<SkillGuardRuntime>>,
+    target: String,
+    sprint: Option<bool>,
+    retreat: u32,
+    on_skill: SkillReactions,
+    auto_potion: Option<AutoPotion>,
 }
 
 pub struct Game {
@@ -515,6 +537,7 @@ struct FightRequest<'a> {
     retreat_hp_percent: Option<u32>,
     continue_attackers: bool,
     on_skill: &'a SkillReactions,
+    auto_potion: Option<&'a AutoPotion>,
     waiting_cast: Option<u64>,
     deadline: tokio::time::Instant,
 }
@@ -550,65 +573,124 @@ impl Game {
         }
     }
 
-    async fn cancel_skill_guard(&self) -> Option<u64> {
+    async fn cancel_skill_guard(&self) -> Option<SkillGuardSpec> {
         let guard = self.skill_guard.lock().await.take()?;
         guard.task.abort();
         let _ = guard.task.await;
-        let in_flight = *guard.in_flight_cast.lock().await;
-        in_flight
+        let rt = guard.runtime.lock().await;
+        Some(SkillGuardSpec {
+            target: guard.target,
+            sprint: guard.sprint,
+            retreat: guard.retreat,
+            on_skill: guard.on_skill,
+            auto_potion: guard.auto_potion,
+            handled_casts: rt.handled_casts.clone(),
+            warned_no_potion: rt.warned_no_potion,
+            waiting_cast: rt.in_flight_cast,
+        })
     }
 
     async fn arm_skill_guard(&self, state: Arc<Mutex<SharedState>>, spec: SkillGuardSpec) {
         self.cancel_skill_guard().await;
-        if spec.on_skill.is_empty() {
+        if spec.on_skill.is_empty() && spec.auto_potion.is_none() {
             return;
         }
-        let in_flight_cast = Arc::new(Mutex::new(None));
+        let runtime = Arc::new(Mutex::new(SkillGuardRuntime {
+            in_flight_cast: spec.waiting_cast,
+            handled_casts: spec.handled_casts.clone(),
+            warned_no_potion: spec.warned_no_potion,
+        }));
+        let target = spec.target.clone();
+        let sprint = spec.sprint;
+        let retreat = spec.retreat;
+        let on_skill = spec.on_skill.clone();
+        let auto_potion = spec.auto_potion.clone();
         let task = tokio::spawn(Self::watch_skills_between_turns(
             state,
             spec,
-            Arc::clone(&in_flight_cast),
+            Arc::clone(&runtime),
         ));
         *self.skill_guard.lock().await = Some(SkillGuard {
             task,
-            in_flight_cast,
+            runtime,
+            target,
+            sprint,
+            retreat,
+            on_skill,
+            auto_potion,
         });
     }
 
     async fn watch_skills_between_turns(
         state: Arc<Mutex<SharedState>>,
-        mut spec: SkillGuardSpec,
-        in_flight_cast: Arc<Mutex<Option<u64>>>,
+        spec: SkillGuardSpec,
+        runtime: Arc<Mutex<SkillGuardRuntime>>,
     ) {
         let combat_notify = state.lock().await.combat_notify.clone();
+        let mut waiting_cast = spec.waiting_cast;
         loop {
-            let pending_skill = {
+            let (pending_skill, hold_until, potion_wait) = {
                 let mut s = state.lock().await;
+                if !s.in_game
+                    || !s.monster_alive(&spec.target)
+                    || (waiting_cast.is_none() && !s.is_auto_attacking(&spec.target))
+                {
+                    return;
+                }
+                let mut rt = runtime.lock().await;
+                let potion_wait = try_auto_drink_potion(
+                    &mut s,
+                    spec.auto_potion.as_ref(),
+                    &mut rt.warned_no_potion,
+                )
+                .await;
                 if combat_stop_reason(&s, spec.retreat).is_some() {
                     let _ = s.stop_auto_attack().await;
                     return;
                 }
-                if !s.in_game
-                    || !s.monster_alive(&spec.target)
-                    || !s.is_auto_attacking(&spec.target)
-                {
-                    return;
-                }
-                next_threatening_skill(&s, &spec.target, &spec.on_skill, &spec.handled_casts)
+                let pending_skill =
+                    next_threatening_skill(&s, &spec.target, &spec.on_skill, &rt.handled_casts);
+                let hold_until = if pending_skill.is_some() {
+                    waiting_cast = None;
+                    rt.in_flight_cast = None;
+                    None
+                } else if let Some(cast_id) = waiting_cast {
+                    match s.active_monster_skill(cast_id) {
+                        Some(cast) => Some(cast.settle_at()),
+                        None => {
+                            waiting_cast = None;
+                            rt.in_flight_cast = None;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                (pending_skill, hold_until, potion_wait)
             };
             if let Some((cast, reaction)) = pending_skill {
-                spec.handled_casts.insert(cast.cast_id);
-                *in_flight_cast.lock().await = Some(cast.cast_id);
+                let mut warned = {
+                    let mut rt = runtime.lock().await;
+                    rt.handled_casts.insert(cast.cast_id);
+                    rt.in_flight_cast = Some(cast.cast_id);
+                    rt.warned_no_potion
+                };
                 let outcome = execute_skill_reaction(
                     &state,
                     &cast,
                     reaction,
                     spec.sprint,
                     spec.retreat,
+                    spec.auto_potion.as_ref(),
+                    &mut warned,
                     cast.settle_at() + Duration::from_secs(1),
                 )
                 .await;
-                *in_flight_cast.lock().await = None;
+                {
+                    let mut rt = runtime.lock().await;
+                    rt.in_flight_cast = None;
+                    rt.warned_no_potion = warned;
+                }
                 match outcome {
                     SkillReactionOutcome::Stop(reason) => {
                         state
@@ -625,10 +707,20 @@ impl Game {
                     }
                 }
             }
-            tokio::select! {
-                _ = combat_notify.notified() => {},
-                _ = tokio::time::sleep(Duration::from_millis(500)) => {},
+            if let Some(settle_at) = hold_until {
+                let cap = settle_at
+                    .saturating_duration_since(tokio::time::Instant::now())
+                    .min(Duration::from_millis(250));
+                wait_for_combat_tick(&combat_notify, cap, potion_wait).await;
+                continue;
             }
+            if !state.lock().await.is_auto_attacking(&spec.target) {
+                if !tick_combat(&state, &spec.target, spec.sprint).await {
+                    return;
+                }
+                continue;
+            }
+            wait_for_combat_tick(&combat_notify, Duration::from_millis(500), potion_wait).await;
         }
     }
 
@@ -883,6 +975,7 @@ impl Game {
                 retreat_hp_percent,
                 continue_attackers,
                 on_skill,
+                auto_potion: None,
                 waiting_cast: None,
                 deadline: tokio::time::Instant::now() + ATTACK_TURN,
             },
@@ -905,18 +998,25 @@ impl Game {
         let mut target = req.monster_id.to_string();
         let mut waiting_cast = req.waiting_cast;
         let mut handled_casts = HashSet::new();
-        let make_timed_out = |target: String, handled_casts: HashSet<u64>| {
-            FightOutcome::TimedOut(SkillGuardSpec {
-                target,
-                sprint: req.sprint,
-                retreat,
-                on_skill: req.on_skill.clone(),
-                handled_casts,
-            })
-        };
+        let mut warned_no_potion = false;
+        let make_timed_out =
+            |target: String, handled_casts: HashSet<u64>, warned_no_potion: bool| {
+                FightOutcome::TimedOut(SkillGuardSpec {
+                    target,
+                    sprint: req.sprint,
+                    retreat,
+                    on_skill: req.on_skill.clone(),
+                    auto_potion: req.auto_potion.cloned(),
+                    handled_casts,
+                    warned_no_potion,
+                    waiting_cast: None,
+                })
+            };
         loop {
-            let (pending_skill, hold_until) = {
+            let (pending_skill, hold_until, potion_wait) = {
                 let mut s = state.lock().await;
+                let potion_wait =
+                    try_auto_drink_potion(&mut s, req.auto_potion, &mut warned_no_potion).await;
                 if let Some(reason) = combat_stop_reason(&s, retreat) {
                     let _ = s.stop_auto_attack().await;
                     return FightOutcome::Stopped(reason.to_string());
@@ -937,7 +1037,7 @@ impl Game {
                 } else {
                     None
                 };
-                (pending_skill, hold_until)
+                (pending_skill, hold_until, potion_wait)
             };
             if let Some((cast, reaction)) = pending_skill {
                 handled_casts.insert(cast.cast_id);
@@ -947,6 +1047,8 @@ impl Game {
                     reaction,
                     req.sprint,
                     retreat,
+                    req.auto_potion,
+                    &mut warned_no_potion,
                     req.deadline,
                 )
                 .await
@@ -958,16 +1060,13 @@ impl Game {
             if let Some(settle_at) = hold_until {
                 let now = tokio::time::Instant::now();
                 if now >= req.deadline {
-                    return make_timed_out(target, handled_casts);
+                    return make_timed_out(target, handled_casts, warned_no_potion);
                 }
-                let wait = settle_at
+                let cap = settle_at
                     .min(req.deadline)
                     .saturating_duration_since(now)
                     .min(Duration::from_millis(250));
-                tokio::select! {
-                    _ = combat_notify.notified() => {},
-                    _ = tokio::time::sleep(wait) => {},
-                }
+                wait_for_combat_tick(&combat_notify, cap, potion_wait).await;
                 continue;
             }
             if !tick_combat(state, &target, req.sprint).await {
@@ -990,12 +1089,14 @@ impl Game {
                 .deadline
                 .saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return make_timed_out(target, handled_casts);
+                return make_timed_out(target, handled_casts, warned_no_potion);
             }
-            tokio::select! {
-                _ = combat_notify.notified() => {},
-                _ = tokio::time::sleep(remaining.min(Duration::from_secs(1))) => {},
-            }
+            wait_for_combat_tick(
+                &combat_notify,
+                remaining.min(Duration::from_secs(1)),
+                potion_wait,
+            )
+            .await;
         }
     }
 
@@ -1007,28 +1108,26 @@ impl Game {
             .to_string()
     }
 
-    pub async fn attack(
-        &self,
-        monster_id: &str,
-        retreat_hp_percent: Option<u32>,
-        continue_attackers: Option<bool>,
-        sprint: Option<bool>,
-        on_skill: Option<HashMap<String, SkillReaction>>,
-    ) -> anyhow::Result<String> {
-        let reactions = match on_skill {
+    pub async fn attack(&self, monster_id: &str, opts: AttackOptions) -> anyhow::Result<String> {
+        let reactions = match opts.on_skill {
             Some(raw) => parse_skill_reactions(&raw).map_err(anyhow::Error::msg)?,
             None => HashMap::new(),
         };
+        let auto_potion = AutoPotion::new(opts.potion_hp_percent, opts.potion);
         let state = self.state().await?;
-        let waiting_cast = self.cancel_skill_guard().await;
+        let waiting_cast = self
+            .cancel_skill_guard()
+            .await
+            .and_then(|spec| spec.waiting_cast);
         let outcome = Self::fight_until(
             &state,
             FightRequest {
                 monster_id,
-                sprint,
-                retreat_hp_percent,
-                continue_attackers: continue_attackers.unwrap_or(true),
+                sprint: opts.sprint,
+                retreat_hp_percent: opts.retreat_hp_percent,
+                continue_attackers: opts.continue_attackers.unwrap_or(true),
                 on_skill: &reactions,
+                auto_potion: auto_potion.as_ref(),
                 waiting_cast,
                 deadline: tokio::time::Instant::now() + ATTACK_TURN,
             },
@@ -1059,11 +1158,25 @@ impl Game {
     pub async fn act(&self, actions: &[serde_json::Value]) -> anyhow::Result<String> {
         let parsed_combat = parse_combat_splits(actions).map_err(anyhow::Error::msg)?;
         let state = self.state().await?;
-        let waiting_cast = self.cancel_skill_guard().await;
+        let paused_guard = self.cancel_skill_guard().await;
+        let waiting_cast = paused_guard.as_ref().and_then(|spec| spec.waiting_cast);
         let (outcome, guard) =
             Self::run_act_sequence_outcome(&state, actions, &parsed_combat, waiting_cast).await;
         if let Some(spec) = guard {
             self.arm_skill_guard(Arc::clone(&state), spec).await;
+        } else if parsed_combat.iter().all(Option::is_none) {
+            if let Some(prev_spec) = paused_guard {
+                let keep_guard = {
+                    let s = state.lock().await;
+                    s.in_game
+                        && s.monster_alive(&prev_spec.target)
+                        && (prev_spec.waiting_cast.is_some()
+                            || s.is_auto_attacking(&prev_spec.target))
+                };
+                if keep_guard {
+                    self.arm_skill_guard(Arc::clone(&state), prev_spec).await;
+                }
+            }
         }
         Ok(Self::report(&state, &outcome).await)
     }
@@ -1091,24 +1204,19 @@ impl Game {
         let mut outcome = String::new();
         let mut start = 0;
         while start < actions.len() {
-            let next_combat = parsed_combat[start..].iter().enumerate().find_map(
-                |(offset, parsed)| match parsed {
-                    Some(CombatSplit::Attack { target, reactions }) => {
-                        Some((start + offset + 1, Some(target.as_str()), reactions))
-                    }
-                    Some(CombatSplit::MoveThenAttack) => {
-                        Some((start + offset + 1, None, &empty_reactions))
-                    }
+            let (end, attack) = parsed_combat[start..]
+                .iter()
+                .enumerate()
+                .find_map(|(offset, parsed)| match parsed {
+                    Some(CombatSplit::Attack(attack)) => Some((start + offset + 1, Some(attack))),
+                    Some(CombatSplit::MoveThenAttack) => Some((start + offset + 1, None)),
                     None => None,
-                },
-            );
-            let (end, trailing_target, reactions) = match next_combat {
-                Some((end, id, reactions)) => (end, id, reactions),
-                None => (actions.len(), None, &empty_reactions),
-            };
+                })
+                .unwrap_or((actions.len(), None));
             let mut chunk = &actions[start..end];
             start = end;
-            if trailing_target
+            if attack
+                .map(|a| a.target.as_str())
                 .filter(|id| !id.eq_ignore_ascii_case("nearest"))
                 .is_some_and(|id| cleared.contains(id))
             {
@@ -1125,9 +1233,10 @@ impl Game {
                     FightRequest {
                         monster_id: &monster_id,
                         sprint,
-                        retreat_hp_percent: None,
+                        retreat_hp_percent: attack.and_then(|a| a.retreat_hp_percent),
                         continue_attackers: true,
-                        on_skill: reactions,
+                        on_skill: attack.map_or(&empty_reactions, |a| &a.reactions),
+                        auto_potion: attack.and_then(|a| a.auto_potion.as_ref()),
                         waiting_cast: waiting_cast.take(),
                         deadline: limit,
                     },
@@ -1208,7 +1317,13 @@ impl Game {
             let target = state.lock().await.nearest_combat_target();
             if let Some(monster_id) = target {
                 return self
-                    .attack(&monster_id, None, Some(true), sprint, None)
+                    .attack(
+                        &monster_id,
+                        AttackOptions {
+                            sprint,
+                            ..Default::default()
+                        },
+                    )
                     .await;
             }
         }
@@ -2052,14 +2167,38 @@ MP: 55/55";
         (moved_behind, resumed_attack)
     }
 
+    fn bag_item(id: u64, def: &str, qty: u32) -> onlinerpg_shared::inventory::ItemInstance {
+        onlinerpg_shared::inventory::ItemInstance {
+            instance_id: id,
+            item_def_id: def.into(),
+            quantity: qty,
+            enchant: 0,
+            cape_color: None,
+            cape_texture: None,
+            locked: false,
+            lent: false,
+        }
+    }
+
     fn test_guard_spec(on_skill: agent_client::driver::SkillReactions) -> super::SkillGuardSpec {
         super::SkillGuardSpec {
             target: "m1".into(),
             sprint: None,
             retreat: 30,
             on_skill,
+            auto_potion: None,
             handled_casts: std::collections::HashSet::new(),
+            warned_no_potion: false,
+            waiting_cast: None,
         }
+    }
+
+    fn test_guard_runtime() -> std::sync::Arc<tokio::sync::Mutex<super::SkillGuardRuntime>> {
+        std::sync::Arc::new(tokio::sync::Mutex::new(super::SkillGuardRuntime {
+            in_flight_cast: None,
+            handled_casts: std::collections::HashSet::new(),
+            warned_no_potion: false,
+        }))
     }
 
     #[tokio::test(start_paused = true)]
@@ -2182,7 +2321,6 @@ MP: 55/55";
         use onlinerpg_shared::monster_ai::MonsterSkillId;
         use std::sync::Arc;
         use std::time::Duration;
-        use tokio::sync::Mutex;
 
         let (state, mut rx) = fight_test_state();
         assert!(tick_combat(&state, "m1", None).await);
@@ -2192,7 +2330,7 @@ MP: 55/55";
         let guard = tokio::spawn(Game::watch_skills_between_turns(
             Arc::clone(&state),
             test_guard_spec(on_skill),
-            Arc::new(Mutex::new(None)),
+            test_guard_runtime(),
         ));
 
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2217,7 +2355,6 @@ MP: 55/55";
         use onlinerpg_shared::monster_ai::MonsterSkillId;
         use std::sync::Arc;
         use std::time::Duration;
-        use tokio::sync::Mutex;
 
         let (state, mut rx) = fight_test_state();
         assert!(tick_combat(&state, "m1", None).await);
@@ -2227,7 +2364,7 @@ MP: 55/55";
         let guard = tokio::spawn(Game::watch_skills_between_turns(
             Arc::clone(&state),
             test_guard_spec(on_skill),
-            Arc::new(Mutex::new(None)),
+            test_guard_runtime(),
         ));
 
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2621,5 +2758,171 @@ MP: 55/55";
         let attacked = sim.await.unwrap();
         assert_eq!(outcome, "The fight is over.");
         assert_eq!(attacked.as_deref(), Some("near"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_drinks_auto_potion_mid_fight_without_stopping_auto_attack() {
+        use super::{FightRequest, Game};
+        use agent_client::driver::AutoPotion;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use std::collections::HashSet;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        state
+            .lock()
+            .await
+            .self_bag
+            .push(bag_item(77, "greater_healing_potion", 3));
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut potion_drinks = 0u32;
+            let mut saw_stop = false;
+            let mut hit_sent = false;
+            loop {
+                tokio::select! {
+                    Some(cmd) = rx.recv() => {
+                        match cmd {
+                            ClientMessage::StartPlayerAttack { .. } if !hit_sent => {
+                                hit_sent = true;
+                                sim_state.lock().await.push_event(monster_attack("m1", 45));
+                            }
+                            ClientMessage::UseItem { instance_id: 77 } => {
+                                potion_drinks += 1;
+                                let mut s = sim_state.lock().await;
+                                if potion_drinks == 1 {
+                                    // Still below 60% after first drink -> triggers a second drink after 1.05s cooldown.
+                                    s.push_event(ServerMessage::PlayerHealthUpdate {
+                                        player_id: 1.into(),
+                                        health: 55,
+                                        max_health: 100,
+                                    });
+                                } else {
+                                    s.push_event(ServerMessage::PlayerHealthUpdate {
+                                        player_id: 1.into(),
+                                        health: 85,
+                                        max_health: 100,
+                                    });
+                                    s.push_event(monster_dead("m1"));
+                                    break;
+                                }
+                            }
+                            ClientMessage::StopPlayerAttack { .. } => {
+                                if potion_drinks < 2 {
+                                    saw_stop = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    else => break,
+                }
+            }
+            (potion_drinks, saw_stop)
+        });
+
+        let auto_potion = AutoPotion::new(Some(60), None);
+        let outcome = Game::fight_until(
+            &state,
+            FightRequest {
+                monster_id: "m1",
+                sprint: None,
+                retreat_hp_percent: Some(30),
+                continue_attackers: false,
+                on_skill: &HashMap::new(),
+                auto_potion: auto_potion.as_ref(),
+                waiting_cast: None,
+                deadline: tokio::time::Instant::now() + Duration::from_secs(20),
+            },
+            &mut HashSet::new(),
+        )
+        .await
+        .into_message();
+        assert_eq!(outcome, "The fight is over.");
+        drop(state);
+        let (potion_drinks, saw_stop) = sim.await.unwrap();
+        assert_eq!(potion_drinks, 2);
+        assert!(
+            !saw_stop,
+            "drinking auto-potion must not interrupt auto-attack"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn act_attack_honors_potion_hp_percent_and_warns_once_when_empty() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        let sim_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                if let ClientMessage::StartPlayerAttack { .. } = cmd {
+                    sim_state.lock().await.push_event(monster_attack("m1", 50));
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    sim_state.lock().await.push_event(monster_attack("m1", 40));
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    sim_state.lock().await.push_event(monster_dead("m1"));
+                    break;
+                }
+            }
+        });
+
+        let actions = [serde_json::json!({
+            "type": "attack",
+            "target": "m1",
+            "potion_hp_percent": 70
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        assert_eq!(outcome, "The fight is over.");
+        let events = Game::take_events(&mut *state.lock().await);
+        let warnings = events
+            .lines()
+            .filter(|l| l.starts_with("[AutoPotion]") && l.contains("no healing potion"))
+            .count();
+        assert_eq!(
+            warnings, 1,
+            "expected exactly one empty-potion warning: {events}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skill_guard_drinks_auto_potion_between_turns() {
+        use super::Game;
+        use agent_client::driver::{tick_combat, AutoPotion};
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        state
+            .lock()
+            .await
+            .self_bag
+            .push(bag_item(88, "healing_potion", 2));
+        assert!(tick_combat(&state, "m1", None).await);
+        let _ = drain_commands(&mut rx);
+
+        let mut spec = test_guard_spec(HashMap::new());
+        spec.auto_potion = AutoPotion::new(Some(60), None);
+        let guard = tokio::spawn(Game::watch_skills_between_turns(
+            Arc::clone(&state),
+            spec,
+            test_guard_runtime(),
+        ));
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        state.lock().await.push_event(monster_attack("m1", 50));
+        let cmd = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+            .await
+            .expect("expected potion command")
+            .expect("channel open");
+        guard.abort();
+        assert!(matches!(cmd, ClientMessage::UseItem { instance_id: 88 }));
+        assert!(state.lock().await.is_auto_attacking("m1"));
     }
 }

@@ -749,6 +749,7 @@
   "server.learnedTelepathy": "你的心灵豁然开启。即使蒙住双眼，也能感知周围的生灵。",
   "server.drinkDefeated": "倒下时无法饮用",
   "server.drinkCooldown": "还不能再喝药水（{{seconds}}秒后可用）",
+  "server.drankPotion": "你喝下了{{item, item}}（HP {{health}}/{{max_health}}）。",
   "server.readCombat": "战斗中无法阅读",
   "server.talismanAlive": "护符只会回应倒下的人",
   "server.campfire": "你点燃了篝火。",

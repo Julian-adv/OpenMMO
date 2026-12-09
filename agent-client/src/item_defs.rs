@@ -45,6 +45,8 @@ pub struct ItemDef {
     #[serde(rename = "ammoKind", default)]
     pub ammo_kind: Option<String>,
     #[serde(default)]
+    pub dice: Option<String>,
+    #[serde(default)]
     effects: Option<String>,
 }
 
@@ -122,6 +124,17 @@ impl ItemDef {
     pub fn is_healing_potion(&self) -> bool {
         self.category.as_deref() == Some("healing_potion")
     }
+
+    pub fn max_heal(&self) -> Option<u32> {
+        if !self.is_healing_potion() {
+            return None;
+        }
+        let dice = self.dice.as_deref()?;
+        let (count, sides) = dice.split_once('d')?;
+        let count: u32 = count.parse().ok()?;
+        let sides: u32 = sides.parse().ok()?;
+        count.checked_mul(sides)
+    }
 }
 
 fn defs() -> &'static HashMap<String, ItemDef> {
@@ -198,6 +211,15 @@ mod tests {
         let def = get("healing_potion").expect("healing potion is defined");
         assert!(def.is_consumable());
         assert!(def.equip_slot.is_none());
+        assert_eq!(def.max_heal(), Some(24));
+        assert_eq!(
+            get("greater_healing_potion").and_then(ItemDef::max_heal),
+            Some(48)
+        );
+        assert_eq!(
+            get("supreme_healing_potion").and_then(ItemDef::max_heal),
+            Some(96)
+        );
     }
 
     /// The hand-kept category list this flag replaced had drifted — it

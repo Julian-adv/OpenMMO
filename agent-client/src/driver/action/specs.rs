@@ -123,7 +123,11 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "attack", "target": "m21", "sprint": false}
   Add "on_skill" to pre-declare reactions to named boss skills from [MonsterSkill]
   (behind, front, side, away, off_spots, cover, face, stop; no wildcards):
-  {"type": "attack", "target": "m21", "on_skill": {"rune_slash": "behind"}}"#,
+  {"type": "attack", "target": "m21", "on_skill": {"rune_slash": "behind"}}
+  Add "potion_hp_percent" (and optional "potion") to drink healing potions
+  automatically mid-fight without interrupting swings, or "retreat_hp_percent"
+  to stop below a custom HP share:
+  {"type": "attack", "target": "m21", "potion_hp_percent": 60}"#,
     },
     ActionSpec {
         names: &["use_ability"],

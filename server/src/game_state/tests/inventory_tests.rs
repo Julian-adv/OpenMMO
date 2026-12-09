@@ -303,19 +303,43 @@ async fn healing_potions_share_a_cooldown() {
         },
     );
 
-    game.use_item(&id, 20).await;
-    let _ = drain(&mut rx);
-    game.use_item(&id, 21).await;
-    let refusal = drain(&mut rx)
-        .into_iter()
-        .find_map(|msg| match msg {
+    let next_system_msg = |rx: &mut DirectRx| {
+        drain(rx).into_iter().find_map(|msg| match msg {
             ServerMessage::SystemMessage {
                 message,
                 localization,
             } => Some((message, localization)),
             _ => None,
         })
-        .expect("cooldown refusal message");
+    };
+
+    game.use_item(&id, 20).await;
+    let drank = next_system_msg(&mut rx).expect("potion drink system message");
+    let drank_loc = drank.1.expect("localized drankPotion");
+    assert_eq!(drank_loc.code, "server.drankPotion");
+    assert_eq!(
+        drank_loc.params.get("item").map(String::as_str),
+        Some("healing_potion")
+    );
+    let health: u32 = drank_loc
+        .params
+        .get("health")
+        .expect("health param")
+        .parse()
+        .expect("numeric health");
+    let max_health: u32 = drank_loc
+        .params
+        .get("max_health")
+        .expect("max_health param")
+        .parse()
+        .expect("numeric max_health");
+    assert!(health > 1 && max_health == 500);
+    assert_eq!(
+        drank.0,
+        format!("You drank Healing Potion (HP {health}/{max_health}).")
+    );
+    game.use_item(&id, 21).await;
+    let refusal = next_system_msg(&mut rx).expect("cooldown refusal message");
     let loc = refusal.1.expect("localized drinkCooldown");
     assert_eq!(loc.code, "server.drinkCooldown");
     let seconds = loc.params.get("seconds").expect("seconds param");

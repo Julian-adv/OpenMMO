@@ -252,9 +252,16 @@ pub fn move_attacks_nearest(value: &serde_json::Value) -> bool {
             .unwrap_or(false)
 }
 
+pub struct ParsedAttackAction {
+    pub target: String,
+    pub reactions: crate::driver::skill_dodge::SkillReactions,
+    pub retreat_hp_percent: Option<u32>,
+    pub auto_potion: Option<crate::driver::skill_dodge::AutoPotion>,
+}
+
 pub fn parse_attack_action(
     value: &serde_json::Value,
-) -> Result<Option<(String, crate::driver::skill_dodge::SkillReactions)>, String> {
+) -> Result<Option<ParsedAttackAction>, String> {
     if value.get("type").and_then(serde_json::Value::as_str) != Some("attack") {
         return Ok(None);
     }
@@ -262,11 +269,16 @@ pub fn parse_attack_action(
         Ok(AgentAction::Attack {
             monster_id,
             on_skill,
+            retreat_hp_percent,
+            potion_hp_percent,
+            potion,
             ..
-        }) => Ok(Some((
-            monster_id,
-            crate::driver::skill_dodge::parse_skill_reactions(&on_skill)?,
-        ))),
+        }) => Ok(Some(ParsedAttackAction {
+            target: monster_id,
+            reactions: crate::driver::skill_dodge::parse_skill_reactions(&on_skill)?,
+            retreat_hp_percent,
+            auto_potion: crate::driver::skill_dodge::AutoPotion::new(potion_hp_percent, potion),
+        })),
         Ok(_) => Ok(None),
         Err(err) => Err(format!("invalid attack action: {err}")),
     }

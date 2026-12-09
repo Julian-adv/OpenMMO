@@ -376,12 +376,135 @@ pub enum SkillReactionOutcome {
     Stop(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoPotion {
+    pub hp_percent: u32,
+    pub item: Option<String>,
+}
+
+impl AutoPotion {
+    pub fn new(hp_percent: Option<u32>, item: Option<String>) -> Option<Self> {
+        let pct = hp_percent?.min(100);
+        if pct == 0 {
+            return None;
+        }
+        let item = item.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        Some(Self {
+            hp_percent: pct,
+            item,
+        })
+    }
+}
+
+fn pick_auto_potion(s: &SharedState, wanted: Option<&str>, missing_hp: u32) -> Option<u64> {
+    if let Some(asked) = wanted {
+        let defs: Vec<&str> = s
+            .self_bag
+            .iter()
+            .filter(|item| {
+                item.quantity > 0
+                    && crate::item_defs::get(&item.item_def_id)
+                        .is_some_and(crate::item_defs::ItemDef::is_healing_potion)
+            })
+            .map(|item| item.item_def_id.as_str())
+            .collect();
+        if let Some(matched) = crate::item_defs::resolve_named(&defs, asked) {
+            if let Some(item) = s
+                .self_bag
+                .iter()
+                .find(|item| item.quantity > 0 && item.item_def_id == matched)
+            {
+                return Some(item.instance_id);
+            }
+        }
+    }
+
+    let mut best_sufficient: Option<(u64, (u32, i64))> = None;
+    let mut strongest: Option<(u64, (u32, i64))> = None;
+    for item in &s.self_bag {
+        if item.quantity == 0 {
+            continue;
+        }
+        let Some(def) = crate::item_defs::get(&item.item_def_id) else {
+            continue;
+        };
+        if !def.is_healing_potion() {
+            continue;
+        }
+        let heal = def.max_heal().unwrap_or(0);
+        let key = (heal, def.base_price.unwrap_or(0));
+        if heal >= missing_hp && best_sufficient.is_none_or(|(_, best)| key < best) {
+            best_sufficient = Some((item.instance_id, key));
+        }
+        if strongest.is_none_or(|(_, best)| key >= best) {
+            strongest = Some((item.instance_id, key));
+        }
+    }
+    best_sufficient.or(strongest).map(|(id, _)| id)
+}
+
+fn health_below_percent(health: u32, max_health: u32, percent: u32) -> bool {
+    u64::from(health) * 100 < u64::from(max_health) * u64::from(percent)
+}
+
+pub async fn wait_for_combat_tick(
+    notify: &tokio::sync::Notify,
+    cap: Duration,
+    potion_wait: Option<Duration>,
+) {
+    let wait = potion_wait.map_or(cap, |pw| cap.min(pw));
+    tokio::select! {
+        _ = notify.notified() => {},
+        _ = tokio::time::sleep(wait) => {},
+    }
+}
+
+pub async fn try_auto_drink_potion(
+    s: &mut SharedState,
+    cfg: Option<&AutoPotion>,
+    warned_empty: &mut bool,
+) -> Option<Duration> {
+    let cfg = cfg?;
+    let me = s.self_player.as_ref()?;
+    if me.health == 0
+        || me.health >= me.max_health
+        || me.petrified
+        || !health_below_percent(me.health, me.max_health, cfg.hp_percent)
+    {
+        return None;
+    }
+    let (health, max_health) = (me.health, me.max_health);
+    let wait = s.potion_wait();
+    if !wait.is_zero() {
+        return Some(wait);
+    }
+    let missing = max_health.saturating_sub(health);
+    let Some(instance_id) = pick_auto_potion(s, cfg.item.as_deref(), missing) else {
+        if !*warned_empty {
+            *warned_empty = true;
+            s.push_agent_event(format!(
+                "[AutoPotion] Health is {health}/{max_health} (below {}%), but no healing potion is in your bag.",
+                cfg.hp_percent
+            ));
+        }
+        return None;
+    };
+    *warned_empty = false;
+    if s.send_background_command(ClientMessage::UseItem { instance_id })
+        .await
+        .is_ok()
+    {
+        return Some(s.potion_wait().max(Duration::from_millis(25)));
+    }
+    None
+}
+
 pub fn combat_stop_reason(s: &SharedState, retreat_hp_percent: u32) -> Option<&'static str> {
     match &s.self_player {
         None => Some("You are no longer in the world."),
         Some(me) if me.health == 0 => Some("You are defeated."),
         Some(me) if me.petrified => Some("You are turned to stone; the attack stopped."),
-        Some(me) if me.health * 100 < me.max_health * retreat_hp_percent => {
+        Some(me) if health_below_percent(me.health, me.max_health, retreat_hp_percent) => {
             Some("Your health is below the retreat threshold; the attack stopped.")
         }
         Some(_) => None,
@@ -390,35 +513,36 @@ pub fn combat_stop_reason(s: &SharedState, retreat_hp_percent: u32) -> Option<&'
 
 async fn wait_out_cast(
     state: &Arc<Mutex<SharedState>>,
-    cast_id: u64,
-    settle_at: Instant,
+    cast: &ActiveMonsterSkill,
     retreat_hp_percent: u32,
+    auto_potion: Option<&AutoPotion>,
+    warned_no_potion: &mut bool,
     deadline: Instant,
 ) -> SkillReactionOutcome {
+    let settle_at = cast.settle_at();
     let combat_notify = state.lock().await.combat_notify.clone();
     loop {
         let now = Instant::now();
-        {
+        let potion_wait = {
             let mut s = state.lock().await;
+            let potion_wait = try_auto_drink_potion(&mut s, auto_potion, warned_no_potion).await;
             if let Some(reason) = combat_stop_reason(&s, retreat_hp_percent) {
                 let _ = s.stop_auto_attack().await;
                 return SkillReactionOutcome::Stop(reason.to_string());
             }
-            if s.active_monster_skill(cast_id).is_none() || now >= settle_at {
+            if s.active_monster_skill(cast.cast_id).is_none() || now >= settle_at {
                 return SkillReactionOutcome::Handled;
             }
-        }
+            potion_wait
+        };
         if now >= deadline {
             return SkillReactionOutcome::Handled;
         }
-        let wait = settle_at
+        let cap = settle_at
             .min(deadline)
             .saturating_duration_since(now)
             .min(Duration::from_millis(250));
-        tokio::select! {
-            _ = combat_notify.notified() => {},
-            _ = tokio::time::sleep(wait) => {},
-        }
+        wait_for_combat_tick(&combat_notify, cap, potion_wait).await;
     }
 }
 
@@ -428,6 +552,8 @@ pub async fn execute_skill_reaction(
     reaction: SkillReaction,
     sprint: Option<bool>,
     retreat_hp_percent: u32,
+    auto_potion: Option<&AutoPotion>,
+    warned_no_potion: &mut bool,
     deadline: Instant,
 ) -> SkillReactionOutcome {
     if reaction == SkillReaction::Stop {
@@ -467,9 +593,10 @@ pub async fn execute_skill_reaction(
         }
         return wait_out_cast(
             state,
-            cast.cast_id,
-            cast.settle_at(),
+            cast,
             retreat_hp_percent,
+            auto_potion,
+            warned_no_potion,
             deadline,
         )
         .await;
@@ -520,9 +647,10 @@ pub async fn execute_skill_reaction(
 
     wait_out_cast(
         state,
-        cast.cast_id,
-        cast.settle_at(),
+        cast,
         retreat_hp_percent,
+        auto_potion,
+        warned_no_potion,
         deadline,
     )
     .await
@@ -531,7 +659,7 @@ pub async fn execute_skill_reaction(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{monster, test_player, test_state as base_test_state};
+    use crate::state::tests::{bag_item, monster, test_player, test_state as base_test_state};
     use onlinerpg_shared::entity::Monster;
     use onlinerpg_shared::messages::ServerMessage;
 
@@ -716,5 +844,56 @@ mod tests {
         let body = crate::monster_defs::body_footprint("terraclash");
         let origin = reach_point(body, cast.origin, 0.0, &safe);
         assert!(origin.dist_xz_sq(&safe) > 11.0_f32.powi(2));
+    }
+
+    #[tokio::test]
+    async fn auto_potion_picks_smallest_sufficient_tier_or_strongest_and_respects_cooldown() {
+        let (mut s, mut rx) = base_test_state();
+        let mut player = test_player(0.0, 0.0);
+        player.health = 85;
+        player.max_health = 100;
+        s.push_event(ServerMessage::JoinSuccess {
+            player,
+            is_admin: false,
+        });
+        s.self_bag = vec![
+            bag_item(1, "healing_potion", 2),
+            bag_item(2, "supreme_healing_potion", 2),
+        ];
+
+        let cfg = AutoPotion::new(Some(90), None).unwrap();
+        let mut warned = false;
+        // Missing 15 HP -> healing_potion (max 24) suffices, saves supreme.
+        let wait = try_auto_drink_potion(&mut s, Some(&cfg), &mut warned).await;
+        assert!(wait.is_some());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::UseItem { instance_id: 1 })
+        ));
+        // Cooldown prevents an immediate second drink.
+        let wait2 = try_auto_drink_potion(&mut s, Some(&cfg), &mut warned).await;
+        assert!(wait2.is_some());
+        assert!(rx.try_recv().is_err());
+
+        // Large missing HP (400) -> picks supreme_healing_potion once off cooldown.
+        s.last_potion_sent_at = None;
+        s.self_player.as_mut().unwrap().max_health = 500;
+        s.self_player.as_mut().unwrap().health = 100;
+        let wait3 = try_auto_drink_potion(&mut s, Some(&cfg), &mut warned).await;
+        assert!(wait3.is_some());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::UseItem { instance_id: 2 })
+        ));
+
+        // Preferred tier missing -> falls back to remaining healing potions.
+        s.last_potion_sent_at = None;
+        let pref = AutoPotion::new(Some(90), Some("greater_healing_potion".into())).unwrap();
+        let wait4 = try_auto_drink_potion(&mut s, Some(&pref), &mut warned).await;
+        assert!(wait4.is_some());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientMessage::UseItem { instance_id: 2 })
+        ));
     }
 }

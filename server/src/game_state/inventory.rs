@@ -1577,14 +1577,37 @@ impl super::GameState {
             return;
         }
 
-        self.consume_one_and_sync(player_id, instance_id).await;
-        self.heal_player(
-            player_id,
-            crate::game::combat::roll_dice(heal_dice),
-            "potion",
-            |p| p.drank_at = Self::now_ms(),
-        )
-        .await;
+        let Some(def_id) = self.consume_one_and_sync(player_id, instance_id).await else {
+            return;
+        };
+        if let Some((_, player)) = self
+            .heal_player(
+                player_id,
+                crate::game::combat::roll_dice(heal_dice),
+                "potion",
+                |p| p.drank_at = Self::now_ms(),
+            )
+            .await
+        {
+            let name = self
+                .item_defs
+                .get(&def_id)
+                .map_or(def_id.as_str(), |d| d.name.as_str());
+            self.send_system_message(
+                player_id,
+                localized(
+                    "server.drankPotion",
+                    format!(
+                        "You drank {name} (HP {}/{}).",
+                        player.health, player.max_health
+                    ),
+                )
+                .with_param("item", def_id)
+                .with_param("health", player.health.to_string())
+                .with_param("max_health", player.max_health.to_string()),
+            )
+            .await;
+        }
     }
 
     /// Eat food or fish; raw fish near a campfire grills instead.
@@ -1855,7 +1878,9 @@ impl super::GameState {
         }
 
         match self.try_cast_party_summon(player_id, target).await {
-            SummonCast::Called => self.consume_one_and_sync(player_id, instance_id).await,
+            SummonCast::Called => {
+                self.consume_one_and_sync(player_id, instance_id).await;
+            }
             SummonCast::NoMembers => {
                 self.send_system_message(player_id, "Summon: no party members to call.")
                     .await
@@ -2111,24 +2136,23 @@ impl super::GameState {
         }
     }
 
-    pub(super) async fn consume_one_and_sync(&self, player_id: &PlayerId, instance_id: u64) {
+    pub(super) async fn consume_one_and_sync(
+        &self,
+        player_id: &PlayerId,
+        instance_id: u64,
+    ) -> Option<String> {
         let (snapshot, item_def_id) = {
             let mut inventories = self.inventories.write().await;
-            let inv = match inventories.get_mut(player_id) {
-                Some(inv) => inv,
-                None => return,
-            };
-            let def_id = consume_one(inv, instance_id);
+            let inv = inventories.get_mut(player_id)?;
+            let def_id = consume_one(inv, instance_id)?;
             (inv.clone(), def_id)
         };
 
-        if let Some(def_id) = item_def_id {
-            self.log_consumed(player_id, [def_id.as_str()]).await;
-        }
-
+        self.log_consumed(player_id, [item_def_id.as_str()]).await;
         self.mark_dirty(player_id).await;
         self.mark_inventory_dirty(player_id).await;
         self.send_inventory_snapshot(player_id, snapshot).await;
+        Some(item_def_id)
     }
 
     /// Insert a ground item into the world and announce it to nearby players.

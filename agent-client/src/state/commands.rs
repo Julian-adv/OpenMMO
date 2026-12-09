@@ -1,4 +1,23 @@
+use std::sync::OnceLock;
+
 use super::*;
+
+const POTION_COOLDOWN_SLACK_MS: u64 = 50;
+
+fn auto_potion_cooldown() -> std::time::Duration {
+    static COOLDOWN: OnceLock<std::time::Duration> = OnceLock::new();
+    *COOLDOWN.get_or_init(|| {
+        let parsed: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/player_anim_timing.json"))
+                .unwrap_or_default();
+        let base_ms = parsed
+            .get("healing_potion_cooldown")
+            .and_then(|v| v.get("delayMs"))
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1000);
+        std::time::Duration::from_millis(base_ms + POTION_COOLDOWN_SLACK_MS)
+    })
+}
 
 /// A mark of an action's paper trail, taken before it runs and compared
 /// after: where its event window starts, and the action-attributed event and
@@ -15,6 +34,13 @@ impl SharedState {
         self.last_player_attack_at
             .map_or(std::time::Duration::ZERO, |last| {
                 self.attack_interval().saturating_sub(last.elapsed())
+            })
+    }
+
+    pub fn potion_wait(&self) -> std::time::Duration {
+        self.last_potion_sent_at
+            .map_or(std::time::Duration::ZERO, |last| {
+                auto_potion_cooldown().saturating_sub(last.elapsed())
             })
     }
 
@@ -111,17 +137,19 @@ impl SharedState {
         msg: ClientMessage,
         from_action: bool,
     ) -> anyhow::Result<()> {
-        let teleporting = match &msg {
+        let used_def = match &msg {
             ClientMessage::UseItem { instance_id }
             | ClientMessage::TeleportToBookmark { instance_id, .. } => self
                 .self_bag
                 .iter()
                 .find(|item| item.instance_id == *instance_id)
-                .and_then(|item| crate::item_defs::get(&item.item_def_id))
-                .is_some_and(|def| def.is_teleport_scroll()),
-            ClientMessage::PartySummonRespond { accept: true, .. } => true,
-            _ => false,
+                .and_then(|item| crate::item_defs::get(&item.item_def_id)),
+            _ => None,
         };
+        let drinking_potion = matches!(&msg, ClientMessage::UseItem { .. })
+            && used_def.is_some_and(crate::item_defs::ItemDef::is_healing_potion);
+        let teleporting = matches!(&msg, ClientMessage::PartySummonRespond { accept: true, .. })
+            || used_def.is_some_and(crate::item_defs::ItemDef::is_teleport_scroll);
         if self.teleport_pending()
             && (teleporting
                 || matches!(
@@ -320,6 +348,9 @@ impl SharedState {
         }
         if player_attack {
             self.last_player_attack_at = Some(tokio::time::Instant::now());
+        }
+        if drinking_potion {
+            self.last_potion_sent_at = Some(tokio::time::Instant::now());
         }
         if fishing_cast {
             self.fishing_retry_at = Some(tokio::time::Instant::now() + FISHING_CAST_ACK_TIMEOUT);
