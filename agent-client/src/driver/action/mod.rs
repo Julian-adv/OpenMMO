@@ -64,6 +64,8 @@ pub(in crate::driver) enum AgentAction {
         potion_hp_percent: Option<u32>,
         #[serde(default, alias = "potion_item")]
         potion: Option<String>,
+        #[serde(default, alias = "max_hits", alias = "swings", alias = "shots")]
+        hits: Option<std::num::NonZeroU32>,
     },
     #[serde(rename = "use_ability")]
     UseAbility {

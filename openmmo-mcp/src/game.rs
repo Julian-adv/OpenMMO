@@ -484,6 +484,7 @@ pub struct AttackOptions {
     pub on_skill: Option<HashMap<String, SkillReaction>>,
     pub potion_hp_percent: Option<u32>,
     pub potion: Option<String>,
+    pub hits: Option<std::num::NonZeroU32>,
 }
 
 struct SkillGuardSpec {
@@ -531,6 +532,12 @@ pub struct Game {
     skill_guard: Mutex<Option<SkillGuard>>,
 }
 
+#[derive(Clone, Copy)]
+struct HitLimit {
+    max: std::num::NonZeroU32,
+    use_recorded_baseline: bool,
+}
+
 struct FightRequest<'a> {
     monster_id: &'a str,
     sprint: Option<bool>,
@@ -539,23 +546,31 @@ struct FightRequest<'a> {
     on_skill: &'a SkillReactions,
     auto_potion: Option<&'a AutoPotion>,
     waiting_cast: Option<u64>,
+    hit_limit: Option<HitLimit>,
     deadline: tokio::time::Instant,
 }
 
 enum FightOutcome {
     Cleared,
+    HitsDone(u64),
     Stopped(String),
     TimedOut(SkillGuardSpec),
 }
 
 impl FightOutcome {
+    fn into_parts(self) -> (String, Option<SkillGuardSpec>) {
+        match self {
+            Self::Cleared => ("The fight is over.".to_string(), None),
+            Self::HitsDone(1) => ("Attacked 1 time and stopped.".to_string(), None),
+            Self::HitsDone(n) => (format!("Attacked {n} times and stopped."), None),
+            Self::Stopped(reason) => (reason, None),
+            Self::TimedOut(spec) => (spec.still_fighting_message(), Some(spec)),
+        }
+    }
+
     #[cfg(test)]
     fn into_message(self) -> String {
-        match self {
-            Self::Cleared => "The fight is over.".to_string(),
-            Self::Stopped(reason) => reason,
-            Self::TimedOut(spec) => spec.still_fighting_message(),
-        }
+        self.into_parts().0
     }
 }
 
@@ -977,6 +992,7 @@ impl Game {
                 on_skill,
                 auto_potion: None,
                 waiting_cast: None,
+                hit_limit: None,
                 deadline: tokio::time::Instant::now() + ATTACK_TURN,
             },
             &mut HashSet::new(),
@@ -994,27 +1010,41 @@ impl Game {
             .retreat_hp_percent
             .unwrap_or(DEFAULT_RETREAT_HP_PERCENT)
             .min(100);
-        let combat_notify = state.lock().await.combat_notify.clone();
         let mut target = req.monster_id.to_string();
+        let mut prior_hits: u64 = 0;
+        let (combat_notify, mut target_baseline, _hit_watch) = {
+            let mut s = state.lock().await;
+            let (baseline, watch) = match req.hit_limit {
+                Some(limit) => {
+                    let base = if limit.use_recorded_baseline {
+                        s.take_attack_baseline(&target)
+                    } else {
+                        s.attack_hits_on(&target)
+                    };
+                    (base, Some(s.watch_attack_hits()))
+                }
+                None => (0, None),
+            };
+            (s.combat_notify.clone(), baseline, watch)
+        };
         let mut waiting_cast = req.waiting_cast;
         let mut handled_casts = HashSet::new();
         let mut warned_no_potion = false;
-        let make_timed_out =
-            |target: String, handled_casts: HashSet<u64>, warned_no_potion: bool| {
-                FightOutcome::TimedOut(SkillGuardSpec {
-                    target,
-                    sprint: req.sprint,
-                    retreat,
-                    on_skill: req.on_skill.clone(),
-                    auto_potion: req.auto_potion.cloned(),
-                    handled_casts,
-                    warned_no_potion,
-                    waiting_cast: None,
-                })
-            };
         loop {
             let (pending_skill, hold_until, potion_wait) = {
                 let mut s = state.lock().await;
+                if let Some(limit) = req.hit_limit {
+                    let done =
+                        prior_hits + s.attack_hits_on(&target).saturating_sub(target_baseline);
+                    if done >= u64::from(limit.max.get()) {
+                        let _ = s.stop_auto_attack().await;
+                        if !s.monster_alive(&target) {
+                            cleared.insert(target);
+                            return FightOutcome::Cleared;
+                        }
+                        return FightOutcome::HitsDone(done);
+                    }
+                }
                 let potion_wait =
                     try_auto_drink_potion(&mut s, req.auto_potion, &mut warned_no_potion).await;
                 if let Some(reason) = combat_stop_reason(&s, retreat) {
@@ -1060,7 +1090,17 @@ impl Game {
             if let Some(settle_at) = hold_until {
                 let now = tokio::time::Instant::now();
                 if now >= req.deadline {
-                    return make_timed_out(target, handled_casts, warned_no_potion);
+                    return Self::finish_fight_timeout(
+                        state,
+                        &req,
+                        retreat,
+                        target,
+                        prior_hits,
+                        target_baseline,
+                        handled_casts,
+                        warned_no_potion,
+                    )
+                    .await;
                 }
                 let cap = settle_at
                     .min(req.deadline)
@@ -1077,6 +1117,11 @@ impl Game {
                     cleared.insert(target.clone());
                     if req.continue_attackers {
                         if let Some(next_id) = s.next_attacker() {
+                            if req.hit_limit.is_some() {
+                                prior_hits +=
+                                    s.attack_hits_on(&target).saturating_sub(target_baseline);
+                                target_baseline = s.attack_hits_on(&next_id);
+                            }
                             drop(s);
                             target = next_id;
                             continue;
@@ -1089,7 +1134,17 @@ impl Game {
                 .deadline
                 .saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return make_timed_out(target, handled_casts, warned_no_potion);
+                return Self::finish_fight_timeout(
+                    state,
+                    &req,
+                    retreat,
+                    target,
+                    prior_hits,
+                    target_baseline,
+                    handled_casts,
+                    warned_no_potion,
+                )
+                .await;
             }
             wait_for_combat_tick(
                 &combat_notify,
@@ -1098,6 +1153,38 @@ impl Game {
             )
             .await;
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_fight_timeout(
+        state: &Arc<Mutex<SharedState>>,
+        req: &FightRequest<'_>,
+        retreat: u32,
+        target: String,
+        prior_hits: u64,
+        target_baseline: u64,
+        handled_casts: HashSet<u64>,
+        warned_no_potion: bool,
+    ) -> FightOutcome {
+        if let Some(limit) = req.hit_limit {
+            let mut s = state.lock().await;
+            let done = prior_hits + s.attack_hits_on(&target).saturating_sub(target_baseline);
+            let _ = s.stop_auto_attack().await;
+            return FightOutcome::Stopped(format!(
+                "Stopped after {done}/{} attacks (turn timed out).",
+                limit.max
+            ));
+        }
+        FightOutcome::TimedOut(SkillGuardSpec {
+            target,
+            sprint: req.sprint,
+            retreat,
+            on_skill: req.on_skill.clone(),
+            auto_potion: req.auto_potion.cloned(),
+            handled_casts,
+            warned_no_potion,
+            waiting_cast: None,
+        })
     }
 
     async fn report(state: &Arc<Mutex<SharedState>>, outcome: &str) -> String {
@@ -1125,10 +1212,14 @@ impl Game {
                 monster_id,
                 sprint: opts.sprint,
                 retreat_hp_percent: opts.retreat_hp_percent,
-                continue_attackers: opts.continue_attackers.unwrap_or(true),
+                continue_attackers: opts.continue_attackers.unwrap_or(opts.hits.is_none()),
                 on_skill: &reactions,
                 auto_potion: auto_potion.as_ref(),
                 waiting_cast,
+                hit_limit: opts.hits.map(|max| HitLimit {
+                    max,
+                    use_recorded_baseline: false,
+                }),
                 deadline: tokio::time::Instant::now() + ATTACK_TURN,
             },
             &mut HashSet::new(),
@@ -1143,15 +1234,11 @@ impl Game {
         state: &Arc<Mutex<SharedState>>,
         outcome: FightOutcome,
     ) -> String {
-        match outcome {
-            FightOutcome::Cleared => "The fight is over.".to_string(),
-            FightOutcome::Stopped(reason) => reason,
-            FightOutcome::TimedOut(spec) => {
-                let message = spec.still_fighting_message();
-                self.arm_skill_guard(Arc::clone(state), spec).await;
-                message
-            }
+        let (message, guard) = outcome.into_parts();
+        if let Some(spec) = guard {
+            self.arm_skill_guard(Arc::clone(state), spec).await;
         }
+        message
     }
 
     /// Attacks (and moves with `then_attack_nearest`) in an `act` batch run sequentially within one turn budget.
@@ -1228,29 +1315,32 @@ impl Game {
             if let Some((monster_id, sprint)) = run_actions(state, chunk, may_say).await {
                 let limit =
                     *deadline.get_or_insert_with(|| tokio::time::Instant::now() + ATTACK_TURN);
-                match Self::fight_until(
+                let hit_limit = attack.and_then(|a| a.hits).map(|max| HitLimit {
+                    max,
+                    use_recorded_baseline: true,
+                });
+                let res = Self::fight_until(
                     state,
                     FightRequest {
                         monster_id: &monster_id,
                         sprint,
                         retreat_hp_percent: attack.and_then(|a| a.retreat_hp_percent),
-                        continue_attackers: true,
+                        continue_attackers: hit_limit.is_none(),
                         on_skill: attack.map_or(&empty_reactions, |a| &a.reactions),
                         auto_potion: attack.and_then(|a| a.auto_potion.as_ref()),
                         waiting_cast: waiting_cast.take(),
+                        hit_limit,
                         deadline: limit,
                     },
                     &mut cleared,
                 )
-                .await
-                {
-                    FightOutcome::Cleared => outcome = "The fight is over.".to_string(),
-                    FightOutcome::Stopped(reason) => return (reason, None),
-                    FightOutcome::TimedOut(spec) => {
-                        let msg = spec.still_fighting_message();
-                        return (msg, Some(spec));
-                    }
+                .await;
+                let stop = matches!(res, FightOutcome::Stopped(_) | FightOutcome::TimedOut(_));
+                let (msg, guard) = res.into_parts();
+                if stop {
+                    return (msg, guard);
                 }
+                outcome = msg;
             }
         }
         (outcome, None)
@@ -1808,6 +1898,38 @@ mod tests {
         }
     }
 
+    fn player_attack(monster_id: &str) -> onlinerpg_shared::ServerMessage {
+        onlinerpg_shared::ServerMessage::PlayerAttacked {
+            player_id: 1.into(),
+            monster_id: monster_id.into(),
+            hit: true,
+            roll: 14,
+            damage: 8,
+            critical: false,
+            ammo_item_def_id: None,
+            dagger_strike: None,
+            charge: false,
+            effective: false,
+        }
+    }
+
+    fn test_fight_request<'a>(
+        monster_id: &'a str,
+        on_skill: &'a agent_client::driver::SkillReactions,
+    ) -> super::FightRequest<'a> {
+        super::FightRequest {
+            monster_id,
+            sprint: None,
+            retreat_hp_percent: Some(30),
+            continue_attackers: false,
+            on_skill,
+            auto_potion: None,
+            waiting_cast: None,
+            hit_limit: None,
+            deadline: tokio::time::Instant::now() + super::ATTACK_TURN,
+        }
+    }
+
     fn move_arrived(request_id: u32, x: f32, z: f32) -> onlinerpg_shared::ServerMessage {
         onlinerpg_shared::ServerMessage::PlayerMoveProgress {
             request_id,
@@ -1915,7 +2037,6 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn fight_chains_nearby_attackers_and_ignores_passive_monsters() {
         use super::Game;
-        use onlinerpg_shared::ServerMessage;
 
         let (state, mut rx) = fight_test_state();
         {
@@ -1925,18 +2046,7 @@ mod tests {
             s.nearby_monsters
                 .insert("m3".into(), test_monster("m3", 1.1));
             s.push_event(monster_attack("m2", 100));
-            s.push_event(ServerMessage::PlayerAttacked {
-                player_id: 1.into(),
-                monster_id: "m3".into(),
-                hit: true,
-                roll: 12,
-                damage: 3,
-                critical: false,
-                ammo_item_def_id: None,
-                dagger_strike: None,
-                charge: false,
-                effective: false,
-            });
+            s.push_event(player_attack("m3"));
         }
         spawn_kills(&state, &["m1", "m2"]);
 
@@ -2767,7 +2877,6 @@ MP: 55/55";
         use onlinerpg_shared::{ClientMessage, ServerMessage};
         use std::collections::HashSet;
         use std::sync::Arc;
-        use std::time::Duration;
 
         let (state, mut rx) = fight_test_state();
         state
@@ -2824,17 +2933,12 @@ MP: 55/55";
         });
 
         let auto_potion = AutoPotion::new(Some(60), None);
+        let empty = HashMap::new();
         let outcome = Game::fight_until(
             &state,
             FightRequest {
-                monster_id: "m1",
-                sprint: None,
-                retreat_hp_percent: Some(30),
-                continue_attackers: false,
-                on_skill: &HashMap::new(),
                 auto_potion: auto_potion.as_ref(),
-                waiting_cast: None,
-                deadline: tokio::time::Instant::now() + Duration::from_secs(20),
+                ..test_fight_request("m1", &empty)
             },
             &mut HashSet::new(),
         )
@@ -2924,5 +3028,203 @@ MP: 55/55";
         guard.abort();
         assert!(matches!(cmd, ClientMessage::UseItem { instance_id: 88 }));
         assert!(state.lock().await.is_auto_attacking("m1"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_hits_stops_after_requested_swings_and_cancels_auto_attack() {
+        use super::{FightRequest, Game, HitLimit};
+        use onlinerpg_shared::ClientMessage;
+        use std::collections::HashSet;
+        use std::num::NonZeroU32;
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut saw_stop = false;
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ClientMessage::StartPlayerAttack { monster_id, .. } => {
+                        sim_state
+                            .lock()
+                            .await
+                            .push_event(player_attack(&monster_id));
+                    }
+                    ClientMessage::StopPlayerAttack { .. } => {
+                        saw_stop = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            saw_stop
+        });
+
+        let empty = HashMap::new();
+        let outcome = Game::fight_until(
+            &state,
+            FightRequest {
+                hit_limit: Some(HitLimit {
+                    max: NonZeroU32::new(1).unwrap(),
+                    use_recorded_baseline: false,
+                }),
+                ..test_fight_request("m1", &empty)
+            },
+            &mut HashSet::new(),
+        )
+        .await
+        .into_message();
+        assert_eq!(outcome, "Attacked 1 time and stopped.");
+        assert!(!state.lock().await.is_auto_attacking("m1"));
+        drop(state);
+        assert!(sim.await.unwrap(), "expected StopPlayerAttack after 1 hit");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn act_attack_with_hits_runs_following_retreat_move() {
+        use super::Game;
+        use onlinerpg_shared::ClientMessage;
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut saw_stop = false;
+            let mut saw_retreat_move = false;
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ClientMessage::StartPlayerAttack { monster_id, .. } => {
+                        sim_state
+                            .lock()
+                            .await
+                            .push_event(player_attack(&monster_id));
+                    }
+                    ClientMessage::StopPlayerAttack { .. } => {
+                        saw_stop = true;
+                    }
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        saw_retreat_move = (x - -6.0).abs() < 0.1 && z.abs() < 0.1;
+                        sim_state
+                            .lock()
+                            .await
+                            .push_event(move_arrived(request_id, x, z));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            (saw_stop, saw_retreat_move)
+        });
+
+        let actions = [
+            serde_json::json!({
+                "type": "attack",
+                "target": "m1",
+                "hits": 1
+            }),
+            serde_json::json!({
+                "type": "move",
+                "x": -6.0,
+                "z": 0.0
+            }),
+        ];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        assert_eq!(outcome, "Attacked 1 time and stopped.");
+        let pos = state.lock().await.self_player.as_ref().unwrap().position;
+        assert!(
+            (pos.x - -6.0).abs() < 0.1,
+            "expected retreat move to x=-6, got {pos:?}"
+        );
+        drop(state);
+        let (saw_stop, saw_retreat_move) = sim.await.unwrap();
+        assert!(saw_stop, "expected StopPlayerAttack after hits=1");
+        assert!(
+            saw_retreat_move,
+            "expected trailing move to execute after hits=1"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_hits_does_not_chain_when_target_dies_on_final_hit() {
+        use super::{FightRequest, Game, HitLimit};
+        use onlinerpg_shared::ClientMessage;
+        use std::collections::HashSet;
+        use std::num::NonZeroU32;
+        use std::sync::Arc;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.nearby_monsters
+                .insert("m2".into(), test_monster("m2", 1.0));
+            s.push_event(monster_attack("m2", 90));
+        }
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut attacked = Vec::new();
+            while let Some(cmd) = rx.recv().await {
+                if let ClientMessage::StartPlayerAttack { monster_id, .. } = cmd {
+                    attacked.push(monster_id.clone());
+                    let mut s = sim_state.lock().await;
+                    s.push_event(player_attack(&monster_id));
+                    s.push_event(monster_dead(&monster_id));
+                    break;
+                }
+            }
+            attacked
+        });
+
+        let empty = HashMap::new();
+        let outcome = Game::fight_until(
+            &state,
+            FightRequest {
+                continue_attackers: true,
+                hit_limit: Some(HitLimit {
+                    max: NonZeroU32::new(1).unwrap(),
+                    use_recorded_baseline: false,
+                }),
+                ..test_fight_request("m1", &empty)
+            },
+            &mut HashSet::new(),
+        )
+        .await
+        .into_message();
+        assert_eq!(outcome, "The fight is over.");
+        drop(state);
+        assert_eq!(sim.await.unwrap(), vec!["m1".to_string()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fight_hits_timeout_stops_auto_attack_instead_of_leaving_it_uncapped() {
+        use super::{FightRequest, Game, HitLimit};
+        use onlinerpg_shared::ClientMessage;
+        use std::collections::HashSet;
+        use std::num::NonZeroU32;
+
+        let (state, mut rx) = fight_test_state();
+        let empty = HashMap::new();
+        let outcome = Game::fight_until(
+            &state,
+            FightRequest {
+                hit_limit: Some(HitLimit {
+                    max: NonZeroU32::new(3).unwrap(),
+                    use_recorded_baseline: false,
+                }),
+                ..test_fight_request("m1", &empty)
+            },
+            &mut HashSet::new(),
+        )
+        .await
+        .into_message();
+        assert_eq!(outcome, "Stopped after 0/3 attacks (turn timed out).");
+        assert!(!state.lock().await.is_auto_attacking("m1"));
+        let cmds = drain_commands(&mut rx);
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, ClientMessage::StopPlayerAttack { .. })),
+            "expected StopPlayerAttack on hit-limited timeout, got {cmds:?}"
+        );
     }
 }

@@ -1545,6 +1545,7 @@ fn only_speech_and_waiting_report_themselves() {
             retreat_hp_percent: None,
             potion_hp_percent: None,
             potion: None,
+            hits: None,
         },
         AgentAction::Use {
             item: "torch".to_string(),
@@ -1555,4 +1556,42 @@ fn only_speech_and_waiting_report_themselves() {
     ] {
         assert!(!owes.outcome_speaks_for_itself(), "{owes:?}");
     }
+}
+
+#[test]
+fn attack_hits_parses_aliases_and_rejects_zero() {
+    let parsed = parse_attack_action(&serde_json::json!({
+        "type": "attack",
+        "target": "m21",
+        "hits": 1
+    }))
+    .unwrap()
+    .unwrap();
+    assert_eq!(parsed.target, "m21");
+    assert_eq!(parsed.hits.map(std::num::NonZeroU32::get), Some(1));
+
+    for alias in ["max_hits", "swings", "shots"] {
+        let parsed = parse_attack_action(&serde_json::json!({
+            "type": "attack",
+            "target": "m21",
+            alias: 2
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            parsed.hits.map(std::num::NonZeroU32::get),
+            Some(2),
+            "alias {alias}"
+        );
+    }
+
+    assert!(
+        parse_attack_action(&serde_json::json!({
+            "type": "attack",
+            "target": "m21",
+            "hits": 0
+        }))
+        .is_err(),
+        "hits=0 must be rejected"
+    );
 }

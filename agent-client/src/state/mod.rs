@@ -214,7 +214,7 @@ pub(crate) mod tests;
 mod world_cache;
 mod world_state;
 
-pub use commands::ActionProgress;
+pub use commands::{ActionProgress, AttackHitWatchGuard};
 pub use events::EventUrgency;
 pub use family::{merge_outcome, PendingFamilyInvite, PendingFamilyMerge};
 pub use inventory::{Carried, CarriedBagCopies};
@@ -660,6 +660,9 @@ pub struct SharedState {
     cmd_tx: mpsc::Sender<ClientMessage>,
     pub attack_cooldown: std::time::Duration,
     last_player_attack_at: Option<tokio::time::Instant>,
+    attack_hit_counts: HashMap<String, u64>,
+    attack_start_hits: Option<(String, u64)>,
+    watch_attack_hits: Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) last_potion_sent_at: Option<tokio::time::Instant>,
     attack_request_id: u32,
     active_auto_attack: Option<ActiveAutoAttack>,
@@ -873,6 +876,9 @@ impl SharedState {
             cmd_tx,
             attack_cooldown: DEFAULT_ATTACK_COOLDOWN,
             last_player_attack_at: None,
+            attack_hit_counts: HashMap::new(),
+            attack_start_hits: None,
+            watch_attack_hits: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             last_potion_sent_at: None,
             attack_request_id: 0,
             active_auto_attack: None,

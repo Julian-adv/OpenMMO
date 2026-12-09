@@ -29,6 +29,17 @@ pub struct ActionProgress {
     pub commands_sent: u64,
 }
 
+pub struct AttackHitWatchGuard {
+    counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Drop for AttackHitWatchGuard {
+    fn drop(&mut self) {
+        self.counter
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 impl SharedState {
     pub fn player_attack_wait(&self) -> std::time::Duration {
         self.last_player_attack_at
@@ -77,6 +88,30 @@ impl SharedState {
         self.out_of_range_retries
             .as_ref()
             .is_some_and(|(id, count)| id == monster_id && *count > 0)
+    }
+
+    pub fn attack_hits_on(&self, monster_id: &str) -> u64 {
+        self.attack_hit_counts.get(monster_id).copied().unwrap_or(0)
+    }
+
+    pub fn record_attack_baseline(&mut self, monster_id: &str) {
+        let count = self.attack_hits_on(monster_id);
+        self.attack_start_hits = Some((monster_id.to_string(), count));
+    }
+
+    pub fn take_attack_baseline(&mut self, monster_id: &str) -> u64 {
+        match self.attack_start_hits.take() {
+            Some((id, count)) if id == monster_id => count,
+            _ => self.attack_hits_on(monster_id),
+        }
+    }
+
+    pub fn watch_attack_hits(&self) -> AttackHitWatchGuard {
+        self.watch_attack_hits
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        AttackHitWatchGuard {
+            counter: std::sync::Arc::clone(&self.watch_attack_hits),
+        }
     }
 
     pub async fn stop_auto_attack(&mut self) -> anyhow::Result<()> {

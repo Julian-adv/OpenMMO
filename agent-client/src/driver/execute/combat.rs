@@ -20,6 +20,7 @@ pub(super) async fn try_handle(
             monster_id,
             sprint,
             skill,
+            hits,
             ..
         } => {
             let resolved_id = {
@@ -50,6 +51,9 @@ pub(super) async fn try_handle(
                         send_or_log(&mut s, face_cmd, "face-monster move").await;
                     }
                     let cmd = attack_command(resolved_id.clone(), skill.as_ref());
+                    if hits.is_some() {
+                        s.record_attack_baseline(&resolved_id);
+                    }
                     send_or_log(&mut s, cmd, "attack command").await;
                 }
                 ChaseResult::Lost(loss) => {

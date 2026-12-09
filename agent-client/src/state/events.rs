@@ -1029,11 +1029,26 @@ impl SharedState {
             ServerMessage::PlayerAttacked {
                 player_id,
                 monster_id,
+                dagger_strike,
                 ..
             } => {
                 self.record_combat(monster_id, player_id, false);
                 if self.self_player_id == Some(*player_id) {
                     self.last_player_attack_at = Some(tokio::time::Instant::now());
+                    if *dagger_strike != Some(1) {
+                        if let Some(count) = self.attack_hit_counts.get_mut(monster_id) {
+                            *count = count.saturating_add(1);
+                        } else {
+                            self.attack_hit_counts.insert(monster_id.clone(), 1);
+                        }
+                        if self
+                            .watch_attack_hits
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                            > 0
+                        {
+                            self.combat_notify.notify_one();
+                        }
+                    }
                     self.last_attack_rejected = None;
                     if self
                         .out_of_range_retries
@@ -1484,6 +1499,13 @@ impl SharedState {
             }
             ServerMessage::MonsterRemoved { monster_id } => {
                 self.combat_monsters.remove(monster_id);
+                if self
+                    .watch_attack_hits
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    == 0
+                {
+                    self.attack_hit_counts.remove(monster_id);
+                }
                 let had_skill = self.active_monster_skills.remove(monster_id).is_some();
                 if let Some((id, monster)) = self.forget_monster(monster_id) {
                     self.remember_recent_monster(id, monster);

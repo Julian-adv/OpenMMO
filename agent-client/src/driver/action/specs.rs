@@ -131,7 +131,11 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   Add "potion_hp_percent" (and optional "potion") to drink healing potions
   automatically mid-fight without interrupting swings, or "retreat_hp_percent"
   to stop below a custom HP share:
-  {"type": "attack", "target": "m21", "potion_hp_percent": 60}"#,
+  {"type": "attack", "target": "m21", "potion_hp_percent": 60}
+  Add "hits": 1 (or any positive count) to stop auto-attack after that many
+  swings or shots and continue to the next action (e.g. a bow shot followed by
+  a retreat move):
+  {"type": "attack", "target": "m21", "hits": 1}"#,
     },
     ActionSpec {
         names: &["use_ability"],
