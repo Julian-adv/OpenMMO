@@ -193,11 +193,32 @@ async fn login_ok(game_state: &GameState, auth: &AuthService, account: &str) -> 
     state
 }
 
+async fn login_playing(
+    game_state: &GameState,
+    auth: &AuthService,
+    account: &str,
+) -> ConnectionState {
+    let state = login_ok(game_state, auth, account).await;
+    let player = crate::game_state::tests::make_player("hero", 0.0, 0.0);
+    let pid = player.id;
+    game_state.add_player(player).await;
+    assert!(
+        game_state
+            .attach_player_to_account_session(account, state.account_session_id.unwrap(), pid)
+            .await
+    );
+    state
+}
+
 fn assert_kicked(state: &mut ConnectionState) {
     assert!(matches!(
         state.account_rx.as_mut().unwrap().try_recv(),
         Ok(kick) if matches!(kick.message, ServerMessage::Kicked { .. })
     ));
+}
+
+fn assert_not_kicked(state: &mut ConnectionState) {
+    assert!(state.account_rx.as_mut().unwrap().try_recv().is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -217,7 +238,7 @@ async fn rapid_second_session_replacement_is_blocked_until_cooldown_or_disconnec
         [ServerMessage::AuthError { message }] if message.contains("wait a moment")
     ));
     assert!(third.account_name.is_none());
-    assert!(second.account_rx.as_mut().unwrap().try_recv().is_err());
+    assert_not_kicked(&mut second);
 
     tokio::time::advance(GameState::SESSION_REPLACEMENT_COOLDOWN).await;
     let fourth = login_ok(&game_state, &auth, &account).await;
@@ -236,15 +257,7 @@ async fn deferred_claim_respects_replacement_cooldown_and_retries_after() {
     let account = auth.login_npc("npc_rapid_claim").unwrap();
 
     let _first = login_ok(&game_state, &auth, &account).await;
-    let mut second = login_ok(&game_state, &auth, &account).await;
-    let player = crate::game_state::tests::make_player("hero", 0.0, 0.0);
-    let pid = player.id;
-    game_state.add_player(player).await;
-    assert!(
-        game_state
-            .attach_player_to_account_session(&account, second.account_session_id.unwrap(), pid)
-            .await
-    );
+    let mut second = login_playing(&game_state, &auth, &account).await;
 
     let mut third = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
     assert!(matches!(
@@ -256,7 +269,7 @@ async fn deferred_claim_respects_replacement_cooldown_and_retries_after() {
             ..
         }]
     ));
-    assert!(third.deferred_kick_tx.is_some());
+    assert!(third.deferred_session.is_some());
 
     let refused = claim_account_session(&game_state, &auth, &mut third)
         .await
@@ -265,15 +278,14 @@ async fn deferred_claim_respects_replacement_cooldown_and_retries_after() {
         refused.as_slice(),
         [ServerMessage::AuthError { message }] if message.contains("wait a moment")
     ));
-    assert!(third.deferred_kick_tx.is_some());
-    assert!(second.account_rx.as_mut().unwrap().try_recv().is_err());
+    assert!(third.deferred_session.is_some());
+    assert_not_kicked(&mut second);
 
     tokio::time::advance(GameState::SESSION_REPLACEMENT_COOLDOWN).await;
     assert!(claim_account_session(&game_state, &auth, &mut third)
         .await
         .is_ok());
-    assert!(third.deferred_kick_tx.is_none());
-    assert!(third.deferred_session_id.is_none());
+    assert!(third.deferred_session.is_none());
     assert_kicked(&mut second);
 }
 
@@ -283,40 +295,38 @@ async fn deferred_pre_enter_sessions_cap_and_evict_oldest() {
     let auth = crate::game_state::tests::make_test_auth("deferred_cap");
     let account = auth.login_npc("npc_deferred_cap").unwrap();
 
-    let mut playing = login_ok(&game_state, &auth, &account).await;
-    let player = crate::game_state::tests::make_player("hero", 0.0, 0.0);
-    let pid = player.id;
-    game_state.add_player(player).await;
-    assert!(
-        game_state
-            .attach_player_to_account_session(&account, playing.account_session_id.unwrap(), pid)
-            .await
-    );
+    let mut playing = login_playing(&game_state, &auth, &account).await;
 
     let mut d1 = login_ok(&game_state, &auth, &account).await;
     let mut d2 = login_ok(&game_state, &auth, &account).await;
-    assert!(d1.deferred_session_id.is_some());
-    assert!(d2.deferred_session_id.is_some());
-    assert!(d1.account_rx.as_mut().unwrap().try_recv().is_err());
-    assert!(d2.account_rx.as_mut().unwrap().try_recv().is_err());
-    assert!(playing.account_rx.as_mut().unwrap().try_recv().is_err());
+    assert!(d1.deferred_session.is_some());
+    assert!(d2.deferred_session.is_some());
+    assert_not_kicked(&mut d1);
+    assert_not_kicked(&mut d2);
+    assert_not_kicked(&mut playing);
 
     let mut d3 = login_ok(&game_state, &auth, &account).await;
     assert_kicked(&mut d1);
-    assert!(d2.account_rx.as_mut().unwrap().try_recv().is_err());
-    assert!(d3.account_rx.as_mut().unwrap().try_recv().is_err());
-    assert!(playing.account_rx.as_mut().unwrap().try_recv().is_err());
+    assert_not_kicked(&mut d2);
+    assert_not_kicked(&mut d3);
+    assert_not_kicked(&mut playing);
 
-    game_state
-        .unregister_deferred_account_session(&account, d2.deferred_session_id.take().unwrap());
+    // An evicted deferred session must not steal the active playing session if it races claim.
+    assert!(claim_account_session(&game_state, &auth, &mut d1)
+        .await
+        .is_err());
+    assert!(d1.deferred_session.is_none());
+    assert_not_kicked(&mut playing);
+
+    d2.clear_deferred_session(&game_state);
     let mut d4 = login_ok(&game_state, &auth, &account).await;
-    assert!(d3.account_rx.as_mut().unwrap().try_recv().is_err());
-    assert!(d4.account_rx.as_mut().unwrap().try_recv().is_err());
+    assert_not_kicked(&mut d3);
+    assert_not_kicked(&mut d4);
 
     let mut d5 = login_ok(&game_state, &auth, &account).await;
     assert_kicked(&mut d3);
-    assert!(d4.account_rx.as_mut().unwrap().try_recv().is_err());
-    assert!(d5.account_rx.as_mut().unwrap().try_recv().is_err());
+    assert_not_kicked(&mut d4);
+    assert_not_kicked(&mut d5);
 }
 
 #[tokio::test]
@@ -325,26 +335,18 @@ async fn deferred_sessions_release_on_watch_and_evict_on_ban() {
     let auth = crate::game_state::tests::make_test_auth("deferred_watch_ban");
     let account = auth.login_npc("npc_deferred_watch_ban").unwrap();
 
-    let mut playing = login_ok(&game_state, &auth, &account).await;
-    let player = crate::game_state::tests::make_player("hero", 0.0, 0.0);
-    let pid = player.id;
-    game_state.add_player(player).await;
-    assert!(
-        game_state
-            .attach_player_to_account_session(&account, playing.account_session_id.unwrap(), pid)
-            .await
-    );
+    let mut playing = login_playing(&game_state, &auth, &account).await;
 
     let mut d1 = login_ok(&game_state, &auth, &account).await;
     let mut d2 = login_ok(&game_state, &auth, &account).await;
 
     let _ = crate::connection::account::watch_playing(&game_state, &auth, &mut d1).await;
-    assert!(d1.deferred_session_id.is_none());
+    assert!(d1.deferred_session.is_none());
     assert!(d1.watcher.is_some());
 
     let mut d3 = login_ok(&game_state, &auth, &account).await;
-    assert!(d2.account_rx.as_mut().unwrap().try_recv().is_err());
-    assert!(d3.account_rx.as_mut().unwrap().try_recv().is_err());
+    assert_not_kicked(&mut d2);
+    assert_not_kicked(&mut d3);
 
     {
         let _sessions = game_state.lock_character_sessions().await;

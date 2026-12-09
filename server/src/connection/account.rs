@@ -1,7 +1,7 @@
 #[cfg(debug_assertions)]
 use super::auth_context::parse_dev_login;
 use super::auth_context::{token_matches, AuthContext};
-use super::state::{ConnectionState, Watcher};
+use super::state::{ConnectionState, DeferredSession, Watcher};
 use crate::auth::AuthService;
 use crate::game::character_attributes::roll_character_attributes;
 use crate::game::character_hp::{level_one_max_hp, DEFAULT_CHARACTER_RACE};
@@ -37,9 +37,8 @@ pub(super) async fn finish_auth(
             if let Some(refusal) = ban_refusal(auth_service, &account_name).await {
                 return refusal;
             }
-            state.deferred_session_id =
-                Some(game_state.register_deferred_account_session(&account_name, kick_tx.clone()));
-            state.deferred_kick_tx = Some(kick_tx);
+            let id = game_state.register_deferred_account_session(&account_name, kick_tx.clone());
+            state.deferred_session = Some(DeferredSession { id, kick_tx });
         } else if let Err(refusal) =
             register_session_locked(game_state, auth_service, state, &account_name, kick_tx).await
         {
@@ -47,11 +46,6 @@ pub(super) async fn finish_auth(
         }
         playing
     };
-
-    state.account_name = Some(account_name.clone());
-    state.account_rx = Some(kick_rx);
-    state.is_official_npc = is_official_npc;
-    state.pending_character_attributes = None;
 
     // Read only after the session gate: replacing an account's previous
     // session persists that player first, so returning to character select
@@ -67,6 +61,14 @@ pub(super) async fn finish_auth(
             .map(character_listing_to_shared)
             .collect::<Vec<Character>>(),
         Err(err) => {
+            if let Some(deferred) = state.deferred_session.take() {
+                game_state.unregister_deferred_account_session(&account_name, deferred.id);
+            }
+            if let Some(session_id) = state.account_session_id.take() {
+                game_state
+                    .end_account_session(&account_name, session_id, auth_service)
+                    .await;
+            }
             warn!(
                 "Failed to load character list for account '{}': {}",
                 account_name, err
@@ -76,6 +78,11 @@ pub(super) async fn finish_auth(
             }];
         }
     };
+
+    state.account_name = Some(account_name.clone());
+    state.account_rx = Some(kick_rx);
+    state.is_official_npc = is_official_npc;
+    state.pending_character_attributes = None;
 
     info!(
         ip = %state.client_ip, account = account_name, character_count = characters.len(),
@@ -104,12 +111,13 @@ pub(super) async fn claim_account_session(
     auth_service: &AuthService,
     state: &mut ConnectionState,
 ) -> Result<(), Vec<ServerMessage>> {
-    let Some(kick_tx) = state.deferred_kick_tx.clone() else {
+    let Some(deferred) = state.deferred_session.as_ref() else {
         return Ok(());
     };
     let Some(account_name) = state.account_name.clone() else {
         return Ok(());
     };
+    let (deferred_id, kick_tx) = (deferred.id, deferred.kick_tx.clone());
     if let Some(remaining) = game_state.account_replacement_cooldown(&account_name).await {
         return Err(replacement_cooldown_refusal(
             state,
@@ -118,11 +126,12 @@ pub(super) async fn claim_account_session(
         ));
     }
     let _sessions = game_state.lock_character_sessions().await;
-    register_session_locked(game_state, auth_service, state, &account_name, kick_tx).await?;
-    state.deferred_kick_tx = None;
-    if let Some(deferred_id) = state.deferred_session_id.take() {
-        game_state.unregister_deferred_account_session(&account_name, deferred_id);
+    if !game_state.has_deferred_account_session(&account_name, deferred_id) {
+        state.deferred_session = None;
+        return Err(vec![]);
     }
+    register_session_locked(game_state, auth_service, state, &account_name, kick_tx).await?;
+    state.clear_deferred_session(game_state);
     info!(ip = %state.client_ip, account = account_name, "Login takes over the playing session");
     Ok(())
 }
@@ -187,10 +196,7 @@ pub(super) async fn watch_playing(
             .end_account_session(&account_name, session_id, auth_service)
             .await;
     }
-    if let Some(deferred_id) = state.deferred_session_id.take() {
-        game_state.unregister_deferred_account_session(&account_name, deferred_id);
-    }
-    state.deferred_kick_tx = None;
+    state.clear_deferred_session(game_state);
     state.account_rx = None;
     start_watching(game_state, auth_service, state, account_name).await
 }

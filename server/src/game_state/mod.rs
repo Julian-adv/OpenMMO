@@ -431,8 +431,7 @@ pub struct GameState {
     world_drop_defs: crate::world_drop_defs::WorldDropDefs,
     id_state: Arc<RwLock<IdState>>,
     account_sessions: Arc<RwLock<HashMap<String, AccountSession>>>,
-    deferred_account_sessions:
-        Arc<std::sync::Mutex<HashMap<String, std::collections::VecDeque<DeferredAccountSession>>>>,
+    deferred_account_sessions: Arc<std::sync::Mutex<HashMap<String, Vec<DeferredAccountSession>>>>,
     /// Characters left in the world after a disconnect mid-fight
     /// (doc/COMBAT_LOGOUT.md). Mutated only under `character_session_lock`.
     lingering_bodies: Arc<RwLock<HashMap<PlayerId, combat_logout::LingeringBody>>>,
