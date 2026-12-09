@@ -235,7 +235,12 @@ impl SharedState {
             | ServerMessage::BlessResult { .. }
             | ServerMessage::FurniturePurchaseResult { .. }
             | ServerMessage::EstateChestEditResult { .. }
+            | ServerMessage::FenceEditResult { error: Some(_) }
+            | ServerMessage::LandscapeEditResult { .. }
+            | ServerMessage::LandscapingMode { .. }
+            | ServerMessage::LandscapingPaletteUnlocked { .. }
             | ServerMessage::RespawnOptions { .. } => EventUrgency::Routine,
+            ServerMessage::FenceEditResult { error: None } => EventUrgency::Noise,
 
             // Being relocated invalidates our walk targets and floor
             // assumptions; someone else being relocated does not.
@@ -2052,6 +2057,19 @@ impl SharedState {
             ServerMessage::AbilityRejected { .. } => {
                 self.ability_replies += 1;
             }
+            ServerMessage::FenceEditResult { error } => {
+                self.fence_edit_replies += 1;
+                self.last_fence_edit_failed = error.is_some();
+            }
+            ServerMessage::LandscapeEditResult { .. } => {
+                self.landscape_edit_replies += 1;
+            }
+            ServerMessage::LandscapingMode { .. } => {
+                self.landscaping_mode_replies += 1;
+            }
+            ServerMessage::LandscapingPaletteUnlocked { .. } => {
+                self.landscaping_palette_replies += 1;
+            }
             ServerMessage::DaggerDoubleSlashStarted {
                 player_id,
                 cooldown_ms,
@@ -2210,7 +2228,8 @@ impl SharedState {
             ServerMessage::MonsterSpawned { monster } if monster.is_dead() => {
                 return urgency;
             }
-            ServerMessage::PlayerAttackStopped { .. } => return urgency,
+            ServerMessage::PlayerAttackStopped { .. }
+            | ServerMessage::FenceEditResult { error: None } => return urgency,
             // In-flight fishing beats: the reflex layer above already
             // answered them; the LLM only needs the FishingEnded outcome.
             ServerMessage::FishingCasted { .. }

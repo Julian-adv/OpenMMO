@@ -1546,3 +1546,188 @@ async fn buy_furniture_resolves_display_names_and_distinct_chests() {
         );
     }
 }
+
+#[tokio::test]
+async fn place_and_remove_fence_support_lines_and_stop_on_server_error() {
+    use onlinerpg_shared::fence::{FenceAxis, FenceEdge};
+    use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(-1450.0, 4760.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let state = Arc::new(Mutex::new(s));
+
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        let mut sent = Vec::new();
+        while let Some(cmd) = rx.recv().await {
+            if let ClientMessage::EditFence { edge, place } = cmd {
+                sent.push((edge, place));
+                let error = if !place && sent.len() == 5 {
+                    Some("That fence has already been removed.".to_string())
+                } else {
+                    None
+                };
+                sim_state
+                    .lock()
+                    .await
+                    .push_event(ServerMessage::FenceEditResult { error });
+                if sent.len() == 5 {
+                    break;
+                }
+            }
+        }
+        sent
+    });
+
+    let place_line = serde_json::json!({
+        "actions": [{"type": "place_fence", "x": -1450, "z": 4760, "axis": "west", "count": 3}]
+    })
+    .to_string();
+    handle_response(&state, &place_line, &None, &None, false).await;
+
+    let remove_line = serde_json::json!({
+        "actions": [{"type": "remove_fence", "x": -1450, "z": 4760, "axis": "z", "end_z": 4762}]
+    })
+    .to_string();
+    handle_response(&state, &remove_line, &None, &None, false).await;
+
+    let sent = sim.await.unwrap();
+    assert_eq!(
+        sent,
+        vec![
+            (
+                FenceEdge {
+                    x: -1450,
+                    z: 4760,
+                    axis: FenceAxis::X
+                },
+                true
+            ),
+            (
+                FenceEdge {
+                    x: -1451,
+                    z: 4760,
+                    axis: FenceAxis::X
+                },
+                true
+            ),
+            (
+                FenceEdge {
+                    x: -1452,
+                    z: 4760,
+                    axis: FenceAxis::X
+                },
+                true
+            ),
+            (
+                FenceEdge {
+                    x: -1450,
+                    z: 4760,
+                    axis: FenceAxis::Z
+                },
+                false
+            ),
+            (
+                FenceEdge {
+                    x: -1450,
+                    z: 4761,
+                    axis: FenceAxis::Z
+                },
+                false
+            ),
+        ]
+    );
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[Fence] Placed 3 fences along X")),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[Fence] Removed 1/3 fences; stopped at (-1450, 4761, Z)")),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn landscaping_info_paint_and_furniture_redirects_work() {
+    use onlinerpg_shared::fence::FencePlot;
+    use onlinerpg_shared::landscaping::LandscapingTool;
+    use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(-1450.0, 4760.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let state = Arc::new(Mutex::new(s));
+
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        let mut strokes = Vec::new();
+        while let Some(cmd) = rx.recv().await {
+            match cmd {
+                ClientMessage::StartLandscapingMode { tool } => {
+                    assert_eq!(tool, LandscapingTool::Fence);
+                    sim_state
+                        .lock()
+                        .await
+                        .push_event(ServerMessage::LandscapingMode {
+                            owner_id: 1,
+                            owned_character_ids: vec![1],
+                            plots: vec![FencePlot { x: -1472, z: 4736 }],
+                            palette: vec![0, 5, 7],
+                            has_toolbox: true,
+                            tool,
+                        });
+                }
+                ClientMessage::EditLandscape { stroke } => {
+                    strokes.push(stroke);
+                    sim_state
+                        .lock()
+                        .await
+                        .push_event(ServerMessage::LandscapeEditResult { error: None });
+                    if strokes.len() == 2 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        strokes
+    });
+
+    let actions = serde_json::json!({
+        "actions": [
+            {"type": "landscaping_info"},
+            {"type": "paint_landscape", "palette": "stone_path", "x": -1450.5, "z": 4760.5, "end_x": -1445.5, "end_z": 4760.5, "radius": 2.0},
+            {"type": "paint_landscape", "palette": 1, "x": -1450.5, "z": 4760.5},
+            {"type": "place_furniture", "item": "wooden_fence", "x": -1450.0, "z": 4760.0},
+            {"type": "place_furniture", "item": "landscaping_palette_sand", "x": -1450.0, "z": 4760.0}
+        ]
+    })
+    .to_string();
+    handle_response(&state, &actions, &None, &None, false).await;
+
+    let strokes = sim.await.unwrap();
+    assert_eq!(strokes.len(), 2);
+    assert_eq!(strokes[0].palette, 7);
+    assert_eq!(strokes[0].end, Some([-1445.5, 4760.5]));
+    assert!((strokes[0].radius - 2.0).abs() < 1e-4);
+    assert_eq!(strokes[1].palette, 1);
+    assert_eq!(strokes[1].end, None);
+
+    let agent_events = state.lock().await.drain_agent_events();
+    assert!(
+        agent_events.iter().any(|e| e.contains("place_fence")),
+        "{agent_events:?}"
+    );
+    assert!(
+        agent_events.iter().any(|e| e.contains("paint_landscape")),
+        "{agent_events:?}"
+    );
+}

@@ -597,6 +597,11 @@ pub struct SharedState {
     pub(crate) gold_replies: u64,
     pub(crate) health_replies: u64,
     pub(crate) trade_error_replies: u64,
+    pub(crate) fence_edit_replies: u64,
+    pub(crate) last_fence_edit_failed: bool,
+    pub(crate) landscape_edit_replies: u64,
+    pub(crate) landscaping_mode_replies: u64,
+    pub(crate) landscaping_palette_replies: u64,
     /// Commands an agent action put on the wire, ever. Read only as a
     /// difference, so background traffic must stay out of it — see
     /// [`Self::send_background_command`].
@@ -833,6 +838,11 @@ impl SharedState {
             gold_replies: 0,
             health_replies: 0,
             trade_error_replies: 0,
+            fence_edit_replies: 0,
+            last_fence_edit_failed: false,
+            landscape_edit_replies: 0,
+            landscaping_mode_replies: 0,
+            landscaping_palette_replies: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
             action_result_waiting: false,

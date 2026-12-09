@@ -9,7 +9,9 @@ use onlinerpg_shared::messages::BagLineItem;
 use onlinerpg_shared::notice_board::NoticeBoardRef;
 use onlinerpg_shared::ClientMessage;
 
-use super::super::action::{AgentAction, PickupRef, Qty};
+use super::super::action::{
+    resolve_landscaping_palette, AgentAction, FenceEditArgs, PaintLandscapeArgs, PickupRef, Qty,
+};
 use super::super::combat::walk_to_point;
 use super::{
     resolve_bag_lines, resolve_qty_lines, send_or_log, wait_for_answer, walk_then_send, TurnCtx,
@@ -71,6 +73,29 @@ pub(super) async fn try_handle(
             }
             Err(reason) => s.push_agent_event(format!("[FurnitureFailed] {reason}")),
         }
+        return true;
+    }
+
+    if let AgentAction::PlaceFence(args) | AgentAction::RemoveFence(args) = action {
+        let place = matches!(action, AgentAction::PlaceFence(_));
+        handle_edit_fence(state, args, place).await;
+        return true;
+    }
+
+    if matches!(action, AgentAction::LandscapingInfo) {
+        let cmd = ClientMessage::StartLandscapingMode {
+            tool: onlinerpg_shared::landscaping::LandscapingTool::Fence,
+        };
+        send_and_wait(state, cmd, action.label(), |s| {
+            s.landscaping_mode_replies
+                .wrapping_add(s.system_message_replies)
+        })
+        .await;
+        return true;
+    }
+
+    if let AgentAction::PaintLandscape(args) = action {
+        handle_paint_landscape(state, args).await;
         return true;
     }
 
@@ -611,6 +636,42 @@ async fn place_furniture_command(
             })
             .map(|i| i.instance_id);
         let Some(instance_id) = instance_id else {
+            let bag_def = parsed_id
+                .and_then(|id| s.self_bag.iter().find(|i| i.instance_id == id))
+                .or_else(|| {
+                    s.self_bag.iter().find(|i| {
+                        i.item_def_id.eq_ignore_ascii_case(needle)
+                            || crate::item_defs::get(&i.item_def_id)
+                                .is_some_and(|d| d.name.eq_ignore_ascii_case(needle))
+                    })
+                })
+                .map(|i| i.item_def_id.as_str());
+            let target = bag_def.unwrap_or(needle);
+            if target.eq_ignore_ascii_case(onlinerpg_shared::fence::ITEM_ID)
+                || target.eq_ignore_ascii_case("wooden fence")
+                || target.eq_ignore_ascii_case("fence")
+            {
+                return Err(
+                    "wooden_fence is a fence, not furniture — use place_fence with x, z, and axis (\"x\" or \"z\")."
+                        .to_string(),
+                );
+            }
+            if target.eq_ignore_ascii_case(onlinerpg_shared::landscaping::TOOLBOX_ITEM)
+                || target.eq_ignore_ascii_case("landscaper's toolbox")
+            {
+                return Err(
+                    "landscaping_toolbox is not placeable furniture — use landscaping_info and paint_landscape."
+                        .to_string(),
+                );
+            }
+            if target
+                .get(.."landscaping_palette".len())
+                .is_some_and(|p| p.eq_ignore_ascii_case("landscaping_palette"))
+            {
+                return Err(format!(
+                    "'{target}' is a landscaping palette — learn it once with {{\"type\": \"use\", \"target\": \"{target}\"}}, then paint with paint_landscape."
+                ));
+            }
             return Err(format!("You have no placeable '{needle}' in your bag."));
         };
         let floor_level = floor.unwrap_or(s.self_floor_level);
@@ -632,6 +693,240 @@ async fn place_furniture_command(
             floor_level,
         },
     ))
+}
+
+const MAX_FENCE_LINE: u32 = 64;
+
+async fn send_and_wait(
+    state: &Arc<Mutex<SharedState>>,
+    cmd: ClientMessage,
+    label: &str,
+    answered: impl Fn(&SharedState) -> u64,
+) {
+    let seen = {
+        let mut s = state.lock().await;
+        let seen = answered(&s);
+        if !send_or_log(&mut s, cmd, label).await {
+            return;
+        }
+        seen
+    };
+    wait_for_answer(state, seen, answered).await;
+}
+
+fn parse_fence_edges(
+    args: &FenceEditArgs,
+) -> Result<Vec<onlinerpg_shared::fence::FenceEdge>, String> {
+    use onlinerpg_shared::fence::{FenceAxis, FenceEdge};
+    use onlinerpg_shared::{shortest_world_delta_x, wrap_world_x, WORLD_MAX_X, WORLD_MIN_X};
+
+    let bounds = WORLD_MIN_X as i32..WORLD_MAX_X as i32;
+    let in_bounds = |v: i32| bounds.contains(&v);
+    if !in_bounds(args.x) || !in_bounds(args.z) {
+        return Err(format!(
+            "Fence edge ({}, {}) is outside world bounds.",
+            args.x, args.z
+        ));
+    }
+
+    let key = args.axis.trim().to_ascii_lowercase();
+    let (axis, default_step): (FenceAxis, i32) = match key.as_str() {
+        "x" | "e" | "east" | "ew" | "horizontal" => (FenceAxis::X, 1),
+        "w" | "west" => (FenceAxis::X, -1),
+        "z" | "s" | "south" | "ns" | "vertical" => (FenceAxis::Z, 1),
+        "n" | "north" => (FenceAxis::Z, -1),
+        _ => {
+            return Err(format!(
+                "Unknown fence axis '{}' — use \"x\" (east/west) or \"z\" (north/south).",
+                args.axis
+            ));
+        }
+    };
+
+    let (len, step): (u32, i32) = match (args.count, args.end_x, args.end_z) {
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+            return Err("Specify either count or end_x/end_z, not both.".to_string());
+        }
+        (_, Some(_), Some(_)) => {
+            return Err(
+                "Specify only end_x (for axis \"x\") or end_z (for axis \"z\").".to_string(),
+            );
+        }
+        (_, Some(_), None) if axis != FenceAxis::X => {
+            return Err("end_x only applies to axis \"x\" (use end_z for axis \"z\").".to_string());
+        }
+        (_, None, Some(_)) if axis != FenceAxis::Z => {
+            return Err("end_z only applies to axis \"z\" (use end_x for axis \"x\").".to_string());
+        }
+        (None, Some(ex), None) => {
+            if !in_bounds(ex) {
+                return Err(format!("Fence end_x {ex} is outside world bounds."));
+            }
+            let dx = shortest_world_delta_x(args.x as f32, ex as f32).round() as i32;
+            let len = dx.unsigned_abs().saturating_add(1);
+            if len > MAX_FENCE_LINE {
+                return Err(format!(
+                    "Fence line too long ({len}; max {MAX_FENCE_LINE})."
+                ));
+            }
+            (len, if dx >= 0 { 1 } else { -1 })
+        }
+        (None, None, Some(ez)) => {
+            if !in_bounds(ez) {
+                return Err(format!("Fence end_z {ez} is outside world bounds."));
+            }
+            let len = ez.abs_diff(args.z).saturating_add(1);
+            if len > MAX_FENCE_LINE {
+                return Err(format!(
+                    "Fence line too long ({len}; max {MAX_FENCE_LINE})."
+                ));
+            }
+            (len, if ez >= args.z { 1 } else { -1 })
+        }
+        (count, None, None) => {
+            let len = count.unwrap_or(1);
+            if len == 0 || len > MAX_FENCE_LINE {
+                return Err(format!(
+                    "Fence count must be between 1 and {MAX_FENCE_LINE}."
+                ));
+            }
+            (len, default_step)
+        }
+    };
+
+    let edges: Vec<FenceEdge> = (0..len as i32)
+        .map(|i| match axis {
+            FenceAxis::X => FenceEdge {
+                x: wrap_world_x((args.x + i * step) as f32) as i32,
+                z: args.z,
+                axis,
+            },
+            FenceAxis::Z => FenceEdge {
+                x: args.x,
+                z: args.z + i * step,
+                axis,
+            },
+        })
+        .collect();
+
+    if let Some(bad) = edges.iter().find(|e| !e.valid()) {
+        return Err(format!(
+            "Fence edge ({}, {}) is outside world bounds.",
+            bad.x, bad.z
+        ));
+    }
+    Ok(edges)
+}
+
+async fn handle_edit_fence(state: &Arc<Mutex<SharedState>>, args: &FenceEditArgs, place: bool) {
+    let edges = match parse_fence_edges(args) {
+        Ok(edges) => edges,
+        Err(reason) => {
+            state
+                .lock()
+                .await
+                .push_agent_event(format!("[FenceFailed] {reason}"));
+            return;
+        }
+    };
+    let verb = if place { "Placed" } else { "Removed" };
+    let axis_label = match edges[0].axis {
+        onlinerpg_shared::fence::FenceAxis::X => "X",
+        onlinerpg_shared::fence::FenceAxis::Z => "Z",
+    };
+    let total = edges.len();
+    let mut done = 0usize;
+    let mut s = state.lock().await;
+    for edge in &edges {
+        s.last_fence_edit_failed = false;
+        let seen = s.fence_edit_replies;
+        if !send_or_log(
+            &mut s,
+            ClientMessage::EditFence { edge: *edge, place },
+            "edit_fence",
+        )
+        .await
+        {
+            return;
+        }
+        drop(s);
+        wait_for_answer(state, seen, |s| s.fence_edit_replies).await;
+        s = state.lock().await;
+        if s.fence_edit_replies == seen {
+            s.push_agent_event(format!(
+                "[FenceFailed] Timed out waiting for server reply after {done}/{total} fences."
+            ));
+            return;
+        }
+        if s.last_fence_edit_failed {
+            if total > 1 {
+                s.push_agent_event(format!(
+                    "[Fence] {verb} {done}/{total} fences; stopped at ({}, {}, {axis_label}).",
+                    edge.x, edge.z
+                ));
+            }
+            return;
+        }
+        done += 1;
+    }
+    let first = edges[0];
+    let last = edges[total - 1];
+    let note = if total == 1 {
+        format!(
+            "[Fence] {verb} fence at ({}, {}, {axis_label}).",
+            first.x, first.z
+        )
+    } else {
+        format!(
+            "[Fence] {verb} {total} fences along {axis_label} from ({}, {}) to ({}, {}).",
+            first.x, first.z, last.x, last.z
+        )
+    };
+    s.push_agent_event(note);
+}
+
+async fn handle_paint_landscape(state: &Arc<Mutex<SharedState>>, args: &PaintLandscapeArgs) {
+    use onlinerpg_shared::landscaping::LandscapingStroke;
+
+    let Some(slot) = resolve_landscaping_palette(&args.palette) else {
+        state.lock().await.push_agent_event(
+            "[LandscapeFailed] Unknown palette — use grass (0), sand (1), red_soil (2), gravel (4), dirt (5), pebbles (6), stone_path (7), or paving (8)."
+                .to_string(),
+        );
+        return;
+    };
+    let end = match (args.end_x, args.end_z) {
+        (Some(ex), Some(ez)) => Some([ex, ez]),
+        (None, None) => None,
+        _ => {
+            state.lock().await.push_agent_event(
+                "[LandscapeFailed] Give both end_x and end_z for a road stroke, or omit both for a spot."
+                    .to_string(),
+            );
+            return;
+        }
+    };
+    let stroke = LandscapingStroke {
+        start: [args.x, args.z],
+        end,
+        radius: args.radius.unwrap_or(1.5),
+        strength: args.strength.unwrap_or(10),
+        palette: slot,
+    };
+    if !stroke.valid() {
+        state.lock().await.push_agent_event(
+            "[LandscapeFailed] Invalid stroke — check coordinates, radius (0.5..=10.0), strength (1..=10), and length."
+                .to_string(),
+        );
+        return;
+    }
+    send_and_wait(
+        state,
+        ClientMessage::EditLandscape { stroke },
+        "paint_landscape",
+        |s| s.landscape_edit_replies,
+    )
+    .await;
 }
 
 fn is_maid_action(action: &AgentAction) -> bool {

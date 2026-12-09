@@ -137,6 +137,17 @@ pub(super) async fn try_handle(
                             s.system_message_replies,
                         )
                     });
+            let landscaping_answered = |s: &SharedState| {
+                s.landscaping_palette_replies
+                    .wrapping_add(s.landscaping_mode_replies)
+                    .wrapping_add(s.system_message_replies)
+            };
+            let landscaping_seen = (mount_seen.is_none()
+                && potion_seen.is_none()
+                && is_use_item
+                && (onlinerpg_shared::landscaping::is_landscaping_item(&def_id)
+                    || def_id == onlinerpg_shared::fence::ITEM_ID))
+                .then(|| landscaping_answered(&s));
             if !send_or_log(&mut s, cmd, "use action").await {
                 return true;
             }
@@ -153,6 +164,9 @@ pub(super) async fn try_handle(
                         || s.is_dead()
                 })
                 .await;
+            } else if let Some(seen) = landscaping_seen {
+                drop(s);
+                wait_for_answer(state, seen, landscaping_answered).await;
             }
         }
         AgentAction::Drop { item, qty } => {

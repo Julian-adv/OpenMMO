@@ -14,6 +14,25 @@ pub(crate) fn player_within_event_range(state: &SharedState, player_id: &PlayerI
     state.self_player_id.as_ref() == Some(player_id) || state.nearby_players.contains_key(player_id)
 }
 
+fn write_landscaping_palettes(out: &mut String, palette: &[u8]) {
+    use std::fmt::Write as _;
+
+    if palette.is_empty() {
+        out.push_str("none");
+        return;
+    }
+    for (i, &slot) in palette.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let _ = write!(
+            out,
+            "{} ({slot})",
+            super::action::landscaping_palette_name(slot)
+        );
+    }
+}
+
 /// Build a prompt string from current state and events. `memory` is the
 /// tail of the NPC's memory file, re-read per prompt so notes written this
 /// session reach a stateless backend without a restart; `terrain` is
@@ -1010,6 +1029,77 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         ServerMessage::FurniturePurchaseResult { error: Some(err) }
         | ServerMessage::EstateChestEditResult { error: Some(err) } => {
             Some(format!("[FurnitureFailed] {err}"))
+        }
+        ServerMessage::FenceEditResult { error: None } => None,
+        ServerMessage::FenceEditResult { error: Some(err) } => {
+            Some(format!("[FenceFailed] {err}"))
+        }
+        ServerMessage::LandscapeEditResult { error: None } => {
+            Some("[Landscape] Ground painted.".to_string())
+        }
+        ServerMessage::LandscapeEditResult { error: Some(err) } => {
+            Some(format!("[LandscapeFailed] {err}"))
+        }
+        ServerMessage::LandscapingPaletteUnlocked { palette } => {
+            let mut out = String::with_capacity(32 + palette.len() * 14);
+            out.push_str("[Landscape] Unlocked palettes: ");
+            write_landscaping_palettes(&mut out, palette);
+            out.push('.');
+            Some(out)
+        }
+        ServerMessage::LandscapingMode {
+            plots,
+            palette,
+            has_toolbox,
+            ..
+        } => {
+            use onlinerpg_terrain::land::PLOT_SIZE;
+            use std::fmt::Write as _;
+
+            const MAX_SHOWN_PLOTS: usize = 12;
+            let mut ordered: Vec<&onlinerpg_shared::fence::FencePlot> = plots.iter().collect();
+            if let Some(me) = state.self_player.as_ref() {
+                ordered.sort_by(|a, b| {
+                    let dist_sq = |p: &onlinerpg_shared::fence::FencePlot| {
+                        let cx = p.x as f32 + PLOT_SIZE as f32 * 0.5;
+                        let cz = p.z as f32 + PLOT_SIZE as f32 * 0.5;
+                        let dx = onlinerpg_shared::shortest_world_delta_x(me.position.x, cx);
+                        let dz = cz - me.position.z;
+                        dx * dx + dz * dz
+                    };
+                    dist_sq(a).total_cmp(&dist_sq(b))
+                });
+            } else {
+                ordered.sort_by_key(|p| (p.x, p.z));
+            }
+            let shown = ordered.len().min(MAX_SHOWN_PLOTS);
+            let mut out = String::with_capacity(96 + shown * 24 + palette.len() * 14);
+            out.push_str("[Landscape] Editable plots: ");
+            if ordered.is_empty() {
+                out.push_str("none");
+            } else {
+                for (i, p) in ordered.iter().take(shown).enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    let _ = write!(
+                        out,
+                        "({}..{}, {}..{})",
+                        p.x,
+                        p.x + PLOT_SIZE,
+                        p.z,
+                        p.z + PLOT_SIZE
+                    );
+                }
+                if ordered.len() > shown {
+                    let _ = write!(out, ", ... (+{} more)", ordered.len() - shown);
+                }
+            }
+            out.push_str(" | Unlocked palettes: ");
+            write_landscaping_palettes(&mut out, palette);
+            out.push_str(" | Toolbox: ");
+            out.push_str(if *has_toolbox { "yes" } else { "no" });
+            Some(out)
         }
         ServerMessage::WatchOffered {
             sergeant,

@@ -283,6 +283,10 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::DeleteLetter { .. }
         | AgentAction::OpenChest { .. }
         | AgentAction::Pickup { .. }
+        | AgentAction::PlaceFence(_)
+        | AgentAction::RemoveFence(_)
+        | AgentAction::LandscapingInfo
+        | AgentAction::PaintLandscape(_)
         | AgentAction::Reroll
         | AgentAction::Wait => None,
     }

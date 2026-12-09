@@ -80,6 +80,10 @@ impl AgentAction {
             | Self::WardrobeStore { .. }
             | Self::BuyFurniture { .. }
             | Self::PlaceFurniture { .. }
+            | Self::PlaceFence(_)
+            | Self::RemoveFence(_)
+            | Self::LandscapingInfo
+            | Self::PaintLandscape(_)
             | Self::WatchWork
             | Self::WatchAccept
             | Self::WatchRack
@@ -139,6 +143,9 @@ impl AgentAction {
                     | Self::TipHat { .. }
                     | Self::BuyFurniture { .. }
                     | Self::PlaceFurniture { .. }
+                    | Self::PlaceFence(_)
+                    | Self::RemoveFence(_)
+                    | Self::PaintLandscape(_)
             )
     }
 
@@ -301,6 +308,10 @@ impl AgentAction {
             | Self::WardrobeStore { .. }
             | Self::BuyFurniture { .. }
             | Self::PlaceFurniture { .. }
+            | Self::PlaceFence(_)
+            | Self::RemoveFence(_)
+            | Self::LandscapingInfo
+            | Self::PaintLandscape(_)
             | Self::WatchWork
             | Self::WatchAccept
             | Self::WatchRack
@@ -385,6 +396,10 @@ impl AgentAction {
             Self::WardrobeStore { .. } => "wardrobe_store",
             Self::BuyFurniture { .. } => "buy_furniture",
             Self::PlaceFurniture { .. } => "place_furniture",
+            Self::PlaceFence(_) => "place_fence",
+            Self::RemoveFence(_) => "remove_fence",
+            Self::LandscapingInfo => "landscaping_info",
+            Self::PaintLandscape(_) => "paint_landscape",
             Self::WatchWork => "watch_work",
             Self::WatchAccept => "watch_accept",
             Self::WatchRack => "watch_rack",

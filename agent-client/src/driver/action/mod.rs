@@ -298,6 +298,22 @@ pub(in crate::driver) enum AgentAction {
         #[serde(default)]
         floor: Option<i8>,
     },
+    #[serde(rename = "place_fence", alias = "build_fence")]
+    PlaceFence(FenceEditArgs),
+    #[serde(rename = "remove_fence", alias = "recover_fence")]
+    RemoveFence(FenceEditArgs),
+    #[serde(
+        rename = "landscaping_info",
+        alias = "landscaping_mode",
+        alias = "estate_landscaping"
+    )]
+    LandscapingInfo,
+    #[serde(
+        rename = "paint_landscape",
+        alias = "paint_ground",
+        alias = "landscape"
+    )]
+    PaintLandscape(PaintLandscapeArgs),
     /// Ask the guard captain for a day's watch work, or for the pay.
     #[serde(rename = "watch_work")]
     WatchWork,
@@ -830,6 +846,129 @@ impl MergeKeep {
         match self {
             Self::Ours => onlinerpg_shared::family::MergeSide::Proposer,
             Self::Theirs => onlinerpg_shared::family::MergeSide::Target,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::driver) struct FenceEditArgs {
+    pub x: i32,
+    pub z: i32,
+    #[serde(alias = "direction", alias = "dir")]
+    pub axis: String,
+    #[serde(default)]
+    pub count: Option<u32>,
+    #[serde(default)]
+    pub end_x: Option<i32>,
+    #[serde(default)]
+    pub end_z: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::driver) struct PaintLandscapeArgs {
+    #[serde(alias = "layer", alias = "slot")]
+    pub palette: PaletteRef,
+    pub x: f32,
+    pub z: f32,
+    #[serde(default)]
+    pub end_x: Option<f32>,
+    #[serde(default)]
+    pub end_z: Option<f32>,
+    #[serde(default)]
+    pub radius: Option<f32>,
+    #[serde(default)]
+    pub strength: Option<u8>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(in crate::driver) enum PaletteRef {
+    Slot(u8),
+    Name(String),
+}
+
+const LANDSCAPING_PALETTES: [(&str, &[&str]); 9] = [
+    (
+        "grass",
+        &[
+            "meadow_grass",
+            "meadow",
+            "default",
+            "rocky_terrain",
+            "풀",
+            "잔디",
+        ],
+    ),
+    ("sand", &["sandy_gravel", "모래"]),
+    (
+        "red_soil",
+        &[
+            "red_laterite",
+            "red_laterite_soil_stones",
+            "붉은흙",
+            "붉은_흙",
+        ],
+    ),
+    ("snow", &["눈"]),
+    ("gravel", &["gravel_road", "자갈"]),
+    ("dirt", &["rocky_trail", "trail", "흙", "흙길"]),
+    (
+        "pebbles",
+        &["river_pebbles", "ganges_river_pebbles", "조약돌"],
+    ),
+    ("stone_path", &["stone_pathway", "돌길"]),
+    ("paving", &["patterned_paving", "포장돌", "바닥돌"]),
+];
+
+pub(in crate::driver) fn landscaping_palette_name(slot: u8) -> &'static str {
+    LANDSCAPING_PALETTES
+        .get(usize::from(slot))
+        .map_or("unknown", |(name, _)| *name)
+}
+
+pub(in crate::driver) fn resolve_landscaping_palette(palette: &PaletteRef) -> Option<u8> {
+    let max_slot = LANDSCAPING_PALETTES.len() as u8;
+    match palette {
+        PaletteRef::Slot(slot) => (*slot < max_slot).then_some(*slot),
+        PaletteRef::Name(raw) => {
+            let trimmed = raw.trim();
+            if let Ok(slot) = trimmed.parse::<u8>() {
+                return (slot < max_slot).then_some(slot);
+            }
+            let norm: std::borrow::Cow<'_, str> = if trimmed
+                .bytes()
+                .any(|b| b.is_ascii_uppercase() || b == b'-' || b.is_ascii_whitespace())
+            {
+                let mut out = String::with_capacity(trimmed.len());
+                let mut prev_sep = false;
+                for ch in trimmed.chars() {
+                    if ch.is_whitespace() || ch == '-' {
+                        if !out.is_empty() && !prev_sep {
+                            out.push('_');
+                            prev_sep = true;
+                        }
+                    } else {
+                        for lc in ch.to_lowercase() {
+                            out.push(lc);
+                        }
+                        prev_sep = false;
+                    }
+                }
+                if out.ends_with('_') {
+                    out.pop();
+                }
+                std::borrow::Cow::Owned(out)
+            } else {
+                std::borrow::Cow::Borrowed(trimmed)
+            };
+            if let Some(slot) = onlinerpg_shared::landscaping::palette_for_item(&norm) {
+                return Some(slot);
+            }
+            let key = norm.strip_prefix("landscaping_palette_").unwrap_or(&norm);
+            LANDSCAPING_PALETTES
+                .iter()
+                .position(|(name, aliases)| *name == key || aliases.contains(&key))
+                .map(|idx| idx as u8)
         }
     }
 }

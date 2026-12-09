@@ -34,6 +34,10 @@ impl Roles {
             | "wardrobe_store"
             | "buy_furniture"
             | "place_furniture"
+            | "place_fence"
+            | "remove_fence"
+            | "landscaping_info"
+            | "paint_landscape"
             | "open_storage_chest"
             | "storage_chest_deposit"
             | "storage_chest_withdraw"
@@ -474,6 +478,36 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         doc: r#"- Buy estate furniture from Grida at ORKEA (ground floor) and place it on your estate:
   {"type": "buy_furniture", "item": "furniture_nightstand", "quantity": 1}
   {"type": "place_furniture", "item": "furniture_nightstand", "x": -1065.4, "z": 3956.9, "rotation": 0}"#,
+    },
+    ActionSpec {
+        names: &["place_fence", "remove_fence"],
+        aliases: &["build_fence", "recover_fence"],
+        doc: r#"- Place or recover wooden fences along grid edges on your estate (stand outdoors on ground floor; carry wooden_fence from Rowan).
+  axis is "x" (east-west along z, aliases: "east"/"west") or "z" (north-south along x, aliases: "north"/"south").
+  Single edge:
+  {"type": "place_fence", "x": -1450, "z": 4760, "axis": "x"}
+  Straight line by count (1..=64; "west" steps -x, "north" steps -z) or inclusive end_x/end_z:
+  {"type": "place_fence", "x": -1450, "z": 4760, "axis": "east", "count": 5}
+  {"type": "place_fence", "x": -1450, "z": 4760, "axis": "x", "end_x": -1446}
+  Recover to bag:
+  {"type": "remove_fence", "x": -1450, "z": 4760, "axis": "x", "count": 5}"#,
+    },
+    ActionSpec {
+        names: &["landscaping_info", "paint_landscape"],
+        aliases: &[
+            "landscaping_mode",
+            "estate_landscaping",
+            "paint_ground",
+            "landscape",
+        ],
+        doc: r#"- Check editable estate plots and unlocked landscaping palettes (stand outdoors):
+  {"type": "landscaping_info"}
+- Learn a palette item from Rowan once with {"type": "use", "target": "landscaping_palette_sand"}.
+- Paint ground or a straight path on your estate (carry landscaping_toolbox, stand outdoors inside your estate):
+  palette: "grass" (0), "sand" (1), "red_soil" (2), "gravel" (4), "dirt" (5), "pebbles" (6), "stone_path" (7), "paving" (8).
+  radius: 0.5..=10.0 (default 1.5), strength: 1..=10 (default 10).
+  Spot: {"type": "paint_landscape", "palette": "stone_path", "x": -1450.5, "z": 4760.5, "radius": 2.0}
+  Road: {"type": "paint_landscape", "palette": "gravel", "x": -1450.5, "z": 4760.5, "end_x": -1440.5, "end_z": 4760.5, "radius": 1.5}"#,
     },
     ActionSpec {
         names: &["watch_work", "watch_accept", "watch_rack"],
