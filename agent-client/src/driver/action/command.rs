@@ -356,7 +356,7 @@ pub(super) fn direction_to_offset(dir: &str, basis: Option<MoveBasis>) -> Option
         .and_then(|n| n.parse::<u8>().ok())
         .filter(|h| (1..=12).contains(h))
         .map(|h| (h % 12) as f32 * 30.0)
-        .or_else(|| match key {
+        .or(match key {
             "up" | "screenup" => Some(0.0_f32),
             "upright" | "ur" | "rightup" | "screenupright" => Some(45.0),
             "right" | "screenright" => Some(90.0),

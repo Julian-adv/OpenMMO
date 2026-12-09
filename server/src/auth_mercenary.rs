@@ -587,6 +587,7 @@ impl AuthService {
         )? > 0)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn sign_mercenary_contract(
         &self,
         employer_character_id: i64,

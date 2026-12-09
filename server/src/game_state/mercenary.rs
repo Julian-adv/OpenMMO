@@ -208,7 +208,10 @@ impl GameState {
                 return false;
             }
         };
-        let mut office = self.mercenary_office.write().unwrap();
+        let mut office = self
+            .mercenary_office
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         if office.loaded {
             return true;
         }
@@ -229,7 +232,10 @@ impl GameState {
     }
 
     pub(super) fn mercenary_employer_of(&self, merc_id: &PlayerId) -> Option<PlayerId> {
-        self.mercenary_office.read().unwrap().employer_of(merc_id)
+        self.mercenary_office
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .employer_of(merc_id)
     }
 
     pub(super) fn resolve_loot_owner(
@@ -237,7 +243,10 @@ impl GameState {
         damage_by: &[(PlayerId, u32)],
         fallback: PlayerId,
     ) -> PlayerId {
-        let office = self.mercenary_office.read().unwrap();
+        let office = self
+            .mercenary_office
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
         if office.by_mercenary.is_empty() {
             drop(office);
             return top_damage_dealer(damage_by).unwrap_or(fallback);
@@ -264,7 +273,10 @@ impl GameState {
     }
 
     pub(super) fn mark_official_mercenary_died(&self, player_id: &PlayerId) {
-        let mut office = self.mercenary_office.write().unwrap();
+        let mut office = self
+            .mercenary_office
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(&id) = office.by_mercenary.get(player_id) {
             if let Some(contract) = office.contracts.get_mut(&id) {
                 if contract.row.official {
@@ -342,7 +354,10 @@ impl GameState {
             )
             .await;
         }
-        let mut office = self.mercenary_office.write().unwrap();
+        let mut office = self
+            .mercenary_office
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         if let Some(live) = office.contracts.get_mut(&contract.row.id) {
             live.last_sent_duty = Some((in_range, live.row.escorted_ticks, live.stance));
         }
@@ -355,7 +370,7 @@ impl GameState {
         let contract = self
             .mercenary_office
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .contract_for(player_id)
             .cloned()?;
         let emp = PlayerId::of_character(contract.row.employer_character_id);
@@ -373,7 +388,7 @@ impl GameState {
         let Some(contract) = self
             .mercenary_office
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .contract_for(player_id)
             .cloned()
         else {
@@ -440,7 +455,10 @@ impl GameState {
 
         let now = now_ms();
         let (hired_pids, contracts) = {
-            let office = self.mercenary_office.read().unwrap();
+            let office = self
+                .mercenary_office
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
             let hired: HashSet<PlayerId> = office.by_mercenary.keys().copied().collect();
             let mut mine = Vec::new();
             if let Some(c) = office
@@ -919,7 +937,7 @@ impl GameState {
         };
         self.mercenary_office
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(contract.clone());
         self.join_mercenary_party(&emp, &merc).await;
         self.push_mercenary_duties(&contract).await;
@@ -970,7 +988,10 @@ impl GameState {
         stance: MercenaryStance,
     ) {
         let updated = {
-            let mut office = self.mercenary_office.write().unwrap();
+            let mut office = self
+                .mercenary_office
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
             let Some(contract) = office.contracts.get_mut(&contract_id) else {
                 return;
             };
@@ -993,7 +1014,10 @@ impl GameState {
             return;
         }
         let reason = {
-            let office = self.mercenary_office.read().unwrap();
+            let office = self
+                .mercenary_office
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
             let Some(contract) = office.contracts.get(&contract_id) else {
                 return;
             };
@@ -1047,7 +1071,12 @@ impl GameState {
         reason: MercenaryEndReason,
         auth: &AuthService,
     ) {
-        let Some(contract) = self.mercenary_office.write().unwrap().remove(contract_id) else {
+        let Some(contract) = self
+            .mercenary_office
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(contract_id)
+        else {
             return;
         };
         let row = contract.row;
@@ -1203,7 +1232,10 @@ impl GameState {
         }
         let now = now_ms();
         let (to_end, active) = {
-            let office = self.mercenary_office.read().unwrap();
+            let office = self
+                .mercenary_office
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
             if office.contracts.is_empty() {
                 return;
             }
@@ -1235,7 +1267,7 @@ impl GameState {
 
         let escort_range_sq = ESCORT_RANGE_M * ESCORT_RANGE_M;
         let catchup_dist_sq = SURFACE_CATCHUP_DIST_M * SURFACE_CATCHUP_DIST_M;
-        let observations: Vec<(i64, PlayerId, PlayerId, bool, Option<(Position, i8)>)> = {
+        let observations: Vec<_> = {
             let players = self.players.read().await;
             active
                 .into_iter()
@@ -1268,7 +1300,10 @@ impl GameState {
         let mut dirty_ticks = Vec::new();
         let mut duty_updates = Vec::new();
         {
-            let mut office = self.mercenary_office.write().unwrap();
+            let mut office = self
+                .mercenary_office
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
             for (cid, emp, merc, in_range, catchup_dest) in observations {
                 let Some(live) = office.contracts.get_mut(&cid) else {
                     continue;

@@ -7,6 +7,7 @@ const OFFICE: Position = Position {
     z: 10.0,
 };
 
+#[allow(clippy::too_many_arguments)]
 async fn spawn_actor(
     game: &GameState,
     auth: &crate::auth::AuthService,
