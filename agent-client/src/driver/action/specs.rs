@@ -456,7 +456,7 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         aliases: &[],
         doc: r#"- Hire a mercenary for an 8-hour escort or register as one beside Hortensia:
   {"type": "mercenary_office"}
-  {"type": "mercenary_hire", "target": "Cedric"}
+  {"type": "mercenary_hire", "target": "Willem"}
   {"type": "mercenary_apply", "rate": 30000, "intro": "Reliable frontline"}
   {"type": "mercenary_withdraw"}
   Accept an incoming hire offer anywhere: {"type": "mercenary_accept", "offer": 5}

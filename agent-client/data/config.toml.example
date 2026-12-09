@@ -321,8 +321,8 @@ llm = "codex"
 # Official mercenaries (doc/MERCENARY_HIRE.md): wait at the hiring office and
 # escort their employer for 8 hours when hired.
 [[npcs]]
-id = "cedric"
-account = "npc_merc_cedric"
+id = "willem"
+account = "npc_merc_willem"
 gender = "male"
 template_prompt = "data/templates/mercenary.txt"
 llm = "codex"

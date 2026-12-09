@@ -19,7 +19,7 @@
 
 | ID | 이름 | 역할 · 클래스 | 성별 | 기준 레벨 | 기준 Guard | 기준 비용(8시간) | 주요 스킬 |
 | --- | --- | --- | --- | ---: | ---: | ---: | --- |
-| `cedric` | Cedric (세드릭) | 탱커 · Knight | 남 | 8 | 18 | 3골드 | Guardian Ward |
+| `willem` | Willem (빌렘) | 탱커 · Knight | 남 | 8 | 18 | 3골드 | Guardian Ward |
 | `cora` | Cora (코라) | 딜러 · Barbarian | 여 | 18 | 22 | 5.5골드 | Rage |
 | `alric` | Alric (알릭) | 힐러 · Priest | 남 | 30 | 26 | 8.5골드 | Healing Prayer |
 

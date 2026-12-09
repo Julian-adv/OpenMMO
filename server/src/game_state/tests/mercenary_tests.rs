@@ -53,15 +53,15 @@ async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
     let db = rusqlite::Connection::open(path).unwrap();
     let mgr_acc = auth.login_google("merc-mgr-1").unwrap();
     let emp_acc = auth.login_google("merc-emp-1").unwrap();
-    let cedric_acc = auth.login_google("merc-cedric-1").unwrap();
+    let willem_acc = auth.login_google("merc-willem-1").unwrap();
 
     let (mgr, _mgr_rx) = spawn_actor(&game, &auth, &db, &mgr_acc, "Hortensia", 1, 0, true).await;
     let (emp, mut emp_rx) =
         spawn_actor(&game, &auth, &db, &emp_acc, "Hero", 5, 100_000, false).await;
-    let (cedric, mut cedric_rx) =
-        spawn_actor(&game, &auth, &db, &cedric_acc, "Cedric", 8, 0, true).await;
+    let (willem, mut willem_rx) =
+        spawn_actor(&game, &auth, &db, &willem_acc, "Willem", 8, 0, true).await;
 
-    game.mercenary_offer(&emp, &mgr, cedric.character_id(), &auth)
+    game.mercenary_offer(&emp, &mgr, willem.character_id(), &auth)
         .await;
 
     let cost = base_hourly_rate(8);
@@ -69,11 +69,11 @@ async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
         game.player_gold.read().await.get(&emp).copied(),
         Some(100_000 - cost)
     );
-    assert_eq!(game.mercenary_employer_of(&cedric), Some(emp));
-    assert_eq!(game.other_party_member_ids(&emp).await, vec![cedric]);
+    assert_eq!(game.mercenary_employer_of(&willem), Some(emp));
+    assert_eq!(game.other_party_member_ids(&emp).await, vec![willem]);
 
     let mut saw_posting = false;
-    while let Ok(msg) = cedric_rx.try_recv() {
+    while let Ok(msg) = willem_rx.try_recv() {
         if let ServerMessage::MercenaryPosting { posting: Some(p) } = msg {
             assert_eq!(p.employer_id, emp);
             assert_eq!(p.stance, MercenaryStance::Guard);
@@ -97,7 +97,7 @@ async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
     game.mercenary_set_stance(&emp, cid, MercenaryStance::Aggressive)
         .await;
     let mut saw_aggressive = false;
-    while let Ok(msg) = cedric_rx.try_recv() {
+    while let Ok(msg) = willem_rx.try_recv() {
         if let ServerMessage::MercenaryPosting { posting: Some(p) } = msg {
             if p.stance == MercenaryStance::Aggressive {
                 saw_aggressive = true;
@@ -106,9 +106,9 @@ async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
     }
     assert!(saw_aggressive);
 
-    game.mark_official_mercenary_died(&cedric);
+    game.mark_official_mercenary_died(&willem);
     game.tick_mercenaries(&auth).await;
-    assert_eq!(game.mercenary_employer_of(&cedric), None);
+    assert_eq!(game.mercenary_employer_of(&willem), None);
     assert_eq!(
         game.player_gold.read().await.get(&emp).copied(),
         Some(100_000)
