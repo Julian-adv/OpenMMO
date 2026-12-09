@@ -455,12 +455,12 @@ async fn main() -> ExitCode {
     let geoip_db = args.geoip_db.clone();
     let geoip_load = tokio::task::spawn_blocking(move || geoip::GeoIp::load_or_default(&geoip_db));
     world_config::log_world_config();
-    let monster_defs = monster_defs::MonsterDefs::load();
+    let monster_defs = monster_defs::monster_defs().clone();
     let item_defs = item_defs::item_defs().clone();
     title_defs::validate(&monster_defs, &item_defs);
     estate_defense_defs::validate(&monster_defs, &item_defs);
-    let dungeon_defs = dungeon_defs::DungeonDefs::load(&item_defs, &monster_defs);
-    let world_drop_defs = world_drop_defs::WorldDropDefs::load(&item_defs);
+    let dungeon_defs = dungeon_defs::dungeon_defs().clone();
+    let world_drop_defs = world_drop_defs::world_drop_defs().clone();
     let paths = state_paths(&args.state_dir);
     let auth_service = match AuthService::new(paths.db.clone()) {
         Ok(service) => Arc::new(service.with_banned_names(banned_names::load(&paths.banned_names))),

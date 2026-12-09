@@ -200,8 +200,13 @@ impl AuthService {
             std::fs::create_dir_all(parent)?;
         }
 
-        let manager = SqliteConnectionManager::file(&db_path)
-            .with_init(|conn| conn.execute_batch("PRAGMA foreign_keys = ON"));
+        let manager = SqliteConnectionManager::file(&db_path).with_init(|conn| {
+            #[cfg(test)]
+            conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = OFF;")?;
+            #[cfg(not(test))]
+            conn.execute_batch("PRAGMA foreign_keys = ON")?;
+            Ok(())
+        });
 
         let pool = r2d2::Pool::builder().build(manager)?;
 

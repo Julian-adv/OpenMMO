@@ -2,7 +2,7 @@ use crate::item_defs::ItemDefs;
 use rand::Rng;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tracing::info;
 
 /// One entry in the global world-drop table: a rare bonus item that any loot
@@ -60,6 +60,11 @@ impl WorldDropEntry {
 pub struct WorldDropDefs {
     /// Sorted by id so rolls are deterministic given the same RNG sequence.
     entries: Arc<Vec<WorldDropEntry>>,
+}
+
+pub fn world_drop_defs() -> &'static WorldDropDefs {
+    static DEFS: OnceLock<WorldDropDefs> = OnceLock::new();
+    DEFS.get_or_init(|| WorldDropDefs::load(crate::item_defs::item_defs()))
 }
 
 impl WorldDropDefs {

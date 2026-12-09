@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tracing::info;
 
 use crate::game::combat;
@@ -232,6 +232,11 @@ impl MonsterDefinition {
 pub struct MonsterDefs {
     defs: Arc<HashMap<String, MonsterDefinition>>,
     max_standing_radius: f32,
+}
+
+pub fn monster_defs() -> &'static MonsterDefs {
+    static DEFS: OnceLock<MonsterDefs> = OnceLock::new();
+    DEFS.get_or_init(MonsterDefs::load)
 }
 
 impl MonsterDefs {
