@@ -170,7 +170,7 @@ segW = (wallSpan - WALL_THICKNESS) / numSegs
 
 ### 열기/닫기 흐름
 
-1. E키 → 플레이어 근처(2m) 문 또는 창문 탐색 (`findNearestDoor`)
+1. E키 → 플레이어 근처(2m) 문 또는 창문 탐색 (`findNearestDoor`). 닿는 문이 없으면 줍기 키처럼 주변 아이템을 줍는다
 2. 서버에 `ToggleDoor { door }` 전송 (낙관적 토글 없음)
 3. 서버가 `WithDoor` 또는 `WithWindow` variant 검증 후 토글
 4. 그 집을 보고 있는 플레이어에게 `DoorState { door, is_open }` 전달 — 서버 권위적 상태. 양문은 짝마다 하나씩 보낸다. 나중에 시야에 들어온 플레이어는 문 상태가 반영된 `HouseUpdated`를 받는다

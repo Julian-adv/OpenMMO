@@ -398,6 +398,46 @@ describe('handleInteractKey', () => {
     expect(handled).toBe(true)
     expect(sendToggleDoor).toHaveBeenCalledWith('house-1', 2, 'north', 3)
   })
+
+  it('picks up nearby items only when no door is in reach', () => {
+    const pickupNearby = vi.fn()
+    const press = {
+      currentPlayer,
+      consumeInteract: () => true,
+      sendToggleDoor: vi.fn(),
+      pickupNearby,
+    }
+
+    handleInteractKey({
+      ...press,
+      findNearestDoor: () => ({
+        houseId: 'house-1',
+        roomIndex: 2,
+        wallDir: 'north' as const,
+        segmentIndex: 3,
+      }),
+    })
+    handleInteractKey({
+      ...press,
+      findNearestDoor: () => null,
+      toggleNearestObjectDoor: () => true,
+    })
+    expect(pickupNearby).not.toHaveBeenCalled()
+
+    handleInteractKey({
+      ...press,
+      findNearestDoor: () => null,
+      toggleNearestObjectDoor: () => false,
+    })
+    expect(pickupNearby).toHaveBeenCalledOnce()
+
+    handleInteractKey({
+      ...press,
+      consumeInteract: () => false,
+      findNearestDoor: () => null,
+    })
+    expect(pickupNearby).toHaveBeenCalledOnce()
+  })
 })
 
 describe('getInteractionExitKind', () => {
