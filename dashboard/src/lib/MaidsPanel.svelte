@@ -60,7 +60,7 @@
   </div>
 {/snippet}
 
-<section class="chart-panel" aria-labelledby="maids-title" aria-busy={loading}>
+<section class="chart-panel hire-panel" aria-labelledby="maids-title" aria-busy={loading}>
   <div class="chart-heading">
     <div>
       <h2 id="maids-title">메이드 고용 현황</h2>
@@ -92,27 +92,5 @@
 </section>
 
 <style>
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 18px 0; }
-  .tiles > div { padding: 14px; border: 1px solid #e2e9e5; border-radius: 12px; }
-  .tiles .primary { background: #eaf3ef; border-color: #cfe3da; color: #166d5e; }
-  dt { color: #74857d; font-size: 11px; font-weight: 500; }
-  .primary dt { color: inherit; }
-  dd { margin: 6px 0 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  dd small { margin-left: 5px; color: #87968f; font-size: 11px; font-weight: 400; }
-  .table-scroll { overflow: auto; margin: 18px 0; }
-  table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13px; }
-  th, td { padding: 11px 12px; border-bottom: 1px solid #edf1ee; text-align: left; vertical-align: top; }
-  thead th { background: #f6f8f7; color: #74857d; font-size: 11px; font-weight: 500; white-space: nowrap; }
-  tbody tr:last-child > * { border-bottom: 0; }
-  .name { min-width: 110px; font-weight: 500; overflow-wrap: anywhere; }
-  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .strong { font-weight: 600; }
-  .nowrap { white-space: nowrap; }
-  .sub { display: block; margin-top: 3px; color: #74857d; font-size: 11px; font-weight: 400; }
-  .tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #edf1ee; color: #4f6158; font-size: 11px; font-weight: 500; vertical-align: 1px; }
-  .tag.official { background: #eaf3ef; color: #166d5e; }
-  .sub-heading { margin: 0; font-size: 13px; font-weight: 600; }
-  .sub-heading small { margin-left: 6px; color: #74857d; font-size: 11px; font-weight: 400; }
-  .empty-row { color: #74857d; text-align: center; }
-  .chart-empty { min-height: 140px; }
+  table { min-width: 680px; }
 </style>

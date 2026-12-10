@@ -488,4 +488,19 @@ GET /api/metrics/maids
 
 `active`는 진행 중인 계약 전체를 최신 계약순으로, `recent_ended`는 종료된 계약 최신 20건을 종료 시각 내림차순으로 반환합니다. 각 항목은 고용주 캐릭터명(`owner_name`), 영지 이름(`estate_name`), 메이드 캐릭터명(`maid_name`), 사무소 소속 여부(`official`), 근무조(`day` / `night`), 계약 일수·근무·결근·부상자 서빙 수, 보증금·수수료·지급 일당(코퍼), 계약·종료 시각(UTC Unix 초), 종료 사유(`end_reason`)를 포함합니다. 계정 이름과 캐릭터 ID는 반환하지 않습니다. 대시보드는 1시간마다 자동 갱신하며 수동 새로고침을 지원합니다.
 
+## 용병 고용 현황
+
+대시보드의 용병 고용 섹션에 현재 용병을 고용 중인 모험가 목록과 최근 종료된 계약을 표시합니다.
+
+```http
+GET /api/metrics/mercenaries
+```
+
+- **현재 고용 중**: 진행 중인 용병 계약(`mercenary_contracts.ended_ms IS NULL`)이 있는 고유 계정 수(`active_employers`)와 진행 중인 계약 수(`active_contracts`)입니다.
+- **사무소 소속 / 지원자 용병**: 진행 중인 계약 중 공식 NPC 용병 계약 수(`official_contracts`)와 유저·에이전트 지원자 계약 수(`applicant_contracts`)입니다.
+- **명부 지원자**: 현재 `mercenary_applicants`에 올라 있는 지원자 수(`applicants`)입니다.
+- **누적 계약**: 지금까지 체결된 전체 용병 계약 수(`total_contracts`)입니다.
+
+`active`는 진행 중인 계약 전체를 최신 시작순으로, `recent_ended`는 종료된 계약 최신 20건을 종료 시각 내림차순으로 반환합니다. 각 항목은 고용주 캐릭터명(`employer_name`)·레벨(`employer_level`), 용병 캐릭터명(`mercenary_name`)·직업(`mercenary_class`)·레벨(`mercenary_level`), 사무소 소속 여부(`official`), 예치금·수수료·정산 보수(코퍼), 전체·동행 틱 수(`total_ticks`, `escorted_ticks`), 시작·종료 예정·종료 시각(UTC Unix 초), 종료 사유(`end_reason`)를 포함합니다. 계정 이름과 캐릭터 ID는 반환하지 않습니다. 대시보드는 5분마다 자동 갱신하며 수동 새로고침을 지원합니다.
+
 앱 실행과 독립 정적 배포 방법은 [dashboard/README.md](../dashboard/README.md)에 있습니다.

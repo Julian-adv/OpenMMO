@@ -10,7 +10,7 @@ use onlinerpg_shared::maid::{
     OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, SHIFT_WAGE, UNIFORM_WARDROBE,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 type WardrobeItemRecord = (
     i64,
@@ -1093,33 +1093,17 @@ impl AuthService {
             tx.query_row("SELECT COUNT(*) FROM maid_contracts", [], |row| row.get(0))?;
         let applicants: u64 =
             tx.query_row("SELECT COUNT(*) FROM maid_applicants", [], |row| row.get(0))?;
-        let mut employers = HashSet::new();
-        let mut official_contracts = 0u64;
-        let active = {
+        let active_with_accounts = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {SUMMARY_COLUMNS}, c.owner_account {CONTRACT_JOINS}
                  WHERE c.ended_ms IS NULL
                  ORDER BY c.created_ms DESC, c.id DESC"
             ))?;
             let rows = stmt.query_map([], |row| {
-                let summary = parse_summary(row)?;
-                let owner_account: String = row.get(17)?;
-                Ok((summary, owner_account))
+                Ok((parse_summary(row)?, row.get::<_, String>(17)?))
             })?;
-            let mut active = Vec::new();
-            for row in rows {
-                let (summary, owner_account) = row?;
-                if summary.official {
-                    official_contracts += 1;
-                }
-                employers.insert(owner_account);
-                active.push(summary);
-            }
-            active
+            rows.collect::<Result<Vec<_>, _>>()?
         };
-        let active_contracts = active.len() as u64;
-        let applicant_contracts = active_contracts - official_contracts;
-        let active_employers = employers.len() as u64;
         let recent_ended = {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {SUMMARY_COLUMNS} {CONTRACT_JOINS}
@@ -1130,17 +1114,14 @@ impl AuthService {
             let rows = stmt.query_map([recent_limit as i64], parse_summary)?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        Ok(MaidHireMetrics {
+        Ok(MaidHireMetrics::from_active(
             until,
-            active_contracts,
-            active_employers,
-            official_contracts,
-            applicant_contracts,
             total_contracts,
             applicants,
-            active,
+            active_with_accounts,
             recent_ended,
-        })
+            |summary| summary.official,
+        ))
     }
 }
 

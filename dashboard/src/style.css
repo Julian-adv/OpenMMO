@@ -144,6 +144,29 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -.5px; margin: 0; }
 .chart-empty strong { font-size: 14px; font-weight: 500; color: #607f70; }
 .chart-empty p { color: #98a59e; font-size: 11px; line-height: 1.8; margin: 10px 0; }
 .chart-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid #edf1ee; margin: 0 -20px; padding: 12px 20px; color: #899b90; font-size: 10px; }
+.hire-panel .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 18px 0; }
+.hire-panel .tiles > div { padding: 14px; border: 1px solid #e2e9e5; border-radius: 12px; }
+.hire-panel .tiles .primary { background: #eaf3ef; border-color: #cfe3da; color: #166d5e; }
+.hire-panel dt { color: #74857d; font-size: 11px; font-weight: 500; }
+.hire-panel .primary dt { color: inherit; }
+.hire-panel dd { margin: 6px 0 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hire-panel dd small { margin-left: 5px; color: #87968f; font-size: 11px; font-weight: 400; }
+.hire-panel .table-scroll { overflow: auto; margin: 18px 0; }
+.hire-panel table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 13px; }
+.hire-panel th, .hire-panel td { padding: 11px 12px; border-bottom: 1px solid #edf1ee; text-align: left; vertical-align: top; }
+.hire-panel thead th { background: #f6f8f7; color: #74857d; font-size: 11px; font-weight: 500; white-space: nowrap; }
+.hire-panel tbody tr:last-child > * { border-bottom: 0; }
+.hire-panel .name { min-width: 110px; font-weight: 500; overflow-wrap: anywhere; }
+.hire-panel .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hire-panel .strong { font-weight: 600; }
+.hire-panel .nowrap { white-space: nowrap; }
+.hire-panel .sub { display: block; margin-top: 3px; color: #74857d; font-size: 11px; font-weight: 400; }
+.hire-panel .tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #edf1ee; color: #4f6158; font-size: 11px; font-weight: 500; vertical-align: 1px; }
+.hire-panel .tag.official { background: #eaf3ef; color: #166d5e; }
+.hire-panel .sub-heading { margin: 0; font-size: 13px; font-weight: 600; }
+.hire-panel .sub-heading small { margin-left: 6px; color: #74857d; font-size: 11px; font-weight: 400; }
+.hire-panel .empty-row { color: #74857d; text-align: center; }
+.hire-panel .chart-empty { min-height: 140px; }
 .timezone { margin-left: 5px; font-size: 9px; color: #a1aea6; }
 .notes-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin: 30px 4px 45px; }
 .metric-note { display: flex; gap: 13px; }

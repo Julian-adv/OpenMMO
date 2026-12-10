@@ -19,6 +19,8 @@
   import { parseFamilies } from './lib/families'
   import MaidsPanel from './lib/MaidsPanel.svelte'
   import { parseMaidHires } from './lib/maids'
+  import MercenariesPanel from './lib/MercenariesPanel.svelte'
+  import { parseMercenaryHires } from './lib/mercenaries'
   import FieldRaidsPanel from './lib/FieldRaidsPanel.svelte'
   import { parseFieldRaids } from './lib/fieldRaids'
   import HeroicTalesPanel from './lib/HeroicTalesPanel.svelte'
@@ -112,6 +114,7 @@
   const serverStarts = createMetricsResource(() => 8760, 'server-starts', parseServerStarts, { errorLabel: '배포 기록', isActive: () => needsMarkers })
   const families = sectionResource('families', () => undefined, parseFamilies, '가문 현황')
   const maids = sectionResource('maids', () => undefined, parseMaidHires, '메이드 고용 현황')
+  const mercenaries = sectionResource('mercenaries', () => undefined, parseMercenaryHires, '용병 고용 현황')
   const heroicTales = sectionResource('heroic-tales', () => undefined, parseHeroicTales, '영웅담 원장')
   let countryHours = $state<UniqueHours>(24)
   const countries = sectionResource('countries', () => countryHours, parseCountryStats, '국가별 접속 계정')
@@ -143,6 +146,7 @@
     'field-raids': fieldRaids,
     families,
     maids,
+    mercenaries,
     'heroic-tales': heroicTales,
     'combat-audit-targets': combatAuditTargets,
   }
@@ -385,6 +389,8 @@
         <FamiliesPanel resource={families} />
       {:else if activeSection === 'maids'}
         <MaidsPanel resource={maids} />
+      {:else if activeSection === 'mercenaries'}
+        <MercenariesPanel resource={mercenaries} />
       {:else if activeSection === 'heroic-tales'}
         <HeroicTalesPanel resource={heroicTales} />
       {:else if activeSection === 'combat-audit-targets'}

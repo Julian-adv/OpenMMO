@@ -1,11 +1,12 @@
 use super::{AuthError, AuthService, CharacterSaveData, ItemRow};
-use crate::metrics::{GoldSink, GoldSinkRecord};
+use crate::metrics::{GoldSink, GoldSinkRecord, MercenaryContractSummary, MercenaryHireMetrics};
 use onlinerpg_shared::character::CharacterClass;
 use onlinerpg_shared::mercenary::{
     base_hourly_rate, clamp_rate, contract_wage, level_allowed, office_fee, MercenaryEndReason,
     MercenaryRecord, CONTRACT_DURATION_MS, OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, TOTAL_TICKS,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 const MAX_ROSTER_APPLICANTS: i64 = 200;
@@ -195,6 +196,9 @@ impl AuthService {
                 ON mercenary_contracts(mercenary_character_id);
             CREATE INDEX IF NOT EXISTS idx_mercenary_contracts_rehire
                 ON mercenary_contracts(employer_character_id, mercenary_character_id, ended_ms DESC)
+                WHERE ended_ms IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_mercenary_contracts_ended
+                ON mercenary_contracts(ended_ms DESC, id DESC)
                 WHERE ended_ms IS NOT NULL;",
         )?;
         Ok(())
@@ -831,5 +835,107 @@ impl AuthService {
 
         tx.commit()?;
         Ok(Some((wage, refund)))
+    }
+
+    pub fn mercenary_hire_metrics(
+        &self,
+        until: i64,
+        recent_limit: usize,
+    ) -> Result<MercenaryHireMetrics, AuthError> {
+        const SUMMARY_COLUMNS: &str = "c.id,
+            NULLIF(e.character_name, ''),
+            e.level,
+            NULLIF(m.character_name, ''),
+            NULLIF(m.class, ''),
+            m.level,
+            c.official, c.escrow, c.fee,
+            c.total_ticks, c.escorted_ticks, c.paid_total,
+            c.started_ms, c.ends_ms, c.ended_ms, NULLIF(c.end_reason, '')";
+        const SUMMARY_JOINS: &str = "FROM mercenary_contracts c
+            LEFT JOIN characters e ON e.id = c.employer_character_id
+            LEFT JOIN characters m ON m.id = c.mercenary_character_id";
+
+        let parse_summary =
+            |row: &rusqlite::Row| -> rusqlite::Result<(i64, MercenaryContractSummary)> {
+                let mercenary_class = row
+                    .get_ref(4)?
+                    .as_str_or_null()?
+                    .and_then(|raw| raw.parse().ok());
+                let started_ms: i64 = row.get(12)?;
+                let ends_ms: i64 = row.get(13)?;
+                let ended_ms: Option<i64> = row.get(14)?;
+                Ok((
+                    started_ms,
+                    MercenaryContractSummary {
+                        id: row.get(0)?,
+                        employer_name: row.get(1)?,
+                        employer_level: row.get::<_, Option<u32>>(2)?.map(|level| level.max(1)),
+                        mercenary_name: row.get(3)?,
+                        mercenary_class,
+                        mercenary_level: row.get::<_, Option<u32>>(5)?.map(|level| level.max(1)),
+                        official: row.get::<_, i64>(6)? != 0,
+                        escrow: row.get(7)?,
+                        fee: row.get(8)?,
+                        total_ticks: row.get(9)?,
+                        escorted_ticks: row.get(10)?,
+                        paid_total: row.get(11)?,
+                        started_at: started_ms / 1000,
+                        ends_at: ends_ms / 1000,
+                        ended_at: ended_ms.map(|ms| ms / 1000),
+                        end_reason: row.get(15)?,
+                    },
+                ))
+            };
+
+        let mut conn = self.open_connection()?;
+        let tx = conn.transaction()?;
+        let total_contracts: u64 =
+            tx.query_row("SELECT COUNT(*) FROM mercenary_contracts", [], |row| {
+                row.get(0)
+            })?;
+        let applicants: u64 =
+            tx.query_row("SELECT COUNT(*) FROM mercenary_applicants", [], |row| {
+                row.get(0)
+            })?;
+        let mut active_rows = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {SUMMARY_COLUMNS}, c.employer_account {SUMMARY_JOINS}
+                 WHERE c.ended_ms IS NULL"
+            ))?;
+            let rows = stmt.query_map([], |row| {
+                let (started_ms, summary) = parse_summary(row)?;
+                let employer_account: String = row.get(16)?;
+                Ok((started_ms, summary, employer_account))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let recent_ended = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {SUMMARY_COLUMNS} {SUMMARY_JOINS}
+                 WHERE c.ended_ms IS NOT NULL
+                 ORDER BY c.ended_ms DESC, c.id DESC
+                 LIMIT ?1"
+            ))?;
+            let rows = stmt.query_map([recent_limit as i64], |row| Ok(parse_summary(row)?.1))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        drop(tx);
+        drop(conn);
+
+        active_rows.sort_unstable_by_key(|&(started_ms, ref summary, _)| {
+            Reverse((started_ms, summary.id))
+        });
+        let active_with_accounts = active_rows
+            .into_iter()
+            .map(|(_, summary, account)| (summary, account))
+            .collect();
+        Ok(MercenaryHireMetrics::from_active(
+            until,
+            total_contracts,
+            applicants,
+            active_with_accounts,
+            recent_ended,
+            |summary| summary.official,
+        ))
     }
 }

@@ -32,18 +32,7 @@ pub struct MaidContractSummary {
     pub end_reason: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MaidHireMetrics {
-    pub until: i64,
-    pub active_contracts: u64,
-    pub active_employers: u64,
-    pub official_contracts: u64,
-    pub applicant_contracts: u64,
-    pub total_contracts: u64,
-    pub applicants: u64,
-    pub active: Vec<MaidContractSummary>,
-    pub recent_ended: Vec<MaidContractSummary>,
-}
+pub type MaidHireMetrics = super::HireMetrics<MaidContractSummary>;
 
 const RECENT_ENDED: usize = 20;
 

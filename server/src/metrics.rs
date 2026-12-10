@@ -24,6 +24,8 @@ mod field_raids;
 mod heroic_tales;
 #[path = "metrics_maids.rs"]
 mod maids;
+#[path = "metrics_mercenaries.rs"]
+mod mercenaries;
 #[path = "metrics_rare_drops.rs"]
 mod rare_drops;
 
@@ -33,7 +35,55 @@ pub use field_raids::{
     outcome_from_key, outcome_key, FieldRaidEvent, FieldRaidRaider, FieldRaidRecord, FieldRaidTally,
 };
 pub use maids::{MaidContractSummary, MaidHireMetrics};
+pub use mercenaries::{MercenaryContractSummary, MercenaryHireMetrics};
 pub use rare_drops::LootTally;
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HireMetrics<T> {
+    pub until: i64,
+    pub active_contracts: u64,
+    pub active_employers: u64,
+    pub official_contracts: u64,
+    pub applicant_contracts: u64,
+    pub total_contracts: u64,
+    pub applicants: u64,
+    pub active: Vec<T>,
+    pub recent_ended: Vec<T>,
+}
+
+impl<T> HireMetrics<T> {
+    pub(crate) fn from_active(
+        until: i64,
+        total_contracts: u64,
+        applicants: u64,
+        active_with_accounts: Vec<(T, String)>,
+        recent_ended: Vec<T>,
+        is_official: impl Fn(&T) -> bool,
+    ) -> Self {
+        let mut employers = std::collections::HashSet::with_capacity(active_with_accounts.len());
+        let mut official_contracts = 0u64;
+        let mut active = Vec::with_capacity(active_with_accounts.len());
+        for (summary, account) in active_with_accounts {
+            if is_official(&summary) {
+                official_contracts += 1;
+            }
+            employers.insert(account);
+            active.push(summary);
+        }
+        let active_contracts = active.len() as u64;
+        Self {
+            until,
+            active_contracts,
+            active_employers: employers.len() as u64,
+            official_contracts,
+            applicant_contracts: active_contracts - official_contracts,
+            total_contracts,
+            applicants,
+            active,
+            recent_ended,
+        }
+    }
+}
 
 pub const SAMPLE_INTERVAL_SECONDS: i64 = 3600;
 pub const CONCURRENT_SAMPLE_INTERVAL_SECONDS: i64 = 60;
@@ -585,6 +635,7 @@ fn metrics_routes(game: Arc<GameState>, auth: Arc<AuthService>) -> Router {
         .route("/api/metrics/field-raids", get(field_raids::field_raids))
         .route("/api/metrics/families", get(families::families))
         .route("/api/metrics/maids", get(maids::maids))
+        .route("/api/metrics/mercenaries", get(mercenaries::mercenaries))
         .route(
             "/api/metrics/dungeon-population",
             get(dungeon_population::dungeon_population),

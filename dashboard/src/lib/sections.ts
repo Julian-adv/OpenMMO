@@ -29,6 +29,7 @@ export const dashboardSections = [
 
   { id: 'families', label: '가문', group: '월드 · 운영', intervalMs: HOUR },
   { id: 'maids', label: '메이드 고용', group: '월드 · 운영', intervalMs: HOUR },
+  { id: 'mercenaries', label: '용병 고용', group: '월드 · 운영', intervalMs: 5 * MINUTE },
   { id: 'heroic-tales', label: '영웅담 원장', group: '월드 · 운영', intervalMs: HOUR },
   { id: 'combat-audit-targets', label: '전투 기록 추적', group: '월드 · 운영', intervalMs: MINUTE },
 ] as const
