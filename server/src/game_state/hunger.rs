@@ -204,6 +204,15 @@ impl super::GameState {
             .map_or(0, |data| data.guard_bonus(Instant::now()))
     }
 
+    pub(super) async fn hunger_max_mana_mult(&self, player_id: &PlayerId) -> f32 {
+        let now = Instant::now();
+        self.hunger
+            .read()
+            .await
+            .get(player_id)
+            .map_or(1.0, |d| d.mana_mults(now).0)
+    }
+
     /// Off-baseline (max mana, mana regen) multipliers; an absent id means (1, 1).
     pub(super) async fn hunger_mana_mults(
         &self,

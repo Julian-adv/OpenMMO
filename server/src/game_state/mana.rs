@@ -49,11 +49,7 @@ impl GameState {
         wis: u8,
         saved: Option<u32>,
     ) -> ServerMessage {
-        let max_mult = self
-            .hunger_mana_mults()
-            .await
-            .get(&player.id)
-            .map_or(1.0, |mults| mults.0);
+        let max_mult = self.hunger_max_mana_mult(&player.id).await;
         let maximum = scaled_mana(max_mana(&player.class, wis, player.level), max_mult);
         let data = ManaData {
             mana: saved.unwrap_or(maximum).min(maximum),
@@ -79,11 +75,7 @@ impl GameState {
     }
 
     pub(super) async fn refresh_player_mana(&self, player_id: &PlayerId) {
-        let max_mult = self
-            .hunger_mana_mults()
-            .await
-            .get(player_id)
-            .map_or(1.0, |mults| mults.0);
+        let max_mult = self.hunger_max_mana_mult(player_id).await;
         let changed = {
             let players = self.players.read().await;
             let chars = self.player_characters.read().await;
