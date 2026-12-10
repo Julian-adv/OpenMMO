@@ -655,7 +655,37 @@ pub(super) fn stopped_short_note(
     )
 }
 
-pub(in crate::driver) async fn move_to_dungeon_floor(
+struct DungeonMove<'a> {
+    depth: Option<i32>,
+    goal_xz: Option<(f32, f32)>,
+    named: Option<&'a str>,
+    sprint: Option<bool>,
+    stop_on_attack: bool,
+    emit_events: bool,
+}
+
+pub(in crate::driver) async fn escort_to_dungeon_floor(
+    state: &Arc<Mutex<SharedState>>,
+    depth: i32,
+    goal_xz: Option<(f32, f32)>,
+    named: Option<&str>,
+    sprint: Option<bool>,
+) -> (MoveResult, Option<String>) {
+    move_to_dungeon_floor_inner(
+        state,
+        DungeonMove {
+            depth: Some(depth),
+            goal_xz,
+            named,
+            sprint,
+            stop_on_attack: false,
+            emit_events: false,
+        },
+    )
+    .await
+}
+
+async fn move_to_dungeon_floor(
     state: &Arc<Mutex<SharedState>>,
     depth: Option<i32>,
     goal_xz: Option<(f32, f32)>,
@@ -663,19 +693,51 @@ pub(in crate::driver) async fn move_to_dungeon_floor(
     sprint: Option<bool>,
     stop_on_attack: bool,
 ) -> bool {
+    matches!(
+        move_to_dungeon_floor_inner(
+            state,
+            DungeonMove {
+                depth,
+                goal_xz,
+                named,
+                sprint,
+                stop_on_attack,
+                emit_events: true,
+            },
+        )
+        .await
+        .0,
+        MoveResult::Arrived | MoveResult::Blocked(LostReason::Attacked)
+    )
+}
+
+async fn move_to_dungeon_floor_inner(
+    state: &Arc<Mutex<SharedState>>,
+    req: DungeonMove<'_>,
+) -> (MoveResult, Option<String>) {
+    let DungeonMove {
+        depth,
+        goal_xz,
+        named,
+        sprint,
+        stop_on_attack,
+        emit_events,
+    } = req;
     let depth = depth.map(|d| d.unsigned_abs().min(u8::MAX as u32) as u8);
 
     let (dungeon, outside, floor_level, stop_after) = {
         let mut s = state.lock().await;
         let Some(position) = s.self_player.as_ref().map(|p| p.position) else {
-            return false;
+            return (MoveResult::Error, None);
         };
         if depth == Some(0) && s.self_floor_level >= 0 {
-            s.push_agent_event(
-                "[Arrived] You are already above ground — there is no dungeon to leave."
-                    .to_string(),
-            );
-            return true;
+            if emit_events {
+                s.push_agent_event(
+                    "[Arrived] You are already above ground — there is no dungeon to leave."
+                        .to_string(),
+                );
+            }
+            return (MoveResult::Arrived, None);
         }
         let dungeon = {
             let world = s.world_cache.read().unwrap();
@@ -687,43 +749,60 @@ pub(in crate::driver) async fn move_to_dungeon_floor(
             }
         };
         let Some(dungeon) = dungeon else {
-            s.push_agent_event("[MoveFailed] There is no dungeon here to go into.".to_string());
-            return false;
+            if emit_events {
+                s.push_agent_event("[MoveFailed] There is no dungeon here to go into.".to_string());
+            }
+            return (MoveResult::Blocked(LostReason::NoPath), None);
         };
         if depth.is_some_and(|d| d > dungeon.max_depth()) {
-            s.push_agent_event(format!(
-                "[MoveFailed] {} only goes down to floor {}.",
-                dungeon.name,
-                dungeon.max_depth()
-            ));
-            return false;
+            if emit_events {
+                s.push_agent_event(format!(
+                    "[MoveFailed] {} only goes down to floor {}.",
+                    dungeon.name,
+                    dungeon.max_depth()
+                ));
+            }
+            return (
+                MoveResult::Blocked(LostReason::NoPath),
+                (!emit_events).then(|| dungeon.name.clone()),
+            );
         }
         let outside = !dungeon.footprint_contains(position.x, position.z);
         let floor_level = s.self_floor_level;
         if depth.is_none() && floor_level < 0 {
             s.request_dungeon_doors_here();
-            let event = if outside {
-                format!(
-                    "[MoveFailed] You are on floor {} of another dungeon. Come back up with \
-                     {{\"type\": \"move\", \"depth\": 0}} before heading for {}.",
-                    floor_level.abs(),
-                    dungeon.name
-                )
-            } else {
-                format!(
-                    "[Arrived] You are already inside {}, on floor {}. Name a \"depth\" to change \
-                     floor, or 0 to leave.",
-                    dungeon.name,
-                    floor_level.abs()
-                )
-            };
-            s.push_agent_event(event);
-            return !outside;
+            if emit_events {
+                let event = if outside {
+                    format!(
+                        "[MoveFailed] You are on floor {} of another dungeon. Come back up with \
+                         {{\"type\": \"move\", \"depth\": 0}} before heading for {}.",
+                        floor_level.abs(),
+                        dungeon.name
+                    )
+                } else {
+                    format!(
+                        "[Arrived] You are already inside {}, on floor {}. Name a \"depth\" to change \
+                         floor, or 0 to leave.",
+                        dungeon.name,
+                        floor_level.abs()
+                    )
+                };
+                s.push_agent_event(event);
+            }
+            return (
+                if outside {
+                    MoveResult::Blocked(LostReason::NoPath)
+                } else {
+                    MoveResult::Arrived
+                },
+                (!emit_events).then(|| dungeon.name.clone()),
+            );
         }
         s.request_dungeon_doors_here();
         let stop_after = stop_on_attack.then_some(s.self_attacked_count());
         (dungeon, outside, floor_level, stop_after)
     };
+    let dungeon_name = (!emit_events).then(|| dungeon.name.clone());
 
     let start_depth = if outside || depth.is_none_or(|d| d == 0) {
         let mut legs = Vec::new();
@@ -741,19 +820,24 @@ pub(in crate::driver) async fn move_to_dungeon_floor(
         for (x, z, floor) in legs {
             match execute_move(state, x, z, floor, sprint, stop_after).await {
                 MoveResult::Blocked(LostReason::Attacked) => {
-                    push_dungeon_attack_stop(state, &dungeon.name).await;
-                    return true;
+                    if emit_events {
+                        push_dungeon_attack_stop(state, &dungeon.name).await;
+                    }
+                    return (MoveResult::Blocked(LostReason::Attacked), dungeon_name);
                 }
-                MoveResult::Blocked(_) => {
-                    warn!("Could not reach the {} entrance", dungeon.name);
-                    let mut s = state.lock().await;
-                    s.push_agent_event(format!(
-                        "[MoveFailed] You could not reach the entrance of {}.",
-                        dungeon.name
-                    ));
-                    return false;
+                MoveResult::Blocked(reason) => {
+                    if emit_events || reason != LostReason::LockedDoor {
+                        warn!("Could not reach the {} entrance", dungeon.name);
+                    }
+                    if emit_events {
+                        state.lock().await.push_agent_event(format!(
+                            "[MoveFailed] You could not reach the entrance of {}.",
+                            dungeon.name
+                        ));
+                    }
+                    return (MoveResult::Blocked(reason), dungeon_name);
                 }
-                MoveResult::Died => return false,
+                MoveResult::Died => return (MoveResult::Died, dungeon_name),
                 MoveResult::Arrived | MoveResult::Error => {}
             }
         }
@@ -762,19 +846,23 @@ pub(in crate::driver) async fn move_to_dungeon_floor(
         match depth {
             Some(0) => {
                 info!("Agent left {}", dungeon.name);
-                s.push_agent_event(format!("[Arrived] You are back outside {}.", dungeon.name));
-                return true;
+                if emit_events {
+                    s.push_agent_event(format!("[Arrived] You are back outside {}.", dungeon.name));
+                }
+                return (MoveResult::Arrived, dungeon_name);
             }
             None => {
                 info!("Agent reached the {} entrance", dungeon.name);
-                s.push_agent_event(format!(
-                    "[Arrived] You stand at the entrance of {} ({} floors deep). Go in with \
-                     {{\"type\": \"move\", \"target\": \"{}\", \"depth\": 1}}.",
-                    dungeon.name,
-                    dungeon.max_depth(),
-                    dungeon.name
-                ));
-                return true;
+                if emit_events {
+                    s.push_agent_event(format!(
+                        "[Arrived] You stand at the entrance of {} ({} floors deep). Go in with \
+                         {{\"type\": \"move\", \"target\": \"{}\", \"depth\": 1}}.",
+                        dungeon.name,
+                        dungeon.max_depth(),
+                        dungeon.name
+                    ));
+                }
+                return (MoveResult::Arrived, dungeon_name);
             }
             Some(_) => {
                 if s.self_floor_level < 0 {
@@ -795,7 +883,7 @@ pub(in crate::driver) async fn move_to_dungeon_floor(
     let mut final_result = MoveResult::Arrived;
     while cur_depth != depth {
         let Some((next, pos, floor)) = dungeon.step_towards(cur_depth, depth) else {
-            return false;
+            return (MoveResult::Blocked(LostReason::NoPath), dungeon_name);
         };
         final_result = execute_move(state, pos.x, pos.z, floor, sprint, stop_after).await;
         match final_result {
@@ -816,7 +904,7 @@ pub(in crate::driver) async fn move_to_dungeon_floor(
             .await;
         } else if start_depth == depth {
             let Some(landing) = dungeon.arrival_position(depth) else {
-                return false;
+                return (MoveResult::Blocked(LostReason::NoPath), dungeon_name);
             };
             final_result = execute_move(
                 state,
@@ -829,41 +917,44 @@ pub(in crate::driver) async fn move_to_dungeon_floor(
             .await;
         }
     }
-    match final_result {
+    let event = match final_result {
         MoveResult::Arrived => {
             info!("Agent reached {} floor {depth}", dungeon.name);
-            let mut s = state.lock().await;
-            s.push_agent_event(format!(
-                "[Arrived] You are on floor {depth} of {}.",
-                dungeon.name
-            ));
-            true
+            emit_events.then(|| format!("[Arrived] You are on floor {depth} of {}.", dungeon.name))
         }
         MoveResult::Blocked(LostReason::Attacked) => {
-            push_dungeon_attack_stop(state, &dungeon.name).await;
-            true
+            if emit_events {
+                push_dungeon_attack_stop(state, &dungeon.name).await;
+            }
+            None
         }
-        MoveResult::Blocked(_) => {
-            warn!("Descent to {} floor {depth} blocked", dungeon.name);
-            let mut s = state.lock().await;
-            s.push_agent_event(format!(
-                "[MoveFailed] You could not get to floor {depth} of {} — the way is \
-                 sealed. Try a floor closer to where you are.",
-                dungeon.name
-            ));
-            false
+        MoveResult::Blocked(reason) => {
+            if emit_events || reason != LostReason::LockedDoor {
+                warn!("Descent to {} floor {depth} blocked", dungeon.name);
+            }
+            emit_events.then(|| {
+                format!(
+                    "[MoveFailed] You could not get to floor {depth} of {} — the way is \
+                     sealed. Try a floor closer to where you are.",
+                    dungeon.name
+                )
+            })
         }
-        MoveResult::Died => false,
+        MoveResult::Died => None,
         MoveResult::Error => {
             error!("Descent to {} floor {depth} errored", dungeon.name);
-            let mut s = state.lock().await;
-            s.push_agent_event(format!(
-                "[MoveFailed] Something went wrong on the way to floor {depth} of {}.",
-                dungeon.name
-            ));
-            false
+            emit_events.then(|| {
+                format!(
+                    "[MoveFailed] Something went wrong on the way to floor {depth} of {}.",
+                    dungeon.name
+                )
+            })
         }
+    };
+    if let Some(event) = event {
+        state.lock().await.push_agent_event(event);
     }
+    (final_result, dungeon_name)
 }
 
 async fn push_dungeon_attack_stop(state: &Arc<Mutex<SharedState>>, dungeon_name: &str) {

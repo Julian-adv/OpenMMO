@@ -777,6 +777,9 @@ impl SharedState {
             }
             ServerMessage::DoorState { ref door, is_open } => {
                 self.world_cache.write().unwrap().set_door(door, *is_open);
+                if *is_open == Some(true) {
+                    self.door_opened_seq = self.door_opened_seq.wrapping_add(1);
+                }
             }
             ServerMessage::DungeonPropsState {
                 ref entrance_id,

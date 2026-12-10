@@ -2,7 +2,7 @@ mod combat;
 mod estate;
 mod items;
 mod movement;
-pub(super) use movement::move_to_dungeon_floor;
+pub(super) use movement::escort_to_dungeon_floor;
 mod social;
 #[cfg(test)]
 mod tests;

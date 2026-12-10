@@ -791,6 +791,7 @@ pub async fn llm_driver(
         schedule = Vec::new();
     }
     let mut last_merc_ability_at: Option<Instant> = None;
+    let merc_door_wait = Arc::new(std::sync::Mutex::new(MercDoorWait::default()));
 
     // Execute initial schedule move (go to correct position for current time)
     if !schedule.is_empty() {
@@ -911,6 +912,7 @@ pub async fn llm_driver(
             let merc_key = merc_post.as_ref().map(|p| p.contract_id);
             if merc_key != merc_posted {
                 merc_posted = merc_key;
+                merc_door_wait.lock().unwrap().clear_all();
                 if let Some(post) = &merc_post {
                     movement::stop_current_entry(&state, &schedule, active_schedule.0, &label)
                         .await;
@@ -1011,7 +1013,20 @@ pub async fn llm_driver(
             }
         }
         if merc_posted.is_some() {
-            tick_mercenary_duty(&state, attack_target.is_some(), &mut last_merc_ability_at).await;
+            if let Some(notice) = tick_mercenary_duty(
+                &state,
+                attack_target.is_some(),
+                &mut last_merc_ability_at,
+                &merc_door_wait,
+            )
+            .await
+            {
+                state.lock().await.push_ambient_event_quiet(notice);
+                prompt_pending_since = Some(Instant::now());
+                pending_urgency = LlmPriority::Urgent;
+                force_prompt = true;
+                last_activity_at = Instant::now();
+            }
         }
         // Protectors and self-defenders walk unarmed and draw for a fight.
         if weapon_checked_at.elapsed() >= Duration::from_secs(2) {
@@ -1991,11 +2006,158 @@ async fn advance_tale_if_sung(
     }
 }
 
+const MERC_DOOR_BACKOFF_BASE: Duration = Duration::from_secs(10);
+const MERC_DOOR_BACKOFF_MAX: Duration = Duration::from_secs(60);
+const MERC_DOOR_ASK_COOLDOWN: Duration = Duration::from_secs(180);
+
+struct MercDoorBlock {
+    self_floor: i8,
+    emp_floor: i8,
+    door_opened_seq: u64,
+    attempts: u32,
+    retry_at: Instant,
+}
+
+#[derive(Default)]
+struct MercDoorWait {
+    active: Option<MercDoorBlock>,
+    last_notified: Option<(i8, Instant)>,
+    pending_notice: Option<String>,
+}
+
+impl MercDoorWait {
+    fn clear_all(&mut self) {
+        *self = Self::default();
+    }
+
+    fn clear_active(&mut self) {
+        self.active = None;
+    }
+
+    fn is_holding(
+        &mut self,
+        self_floor: i8,
+        emp_floor: i8,
+        door_opened_seq: u64,
+        now: Instant,
+    ) -> bool {
+        let Some(b) = &self.active else {
+            return false;
+        };
+        if door_opened_seq != b.door_opened_seq
+            || self_floor != b.self_floor
+            || (b.emp_floor < b.self_floor && emp_floor >= b.self_floor)
+        {
+            if self_floor != b.self_floor {
+                self.last_notified = None;
+            }
+            self.active = None;
+            return false;
+        }
+        now < b.retry_at
+    }
+
+    fn record_block(
+        &mut self,
+        self_floor: i8,
+        emp_floor: i8,
+        door_opened_seq: u64,
+        employer: &str,
+        dungeon: Option<&str>,
+        now: Instant,
+    ) -> Duration {
+        let attempts = match &self.active {
+            Some(prev) if prev.self_floor == self_floor => prev.attempts.saturating_add(1),
+            _ => 1,
+        };
+        let shift = attempts.saturating_sub(1).min(4);
+        let delay = MERC_DOOR_BACKOFF_BASE
+            .saturating_mul(1u32 << shift)
+            .min(MERC_DOOR_BACKOFF_MAX);
+        self.active = Some(MercDoorBlock {
+            self_floor,
+            emp_floor,
+            door_opened_seq,
+            attempts,
+            retry_at: now + delay,
+        });
+        let should_notify = match self.last_notified {
+            Some((floor, at)) if floor == self_floor => {
+                now.saturating_duration_since(at) >= MERC_DOOR_ASK_COOLDOWN
+            }
+            _ => true,
+        };
+        if should_notify {
+            self.last_notified = Some((self_floor, now));
+            self.pending_notice = Some(merc_locked_door_notice(employer, dungeon, self_floor));
+        }
+        delay
+    }
+
+    fn take_notice(&mut self) -> Option<String> {
+        self.pending_notice.take()
+    }
+}
+
+fn merc_locked_door_notice(employer: &str, dungeon: Option<&str>, self_floor: i8) -> String {
+    let place = match (dungeon, self_floor < 0) {
+        (Some(name), true) => format!("on floor {} of {name}", self_floor.unsigned_abs()),
+        (None, true) => format!("on floor {}", self_floor.unsigned_abs()),
+        (Some(name), false) => format!("at {name}"),
+        (None, false) => "ahead".to_string(),
+    };
+    format!(
+        "[Mercenary] A locked door {place} blocks you from following {employer} (you hold no \
+         dungeon key). Send one short party_say message in {employer}'s language asking them to \
+         open the locked door — do not issue a move action."
+    )
+}
+
+async fn record_merc_locked_door(
+    state: &Arc<Mutex<SharedState>>,
+    wait: &Arc<std::sync::Mutex<MercDoorWait>>,
+    employer_name: &str,
+    dungeon_name: Option<&str>,
+) {
+    let (self_floor, emp_floor, door_opened_seq, fallback_dungeon) = {
+        let s = state.lock().await;
+        let emp_floor = s
+            .mercenary_employer_location()
+            .map(|(_, f)| f)
+            .unwrap_or(s.self_floor_level);
+        let fallback_dungeon = dungeon_name
+            .is_none()
+            .then(|| s.dungeon_here().map(|d| d.name.clone()))
+            .flatten();
+        (
+            s.self_floor_level,
+            emp_floor,
+            s.door_opened_seq,
+            fallback_dungeon,
+        )
+    };
+    let dungeon = dungeon_name.or(fallback_dungeon.as_deref());
+    let delay = wait.lock().unwrap().record_block(
+        self_floor,
+        emp_floor,
+        door_opened_seq,
+        employer_name,
+        dungeon,
+        Instant::now(),
+    );
+    warn!(
+        "Mercenary escort for {employer_name} blocked by locked door on floor {self_floor}; \
+         retrying in {}s",
+        delay.as_secs()
+    );
+}
+
 async fn tick_mercenary_duty(
     state: &Arc<Mutex<SharedState>>,
     in_combat: bool,
     last_ability_at: &mut Option<Instant>,
-) {
+    door_wait: &Arc<std::sync::Mutex<MercDoorWait>>,
+) -> Option<String> {
     enum MercFollow {
         Nearby(onlinerpg_shared::PlayerId),
         DungeonFloor {
@@ -2011,7 +2173,9 @@ async fn tick_mercenary_duty(
     }
 
     let can_cast = last_ability_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
-    let (ability, follow_action) = {
+    let mut pending_notice = None;
+    let mut checked_door_wait = false;
+    let (ability, follow) = {
         let s = state.lock().await;
         let ability = can_cast.then(|| s.mercenary_ability(in_combat)).flatten();
         let follow = if !in_combat {
@@ -2023,38 +2187,54 @@ async fn tick_mercenary_duty(
                 if running {
                     return None;
                 }
-                let kind = if s.nearby_players.contains_key(&post.employer_id) {
-                    MercFollow::Nearby(post.employer_id)
-                } else {
-                    let (emp_pos, emp_floor) = s.mercenary_employer_location()?;
-                    if emp_floor != s.self_floor_level && emp_floor < 0 {
-                        let dungeon_id = s
-                            .world_cache
-                            .read()
-                            .unwrap()
-                            .dungeon_at(emp_pos.x, emp_pos.z)
-                            .map(|d| d.id.clone());
-                        MercFollow::DungeonFloor {
-                            depth: i32::from(emp_floor.unsigned_abs()),
-                            goal_xz: Some((emp_pos.x, emp_pos.z)),
-                            dungeon_id,
-                        }
-                    } else if emp_floor >= 0 && s.self_floor_level < 0 {
-                        MercFollow::DungeonFloor {
-                            depth: 0,
-                            goal_xz: None,
-                            dungeon_id: None,
-                        }
-                    } else if emp_floor >= 0 && s.self_floor_level >= 0 {
-                        MercFollow::RemoteSurface {
-                            x: emp_pos.x,
-                            z: emp_pos.z,
-                            floor: onlinerpg_shared::dungeon::passability_floor_for_level(
-                                emp_floor,
-                            ),
-                        }
+                let (nearby, emp_pos, emp_floor) =
+                    if let Some(p) = s.nearby_players.get(&post.employer_id) {
+                        (true, p.position, p.floor_level)
                     } else {
+                        let (pos, floor) = s.party_positions.get(&post.employer_id).copied()?;
+                        if floor < 0 && floor == s.self_floor_level {
+                            return None;
+                        }
+                        (false, pos, floor)
+                    };
+                {
+                    let mut wait = door_wait.lock().unwrap();
+                    checked_door_wait = true;
+                    pending_notice = wait.take_notice();
+                    if wait.is_holding(
+                        s.self_floor_level,
+                        emp_floor,
+                        s.door_opened_seq,
+                        Instant::now(),
+                    ) {
                         return None;
+                    }
+                }
+                let kind = if nearby {
+                    MercFollow::Nearby(post.employer_id)
+                } else if emp_floor != s.self_floor_level && emp_floor < 0 {
+                    let dungeon_id = s
+                        .world_cache
+                        .read()
+                        .unwrap()
+                        .dungeon_at(emp_pos.x, emp_pos.z)
+                        .map(|d| d.id.clone());
+                    MercFollow::DungeonFloor {
+                        depth: i32::from(emp_floor.unsigned_abs()),
+                        goal_xz: Some((emp_pos.x, emp_pos.z)),
+                        dungeon_id,
+                    }
+                } else if emp_floor >= 0 && s.self_floor_level < 0 {
+                    MercFollow::DungeonFloor {
+                        depth: 0,
+                        goal_xz: None,
+                        dungeon_id: None,
+                    }
+                } else {
+                    MercFollow::RemoteSurface {
+                        x: emp_pos.x,
+                        z: emp_pos.z,
+                        floor: onlinerpg_shared::dungeon::passability_floor_for_level(emp_floor),
                     }
                 };
                 Some((post.employer_name.clone(), kind))
@@ -2075,10 +2255,19 @@ async fn tick_mercenary_duty(
         let _ = state.lock().await.send_background_command(cmd).await;
     }
 
-    if let Some((employer_name, kind)) = follow_action {
-        let task_state = Arc::clone(state);
-        let handle = match kind {
-            MercFollow::Nearby(employer_id) => tokio::spawn(async move {
+    if !checked_door_wait {
+        pending_notice = door_wait.lock().unwrap().take_notice();
+    }
+    let Some((employer_name, kind)) = follow else {
+        return pending_notice;
+    };
+
+    let task_state = Arc::clone(state);
+    let handle = match kind {
+        MercFollow::Nearby(employer_id) => {
+            let task_wait = Arc::clone(door_wait);
+            let task_employer = employer_name.clone();
+            tokio::spawn(async move {
                 loop {
                     let still_hired = task_state
                         .lock()
@@ -2091,7 +2280,13 @@ async fn tick_mercenary_duty(
                     }
                     match combat::follow_player(&task_state, &employer_id, Some(true)).await {
                         combat::ChaseResult::InRange => {
+                            task_wait.lock().unwrap().clear_active();
                             tokio::time::sleep(Duration::from_millis(1000)).await;
+                        }
+                        combat::ChaseResult::Lost(walk::LostReason::LockedDoor) => {
+                            record_merc_locked_door(&task_state, &task_wait, &task_employer, None)
+                                .await;
+                            break;
                         }
                         combat::ChaseResult::Lost(_) | combat::ChaseResult::Error => {
                             tokio::time::sleep(Duration::from_millis(1000)).await;
@@ -2099,30 +2294,51 @@ async fn tick_mercenary_duty(
                         }
                     }
                 }
-            }),
-            MercFollow::DungeonFloor {
-                depth,
-                goal_xz,
-                dungeon_id,
-            } => tokio::spawn(async move {
-                let _ = execute::move_to_dungeon_floor(
+            })
+        }
+        MercFollow::DungeonFloor {
+            depth,
+            goal_xz,
+            dungeon_id,
+        } => {
+            let task_wait = Arc::clone(door_wait);
+            let task_employer = employer_name.clone();
+            tokio::spawn(async move {
+                let (res, dungeon_name) = execute::escort_to_dungeon_floor(
                     &task_state,
-                    Some(depth),
+                    depth,
                     goal_xz,
                     dungeon_id.as_deref(),
                     Some(true),
-                    false,
                 )
                 .await;
-                tokio::time::sleep(Duration::from_millis(800)).await;
-            }),
-            MercFollow::RemoteSurface { x, z, floor } => tokio::spawn(async move {
-                let _ = movement::execute_move(&task_state, x, z, floor, Some(true), None).await;
-                tokio::time::sleep(Duration::from_millis(800)).await;
-            }),
-        };
-        state.lock().await.follow_task = Some((employer_name, handle));
-    }
+                match res {
+                    movement::MoveResult::Arrived => {
+                        task_wait.lock().unwrap().clear_all();
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                    }
+                    movement::MoveResult::Blocked(walk::LostReason::LockedDoor) => {
+                        record_merc_locked_door(
+                            &task_state,
+                            &task_wait,
+                            &task_employer,
+                            dungeon_name.as_deref(),
+                        )
+                        .await;
+                    }
+                    _ => {
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                    }
+                }
+            })
+        }
+        MercFollow::RemoteSurface { x, z, floor } => tokio::spawn(async move {
+            let _ = movement::execute_move(&task_state, x, z, floor, Some(true), None).await;
+            tokio::time::sleep(Duration::from_millis(800)).await;
+        }),
+    };
+    state.lock().await.follow_task = Some((employer_name, handle));
+    pending_notice
 }
 
 /// Grace period between noticing our own death and requesting respawn.
@@ -2912,5 +3128,113 @@ mod run_actions_tests {
             events.iter().any(|e| e.contains("not available")),
             "{events:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod merc_door_wait_tests {
+    use super::*;
+
+    #[test]
+    fn backs_off_exponentially_and_rate_limits_employer_notice() {
+        let mut wait = MercDoorWait::default();
+        let t0 = Instant::now();
+
+        let d1 = wait.record_block(-10, -11, 5, "기사왕", Some("Sundered Bastion"), t0);
+        assert_eq!(d1, Duration::from_secs(10));
+        let notice = wait.take_notice().expect("first block notifies employer");
+        assert!(notice.contains("floor 10 of Sundered Bastion"));
+        assert!(notice.contains("기사왕"));
+        assert!(notice.contains("party_say"));
+        assert!(wait.is_holding(-10, -11, 5, t0 + Duration::from_secs(9)));
+        assert!(!wait.is_holding(-10, -11, 5, t0 + Duration::from_secs(10)));
+
+        let t1 = t0 + Duration::from_secs(10);
+        let d2 = wait.record_block(-10, -11, 5, "기사왕", Some("Sundered Bastion"), t1);
+        assert_eq!(d2, Duration::from_secs(20));
+        assert!(wait.take_notice().is_none());
+
+        let t2 = t1 + Duration::from_secs(20);
+        let d3 = wait.record_block(-10, -11, 5, "기사왕", Some("Sundered Bastion"), t2);
+        assert_eq!(d3, Duration::from_secs(40));
+        assert!(wait.take_notice().is_none());
+
+        let t3 = t2 + Duration::from_secs(40);
+        let d4 = wait.record_block(-10, -11, 5, "기사왕", Some("Sundered Bastion"), t3);
+        assert_eq!(d4, Duration::from_secs(60));
+        assert!(wait.take_notice().is_none());
+
+        let t4 = t0 + MERC_DOOR_ASK_COOLDOWN;
+        let d5 = wait.record_block(-10, -11, 5, "기사왕", Some("Sundered Bastion"), t4);
+        assert_eq!(d5, Duration::from_secs(60));
+        assert!(wait.take_notice().is_some());
+    }
+
+    #[test]
+    fn door_open_wakes_immediately_without_re_notifying_same_floor() {
+        let mut wait = MercDoorWait::default();
+        let t0 = Instant::now();
+
+        wait.record_block(-10, -11, 5, "기사왕", Some("Sundered Bastion"), t0);
+        assert!(wait.take_notice().is_some());
+
+        assert!(wait.is_holding(-10, -12, 5, t0 + Duration::from_secs(2)));
+        assert!(!wait.is_holding(-10, -11, 6, t0 + Duration::from_secs(2)));
+
+        let d = wait.record_block(
+            -10,
+            -11,
+            6,
+            "기사왕",
+            Some("Sundered Bastion"),
+            t0 + Duration::from_secs(3),
+        );
+        assert_eq!(d, Duration::from_secs(10));
+        assert!(wait.take_notice().is_none());
+    }
+
+    #[test]
+    fn employer_return_or_floor_change_clears_wait_and_resets_notice_for_new_floor() {
+        let mut wait = MercDoorWait::default();
+        let t0 = Instant::now();
+
+        wait.record_block(-10, -11, 5, "기사왕", Some("Sundered Bastion"), t0);
+        assert!(wait.take_notice().is_some());
+        assert!(!wait.is_holding(-10, -10, 5, t0 + Duration::from_secs(1)));
+
+        wait.record_block(
+            -10,
+            -11,
+            5,
+            "기사왕",
+            Some("Sundered Bastion"),
+            t0 + Duration::from_secs(2),
+        );
+        assert!(!wait.is_holding(-15, -16, 5, t0 + Duration::from_secs(3)));
+        wait.record_block(
+            -15,
+            -16,
+            5,
+            "기사왕",
+            Some("Sundered Bastion"),
+            t0 + Duration::from_secs(4),
+        );
+        assert!(wait.take_notice().is_some());
+    }
+
+    #[test]
+    fn door_state_open_increments_door_opened_seq() {
+        let (mut s, _rx) = crate::state::tests::test_state();
+        assert_eq!(s.door_opened_seq, 0);
+        s.push_event(onlinerpg_shared::ServerMessage::DoorState {
+            door: "dungeon:sundered_bastion:10:1".to_string(),
+            is_open: Some(false),
+        });
+        assert_eq!(s.door_opened_seq, 0);
+        s.push_event(onlinerpg_shared::ServerMessage::DoorState {
+            door: "dungeon:sundered_bastion:10:1".to_string(),
+            is_open: Some(true),
+        });
+        assert_eq!(s.door_opened_seq, 1);
     }
 }
