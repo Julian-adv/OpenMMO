@@ -7,9 +7,12 @@
 
 ## Skeleton Crypt — 티어 4
 
-- 입구: `world(-1064, 0.95, 4248)`, 서쪽 도로를 향하는 입구(`entranceDir=w`). 20층, 최종 보스 `skeleton_knight`(레벨 25·HP 350).
-- 1–5층: 잊힌 망자(Forgotten Dead, `skeleton_weak`, 레벨 8·HP 40·방어 14·피해 3d6). 기존 Skeleton 모델·애니메이션·소리를 재사용한다.
-- 6–10층: 기존 Skeleton만 배치한다(기본 레벨 16·방어 20·명중 보너스 +20·피해 6d8, 깊이 보정 적용). 11–15층: Skeleton과 Skeleton Warrior(가중치 3:2). 16–20층: Skeleton Warrior. 기사는 20층에 한 마리만 배치한다. 모두 선공형이다.
+- 입구: `world(-1064, 0.95, 4248)`, 서쪽 도로를 향하는 입구(`entranceDir=w`). 20층, 최종 보스 `skeleton_knight`(레벨 27·HP 350).
+- `spawnGroup=skeleton`, `depthOffset=4`, `levelCap=27`을 사용한다(Bone Ossuary와 동일 난이도). 모두 선공형이다.
+  - 1–5층: `skeleton_weak`·`skeleton`(가중치 2:1).
+  - 6–10층: `skeleton`·`skeleton_warrior`(2:1).
+  - 11–15층: `skeleton`·`skeleton_warrior`(1:3).
+  - 16–20층: `skeleton_warrior`(레벨 27). 보스 `skeleton_knight`는 20층에 한 마리(레벨 27).
 - `dungeons.csv`의 `spawnGroup=skeleton`과 `dungeon_spawns.csv`의 `group`으로 전용 몬스터 풀을 연결한다. 빈 그룹은 기존 던전의 공용 풀이다.
 - 5·10·15·20층 문에 각각 `skeleton_key_5/10/15/20`을 사용한다. 각 문 바로 앞 네 층에서 기존 확률(몬스터 5%, 잡동사니 1%)로 열쇠를 얻는다.
 - 최종 상자: 확정 보상 없음, 전용 롤 `breastplate`·`great_sword` 각 50%·`crypt_warbow` 20%, `plate_helmet`·`plate_gauntlets` 각 30%, 하위 티어 장비 각 10%, 10,000–30,000c. 20층 열쇠를 포함해 소지한 해당 던전 열쇠를 소모한다. 캐릭터별 게임 하룻밤 1회이며 보스 생사는 무관하다.
@@ -27,11 +30,7 @@ node tools/reserve-dungeon-land.mjs --dungeon skeleton_crypt --ownership /tmp/ow
 ## Bone Ossuary — 티어 4
 
 - 입구: `world(-1880, 1.35, 4280)`, 남향(`entranceDir=s`). Aldermark 북서쪽 약 614m, 80×80m 범위 지형은 0.55–1.70m로 입구 높이 − 1m 이상이다. 20층, 최종 보스 `skeleton_knight`.
-- `spawnGroup=ossuary`, `depthOffset=4`, `levelCap=27`로 Skeleton Crypt보다 약간 어렵게 구성한다.
-  - 1–5층: `skeleton_weak`·`skeleton`(가중치 2:1).
-  - 6–10층: `skeleton`·`skeleton_warrior`(2:1).
-  - 11–15층: `skeleton`·`skeleton_warrior`(1:3).
-  - 16–20층: `skeleton_warrior`(레벨 27). 보스 `skeleton_knight`도 레벨 27.
+- `spawnGroup=skeleton`, `depthOffset=4`, `levelCap=27`로 Skeleton Crypt와 동일한 난이도 구성을 공유한다.
 - 5·10·15·20층 문에 전용 열쇠 `ossuary_key_5…20`을 사용한다(기존 열쇠 아이콘·모델 재사용).
 - 최종 상자: Skeleton Crypt와 독립된 밤당 1회 상자이며, 확정 보상 없이 전용 롤 `breastplate`·`great_sword` 각 50%·`crypt_warbow` 20%, 티어 4 공용 풀·하위 티어 이월, 10,000–30,000c.
 - `r-02_+04` 지역에 들어가므로 운영 반영 시 최신 `land_plots` 추출본으로 `node tools/reserve-dungeon-land.mjs --dungeon bone_ossuary --ownership /tmp/owned-plots.json --apply`를 실행한다.

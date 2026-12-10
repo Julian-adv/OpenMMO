@@ -101,8 +101,8 @@ fn skeleton_crypt_has_twenty_floors_and_its_own_monsters() {
         1
     );
     let bosses = bosses_with_allowed_spawns(&floors, |depth| match depth {
-        1..=5 => &["skeleton_weak"],
-        6..=10 => &["skeleton"],
+        1..=5 => &["skeleton_weak", "skeleton"],
+        6..=10 => &["skeleton", "skeleton_warrior"],
         11..=15 => &["skeleton", "skeleton_warrior"],
         _ => &["skeleton_warrior"],
     });

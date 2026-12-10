@@ -10,19 +10,21 @@ async fn skeleton_crypt_early_floors_spawn_weaker_skeletons() {
     assert_eq!(weak.damage_roll(), "2d6");
     assert_eq!(regular.guard, 20);
     assert_eq!(regular.damage_roll(), "3d6");
-    for (depth, expected_type, expected_level, expected_health) in [
-        (1, "skeleton_weak", 8, 40),
-        (5, "skeleton_weak", 8, 40),
-        (6, "skeleton", 17, 77),
-        (10, "skeleton", 19, 86),
+    for (depth, allowed) in [
+        (1, &["skeleton_weak", "skeleton"][..]),
+        (5, &["skeleton_weak", "skeleton"][..]),
+        (6, &["skeleton", "skeleton_warrior"][..]),
+        (10, &["skeleton", "skeleton_warrior"][..]),
     ] {
         let monsters = floor_monsters(&game_state, "skeleton_crypt", depth).await;
         assert!(!monsters.is_empty());
         for monster in monsters {
-            assert_eq!(monster.monster_type, expected_type);
-            assert_eq!(monster.level_override, Some(expected_level));
-            assert_eq!(monster.health, expected_health);
-            assert_eq!(monster.max_health, expected_health);
+            assert!(
+                allowed.contains(&monster.monster_type.as_str()),
+                "unexpected {} on floor {}",
+                monster.monster_type,
+                depth
+            );
             assert!(monster.aggressive);
         }
     }
@@ -68,7 +70,7 @@ async fn skeleton_crypt_spawns_its_boss_and_rewards_every_floor_key() {
         let monsters = game_state.monsters.read().await;
         let boss = monsters.get(&boss_id).unwrap();
         assert_eq!(boss.monster_type, "skeleton_knight");
-        assert_eq!(boss.level_override, Some(25));
+        assert_eq!(boss.level_override, Some(27));
         assert_eq!(boss.health, 350);
         assert_eq!(boss.max_health, 350);
         assert!(boss.aggressive);
@@ -123,31 +125,38 @@ async fn skeleton_crypt_spawns_its_boss_and_rewards_every_floor_key() {
 }
 
 #[tokio::test]
-async fn bone_ossuary_spawns_harder_skeletons_with_independent_keys_and_half_signature_rolls() {
+async fn bone_ossuary_matches_skeleton_crypt_difficulty_with_independent_keys_and_half_signature_rolls(
+) {
     let game_state = make_test_game_state("bone_ossuary_spawns");
+    let crypt = game_state.dungeon_defs.get("skeleton_crypt").unwrap();
     let ossuary = game_state.dungeon_defs.get("bone_ossuary").unwrap();
     assert_eq!(ossuary.key_prefix, "ossuary_key");
+    assert_eq!(ossuary.spawn_group, crypt.spawn_group);
+    assert_eq!(ossuary.depth_offset, crypt.depth_offset);
+    assert_eq!(ossuary.level_cap, crypt.level_cap);
     let chances = chest_chances(&game_state, "bone_ossuary");
     assert_eq!(chances, chest_chances(&game_state, "skeleton_crypt"));
     assert_eq!(chances["breastplate"], 0.5);
     assert_eq!(chances["great_sword"], 0.5);
     assert_eq!(chances["crypt_warbow"], 0.2);
 
-    let floor_16 = floor_monsters(&game_state, "bone_ossuary", 16).await;
-    assert!(!floor_16.is_empty());
-    for monster in floor_16 {
-        assert_eq!(monster.monster_type, "skeleton_warrior");
-        assert_eq!(monster.level_override, Some(27));
-        assert_eq!(monster.max_health, 122);
-    }
+    for dungeon_id in ["skeleton_crypt", "bone_ossuary"] {
+        let floor_16 = floor_monsters(&game_state, dungeon_id, 16).await;
+        assert!(!floor_16.is_empty());
+        for monster in floor_16 {
+            assert_eq!(monster.monster_type, "skeleton_warrior");
+            assert_eq!(monster.level_override, Some(27));
+            assert_eq!(monster.max_health, 122);
+        }
 
-    let floor_20 = floor_monsters(&game_state, "bone_ossuary", 20).await;
-    let boss = floor_20
-        .iter()
-        .find(|m| m.monster_type == "skeleton_knight")
-        .expect("bone_ossuary spawns skeleton_knight boss on floor 20");
-    assert_eq!(boss.level_override, Some(27));
-    assert_eq!(boss.max_health, 350);
+        let floor_20 = floor_monsters(&game_state, dungeon_id, 20).await;
+        let boss = floor_20
+            .iter()
+            .find(|m| m.monster_type == "skeleton_knight")
+            .unwrap_or_else(|| panic!("{dungeon_id} spawns skeleton_knight boss on floor 20"));
+        assert_eq!(boss.level_override, Some(27));
+        assert_eq!(boss.max_health, 350);
+    }
 }
 
 #[tokio::test]
