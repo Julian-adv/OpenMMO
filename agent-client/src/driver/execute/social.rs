@@ -6,7 +6,9 @@ use crate::state::SharedState;
 use onlinerpg_shared::ClientMessage;
 
 use super::super::action::AgentAction;
-use super::{send_or_log, wait_for_teleport, walk_then_send, TurnCtx, BOARD_REACH_SEARCH_M};
+use super::{
+    send_and_wait, send_or_log, wait_for_teleport, walk_then_send, TurnCtx, BOARD_REACH_SEARCH_M,
+};
 
 pub(super) async fn try_handle(
     state: &Arc<Mutex<SharedState>>,
@@ -89,33 +91,47 @@ pub(super) async fn try_handle(
             if let Some((object_id, at, floor_level)) = rack {
                 let cmd = ClientMessage::WatchRackUse { object_id };
                 let failure = "[Watch] You could not get to the gear rack";
-                walk_then_send(state, at, floor_level, None, cmd, failure).await;
+                walk_then_send(state, at, floor_level, None, cmd, failure, |s| {
+                    s.social_replies
+                        .wrapping_add(s.inventory_replies)
+                        .wrapping_add(s.system_message_replies)
+                })
+                .await;
             }
         }
         AgentAction::WatchWork | AgentAction::WatchAccept => {
-            let mut s = state.lock().await;
-            let Some(npc_player_id) = s.nearby_guard_captain() else {
-                s.push_agent_event(
-                    "[Watch] Captain Karl is not in sight; go to his post in Aldermark first."
-                        .to_string(),
-                );
-                return true;
-            };
-            let cmd = match (action, s.watch_offered.take()) {
-                (AgentAction::WatchWork, _) => ClientMessage::WatchShiftVisit { npc_player_id },
-                (_, Some(sergeant)) => ClientMessage::WatchShiftAccept {
-                    npc_player_id,
-                    sergeant,
-                },
-                (_, None) => {
+            let cmd = {
+                let mut s = state.lock().await;
+                let Some(npc_player_id) = s.nearby_guard_captain() else {
                     s.push_agent_event(
-                        "[Watch] Captain Karl has put no terms to you; ask with watch_work first."
+                        "[Watch] Captain Karl is not in sight; go to his post in Aldermark first."
                             .to_string(),
                     );
                     return true;
+                };
+                match (action, s.watch_offered.take()) {
+                    (AgentAction::WatchWork, _) => {
+                        Some(ClientMessage::WatchShiftVisit { npc_player_id })
+                    }
+                    (_, Some(sergeant)) => Some(ClientMessage::WatchShiftAccept {
+                        npc_player_id,
+                        sergeant,
+                    }),
+                    (_, None) => {
+                        s.push_agent_event(
+                            "[Watch] Captain Karl has put no terms to you; ask with watch_work first."
+                                .to_string(),
+                        );
+                        None
+                    }
                 }
             };
-            send_or_log(&mut s, cmd, action.label()).await;
+            if let Some(cmd) = cmd {
+                send_and_wait(state, cmd, action.label(), |s| {
+                    s.social_replies.wrapping_add(s.system_message_replies)
+                })
+                .await;
+            }
         }
         AgentAction::PartyAccept { player } | AgentAction::PartyDecline { player } => {
             let accept = matches!(action, AgentAction::PartyAccept { .. });

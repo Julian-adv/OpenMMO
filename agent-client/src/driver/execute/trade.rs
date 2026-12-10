@@ -7,7 +7,7 @@ use crate::state::{PlayerTradePrice, PlayerTradeTerms, SharedState};
 
 use super::super::action::AgentAction;
 use super::super::combat::approach_player;
-use super::{resolve_bag_lines, send_or_log, wait_until, TurnCtx};
+use super::{resolve_bag_lines, send_or_log, wait_for_answer, wait_until, TurnCtx};
 
 pub(super) async fn try_handle(
     state: &Arc<Mutex<SharedState>>,
@@ -159,7 +159,12 @@ pub(super) async fn try_handle(
                 amount: *amount,
                 song: None,
             };
-            send_or_log(&mut s, cmd, "tip").await;
+            let answered = |s: &SharedState| s.gold_replies.wrapping_add(s.system_message_replies);
+            let seen = answered(&s);
+            if send_or_log(&mut s, cmd, "tip").await {
+                drop(s);
+                wait_for_answer(state, seen, answered).await;
+            }
         }
         AgentAction::Sell {
             item,
@@ -188,10 +193,7 @@ pub(super) async fn try_handle(
             };
             let total: u32 = lines.iter().map(|l| l.qty).sum();
             let before_gold = s.self_gold;
-            let seen_inv = s.inventory_replies;
-            let seen_gold = s.gold_replies;
-            let seen_trade_err = s.trade_error_replies;
-            let seen_sys = s.system_message_replies;
+            let seen = TradeReplyMark::capture(&s);
             let cmd = onlinerpg_shared::ClientMessage::SellItems {
                 merchant_player_id: merchant_id,
                 items: lines.clone(),
@@ -205,45 +207,25 @@ pub(super) async fn try_handle(
                 lines.len()
             );
             drop(s);
-            let sold =
-                |s: &SharedState| s.inventory_replies != seen_inv && s.gold_replies != seen_gold;
-            wait_until(state, |s| {
-                sold(s)
-                    || s.trade_error_replies != seen_trade_err
-                    || s.system_message_replies != seen_sys
-                    || s.is_dead()
-            })
-            .await;
+            wait_for_trade_reply(state, seen).await;
             let mut s = state.lock().await;
-            if s.inventory_replies != seen_inv {
+            if s.inventory_replies != seen.inv {
                 ctx.spent_units.clear();
             }
-            if sold(&s) {
+            if seen.settled(&s) {
                 let item_label = if total > 1 {
                     format!("{def_id} x{total}")
                 } else {
                     def_id
                 };
-                let payout = match (before_gold, s.self_gold) {
-                    (Some(before), Some(after)) if after > before => format!(
-                        "+{}, gold: {}",
-                        crate::shop_info::format_price(after - before),
-                        crate::shop_info::format_price(after)
-                    ),
-                    (_, Some(after)) => {
-                        format!("gold: {}", crate::shop_info::format_price(after))
-                    }
-                    _ => String::new(),
-                };
+                let payout = format_gold_delta(before_gold, s.self_gold);
                 let note = if payout.is_empty() {
                     format!("[Sold] {item_label} → {merchant_name}")
                 } else {
                     format!("[Sold] {item_label} → {merchant_name} ({payout})")
                 };
                 s.push_agent_event(note);
-            } else if s.trade_error_replies == seen_trade_err
-                && s.system_message_replies == seen_sys
-            {
+            } else if !seen.errored(&s) {
                 ctx.spend_lines(&lines);
             }
         }
@@ -264,12 +246,30 @@ pub(super) async fn try_handle(
                 .to_string();
             let cmd = onlinerpg_shared::ClientMessage::BuyItem {
                 merchant_player_id: merchant_id,
-                item_def_id: def_id,
+                item_def_id: def_id.clone(),
             };
             let mut s = state.lock().await;
-            if send_or_log(&mut s, cmd, "buy").await {
-                s.clear_pushed_trade(&merchant_id);
-                info!("Agent buying {item} from {merchant_name}");
+            let before_gold = s.self_gold;
+            let seen = TradeReplyMark::capture(&s);
+            if !send_or_log(&mut s, cmd, "buy").await {
+                return true;
+            }
+            s.clear_pushed_trade(&merchant_id);
+            info!("Agent buying {def_id} from {merchant_name}");
+            drop(s);
+            wait_for_trade_reply(state, seen).await;
+            let mut s = state.lock().await;
+            if s.inventory_replies != seen.inv {
+                ctx.spent_units.clear();
+            }
+            if seen.settled(&s) {
+                let cost = format_gold_delta(before_gold, s.self_gold);
+                let note = if cost.is_empty() {
+                    format!("[Bought] {def_id} ← {merchant_name}")
+                } else {
+                    format!("[Bought] {def_id} ← {merchant_name} ({cost})")
+                };
+                s.push_agent_event(note);
             }
         }
         AgentAction::Buyback {
@@ -312,18 +312,84 @@ pub(super) async fn try_handle(
                     return true;
                 }
             };
+            let before_gold = s.self_gold;
+            let seen = TradeReplyMark::capture(&s);
             let cmd = onlinerpg_shared::ClientMessage::BuybackItem {
                 merchant_player_id: merchant_id,
                 entry_id,
             };
-            if send_or_log(&mut s, cmd, "buyback").await {
-                s.clear_pushed_trade(&merchant_id);
-                info!("Agent buying back {want} [entry {entry_id}] from {merchant_name}");
+            if !send_or_log(&mut s, cmd, "buyback").await {
+                return true;
+            }
+            s.clear_pushed_trade(&merchant_id);
+            info!("Agent buying back {want} [entry {entry_id}] from {merchant_name}");
+            drop(s);
+            wait_for_trade_reply(state, seen).await;
+            let mut s = state.lock().await;
+            if s.inventory_replies != seen.inv {
+                ctx.spent_units.clear();
+            }
+            if seen.settled(&s) {
+                let cost = format_gold_delta(before_gold, s.self_gold);
+                let note = if cost.is_empty() {
+                    format!("[Buyback] {want} ← {merchant_name}")
+                } else {
+                    format!("[Buyback] {want} ← {merchant_name} ({cost})")
+                };
+                s.push_agent_event(note);
             }
         }
         _ => return false,
     }
     true
+}
+
+#[derive(Clone, Copy)]
+struct TradeReplyMark {
+    inv: u64,
+    gold: u64,
+    trade_err: u64,
+    sys: u64,
+}
+
+impl TradeReplyMark {
+    fn capture(s: &SharedState) -> Self {
+        Self {
+            inv: s.inventory_replies,
+            gold: s.gold_replies,
+            trade_err: s.trade_error_replies,
+            sys: s.system_message_replies,
+        }
+    }
+
+    fn settled(self, s: &SharedState) -> bool {
+        s.inventory_replies != self.inv && s.gold_replies != self.gold
+    }
+
+    fn errored(self, s: &SharedState) -> bool {
+        s.trade_error_replies != self.trade_err || s.system_message_replies != self.sys
+    }
+}
+
+async fn wait_for_trade_reply(state: &Arc<Mutex<SharedState>>, seen: TradeReplyMark) {
+    wait_until(state, |s| seen.settled(s) || seen.errored(s) || s.is_dead()).await;
+}
+
+fn format_gold_delta(before: Option<i64>, after: Option<i64>) -> String {
+    match (before, after) {
+        (Some(before), Some(after)) if after > before => format!(
+            "+{}, gold: {}",
+            crate::shop_info::format_price(after - before),
+            crate::shop_info::format_price(after)
+        ),
+        (Some(before), Some(after)) if after < before => format!(
+            "-{}, gold: {}",
+            crate::shop_info::format_price(before - after),
+            crate::shop_info::format_price(after)
+        ),
+        (_, Some(after)) => format!("gold: {}", crate::shop_info::format_price(after)),
+        _ => String::new(),
+    }
 }
 
 async fn start_player_trade(

@@ -14,8 +14,8 @@ use super::super::action::{
 };
 use super::super::combat::walk_to_point;
 use super::{
-    resolve_bag_lines, resolve_qty_lines, send_or_log, wait_for_answer, walk_then_send, TurnCtx,
-    BOARD_ARRIVE_M, BOARD_REACH_SEARCH_M,
+    resolve_bag_lines, resolve_qty_lines, send_and_wait, send_or_log, wait_for_answer,
+    walk_then_send, TurnCtx, BOARD_ARRIVE_M, BOARD_REACH_SEARCH_M,
 };
 
 const MAID_FURNITURE_REACH_M: f32 = 3.0;
@@ -31,23 +31,43 @@ pub(super) async fn try_handle(
     }
 
     if is_maid_action(action) {
-        let mut s = state.lock().await;
-        match maid_command(&s, action) {
-            Ok(cmd) => {
-                send_or_log(&mut s, cmd, action.label()).await;
+        let cmd = {
+            let mut s = state.lock().await;
+            match maid_command(&s, action) {
+                Ok(cmd) => Some(cmd),
+                Err(reason) => {
+                    s.push_agent_event(format!("[Maid] {reason}"));
+                    None
+                }
             }
-            Err(reason) => s.push_agent_event(format!("[Maid] {reason}")),
+        };
+        if let Some(cmd) = cmd {
+            send_and_wait(state, cmd, action.label(), |s| {
+                s.maid_replies
+                    .wrapping_add(s.inventory_replies)
+                    .wrapping_add(s.system_message_replies)
+            })
+            .await;
         }
         return true;
     }
 
     if let AgentAction::BuyFurniture { item, quantity } = action {
-        let mut s = state.lock().await;
-        match buy_furniture_command(&s, item, *quantity) {
-            Ok(cmd) => {
-                send_or_log(&mut s, cmd, action.label()).await;
+        let cmd = {
+            let mut s = state.lock().await;
+            match buy_furniture_command(&s, item, *quantity) {
+                Ok(cmd) => Some(cmd),
+                Err(reason) => {
+                    s.push_agent_event(format!("[FurnitureFailed] {reason}"));
+                    None
+                }
             }
-            Err(reason) => s.push_agent_event(format!("[FurnitureFailed] {reason}")),
+        };
+        if let Some(cmd) = cmd {
+            send_and_wait(state, cmd, action.label(), |s| {
+                s.furniture_replies.wrapping_add(s.system_message_replies)
+            })
+            .await;
         }
         return true;
     }
@@ -64,14 +84,25 @@ pub(super) async fn try_handle(
         let res =
             place_furniture_command(state, item, *x, *z, *y, *rotation, *floor, &ctx.spent_units)
                 .await;
-        let mut s = state.lock().await;
         match res {
             Ok((instance_id, cmd)) => {
-                if send_or_log(&mut s, cmd, action.label()).await {
-                    *ctx.spent_units.entry(instance_id).or_default() += 1;
+                let seen_inv = state.lock().await.inventory_replies;
+                if send_and_wait(state, cmd, action.label(), |s| {
+                    s.furniture_replies.wrapping_add(s.system_message_replies)
+                })
+                .await
+                {
+                    if state.lock().await.inventory_replies != seen_inv {
+                        ctx.spent_units.clear();
+                    } else {
+                        *ctx.spent_units.entry(instance_id).or_default() += 1;
+                    }
                 }
             }
-            Err(reason) => s.push_agent_event(format!("[FurnitureFailed] {reason}")),
+            Err(reason) => state
+                .lock()
+                .await
+                .push_agent_event(format!("[FurnitureFailed] {reason}")),
         }
         return true;
     }
@@ -136,7 +167,10 @@ pub(super) async fn try_handle(
                     format!("[BoardFailed] You could not get to family notice board {furniture_id}")
                 }
             };
-            walk_then_send(state, pos, floor_level, sprint, cmd, &failure).await;
+            walk_then_send(state, pos, floor_level, sprint, cmd, &failure, |s| {
+                s.board_replies.wrapping_add(s.system_message_replies)
+            })
+            .await;
         }
         return true;
     }
@@ -178,6 +212,7 @@ pub(super) async fn try_handle(
                 sprint,
                 cmd,
                 "[MailFailed] You could not get to the mailbox",
+                |s| s.mail_replies.wrapping_add(s.system_message_replies),
             )
             .await;
         }
@@ -696,23 +731,6 @@ async fn place_furniture_command(
 }
 
 const MAX_FENCE_LINE: u32 = 64;
-
-async fn send_and_wait(
-    state: &Arc<Mutex<SharedState>>,
-    cmd: ClientMessage,
-    label: &str,
-    answered: impl Fn(&SharedState) -> u64,
-) {
-    let seen = {
-        let mut s = state.lock().await;
-        let seen = answered(&s);
-        if !send_or_log(&mut s, cmd, label).await {
-            return;
-        }
-        seen
-    };
-    wait_for_answer(state, seen, answered).await;
-}
 
 fn parse_fence_edges(
     args: &FenceEditArgs,

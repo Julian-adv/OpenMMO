@@ -11,7 +11,8 @@ use super::super::combat::{chest_arrive_range, walk_to_ground_item, walk_to_poin
 use super::super::walk::LostReason;
 use super::trade::reach_merchant;
 use super::{
-    resolve_bag_lines, send_or_log, wait_for_answer, wait_for_teleport, wait_until, TurnCtx,
+    resolve_bag_lines, send_and_wait, send_or_log, wait_for_answer, wait_for_teleport, wait_until,
+    TurnCtx,
 };
 
 const PICKUP_GRAB_DELAY_MS: u64 = 700;
@@ -26,16 +27,25 @@ pub(super) async fn try_handle(
 ) -> bool {
     match action {
         AgentAction::DeleteBookmark { name } => {
-            let mut s = state.lock().await;
-            let id = match resolve_bookmark_ref(&s, name) {
-                Ok(id) => id,
-                Err(reason) => {
-                    s.push_agent_event(format!("[BookmarkFailed] {reason}."));
-                    return true;
+            let id = {
+                let mut s = state.lock().await;
+                match resolve_bookmark_ref(&s, name) {
+                    Ok(id) => Some(id),
+                    Err(reason) => {
+                        s.push_agent_event(format!("[BookmarkFailed] {reason}."));
+                        None
+                    }
                 }
             };
-            let cmd = onlinerpg_shared::ClientMessage::DeleteBookmark { id };
-            send_or_log(&mut s, cmd, "delete_bookmark").await;
+            if let Some(id) = id {
+                send_and_wait(
+                    state,
+                    onlinerpg_shared::ClientMessage::DeleteBookmark { id },
+                    "delete_bookmark",
+                    |s| s.bookmark_replies.wrapping_add(s.system_message_replies),
+                )
+                .await;
+            }
         }
         AgentAction::BlessScrolls { qty } => {
             let blesser = onlinerpg_shared::family::MERGER_OFFICIANT;
@@ -44,19 +54,28 @@ pub(super) async fn try_handle(
             else {
                 return true;
             };
-            let mut s = state.lock().await;
-            let quantity = qty.unwrap_or_else(|| s.plain_teleport_scrolls());
-            if quantity == 0 {
-                s.push_agent_event(
-                    "[BlessFailed] You carry no plain Scroll of Teleportation.".to_string(),
-                );
-                return true;
-            }
-            let cmd = onlinerpg_shared::ClientMessage::BlessScrolls {
-                npc_player_id,
-                quantity,
+            let quantity = {
+                let mut s = state.lock().await;
+                let quantity = qty.unwrap_or_else(|| s.plain_teleport_scrolls());
+                if quantity == 0 {
+                    s.push_agent_event(
+                        "[BlessFailed] You carry no plain Scroll of Teleportation.".to_string(),
+                    );
+                }
+                quantity
             };
-            send_or_log(&mut s, cmd, "bless_scrolls").await;
+            if quantity > 0 {
+                send_and_wait(
+                    state,
+                    onlinerpg_shared::ClientMessage::BlessScrolls {
+                        npc_player_id,
+                        quantity,
+                    },
+                    "bless_scrolls",
+                    |s| s.bless_replies.wrapping_add(s.system_message_replies),
+                )
+                .await;
+            }
         }
         AgentAction::Use {
             item,
@@ -148,6 +167,13 @@ pub(super) async fn try_handle(
                 && (onlinerpg_shared::landscaping::is_landscaping_item(&def_id)
                     || def_id == onlinerpg_shared::fence::ITEM_ID))
                 .then(|| landscaping_answered(&s));
+            let default_answered = |s: &SharedState| {
+                s.inventory_replies
+                    .wrapping_add(s.stall_replies)
+                    .wrapping_add(s.social_replies)
+                    .wrapping_add(s.system_message_replies)
+            };
+            let default_seen = default_answered(&s);
             if !send_or_log(&mut s, cmd, "use action").await {
                 return true;
             }
@@ -167,6 +193,9 @@ pub(super) async fn try_handle(
             } else if let Some(seen) = landscaping_seen {
                 drop(s);
                 wait_for_answer(state, seen, landscaping_answered).await;
+            } else {
+                drop(s);
+                wait_for_answer(state, default_seen, default_answered).await;
             }
         }
         AgentAction::Drop { item, qty } => {
@@ -185,45 +214,70 @@ pub(super) async fn try_handle(
                 }
             };
             let total: u32 = lines.iter().map(|l| l.qty).sum();
+            let seen_inv = s.inventory_replies;
+            let seen_err = s.trade_error_replies;
+            let seen_sys = s.system_message_replies;
             let cmd = onlinerpg_shared::ClientMessage::DropItems {
                 items: lines.clone(),
             };
             if send_or_log(&mut s, cmd, "drop").await {
-                ctx.spend_lines(&lines);
                 info!(
                     "Agent dropped {total}x {def_id} [{} instance(s)]",
                     lines.len()
                 );
+                drop(s);
+                wait_until(state, |s| {
+                    s.inventory_replies != seen_inv
+                        || s.trade_error_replies != seen_err
+                        || s.system_message_replies != seen_sys
+                        || s.is_dead()
+                })
+                .await;
+                let s = state.lock().await;
+                if s.inventory_replies != seen_inv {
+                    ctx.spent_units.clear();
+                } else if s.trade_error_replies == seen_err && s.system_message_replies == seen_sys
+                {
+                    ctx.spend_lines(&lines);
+                }
             }
         }
         AgentAction::EatMeal { meal_id } => {
-            let mut s = state.lock().await;
-            let resolved = meal_id.or_else(|| {
-                let sp = s.self_player.as_ref()?;
-                s.meals
-                    .values()
-                    .filter(|m| {
-                        !m.eaten
-                            && m.floor_level == sp.floor_level
-                            && (Some(m.for_player) == s.self_player_id
-                                || (sp.object_id == Some(m.seat_object_id)
-                                    && sp.object_type.as_deref() == Some(m.seat_kind.as_str())))
-                    })
-                    .min_by(|a, b| {
-                        a.position
-                            .dist_xz_sq(&sp.position)
-                            .total_cmp(&b.position.dist_xz_sq(&sp.position))
-                    })
-                    .map(|m| m.id)
-            });
-            match resolved {
-                Some(meal_id) => {
-                    let cmd = onlinerpg_shared::ClientMessage::EatMeal { meal_id };
-                    send_or_log(&mut s, cmd, "eat_meal").await;
+            let resolved = {
+                let mut s = state.lock().await;
+                let resolved = meal_id.or_else(|| {
+                    let sp = s.self_player.as_ref()?;
+                    s.meals
+                        .values()
+                        .filter(|m| {
+                            !m.eaten
+                                && m.floor_level == sp.floor_level
+                                && (Some(m.for_player) == s.self_player_id
+                                    || (sp.object_id == Some(m.seat_object_id)
+                                        && sp.object_type.as_deref() == Some(m.seat_kind.as_str())))
+                        })
+                        .min_by(|a, b| {
+                            a.position
+                                .dist_xz_sq(&sp.position)
+                                .total_cmp(&b.position.dist_xz_sq(&sp.position))
+                        })
+                        .map(|m| m.id)
+                });
+                if resolved.is_none() {
+                    s.push_agent_event(
+                        "[MealFailed] No uneaten plate is served at your seat or bed.".to_string(),
+                    );
                 }
-                None => s.push_agent_event(
-                    "[MealFailed] No uneaten plate is served at your seat or bed.".to_string(),
-                ),
+                resolved
+            };
+            if let Some(meal_id) = resolved {
+                send_and_wait(
+                    state,
+                    onlinerpg_shared::ClientMessage::EatMeal { meal_id },
+                    "eat_meal",
+                    |s| s.social_replies.wrapping_add(s.system_message_replies),
+                )
+                .await;
             }
         }
         AgentAction::BreakProp { prop_id, sprint } => {
@@ -312,22 +366,34 @@ pub(super) async fn try_handle(
             match walk_to_point(state, pos, floor, range, *sprint).await {
                 ChaseResult::InRange => {
                     let depth = chest_floor.unsigned_abs();
-                    let mut s = state.lock().await;
-                    s.chest_open_sent(&entrance_id, depth, chest.kind);
-                    let cmd = match chest.kind {
-                        ChestKind::Treasure => {
-                            onlinerpg_shared::ClientMessage::OpenDungeonChest { entrance_id }
-                        }
-                        ChestKind::Prop(prop_id) => {
-                            onlinerpg_shared::ClientMessage::OpenDungeonProp {
-                                entrance_id,
-                                depth,
-                                prop_id,
+                    let answered = |s: &SharedState| {
+                        s.interaction_replies.wrapping_add(s.system_message_replies)
+                    };
+                    let seen = {
+                        let mut s = state.lock().await;
+                        s.chest_open_sent(&entrance_id, depth, chest.kind);
+                        let seen = answered(&s);
+                        let cmd = match chest.kind {
+                            ChestKind::Treasure => {
+                                onlinerpg_shared::ClientMessage::OpenDungeonChest { entrance_id }
                             }
+                            ChestKind::Prop(prop_id) => {
+                                onlinerpg_shared::ClientMessage::OpenDungeonProp {
+                                    entrance_id,
+                                    depth,
+                                    prop_id,
+                                }
+                            }
+                        };
+                        if send_or_log(&mut s, cmd, "open_chest").await {
+                            info!("Agent requested chest open ({:?})", chest.kind);
+                            Some(seen)
+                        } else {
+                            None
                         }
                     };
-                    if send_or_log(&mut s, cmd, "open_chest").await {
-                        info!("Agent requested chest open ({:?})", chest.kind);
+                    if let Some(seen) = seen {
+                        wait_for_answer(state, seen, answered).await;
                     }
                 }
                 ChaseResult::Lost(loss) => {

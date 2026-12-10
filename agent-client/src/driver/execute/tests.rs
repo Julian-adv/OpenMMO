@@ -971,7 +971,7 @@ async fn friends_online_answers_an_empty_roster_without_asking() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn friends_online_asks_the_server_when_the_roster_has_someone() {
     let (mut s, mut rx) = test_state();
     s.friends = vec![onlinerpg_shared::messages::FriendEntry {
@@ -1380,7 +1380,7 @@ async fn respawn_nearby_uses_offered_estate_id_and_reports_when_none() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn maid_hire_resolves_roster_name_and_shift() {
     use onlinerpg_shared::maid::MaidShift;
     use onlinerpg_shared::{ClientMessage, PlayerId};
@@ -1410,7 +1410,7 @@ async fn maid_hire_resolves_roster_name_and_shift() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn eat_meal_picks_served_plate_and_sends_eat_meal() {
     use onlinerpg_shared::meal::Meal;
     use onlinerpg_shared::ClientMessage;
@@ -1442,7 +1442,7 @@ async fn eat_meal_picks_served_plate_and_sends_eat_meal() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn buy_and_place_furniture_send_checkout_and_place_commands() {
     use crate::state::tests::bag_item;
     use onlinerpg_shared::furniture_shop::FurnitureOrderLine;
@@ -1493,7 +1493,7 @@ async fn buy_and_place_furniture_send_checkout_and_place_commands() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn buy_furniture_resolves_display_names_and_distinct_chests() {
     use onlinerpg_shared::furniture_shop::FurnitureOrderLine;
     use onlinerpg_shared::ClientMessage;
@@ -1728,6 +1728,209 @@ async fn landscaping_info_paint_and_furniture_redirects_work() {
     );
     assert!(
         agent_events.iter().any(|e| e.contains("paint_landscape")),
+        "{agent_events:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn buy_and_buyback_wait_for_server_reply_and_report_cost() {
+    use onlinerpg_shared::inventory::PlayerInventory;
+    use onlinerpg_shared::messages::BuybackEntry;
+    use onlinerpg_shared::{ClientMessage, PlayerId, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    s.self_gold = Some(1000);
+    let mut merchant = test_player(1.0, 0.0);
+    merchant.id = PlayerId::from(9);
+    merchant.name = "Wick".into();
+    merchant.is_official_npc = true;
+    s.nearby_players.insert(merchant.id, merchant);
+    s.merchant_buyback.insert(
+        PlayerId::from(9),
+        vec![BuybackEntry {
+            entry_id: 77,
+            item_def_id: "iron_sword".into(),
+            quantity: 1,
+            enchant: 0,
+            cape_color: None,
+            cape_texture: None,
+            price: 120,
+        }],
+    );
+    let state = Arc::new(Mutex::new(s));
+
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        let mut handled = 0;
+        while let Some(cmd) = rx.recv().await {
+            match cmd {
+                ClientMessage::BuyItem { .. } => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    let mut st = sim_state.lock().await;
+                    st.push_event(ServerMessage::InventoryUpdated {
+                        inventory: PlayerInventory::default(),
+                    });
+                    st.push_event(ServerMessage::GoldUpdate { gold: 940 });
+                    handled += 1;
+                }
+                ClientMessage::BuybackItem { .. } => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    let mut st = sim_state.lock().await;
+                    st.push_event(ServerMessage::InventoryUpdated {
+                        inventory: PlayerInventory::default(),
+                    });
+                    st.push_event(ServerMessage::GoldUpdate { gold: 820 });
+                    handled += 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        handled
+    });
+
+    let actions = serde_json::json!({
+        "actions": [
+            {"type": "buy", "item": "bread", "merchant": "Wick"},
+            {"type": "buyback", "item": "iron_sword", "merchant": "Wick"}
+        ]
+    })
+    .to_string();
+    handle_response(&state, &actions, &None, &None, false).await;
+    assert_eq!(sim.await.unwrap(), 2);
+
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[Bought] bread ← Wick (-60c, gold: 9s 40c)")),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[Buyback] iron_sword ← Wick (-1s 20c, gold: 8s 20c)")),
+        "{events:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn furniture_maid_fishing_and_friends_wait_for_server_reply() {
+    use crate::state::tests::bag_item;
+    use onlinerpg_shared::{ClientMessage, PlayerId, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(-1452.0, 4777.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    s.self_gold = Some(10_000);
+    s.self_bag
+        .push(bag_item(88, onlinerpg_shared::meal::ESTATE_NIGHTSTAND, 1));
+    let mut manager = test_player(-1451.0, 4777.0);
+    manager.id = PlayerId::from(9);
+    manager.name = "Hortensia".into();
+    manager.is_official_npc = true;
+    s.nearby_players.insert(manager.id, manager);
+    s.friends = vec![onlinerpg_shared::messages::FriendEntry {
+        character_id: 7,
+        name: "jake1".into(),
+        level: 3,
+        class: onlinerpg_shared::character::CharacterClass::Knight,
+        family: None,
+    }];
+    let state = Arc::new(Mutex::new(s));
+
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        let mut count = 0;
+        while let Some(cmd) = rx.recv().await {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            let mut st = sim_state.lock().await;
+            match cmd {
+                ClientMessage::CheckoutFurniture { .. } => {
+                    st.push_event(ServerMessage::FurniturePurchaseResult { error: None });
+                    count += 1;
+                }
+                ClientMessage::PlaceEstateChest { .. } => {
+                    st.push_event(ServerMessage::EstateChestEditResult {
+                        error: Some("Not on your estate.".into()),
+                    });
+                    count += 1;
+                }
+                ClientMessage::MaidDeskVisit { npc_player_id } => {
+                    st.push_event(ServerMessage::MaidRoster {
+                        npc_player_id,
+                        entries: vec![],
+                        intro: None,
+                        offers: vec![],
+                        contracts: vec![],
+                        owns_estate: false,
+                    });
+                    count += 1;
+                }
+                ClientMessage::FishingCast { .. } => {
+                    st.push_event(ServerMessage::FishingError {
+                        message: "No water there.".into(),
+                    });
+                    count += 1;
+                }
+                ClientMessage::RequestFriendsOnline => {
+                    st.push_event(ServerMessage::FriendsOnline { friends: vec![] });
+                    count += 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        count
+    });
+
+    let actions = serde_json::json!({
+        "actions": [
+            {"type": "buy_furniture", "item": "nightstand", "quantity": 1},
+            {"type": "place_furniture", "item": "furniture_nightstand", "x": -1452.0, "y": 1.0, "z": 4777.0, "rotation": 0},
+            {"type": "maid_office"},
+            {"type": "fish", "x": -1450.0, "z": 4777.0},
+            {"type": "friends_online"}
+        ]
+    })
+    .to_string();
+    handle_response(&state, &actions, &None, &None, false).await;
+    assert_eq!(sim.await.unwrap(), 5);
+
+    let (server_events, agent_events) = {
+        let mut st = state.lock().await;
+        (st.drain_events(), st.drain_agent_events())
+    };
+    assert!(
+        server_events
+            .iter()
+            .any(|e| matches!(e, ServerMessage::FurniturePurchaseResult { error: None })),
+        "FurniturePurchaseResult missing: {server_events:?}"
+    );
+    assert!(
+        server_events
+            .iter()
+            .any(|e| matches!(e, ServerMessage::EstateChestEditResult { error: Some(_) })),
+        "EstateChestEditResult missing: {server_events:?}"
+    );
+    assert!(
+        server_events
+            .iter()
+            .any(|e| matches!(e, ServerMessage::FishingError { .. })),
+        "FishingError missing: {server_events:?}"
+    );
+    assert!(
+        agent_events.iter().any(|e| e.starts_with("[Maid] Roster:")),
+        "{agent_events:?}"
+    );
+    assert!(
+        agent_events
+            .iter()
+            .any(|e| e.starts_with("[FriendsOnline]")),
         "{agent_events:?}"
     );
 }

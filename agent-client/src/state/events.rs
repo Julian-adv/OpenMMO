@@ -799,6 +799,7 @@ impl SharedState {
                     *prop_id,
                 );
                 self.pending_chest_open = None;
+                self.interaction_replies += 1;
             }
             // Our own open landed: the chest owes us nothing until nightfall.
             ServerMessage::DungeonChestOpened {
@@ -808,11 +809,13 @@ impl SharedState {
             } if self.self_player_id.as_ref() == Some(player_id) => {
                 self.treasure_chests_spent.insert(entrance_id.clone());
                 self.pending_chest_open = None;
+                self.interaction_replies += 1;
             }
             // A rejection means the interaction we recorded never happened:
             // a pending chest open, or a schedule pose adopted on send
             // (occupied bed) that must revert to standing.
             ServerMessage::InteractionRejected { ref reason } => {
+                self.interaction_replies += 1;
                 if let Some((entrance_id, depth, kind)) = self.pending_chest_open.take() {
                     match kind {
                         crate::dungeon::ChestKind::Prop(prop_id) => {
@@ -1147,6 +1150,17 @@ impl SharedState {
             ServerMessage::Bookmarks { bookmarks } => {
                 self.bookmarks = bookmarks.clone();
                 self.bookmarks_synced = true;
+                self.bookmark_replies += 1;
+            }
+            ServerMessage::BookmarkRefused { .. } => {
+                self.bookmark_replies += 1;
+            }
+            ServerMessage::BlessResult { .. } => {
+                self.bless_replies += 1;
+            }
+            ServerMessage::FurniturePurchaseResult { .. }
+            | ServerMessage::EstateChestEditResult { .. } => {
+                self.furniture_replies += 1;
             }
             ServerMessage::PlayerTitles { titles, active } => {
                 self.self_titles = titles.clone();
@@ -1218,6 +1232,7 @@ impl SharedState {
                 contracts,
                 ..
             } => {
+                self.maid_replies += 1;
                 self.maid_offers = offers.iter().map(|offer| offer.offer_id).collect();
                 self.maid_roster = entries
                     .iter()
@@ -1270,6 +1285,7 @@ impl SharedState {
                 self.push_agent_event(text);
             }
             ServerMessage::MaidDuty { duty } => {
+                self.maid_replies += 1;
                 self.maid_contract = duty.as_ref().map(|d| d.contract_id).or(self.maid_contract);
                 if let Some(duty) = duty {
                     let mut text = if duty.on_shift {
@@ -1321,6 +1337,7 @@ impl SharedState {
                 }
             }
             ServerMessage::UniformWardrobeState { state, error } => {
+                self.maid_replies += 1;
                 if let Some(err) = error {
                     self.push_agent_event(format!("[Maid] {err}"));
                 } else if let Some(view) = state {
@@ -1335,6 +1352,7 @@ impl SharedState {
                 }
             }
             ServerMessage::MaidPosting { posting } => {
+                self.maid_replies += 1;
                 if self.maid_posting != *posting {
                     if let Some(post) = posting {
                         let spot_note = if post.pot.is_some() {
@@ -1369,6 +1387,7 @@ impl SharedState {
                 contracts,
                 ..
             } => {
+                self.maid_replies += 1;
                 self.mercenary_offers = offers.iter().map(|o| o.offer_id).collect();
                 self.mercenary_roster = entries
                     .iter()
@@ -1419,9 +1438,11 @@ impl SharedState {
                 ));
             }
             ServerMessage::MercenaryDuty { duty } => {
+                self.maid_replies += 1;
                 self.mercenary_contract = duty.as_ref().map(|d| d.contract_id);
             }
             ServerMessage::MercenaryPosting { posting } => {
+                self.maid_replies += 1;
                 if self.mercenary_posting != *posting {
                     if let Some(post) = posting {
                         self.push_agent_event(format!(
@@ -1644,12 +1665,23 @@ impl SharedState {
             ServerMessage::CampfireRemoved { campfire_id } => {
                 self.campfires.remove(campfire_id);
             }
-            ServerMessage::StallPlaced { ref stall }
-            | ServerMessage::StallAppeared { ref stall } => {
+            ServerMessage::StallPlaced { ref stall } => {
+                if self.self_player_id == Some(stall.owner) {
+                    self.stall_replies += 1;
+                }
+                self.stalls.insert(stall.id, stall.clone());
+            }
+            ServerMessage::StallAppeared { ref stall } => {
                 self.stalls.insert(stall.id, stall.clone());
             }
             ServerMessage::StallRemoved { stall_id } => {
-                self.stalls.remove(stall_id);
+                if self
+                    .stalls
+                    .remove(stall_id)
+                    .is_some_and(|s| self.self_player_id == Some(s.owner))
+                {
+                    self.stall_replies += 1;
+                }
                 if self
                     .open_stall
                     .as_ref()
@@ -1659,11 +1691,13 @@ impl SharedState {
                 }
             }
             ServerMessage::StallSignChanged { stall_id, sign } => {
+                self.stall_replies += 1;
                 if let Some(stall) = self.stalls.get_mut(stall_id) {
                     stall.sign.clone_from(sign);
                 }
             }
             ServerMessage::NoticeBoard { board, posts } => {
+                self.board_replies += 1;
                 self.on_notice_board(*board, posts);
             }
             ServerMessage::NoticePostView {
@@ -1671,9 +1705,11 @@ impl SharedState {
                 post,
                 comments,
             } => {
+                self.board_replies += 1;
                 self.on_notice_post(*board, post, comments);
             }
             ServerMessage::NoticeBoardRefused { reason } => {
+                self.board_replies += 1;
                 self.push_agent_event(format!(
                     "[BoardFailed] {}.",
                     super::notice_board_refusal_text(*reason)
@@ -1689,12 +1725,20 @@ impl SharedState {
                     self.boards_with_expired_notices.remove(object_id);
                 }
             }
-            ServerMessage::Mailbox { mailbox, letters } => self.on_mailbox(*mailbox, letters),
-            ServerMessage::MailLetter { mailbox, letter } => self.on_mail_letter(*mailbox, letter),
+            ServerMessage::Mailbox { mailbox, letters } => {
+                self.mail_replies += 1;
+                self.on_mailbox(*mailbox, letters);
+            }
+            ServerMessage::MailLetter { mailbox, letter } => {
+                self.mail_replies += 1;
+                self.on_mail_letter(*mailbox, letter);
+            }
             ServerMessage::MailSent { recipient } => {
+                self.mail_replies += 1;
                 self.push_agent_event(format!("[Mail] Your letter to {recipient} was sent."));
             }
             ServerMessage::MailRefused { reason } => {
+                self.mail_replies += 1;
                 self.push_agent_event(format!(
                     "[MailFailed] {}.",
                     super::mail_refusal_text(*reason)
@@ -1706,9 +1750,11 @@ impl SharedState {
                 ));
             }
             ServerMessage::NoticesTakenDown { object_id, count } => {
+                self.board_replies += 1;
                 self.on_notices_taken_down(*object_id, *count);
             }
             ServerMessage::NoticePostRemoved { board, post_id } => {
+                self.board_replies += 1;
                 self.on_notice_post_removed(*board, *post_id);
             }
             ServerMessage::StallState {
@@ -1719,6 +1765,7 @@ impl SharedState {
                 buy_orders,
                 ..
             } => {
+                self.stall_replies += 1;
                 self.open_stall = Some(super::stall::StallPanel {
                     stall_id: *stall_id,
                     owner_name: owner_name.clone(),
@@ -1746,7 +1793,11 @@ impl SharedState {
                 self.patrol_late = late.clone();
             }
             ServerMessage::WatchOffered { sergeant, .. } => {
+                self.social_replies += 1;
                 self.watch_offered = Some(sergeant.clone());
+            }
+            ServerMessage::WatchVerdict { .. } => {
+                self.social_replies += 1;
             }
             ServerMessage::PatrolShovelled { cleared } => {
                 self.patrol_shovels += 1;
@@ -1893,6 +1944,7 @@ impl SharedState {
                 self.friends = friends.clone();
             }
             ServerMessage::FriendsOnline { ref friends } => {
+                self.social_replies += 1;
                 // The answer to our own friends_online ask. Ids map to names
                 // through the roster; an id off the roster shows as is.
                 if friends.is_empty() {
@@ -1918,12 +1970,23 @@ impl SharedState {
                     ));
                 }
             }
-            ServerMessage::TipHatPlaced { ref tip_hat }
-            | ServerMessage::TipHatAppeared { ref tip_hat } => {
+            ServerMessage::TipHatPlaced { ref tip_hat } => {
+                if self.self_player_id == Some(tip_hat.owner) {
+                    self.social_replies += 1;
+                }
+                self.tip_hats.insert(tip_hat.id, tip_hat.clone());
+            }
+            ServerMessage::TipHatAppeared { ref tip_hat } => {
                 self.tip_hats.insert(tip_hat.id, tip_hat.clone());
             }
             ServerMessage::TipHatRemoved { tip_hat_id } => {
-                self.tip_hats.remove(tip_hat_id);
+                if self
+                    .tip_hats
+                    .remove(tip_hat_id)
+                    .is_some_and(|h| self.self_player_id == Some(h.owner))
+                {
+                    self.social_replies += 1;
+                }
             }
             ServerMessage::SongRequested {
                 requester_name,
@@ -1944,6 +2007,7 @@ impl SharedState {
                 self.meals.insert(meal.id, meal.clone());
             }
             ServerMessage::MealEaten { meal_id } => {
+                self.social_replies += 1;
                 if let Some(m) = self.meals.get_mut(meal_id) {
                     m.eaten = true;
                 }
@@ -2109,6 +2173,7 @@ impl SharedState {
             {
                 self.set_self_fishing(true);
                 self.fishing_retry_at = None;
+                self.fishing_replies += 1;
             }
             ServerMessage::FishingEnded { player_id, outcome }
                 if self.self_player_id.as_ref() == Some(player_id) =>
@@ -2120,10 +2185,14 @@ impl SharedState {
                 }
                 self.set_self_fishing(false);
                 self.fishing_retry_at = Some(tokio::time::Instant::now() + FISHING_RECAST_DELAY);
+                self.fishing_replies += 1;
             }
-            ServerMessage::FishingError { .. } if !self.self_fishing => {
-                self.fishing_retry_at =
-                    Some(tokio::time::Instant::now() + FISHING_ERROR_RETRY_DELAY);
+            ServerMessage::FishingError { .. } => {
+                self.fishing_replies += 1;
+                if !self.self_fishing {
+                    self.fishing_retry_at =
+                        Some(tokio::time::Instant::now() + FISHING_ERROR_RETRY_DELAY);
+                }
             }
             ServerMessage::FishingBite { player_id }
                 if self.self_player_id.as_ref() == Some(player_id) =>

@@ -153,6 +153,24 @@ async fn wait_for_teleport(
     }
 }
 
+async fn send_and_wait(
+    state: &Arc<Mutex<SharedState>>,
+    cmd: onlinerpg_shared::ClientMessage,
+    label: &str,
+    answered: impl Fn(&SharedState) -> u64,
+) -> bool {
+    let seen = {
+        let mut s = state.lock().await;
+        let seen = answered(&s);
+        if !send_or_log(&mut s, cmd, label).await {
+            return false;
+        }
+        seen
+    };
+    wait_for_answer(state, seen, answered).await;
+    true
+}
+
 async fn walk_then_send(
     state: &Arc<Mutex<SharedState>>,
     pos: onlinerpg_shared::Position,
@@ -160,17 +178,19 @@ async fn walk_then_send(
     sprint: Option<bool>,
     cmd: onlinerpg_shared::ClientMessage,
     failure: &str,
+    answered: impl Fn(&SharedState) -> u64,
 ) {
     let shortfall = walk_to_point(state, pos, floor_level, BOARD_ARRIVE_M, sprint)
         .await
         .shortfall();
-    let mut s = state.lock().await;
-    match shortfall {
-        Some(why) => s.push_agent_event(format!("{failure}{why}.")),
-        None => {
-            send_or_log(&mut s, cmd, "board or mail action").await;
-        }
+    if let Some(why) = shortfall {
+        state
+            .lock()
+            .await
+            .push_agent_event(format!("{failure}{why}."));
+        return;
     }
+    send_and_wait(state, cmd, "board or mail action", answered).await;
 }
 
 async fn wait_until(state: &Arc<Mutex<SharedState>>, ready: impl Fn(&SharedState) -> bool) {
@@ -347,6 +367,12 @@ pub(in crate::driver) async fn run_turn(
         if let Some(cmd) = action_to_command(action, player_pos.as_ref()) {
             if matches!(action, AgentAction::UseAbility { .. }) {
                 combat::send_ability_and_wait(state, s, cmd, "agent command").await;
+            } else if let Some(answered) = stateless_reply_counter(action, &s) {
+                let seen = answered(&s);
+                if send_or_log(&mut s, cmd, action.label()).await {
+                    drop(s);
+                    wait_for_answer(state, seen, answered).await;
+                }
             } else {
                 send_or_log(&mut s, cmd, "agent command").await;
             }
@@ -367,4 +393,38 @@ pub(in crate::driver) async fn run_turn(
     }
 
     ctx.last_attack_target
+}
+
+fn stateless_reply_counter(
+    action: &AgentAction,
+    s: &SharedState,
+) -> Option<fn(&SharedState) -> u64> {
+    match action {
+        AgentAction::Fish { .. } => {
+            Some(|s| s.fishing_replies.wrapping_add(s.system_message_replies))
+        }
+        AgentAction::StopFishing if s.self_fishing => {
+            Some(|s| s.fishing_replies.wrapping_add(s.system_message_replies))
+        }
+        AgentAction::Bookmark { .. } => {
+            Some(|s| s.bookmark_replies.wrapping_add(s.system_message_replies))
+        }
+        AgentAction::FriendsOnline => {
+            Some(|s| s.social_replies.wrapping_add(s.system_message_replies))
+        }
+        AgentAction::OpenStall { .. }
+        | AgentAction::BuyFromStall { .. }
+        | AgentAction::SellToStall { .. }
+        | AgentAction::SetStallBuyOrder { .. }
+        | AgentAction::RemoveStallBuyOrder { .. }
+        | AgentAction::ListStallItem { .. }
+        | AgentAction::UnlistStallItem { .. }
+        | AgentAction::SetStallSign { .. } => Some(|s| {
+            s.stall_replies
+                .wrapping_add(s.inventory_replies)
+                .wrapping_add(s.trade_error_replies)
+                .wrapping_add(s.system_message_replies)
+        }),
+        _ => None,
+    }
 }
