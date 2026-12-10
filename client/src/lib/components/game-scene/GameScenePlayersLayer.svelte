@@ -135,6 +135,8 @@
     hearthFirePositions?: () => THREE.Vector3[]
     /** Flame world-positions of wall torches placed in houses. */
     houseTorchPositions?: () => THREE.Vector3[]
+    /** Flame world-positions of outdoor dungeon entrance braziers. */
+    surfaceTorchPositions?: () => THREE.Vector3[]
   }
 
   let {
@@ -177,6 +179,7 @@
     treeLightPositions,
     hearthFirePositions,
     houseTorchPositions,
+    surfaceTorchPositions,
   }: Props = $props()
 
   // Sync attack animation duration to remote player manager
@@ -715,7 +718,7 @@
       ? wallTorchPositions
       : localHouseId != null
         ? houseTorchPositions
-        : undefined
+        : surfaceTorchPositions
     const wallPositions = torchEffectsDisabled ? [] : (torchSource?.() ?? [])
     let occupiedWallIdx = -1
     if (

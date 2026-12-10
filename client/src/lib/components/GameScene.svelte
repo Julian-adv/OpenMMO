@@ -1563,6 +1563,7 @@
 
 <GameSceneDungeonLayer
   bind:this={dungeonLayerRef}
+  {terrainHeightManager}
   animatePuddles={graphicsPreset.enablePuddleRipples}
   onPropReady={(entranceId, depth, propId, x, z) =>
     playerControl?.swingAndBreakProp(entranceId, depth, propId, x, z)}
@@ -1723,6 +1724,8 @@
       ...(objectOverlayRef?.getTorchPositions() ?? []),
       ...(estateFurnitureRef?.getTorchPositions() ?? []),
     ]}
+    surfaceTorchPositions={() =>
+      dungeonLayerRef?.getEntranceBrazierPositions() ?? []}
     heightManager={terrainHeightManager}
     {waterSurfaceAt}
     waterFoamMap={graphicsPreset.enableWaterEffects ? waterFoamMap : null}

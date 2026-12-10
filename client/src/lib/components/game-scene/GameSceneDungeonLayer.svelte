@@ -25,6 +25,16 @@
   } from '../../managers/dungeonManager'
   import { loadGLB } from '../../utils/gltfCache'
   import { getObjectModelPath } from '../../utils/modelPaths'
+  import type { TerrainHeightManager } from '../../managers/terrainHeightManager'
+  import {
+    buildGraveyardLayout,
+    GRAVEYARD_FLAGSTONE_MODEL,
+    GRAVEYARD_PROP_MODELS,
+    type GraveyardLayout,
+    type GraveyardPropKind,
+    type GraveyardPropPlacement,
+    type GraveyardTransform,
+  } from '../../utils/dungeon-graveyard'
   import { dungeonCaveTheme } from '../../utils/dungeon-cave-themes'
   import { applyCrystalGlow } from '../../effects/crystal-glow'
   import { translate } from '../../i18n'
@@ -57,6 +67,7 @@
   } from '../../managers/sfxManager'
 
   interface Props {
+    terrainHeightManager?: TerrainHeightManager
     animatePuddles?: boolean
     /** Fired the frame the player comes into range of a clicked barrel/crate,
      *  handing off to the player swing that breaks it at the contact frame. */
@@ -86,6 +97,7 @@
     ) => void
   }
   let {
+    terrainHeightManager,
     onPropReady,
     onMineReady,
     onPushReady,
@@ -182,6 +194,34 @@
   let currentGroup: THREE.Group | null = null
   let puddles: DungeonPuddles | null = null
   let entranceGroup: THREE.Group | null = null
+  type GraveyardInstance = {
+    mesh: THREE.InstancedMesh
+    index: number
+    x: number
+    z: number
+    tiltX: number
+    yaw: number
+    tiltZ: number
+    scale: number
+    localMatrix: THREE.Matrix4
+  }
+  type UnseatedGraveyardNode = {
+    worldX: number
+    worldZ: number
+    yBias: number
+  } & ({ brazierPos: THREE.Vector3 } | { instanced: GraveyardInstance })
+
+  const NO_BRAZIER_POSITIONS: THREE.Vector3[] = []
+  const BRAZIER_FLAME_Y = 1.48
+  const noopRaycast = () => {}
+
+  let graveyardGroup: THREE.Group | null = null
+  let graveyardBuild = 0
+  let unseatedGraveyardNodes: UnseatedGraveyardNode[] = []
+  let entranceBrazierPositions: THREE.Vector3[] = []
+  const graveyardDummy = new THREE.Object3D()
+  const graveyardScratchMatrix = new THREE.Matrix4()
+  const dirtyGraveyardMeshes: THREE.InstancedMesh[] = []
   /** Decorative room clutter (barrel/crate/chest GLBs) for the current floor,
    *  kept in its own group on `root` — never inside currentGroup, whose
    *  disposer would otherwise dispose these shared cached GLB resources.
@@ -796,6 +836,148 @@
     }
   }
 
+  function writeGraveyardInstance(inst: GraveyardInstance, y: number) {
+    graveyardDummy.position.set(inst.x, y, inst.z)
+    graveyardDummy.rotation.set(inst.tiltX, inst.yaw, inst.tiltZ, 'YXZ')
+    graveyardDummy.scale.setScalar(inst.scale)
+    graveyardDummy.updateMatrix()
+    graveyardScratchMatrix.multiplyMatrices(
+      graveyardDummy.matrix,
+      inst.localMatrix
+    )
+    inst.mesh.setMatrixAt(inst.index, graveyardScratchMatrix)
+  }
+
+  const loadOptionalScene = (rel: string): Promise<THREE.Object3D | null> =>
+    loadGLB(getObjectModelPath(rel)).then(
+      (gltf) => gltf.scene,
+      () => null
+    )
+
+  async function addEntranceGraveyard(
+    layout: GraveyardLayout,
+    originX: number,
+    entranceY: number,
+    originZ: number
+  ) {
+    const build = ++graveyardBuild
+    const byKind: Partial<Record<GraveyardPropKind, GraveyardPropPlacement[]>> =
+      {}
+    for (const placement of layout.props) {
+      ;(byKind[placement.kind] ??= []).push(placement)
+    }
+    const kindEntries = Object.entries(byKind) as [
+      GraveyardPropKind,
+      GraveyardPropPlacement[],
+    ][]
+    const [flagstoneTemplate, ...propTemplates] = await Promise.all([
+      layout.flagstones.length > 0
+        ? loadOptionalScene(GRAVEYARD_FLAGSTONE_MODEL)
+        : Promise.resolve(null),
+      ...kindEntries.map(([kind]) =>
+        loadOptionalScene(GRAVEYARD_PROP_MODELS[kind])
+      ),
+    ])
+    if (build !== graveyardBuild || !entranceGroup) return
+
+    const group = new THREE.Group()
+    group.name = 'dungeonEntranceGraveyard'
+    group.position.set(originX, entranceY, originZ)
+    group.visible = entranceVisible
+
+    const addInstanced = (
+      template: THREE.Object3D,
+      items: readonly GraveyardTransform[],
+      castShadow: boolean
+    ) => {
+      template.updateWorldMatrix(true, true)
+      const rootInv = template.matrixWorld.clone().invert()
+      const partMeshes: { mesh: THREE.Mesh; localMatrix: THREE.Matrix4 }[] = []
+      template.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          partMeshes.push({
+            mesh: obj,
+            localMatrix: rootInv.clone().multiply(obj.matrixWorld),
+          })
+        }
+      })
+      for (const part of partMeshes) {
+        const inst = new THREE.InstancedMesh(
+          part.mesh.geometry,
+          part.mesh.material,
+          items.length
+        )
+        inst.castShadow = castShadow
+        inst.receiveShadow = true
+        inst.raycast = noopRaycast
+        for (let i = 0; i < items.length; i++) {
+          const p = items[i]
+          const worldX = originX + p.x
+          const worldZ = originZ + p.z
+          const groundY =
+            terrainHeightManager?.groundYOrNull(worldX, worldZ) ?? null
+          const yBias = -p.sink - entranceY
+          const y = groundY !== null ? groundY + yBias : -p.sink
+          const record: GraveyardInstance = {
+            mesh: inst,
+            index: i,
+            x: p.x,
+            z: p.z,
+            tiltX: p.tiltX,
+            yaw: p.yaw,
+            tiltZ: p.tiltZ,
+            scale: p.scale,
+            localMatrix: part.localMatrix,
+          }
+          writeGraveyardInstance(record, y)
+          if (groundY === null) {
+            unseatedGraveyardNodes.push({
+              instanced: record,
+              worldX,
+              worldZ,
+              yBias,
+            })
+          }
+        }
+        inst.instanceMatrix.needsUpdate = true
+        inst.computeBoundingSphere()
+        group.add(inst)
+      }
+    }
+
+    if (flagstoneTemplate && layout.flagstones.length > 0) {
+      addInstanced(flagstoneTemplate, layout.flagstones, false)
+    }
+    for (let i = 0; i < kindEntries.length; i++) {
+      const template = propTemplates[i]
+      if (template) addInstanced(template, kindEntries[i][1], true)
+    }
+
+    entranceBrazierPositions = layout.braziers.map((spot) => {
+      const worldX = originX + spot.x
+      const worldZ = originZ + spot.z
+      const groundY =
+        terrainHeightManager?.groundYOrNull(worldX, worldZ) ?? null
+      const pos = new THREE.Vector3(
+        worldX,
+        (groundY ?? entranceY) + BRAZIER_FLAME_Y,
+        worldZ
+      )
+      if (groundY === null) {
+        unseatedGraveyardNodes.push({
+          brazierPos: pos,
+          worldX,
+          worldZ,
+          yBias: BRAZIER_FLAME_Y,
+        })
+      }
+      return pos
+    })
+
+    graveyardGroup = group
+    root.add(group)
+  }
+
   /** The theme's column drawn over each 2×2 hall pillar. */
   async function addHallColumns(
     group: THREE.Group,
@@ -1091,6 +1273,22 @@
   }
 
   function clearEntranceGroup() {
+    graveyardBuild++
+    unseatedGraveyardNodes = []
+    entranceBrazierPositions = []
+    if (graveyardGroup) {
+      root.remove(graveyardGroup)
+      for (const child of [...graveyardGroup.children]) {
+        graveyardGroup.remove(child)
+        if (child instanceof THREE.InstancedMesh) {
+          // Shared GLB geometry/material belong to gltfCache; dispose only instance buffers.
+          child.dispose()
+        } else {
+          disposeObjectTree(child)
+        }
+      }
+      graveyardGroup = null
+    }
     if (entranceGroup) {
       root.remove(entranceGroup)
       disposeDungeonGroup(entranceGroup)
@@ -1208,6 +1406,15 @@
             dungeonManager.originZ
           )
           root.add(entranceGroup)
+          const graveyard = buildGraveyardLayout(id, first.upShaft, c)
+          if (graveyard) {
+            void addEntranceGraveyard(
+              graveyard,
+              dungeonManager.originX,
+              dungeonManager.entrancePos!.y,
+              dungeonManager.originZ
+            )
+          }
         }
       }
     }
@@ -1229,6 +1436,7 @@
       }
       entranceVisible = showEntrance
       entranceGroup.visible = showEntrance
+      if (graveyardGroup) graveyardGroup.visible = showEntrance
     }
   })
 
@@ -1343,6 +1551,36 @@
     deltaMs = 0
   ) {
     dungeonManager.updateAutoRegister(playerX, playerZ)
+    if (unseatedGraveyardNodes.length > 0 && terrainHeightManager) {
+      dirtyGraveyardMeshes.length = 0
+      let write = 0
+      for (let i = 0; i < unseatedGraveyardNodes.length; i++) {
+        const entry = unseatedGraveyardNodes[i]
+        const groundY = terrainHeightManager.groundYOrNull(
+          entry.worldX,
+          entry.worldZ
+        )
+        if (groundY === null) {
+          unseatedGraveyardNodes[write++] = entry
+          continue
+        }
+        const y = groundY + entry.yBias
+        if ('brazierPos' in entry) {
+          entry.brazierPos.y = y
+        } else {
+          writeGraveyardInstance(entry.instanced, y)
+          if (!dirtyGraveyardMeshes.includes(entry.instanced.mesh)) {
+            dirtyGraveyardMeshes.push(entry.instanced.mesh)
+          }
+        }
+      }
+      unseatedGraveyardNodes.length = write
+      for (let i = 0; i < dirtyGraveyardMeshes.length; i++) {
+        const mesh = dirtyGraveyardMeshes[i]
+        mesh.instanceMatrix.needsUpdate = true
+        mesh.computeBoundingSphere()
+      }
+    }
     if (puddles) {
       const impacts = puddles.update(deltaMs / 1000, animatePuddles)
       if (
@@ -1540,6 +1778,10 @@
    *  rather than caching it. */
   export function getWallTorchPositions(): THREE.Vector3[] {
     return wallTorchPositions
+  }
+
+  export function getEntranceBrazierPositions(): THREE.Vector3[] {
+    return entranceVisible ? entranceBrazierPositions : NO_BRAZIER_POSITIONS
   }
 
   /** World positions of the current floor's crystal cluster glows; live array

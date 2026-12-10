@@ -89,6 +89,22 @@ white-cloud.jpg도 같은 폴더의 원본(5964px)을 2048px q85로 줄인 것.
 - sea foam https://www.filterforge.com/filters/13843.html — 수면 및 나룻배의 항적·노 물보라에 사용 (`textures/13843.png`, water-foam-gen.ts, effects/boat-water.ts)
 - waternormals (Three.js examples) https://github.com/mrdoob/three.js/tree/dev/examples/textures — 물 표면 노멀맵으로 사용 중 (`textures/waternormals.jpg`, scene-init.ts)
 
+## Crypt Graveyard Props / 묘지 소품 키트 (2026-12-10)
+
+- 원화: [전체 입구 구도](../images/props/bone-ossuary-graveyard-concept-v1.jpg), [모듈형 소품 8종 시트](../images/props/graveyard-props-kit-concept-v1.jpg). Antigravity 내장 `image-generator`로 생성(2026-12-10).
+- 3D 모델 10종(`client/public/models/objects/graveyard_*.glb`): 초기 8종은 Tripo Studio MCP(`tripo_image_to_model` `smart_mesh` `Nexus-v2.0-20260801`, `quad=false`, `pbr=true`, `delight=true`, `tripo_export_model` GLB 1024px), 입구 망가진 철문(`graveyard_iron_gate.glb`)과 판석 타일(`graveyard_flagstone.glb`)은 HD v3.5(`family: "hd"`, `model_version: "v3.5-20261108"`, `face_limit: 20000`, `pbr=true`, `delight=true`, GLB 1024px)로 생성 후 실측 미터 스케일·피벗 정렬(일반 9종 바닥 중심 `minY=0`, 철문은 경첩축 바닥 `x=0, y=0`)·512×512 WebP q85·`gltf-transform` `dedup/weld/prune/meshopt(medium)`로 후처리했다. 원본·참조 크롭·작업 ID 기록은 [sources.json](../../assets/props/graveyard/sources.json).
+  - `graveyard_headstone.glb`: 3,836 tris, 88 KB, 0.86×1.35×0.35m
+  - `graveyard_cross.glb`: 4,578 tris, 132 KB, 0.95×1.85×0.72m
+  - `graveyard_sarcophagus.glb`: 4,377 tris, 124 KB, 2.20×0.98×1.47m
+  - `graveyard_iron_fence.glb`: 5,295 tris, 124 KB, 2.01×2.15×0.59m
+  - `graveyard_iron_gate.glb`: 5,170 tris (원본 17,238 → simplify), 112 KB, 2.05×2.20×0.14m (HD v3.5, 경첩 피벗)
+  - `graveyard_flagstone.glb`: 2,004 tris (원본 18,930 → simplify), 115 KB, 2.34×0.11×2.35m (HD v3.5)
+  - `graveyard_stone_wall.glb`: 4,098 tris, 124 KB, 2.60×1.29×1.80m
+  - `graveyard_brazier.glb`: 3,994 tris, 107 KB, 0.71×1.65×0.71m
+  - `graveyard_ossuary_niche.glb`: 4,616 tris, 120 KB, 1.69×1.65×1.27m
+  - `graveyard_dead_tree.glb`: 5,251 tris, 141 KB, 4.74×4.60×3.27m
+- 적용: `client/src/lib/utils/dungeon-graveyard.ts`가 `old_crypt`(앨더마크 내부용 소형 구역)·`skeleton_crypt`·`bone_ossuary` 지상 입구 주변에 입구 방향과 지형 높이에 맞춰 10종 소품(`THREE.InstancedMesh`)과 화로 광원을 배치한다.
+
 ## Two Moons Chapel / 두 달 교회 (2026-11-11)
 
 - 원화: [union-hall-concept-v2.png](../images/props/union-hall-concept-v2.png), 1536×1024 PNG. 두 달 신앙의 성당이자 가문 합병식 장소이며 사용자 확정 2026-11-11. OpenAI Codex built-in ImageGen, **ChatGPT Pro 20x**, 생성 2026-11-11. 외부 참조 이미지 없이 생성했으며 OpenAI 생성 출력물 이용 조건 적용. 밝은 석회암 벽, 슬레이트 박공지붕, 버트레스 5구간, 4단 석조 종탑. 장미창과 첨탑 끝의 맞물린 두 고리는 두 가문의 결합을 뜻한다. 목표 크기는 폭 12m·깊이 22m·처마 9m·용마루 15m·종탑 26m. [프롬프트·해시](../../assets/props/union-hall/concept-source-v2.json).

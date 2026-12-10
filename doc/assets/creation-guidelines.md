@@ -39,6 +39,11 @@ These guidelines were confirmed by the user on 2026-09-20 and apply until the us
 - Read it locally and never print it or place it in prompts, source files, or generation records.
 - Record request parameters and task IDs before polling; never automatically resubmit a paid task after an ambiguous response.
 
+## Tripo Studio MCP Model Version
+
+- When generating 3D models via Tripo Studio MCP, default to **HD v3.5** (`family: "hd"`, `model_version: "v3.5-20261108"`, triangles only) (user-confirmed 2026-12-10).
+- Set `face_limit` within HD v3.5's supported range (minimum 20,000 for `standard`) and run `gltf-transform simplify` (`MeshoptSimplifier`, `lockBorder: true`) for static props or `tripo_smart_low_poly_model` / `tripo_remesh_model` for rigged/deforming models when a lower runtime polygon budget is needed.
+
 ## Meshy API Authentication
 
 - The Meshy API key is stored at **`~/.config/meshy/key`** (user-confirmed 2026-09-21).
