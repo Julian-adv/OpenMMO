@@ -12,7 +12,7 @@
 - 6–10층: 기존 Skeleton만 배치한다(기본 레벨 16·방어 20·명중 보너스 +20·피해 6d8, 깊이 보정 적용). 11–15층: Skeleton과 Skeleton Warrior(가중치 3:2). 16–20층: Skeleton Warrior. 기사는 20층에 한 마리만 배치한다. 모두 선공형이다.
 - `dungeons.csv`의 `spawnGroup=skeleton`과 `dungeon_spawns.csv`의 `group`으로 전용 몬스터 풀을 연결한다. 빈 그룹은 기존 던전의 공용 풀이다.
 - 5·10·15·20층 문에 각각 `skeleton_key_5/10/15/20`을 사용한다. 각 문 바로 앞 네 층에서 기존 확률(몬스터 5%, 잡동사니 1%)로 열쇠를 얻는다.
-- 최종 상자: `breastplate`·`great_sword` 확정, 전용 롤 `crypt_warbow` 20%, `plate_helmet`·`plate_gauntlets` 각 30%, 하위 티어 장비 각 10%, 10,000–30,000c. 20층 열쇠를 포함해 소지한 해당 던전 열쇠를 소모한다. 캐릭터별 게임 하룻밤 1회이며 보스 생사는 무관하다.
+- 최종 상자: 확정 보상 없음, 전용 롤 `breastplate`·`great_sword` 각 50%·`crypt_warbow` 20%, `plate_helmet`·`plate_gauntlets` 각 30%, 하위 티어 장비 각 10%, 10,000–30,000c. 20층 열쇠를 포함해 소지한 해당 던전 열쇠를 소모한다. 캐릭터별 게임 하룻밤 1회이며 보스 생사는 무관하다.
 - 기사 처치 칭호: `skeleton_slayer`, 단독 처치 `skeleton_slayer_solo`.
 - 입구 주변 60m 미만은 Reserved, 150m 이내는 Crown 기본 규칙을 따른다. 편집된 토지 등급 파일은 기본값을 덮으므로 `tools/reserve-dungeon-land.mjs`로 해당 구획만 갱신한다. 소유지와 150m 범위가 겹치면 중단하며 기존 Reserved와 범위 밖 편집은 유지한다.
 
@@ -23,6 +23,18 @@ node tools/reserve-dungeon-land.mjs --dungeon skeleton_crypt --ownership /tmp/ow
 ```
 
 `dungeons.csv`에 아직 없는 장소는 `--dungeon` 대신 `--x=X --z=Z --label NAME`으로 같은 규칙을 적용한다(음수 좌표 때문에 `=`로 붙인다). 등록 전이라 기본값에 링이 없으므로, 등급 파일이 없는 지역은 서버 기본값(지도 라벨·던전 입구 링)으로 새 파일을 만든 뒤 예약을 더한다. 파일이 생기면 그 지역은 이후 기본값 변경을 따르지 않으니, 나중에 입구 좌표가 바뀌면 `--dungeon`으로 다시 실행한다.
+
+## Bone Ossuary — 티어 4
+
+- 입구: `world(-1880, 1.35, 4280)`, 남향(`entranceDir=s`). Aldermark 북서쪽 약 614m, 80×80m 범위 지형은 0.55–1.70m로 입구 높이 − 1m 이상이다. 20층, 최종 보스 `skeleton_knight`.
+- `spawnGroup=ossuary`, `depthOffset=4`, `levelCap=27`로 Skeleton Crypt보다 약간 어렵게 구성한다.
+  - 1–5층: `skeleton_weak`·`skeleton`(가중치 2:1).
+  - 6–10층: `skeleton`·`skeleton_warrior`(2:1).
+  - 11–15층: `skeleton`·`skeleton_warrior`(1:3).
+  - 16–20층: `skeleton_warrior`(레벨 27). 보스 `skeleton_knight`도 레벨 27.
+- 5·10·15·20층 문에 전용 열쇠 `ossuary_key_5…20`을 사용한다(기존 열쇠 아이콘·모델 재사용).
+- 최종 상자: Skeleton Crypt와 독립된 밤당 1회 상자이며, 확정 보상 없이 전용 롤 `breastplate`·`great_sword` 각 50%·`crypt_warbow` 20%, 티어 4 공용 풀·하위 티어 이월, 10,000–30,000c.
+- `r-02_+04` 지역에 들어가므로 운영 반영 시 최신 `land_plots` 추출본으로 `node tools/reserve-dungeon-land.mjs --dungeon bone_ossuary --ownership /tmp/owned-plots.json --apply`를 실행한다.
 
 ## Sundered Bastion — 티어 5
 
@@ -46,7 +58,7 @@ node tools/reserve-dungeon-land.mjs --dungeon skeleton_crypt --ownership /tmp/ow
   - 11–15층: Thug·Stalker와 Bugbear Enforcer를 3:2. Enforcer는 Skeleton Warrior 수치(레벨 20·guard 24·3d6).
   - 16–20층: Enforcer.
 - 5·10·15·20층 문에 `den_key_5…20`. 아이콘·모델은 기존 열쇠를 재사용한다.
-- 최종 상자: `breastplate`·`cutthroat_dirk` 확정, `plate_helmet`·`plate_gauntlets` 각 30%, 하위 티어 장비 각 10%, 10,000–30,000c. `great_sword`는 Skeleton Crypt의 확정 보상이라 여기서는 나오지 않는다.
+- 최종 상자: `breastplate`·`cutthroat_dirk` 확정, `plate_helmet`·`plate_gauntlets` 각 30%, 하위 티어 장비 각 10%, 10,000–30,000c. `great_sword`는 Skeleton Crypt·Bone Ossuary 전용 롤이라 여기서는 나오지 않는다.
 - 처치 칭호: `thief_king_slayer`, 단독 처치 `thief_king_slayer_solo`.
 
 ## Shadow Guild — 티어 5

@@ -96,21 +96,13 @@ async fn skeleton_crypt_spawns_its_boss_and_rewards_every_floor_key() {
     game_state
         .open_dungeon_chest(&id, &entrance.id, &auth)
         .await;
-    let (items, gold) = drain(&mut rx)
+    let gold = drain(&mut rx)
         .into_iter()
         .find_map(|message| match message {
-            ServerMessage::DungeonChestOpened {
-                item_def_ids, gold, ..
-            } => Some((item_def_ids, gold)),
+            ServerMessage::DungeonChestOpened { gold, .. } => Some(gold),
             _ => None,
         })
         .expect("final key opens the chest while the boss is alive");
-    for signature in ["breastplate", "great_sword"] {
-        assert_eq!(
-            items.iter().filter(|id| id.as_str() == signature).count(),
-            1
-        );
-    }
     assert!((10_000..=30_000).contains(&gold));
     assert_eq!(game_state.get_player_gold(&id).await, gold);
     let inventories = game_state.inventories.read().await;
@@ -118,15 +110,55 @@ async fn skeleton_crypt_spawns_its_boss_and_rewards_every_floor_key() {
         .bag
         .iter()
         .all(|item| !item.item_def_id.starts_with("skeleton_key_")));
-    let table: HashMap<_, _> = game_state
-        .item_defs
-        .chest_roll_table(entrance.chest_tier)
-        .into_iter()
-        .collect();
+    let table = chest_chances(&game_state, "skeleton_crypt");
+    assert_eq!(table["breastplate"], 0.5);
+    assert_eq!(table["great_sword"], 0.5);
+    assert_eq!(table["crypt_warbow"], 0.2);
     assert_eq!(table["plate_helmet"], 0.3);
     assert_eq!(table["plate_gauntlets"], 0.3);
     assert_eq!(table["plate_boots"], 0.1);
     assert_eq!(table["plate_greaves"], 0.1);
     assert!(!table.contains_key("ring_of_protection"));
     assert!(!table.contains_key("rune_blade"));
+}
+
+#[tokio::test]
+async fn bone_ossuary_spawns_harder_skeletons_with_independent_keys_and_half_signature_rolls() {
+    let game_state = make_test_game_state("bone_ossuary_spawns");
+    let ossuary = game_state.dungeon_defs.get("bone_ossuary").unwrap();
+    assert_eq!(ossuary.key_prefix, "ossuary_key");
+    let chances = chest_chances(&game_state, "bone_ossuary");
+    assert_eq!(chances, chest_chances(&game_state, "skeleton_crypt"));
+    assert_eq!(chances["breastplate"], 0.5);
+    assert_eq!(chances["great_sword"], 0.5);
+    assert_eq!(chances["crypt_warbow"], 0.2);
+
+    let floor_16 = floor_monsters(&game_state, "bone_ossuary", 16).await;
+    assert!(!floor_16.is_empty());
+    for monster in floor_16 {
+        assert_eq!(monster.monster_type, "skeleton_warrior");
+        assert_eq!(monster.level_override, Some(27));
+        assert_eq!(monster.max_health, 122);
+    }
+
+    let floor_20 = floor_monsters(&game_state, "bone_ossuary", 20).await;
+    let boss = floor_20
+        .iter()
+        .find(|m| m.monster_type == "skeleton_knight")
+        .expect("bone_ossuary spawns skeleton_knight boss on floor 20");
+    assert_eq!(boss.level_override, Some(27));
+    assert_eq!(boss.max_health, 350);
+}
+
+#[tokio::test]
+async fn bone_ossuary_and_skeleton_crypt_have_independent_nightly_chests() {
+    let auth = make_test_auth("independent_skeleton_chests");
+    let account = auth.login_npc("npc_independent_chests").unwrap();
+    create_test_character(&auth, &account, "Delver");
+    let game_state = make_test_game_state("independent_skeleton_chests");
+
+    let (_, _, crypt_gold) = open_final_chest_in(&game_state, &auth, "skeleton_crypt").await;
+    let (_, _, ossuary_gold) = open_final_chest_in(&game_state, &auth, "bone_ossuary").await;
+    assert!((10_000..=30_000).contains(&crypt_gold));
+    assert!((10_000..=30_000).contains(&ossuary_gold));
 }

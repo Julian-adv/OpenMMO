@@ -65,7 +65,8 @@ async fn thieves_den_spawns_the_thief_king_and_guarantees_the_dirk() {
     assert!(!den.contains_key("crypt_warbow"));
     assert!(den.values().all(|chance| *chance > 0.0));
     let crypt = chest_chances(&game_state, "skeleton_crypt");
-    assert_eq!(crypt["great_sword"], 1.0);
+    assert_eq!(crypt["breastplate"], 0.5);
+    assert_eq!(crypt["great_sword"], 0.5);
     assert_eq!(crypt["crypt_warbow"], 0.2);
     assert!(!crypt.contains_key("cutthroat_dirk"));
 }

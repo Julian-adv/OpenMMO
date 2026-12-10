@@ -37,7 +37,7 @@
     width: max-content;
     max-width: min(640px, calc(100vw - 32px));
     color: #ff6b6b;
-    font-family: 'Courier New', monospace;
+    font-family: 'Noto Sans KR', sans-serif;
     font-size: 14px;
     line-height: 1.4;
     text-align: center;

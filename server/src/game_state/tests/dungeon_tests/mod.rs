@@ -120,6 +120,14 @@ async fn open_final_chest(
     let account = auth.login_npc(&format!("npc_{name}")).unwrap();
     create_test_character(&auth, &account, "Delver");
     let game_state = make_test_game_state(name);
+    open_final_chest_in(&game_state, &auth, entrance_id).await
+}
+
+async fn open_final_chest_in(
+    game_state: &GameState,
+    auth: &crate::auth::AuthService,
+    entrance_id: &str,
+) -> (onlinerpg_shared::entity::Monster, Vec<String>, i64) {
     let entrance = game_state.dungeon_defs.get(entrance_id).unwrap();
     game_state.ensure_dungeon_runtime(&entrance.id).await;
     let (total, at) = {
@@ -152,7 +160,7 @@ async fn open_final_chest(
         game_state.monsters.read().await[bosses[0].0.as_str()].clone()
     };
 
-    give_bag(&game_state, &id, None).await;
+    give_bag(game_state, &id, None).await;
     for depth in onlinerpg_shared::dungeon::locked_depths(total) {
         assert!(
             game_state
@@ -161,9 +169,7 @@ async fn open_final_chest(
         );
     }
     let mut rx = game_state.register_direct_channel(&id).await;
-    game_state
-        .open_dungeon_chest(&id, &entrance.id, &auth)
-        .await;
+    game_state.open_dungeon_chest(&id, &entrance.id, auth).await;
     let (items, gold) = drain(&mut rx)
         .into_iter()
         .find_map(|message| match message {
@@ -173,6 +179,8 @@ async fn open_final_chest(
             _ => None,
         })
         .expect("the floor keys open the chest while the boss is alive");
+    game_state.unregister_player_character(&id).await;
+    game_state.remove_player(&id).await;
     (boss, items, gold)
 }
 

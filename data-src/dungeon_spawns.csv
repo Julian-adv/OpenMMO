@@ -15,6 +15,13 @@ common_lizardfolk_12_20,,lizardfolk,12,20,2,true
 skeleton_skeleton_weak_1_5,skeleton,skeleton_weak,1,5,3,true
 skeleton_skeleton_6_15,skeleton,skeleton,6,15,3,true
 skeleton_skeleton_warrior_11_20,skeleton,skeleton_warrior,11,20,2,true
+ossuary_skeleton_weak_1_5,ossuary,skeleton_weak,1,5,2,true
+ossuary_skeleton_1_5,ossuary,skeleton,1,5,1,true
+ossuary_skeleton_6_10,ossuary,skeleton,6,10,2,true
+ossuary_skeleton_warrior_6_10,ossuary,skeleton_warrior,6,10,1,true
+ossuary_skeleton_11_15,ossuary,skeleton,11,15,1,true
+ossuary_skeleton_warrior_11_15,ossuary,skeleton_warrior,11,15,3,true
+ossuary_skeleton_warrior_16_20,ossuary,skeleton_warrior,16,20,1,true
 bastion_stone_golem_1_5,bastion,stone_golem,1,5,1,true
 bastion_lizardfolk_1_10,bastion,lizardfolk,1,10,1,true
 bastion_cyclop_6_10,bastion,cyclop,6,10,1,true

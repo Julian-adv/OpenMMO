@@ -364,16 +364,17 @@ fn world_state_names_the_dungeon_entrances() {
         .collect();
 
     // Include distant entrances, ordered nearest first.
-    assert_eq!(lines.len(), 9, "{lines:?}");
+    assert_eq!(lines.len(), 10, "{lines:?}");
     assert!(lines[0].contains("Old Crypt"), "{lines:?}");
     assert!(lines[1].contains("Orc Warrens"), "{lines:?}");
     assert!(lines[2].contains("Ogre Stronghold"), "{lines:?}");
     assert!(lines[3].contains("Skeleton Crypt"), "{lines:?}");
-    assert!(lines[4].contains("Sundered Bastion"), "{lines:?}");
-    assert!(lines[5].contains("Thieves' Den"), "{lines:?}");
-    assert!(lines[6].contains("Shadow Guild"), "{lines:?}");
-    assert!(lines[7].contains("Blackvein Mine"), "{lines:?}");
-    assert!(lines[8].contains("Garden of Stone"), "{lines:?}");
+    assert!(lines[4].contains("Bone Ossuary"), "{lines:?}");
+    assert!(lines[5].contains("Sundered Bastion"), "{lines:?}");
+    assert!(lines[6].contains("Thieves' Den"), "{lines:?}");
+    assert!(lines[7].contains("Shadow Guild"), "{lines:?}");
+    assert!(lines[8].contains("Blackvein Mine"), "{lines:?}");
+    assert!(lines[9].contains("Garden of Stone"), "{lines:?}");
 }
 
 /// The prompt names the storey only while we stand inside a room's
