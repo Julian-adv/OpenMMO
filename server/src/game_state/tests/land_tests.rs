@@ -221,6 +221,47 @@ async fn estate_return_rug_follows_moves_and_recovery_restores_outdoor_return() 
 }
 
 #[tokio::test]
+async fn estate_return_position_lifts_onto_bridge_deck_matching_surface_ground_y() {
+    use onlinerpg_shared::furniture::FurniturePlacement;
+
+    let game = make_flat_world_game_state("estate_return_bridge");
+    game.sync_region_furniture(
+        0,
+        0,
+        &[FurniturePlacement {
+            id: 1,
+            type_id: "bridge_wood_long".into(),
+            x: 16.5,
+            y: 6.0,
+            z: 16.5,
+            rotation_deg: 90.0,
+            floor_level: 0,
+            open_doors: 0,
+        }],
+    );
+
+    let arrival = game
+        .estate_return_position(&[(0, 0, 3)])
+        .await
+        .expect("arrival on plot");
+    let ground = pos3(arrival.x, 5.0, arrival.z);
+    let expected_y = game.surface_ground_y(0, &ground, 5.0, None).await;
+    assert!(
+        arrival.y > 6.0 && (arrival.y - expected_y).abs() < 1e-4,
+        "arrival must sit on bridge deck ({expected_y}), got {arrival:?}"
+    );
+
+    let landing = game
+        .teleport_surface_landing(arrival.x, arrival.z)
+        .await
+        .expect("teleport landing on bridge");
+    assert!(
+        landing.y > 6.0 && (landing.y - expected_y).abs() < 1e-4,
+        "teleport landing must sit on bridge deck ({expected_y}), got {landing:?}"
+    );
+}
+
+#[tokio::test]
 async fn estate_return_rug_skips_blocked_and_removed_building_floors() {
     let game = make_test_game_state("estate_return_blocked_rug");
     let auth = make_test_auth("estate_return_blocked_rug");

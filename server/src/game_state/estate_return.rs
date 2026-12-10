@@ -81,14 +81,9 @@ impl GameState {
                 .await;
             return false;
         }
-        let destination = match self.estate_rug_destination(&plots, &rugs).await {
-            Some(destination) => Some(destination),
-            None => self
-                .estate_return_position(&plots)
-                .await
-                .map(|position| (position, 0.0, 0)),
-        };
-        let Some((position, rotation, floor_level)) = destination else {
+        let Some((position, rotation, floor_level)) =
+            self.estate_arrival_destination(&plots, &rugs).await
+        else {
             self.send_system_message(
                 player_id,
                 "No safe outdoor arrival spot was found on the estate.",
@@ -132,6 +127,20 @@ impl GameState {
         true
     }
 
+    pub(super) async fn estate_arrival_destination(
+        &self,
+        plots: &[(i32, i32, u8)],
+        rugs: &[(Position, f32, i8)],
+    ) -> Option<(Position, f32, i8)> {
+        match self.estate_rug_destination(plots, rugs).await {
+            Some(destination) => Some(destination),
+            None => self
+                .estate_return_position(plots)
+                .await
+                .map(|position| (position, 0.0, 0)),
+        }
+    }
+
     async fn estate_rug_destination(
         &self,
         plots: &[(i32, i32, u8)],
@@ -140,7 +149,8 @@ impl GameState {
         if rugs.is_empty() {
             return None;
         }
-        let max_height_offset = estate_storage_def("furniture_hearthbound_rug")?.max_height_offset;
+        let max_height_offset =
+            estate_storage_def(crate::auth::ESTATE_RETURN_RUG)?.max_height_offset;
         for &(mut position, rotation_deg, floor_level) in rugs {
             if !rotation_deg.is_finite() {
                 continue;
@@ -224,7 +234,10 @@ impl GameState {
                     continue 'plots;
                 };
                 if y.is_finite() && depth <= 0.1 {
-                    return Some(Position { x, y, z });
+                    let y = self.open_ground_y(x, z, y).await;
+                    if y.is_finite() {
+                        return Some(Position { x, y, z });
+                    }
                 }
             }
         }

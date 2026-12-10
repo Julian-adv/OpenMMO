@@ -406,7 +406,8 @@ impl GameState {
                 return None;
             }
         }
-        Some(Position { x, y, z })
+        let y = self.open_ground_y(x, z, y).await;
+        y.is_finite().then_some(Position { x, y, z })
     }
 
     pub(super) async fn teleport_dungeon_landing(

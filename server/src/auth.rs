@@ -55,7 +55,7 @@ mod seasonal;
 mod statues;
 pub(crate) use estate_defense::{DefenseRun, DefenseSite, Disgraces, TrophySite};
 pub(crate) use estate_storage::EstateDeposit;
-pub(crate) use family::{FamilyDeparture, FamilyEmblem, FamilyRoster};
+pub(crate) use family::{FamilyDeparture, FamilyEmblem, FamilyRoster, ESTATE_RETURN_RUG};
 pub(crate) use statues::StatueRow;
 #[path = "auth_fence.rs"]
 mod fence;

@@ -295,8 +295,15 @@ impl GameState {
         self.post_official_maids(now_ms).await;
     }
 
-    /// An official maid's post on the estate: its pot and aid cots.
     async fn maid_posting(&self, contract: &MaidContract) -> MaidPosting {
+        self.maid_posting_with_rugs(contract, false).await.0
+    }
+
+    async fn maid_posting_with_rugs(
+        &self,
+        contract: &MaidContract,
+        collect_rugs: bool,
+    ) -> (MaidPosting, Vec<(crate::types::Position, f32, i8)>) {
         let chests = self.estate_chests.read().await;
         let spot = |chest: &onlinerpg_shared::estate_storage::EstateChest| MaidSpot {
             id: chest.id,
@@ -304,24 +311,35 @@ impl GameState {
             rotation_deg: chest.rotation_deg,
             floor_level: chest.floor_level,
         };
-        let on_estate: Vec<_> = chests
+        let mut pot = None;
+        let mut cots = Vec::new();
+        let mut rug_refs = Vec::new();
+        for chest in chests
             .all()
             .filter(|chest| chest.estate_id == contract.row.estate_id)
-            .collect();
-        MaidPosting {
-            contract_id: contract.row.id,
-            estate_name: contract.row.estate_name.clone(),
-            shift: contract.row.maid_shift(),
-            pot: on_estate
-                .iter()
-                .find(|chest| chest.item_def_id == SOUP_POT)
-                .map(|chest| spot(chest)),
-            cots: on_estate
-                .iter()
-                .filter(|chest| chest.item_def_id == AID_COT)
-                .map(|chest| spot(chest))
-                .collect(),
+        {
+            match chest.item_def_id.as_str() {
+                SOUP_POT if pot.is_none() => pot = Some(spot(chest)),
+                AID_COT => cots.push(spot(chest)),
+                crate::auth::ESTATE_RETURN_RUG if collect_rugs => rug_refs.push(chest),
+                _ => {}
+            }
         }
+        rug_refs.sort_unstable_by_key(|chest| chest.id);
+        let rugs = rug_refs
+            .into_iter()
+            .map(|chest| (chest.position, chest.rotation_deg, chest.floor_level))
+            .collect();
+        (
+            MaidPosting {
+                contract_id: contract.row.id,
+                estate_name: contract.row.estate_name.clone(),
+                shift: contract.row.maid_shift(),
+                pot,
+                cots,
+            },
+            rugs,
+        )
     }
 
     /// Official maids keep to their estate: their agent learns the post, and
@@ -342,7 +360,8 @@ impl GameState {
                 Some(player) => player.health > 0 && !on_estate(&contract.plots, player),
                 None => continue,
             };
-            let posting = self.maid_posting(&contract).await;
+            let carry = away && now_ms >= contract.dispatched_ms + 30_000;
+            let (posting, rugs) = self.maid_posting_with_rugs(&contract, carry).await;
             if contract.posted.as_ref() != Some(&posting) {
                 self.send_direct_message(
                     &maid,
@@ -352,7 +371,15 @@ impl GameState {
                 )
                 .await;
             }
-            let carry = away && now_ms >= contract.dispatched_ms + 30_000;
+            let anchor_plot = carry
+                .then(|| {
+                    posting
+                        .pot
+                        .as_ref()
+                        .or_else(|| posting.cots.iter().min_by_key(|spot| spot.id))
+                        .map(|spot| plot_key(plot_addr(spot.position.x, spot.position.z)))
+                })
+                .flatten();
             {
                 let mut office = self.maid_office.lock().await;
                 if let Some(live) = office.contracts.get_mut(&contract.row.id) {
@@ -362,13 +389,17 @@ impl GameState {
                     }
                 }
             }
-            if carry {
-                let plots: Vec<_> = contract.plots.iter().copied().collect();
-                if let Some(arrival) = self.estate_return_position(&plots).await {
-                    info!(maid = %contract.row.maid_name, estate = contract.row.estate_id, "official maid sent to her estate");
-                    self.teleport_player_with_effects(&maid, arrival, 0.0, 0)
-                        .await;
-                }
+            if !carry {
+                continue;
+            }
+            let mut plots: Vec<_> = contract.plots.iter().copied().collect();
+            plots.sort_unstable_by_key(|&plot| (Some(plot) != anchor_plot, plot));
+            if let Some((arrival, rotation, floor_level)) =
+                self.estate_arrival_destination(&plots, &rugs).await
+            {
+                info!(maid = %contract.row.maid_name, estate = contract.row.estate_id, "official maid sent to her estate");
+                self.teleport_player_with_effects(&maid, arrival, rotation, floor_level)
+                    .await;
             }
         }
     }

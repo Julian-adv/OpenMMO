@@ -150,7 +150,7 @@ pub(super) fn read_family_names(
 pub use onlinerpg_shared::family::Emblem as FamilyEmblem;
 
 /// Furniture a return scroll lands on.
-const ESTATE_RETURN_RUG: &str = "furniture_hearthbound_rug";
+pub(crate) const ESTATE_RETURN_RUG: &str = "furniture_hearthbound_rug";
 
 /// An estate's plots and the hearthbound rugs on it (position, rotation in
 /// degrees, floor).

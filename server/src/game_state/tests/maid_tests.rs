@@ -548,3 +548,96 @@ async fn uniform_wardrobe_lends_enforces_wearing_blocks_abuse_and_settles_on_ret
     assert!(!hana_inv.bag.iter().any(|i| i.lent));
     assert_eq!(gold_in_db(&estate.db, "Hana"), gold_before + SHIFT_WAGE);
 }
+
+#[tokio::test]
+async fn official_maid_dispatch_prefers_hearthbound_rug_and_falls_back_to_pot_plot() {
+    use crate::auth::ESTATE_RETURN_RUG;
+
+    let game = make_flat_world_game_state("official_maid_dispatch");
+    let (auth, path) = make_test_auth_with_path("official_maid_dispatch");
+    let owner_account = auth.login_google("maid-dispatch-owner").unwrap();
+    let pot_pos = pos3(40.5, 5.0, 10.5);
+    let rug_pos = pos3(42.5, 5.0, 12.5);
+    let bag = vec![
+        bag_item(1, "land_deed", 1),
+        bag_item(10, "land_deed", 1),
+        bag_item(2, SOUP_POT, 1),
+        bag_item(3, ESTATE_RETURN_RUG, 1),
+    ];
+    let keeper = estate_owner(
+        &game,
+        &auth,
+        &owner_account,
+        "Keeper",
+        pos3(1.0, 5.0, 1.0),
+        bag,
+    )
+    .await;
+    claim_plot_at(&game, &auth, "Keeper", 1.0, 1.0).await;
+    walk(&game, "Keeper", pos3(40.0, 5.0, 10.0)).await;
+    game.claim_land(
+        &pid("Keeper"),
+        10,
+        super::super::land::plot_key(plot_addr(40.0, 10.0)),
+        &auth,
+    )
+    .await;
+    assert_eq!(auth.homestead_destination(keeper).unwrap().0.len(), 2);
+    for (slot, at) in [(2, pot_pos), (3, rug_pos)] {
+        walk(&game, "Keeper", at).await;
+        game.place_estate_chest(&pid("Keeper"), slot, at, 90.0, 0, &auth)
+            .await;
+    }
+
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch("UPDATE land_estates SET treasury=1000000")
+        .unwrap();
+
+    let far = pos3(500.0, 5.0, 500.0);
+    let hire_official = |npc_key: &'static str, name: &'static str, shift: MaidShift| {
+        let game = &game;
+        let auth = &auth;
+        async move {
+            let account = auth.login_npc(npc_key).unwrap();
+            let maid = estate_owner(game, auth, &account, name, far, vec![]).await;
+            game.players
+                .write()
+                .await
+                .get_mut(&pid(name))
+                .unwrap()
+                .is_official_npc = true;
+            assert!(
+                game.sign_maid_contract(&pid("Keeper"), keeper, maid, shift, 2, true, auth)
+                    .await
+            );
+        }
+    };
+
+    hire_official("npc_maid_briony", "Briony", MaidShift::Day).await;
+    game.tick_maid_shifts(&auth).await;
+    let landed = game.players.read().await[&pid("Briony")].clone();
+    assert!((landed.position.x - rug_pos.x).abs() < 0.01, "{landed:?}");
+    assert!((landed.position.z - rug_pos.z).abs() < 0.01, "{landed:?}");
+    assert!(
+        (landed.rotation - 90.0_f32.to_radians()).abs() < 0.01,
+        "{landed:?}"
+    );
+
+    let rug_id = auth
+        .load_estate_chests()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.item_def_id == ESTATE_RETURN_RUG)
+        .unwrap()
+        .id;
+    walk(&game, "Keeper", rug_pos).await;
+    game.recover_estate_chest(&pid("Keeper"), rug_id, &auth)
+        .await;
+    hire_official("npc_maid_tessaly", "Tessaly", MaidShift::Night).await;
+    game.tick_maid_shifts(&auth).await;
+    let fallback = game.players.read().await[&pid("Tessaly")].position;
+    assert!(
+        (32.0..64.0).contains(&fallback.x) && (0.0..32.0).contains(&fallback.z),
+        "expected fallback on soup-pot plot [32..64, 0..32), got {fallback:?}"
+    );
+}

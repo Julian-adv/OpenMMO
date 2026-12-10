@@ -206,6 +206,28 @@ impl super::GameState {
             })
     }
 
+    async fn dungeon_entrance_ground_y(&self, x: f32, z: f32) -> Option<f32> {
+        let entrance = self.dungeon_defs.entrance_at(x, z)?;
+        let dungeons = self.dungeons.read().await;
+        dungeons.get(&entrance.id).and_then(|rt| {
+            onlinerpg_shared::dungeon::ground_y_for_floor(
+                &entrance.position(),
+                &rt.layouts,
+                0,
+                x,
+                z,
+            )
+        })
+    }
+
+    pub(super) async fn open_ground_y(&self, x: f32, z: f32, terrain_y: f32) -> f32 {
+        if let Some(y) = self.dungeon_entrance_ground_y(x, z).await {
+            return y;
+        }
+        let wx = onlinerpg_shared::wrap_world_x(x);
+        bridge_deck_y(&self.bridge_decks_read(), wx, z, terrain_y).unwrap_or(terrain_y)
+    }
+
     /// Authoritative ground or floating surface Y. `ref_y` selects stacked
     /// bridge decks; unknown terrain or storeys retain the reported Y.
     pub async fn surface_ground_y(
@@ -224,20 +246,8 @@ impl super::GameState {
                     }
                 }
             }
-            if let Some(entrance) = self.dungeon_defs.entrance_at(to.x, to.z) {
-                let dungeons = self.dungeons.read().await;
-                let ramp_y = dungeons.get(&entrance.id).and_then(|rt| {
-                    onlinerpg_shared::dungeon::ground_y_for_floor(
-                        &entrance.position(),
-                        &rt.layouts,
-                        floor,
-                        to.x,
-                        to.z,
-                    )
-                });
-                if let Some(y) = ramp_y {
-                    return y;
-                }
+            if let Some(y) = self.dungeon_entrance_ground_y(to.x, to.z).await {
+                return y;
             }
         }
         let storey_y = {
