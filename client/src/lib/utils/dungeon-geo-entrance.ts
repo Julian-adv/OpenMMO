@@ -6,13 +6,9 @@
  */
 import * as THREE from 'three'
 import { addMergedMeshes, type GeoEntry } from './house-geo-utils'
-import {
-  ENTRANCE_WALL_T,
-  shaftCoverRun,
-  type DungeonShaft,
-} from '../managers/dungeonManager'
+import { ENTRANCE_WALL_T, type DungeonShaft } from '../managers/dungeonManager'
 import { addBox, addGableRoof } from './dungeon-geo-primitives'
-import { shaftRect, collectShaftStairs } from './dungeon-geo-shaft'
+import { collectShaftStairs, computeEntranceFrame } from './dungeon-geo-shaft'
 import {
   addEntranceArch,
   buildEntranceDoors,
@@ -66,39 +62,16 @@ export interface TempleEntranceStyle {
 export function buildDungeonEntranceGroup(
   entranceShaft: DungeonShaft,
   ctx: DungeonGeoCtx,
-  temple?: TempleEntranceStyle
+  temple?: TempleEntranceStyle,
+  customShell = false
 ): DungeonEntranceGroup {
   const entries: GeoEntry[] = []
-  const r = shaftRect(entranceShaft, ctx)
+  const { cr } = computeEntranceFrame(entranceShaft, ctx)
 
-  // Covered footprint: anchored at the entry (shallow) end with a one-cell
-  // landing gap, then running half the tread span toward the deep end (the
-  // remaining lower stairs continue under the terrain). shaftCoverRun is the
-  // single source the terrain hole (shaftHoleRect) also uses, so the two stay
-  // in lockstep.
-  const { inset, coverLen } = shaftCoverRun(
-    ctx.shaftLen,
-    entranceShaft.reversed
-  )
-  const cr = entranceShaft.alongZ
-    ? { x: r.x, w: r.w, z: r.z + inset, d: coverLen }
-    : { x: r.x + inset, w: coverLen, z: r.z, d: r.d }
-
-  // How far the walls descend — matches the up-shaft drop to floor 1.
   const depth = ctx.floorHeight
-  // Headroom above the entry surface: walls rise this far above ground (a
-  // raised parapet) and the gabled roof sits on top. The deep end clears
-  // depth + ABOVE; the entry end is an ABOVE-tall doorway.
   const ABOVE = 3.0
-  const T = ENTRANCE_WALL_T // wall thickness (shared with collision)
-  const CT = 0.2 // roof slab thickness
-  // Temple columns stand this far out from the footprint edge.
-  const COLUMN_OUT = 0.55
-  const OH = temple ? COLUMN_OUT + 0.35 : 0.5 // eave overhang, sides and ends
-  const RIDGE_RISE = temple ? 0.7 : 1.0 // gable peak height above the walls
+  const T = ENTRANCE_WALL_T
 
-  // Dark floor at the bottom of the visible shaft (backs the open pit so it
-  // doesn't show through to the sky).
   addBox(
     entries,
     DUNGEON_VOID_TEXTURE_IDX,
@@ -110,13 +83,13 @@ export function buildDungeonEntranceGroup(
     cr.z + cr.d / 2
   )
 
-  // Mossy-plaster walls on the two run-axis sides and the far (deep) end,
-  // spanning [−depth, +ABOVE]. The entry end stays open. Slight outset so
-  // walking the shaft never clips them. (Surface building — distinct texture
-  // from the underground stone walls.)
-  const wallH = depth + ABOVE
-  const wallCy = (ABOVE - depth) / 2 // center of the [−depth, +ABOVE] span
-  const wallTex = temple?.wallTexture ?? DUNGEON_ENTRANCE_WALL_TEXTURE_IDX
+  // Custom GLB shells own the above-ground building; keep only the underground pit lining.
+  const wallTop = customShell ? 0.02 : ABOVE
+  const wallH = depth + wallTop
+  const wallCy = (wallTop - depth) / 2
+  const wallTex = customShell
+    ? DUNGEON_ENTRANCE_WALL_TEXTURE_IDX
+    : (temple?.wallTexture ?? DUNGEON_ENTRANCE_WALL_TEXTURE_IDX)
   // Deep/far end is the high-coordinate end unless the shaft runs reversed.
   const farPositive = !entranceShaft.reversed
   if (entranceShaft.alongZ) {
@@ -185,93 +158,96 @@ export function buildDungeonEntranceGroup(
     )
   }
 
-  // Front wall over the door: fills the entry opening above the rounded cap
-  // plus the front gable triangle (so the doorway reads as a fitted arch under
-  // a gabled wall, all stone). entryLow = entry at the low-coord end.
-  addEntranceArch(
-    entries,
-    entranceShaft.alongZ,
-    cr,
-    farPositive,
-    ctx,
-    ABOVE,
-    RIDGE_RISE,
-    wallTex
-  )
-
   let colonnade: DungeonEntranceGroup['colonnade']
-  if (temple) {
-    // The eaves slope down past the walls; the columns stop under them.
-    const halfLat = (entranceShaft.alongZ ? cr.w : cr.d) / 2
-    const top = ABOVE - (COLUMN_OUT * RIDGE_RISE) / halfLat - 0.4
-    colonnade = {
-      spots: addColonnade(
-        entries,
-        cr,
-        temple.wallTexture,
-        COLUMN_OUT,
-        top,
-        entranceShaft.alongZ ? 'z' : 'x',
-        farPositive ? 0 : 1
-      ),
-      // Sunk 0.1 so the base never floats over dipping terrain.
-      height: top + 0.1,
-    }
-  } else {
-    // Decorative stone square pillars at the four footprint corners, protruding
-    // PILLAR_PROTRUDE proud of the wall outer faces (centre offset diagonally
-    // outward = wall outset + protrusion − half the pillar). Plain boxes from
-    // the ground to just under the roof.
-    const PILLAR_SIZE = 0.3
-    const PILLAR_PROTRUDE = 0.1
-    const pillarOff = T + PILLAR_PROTRUDE - PILLAR_SIZE / 2
-    const pillarBase = -0.3 // sink slightly so it never floats over dipping terrain
-    const pillarTop = ABOVE - 0.07 // stop short of the roof eaves
-    const pillarH = pillarTop - pillarBase
-    const pillarCy = (pillarTop + pillarBase) / 2
-    for (const sx of [-1, 1] as const) {
-      for (const sz of [-1, 1] as const) {
-        const cornerX = sx < 0 ? cr.x : cr.x + cr.w
-        const cornerZ = sz < 0 ? cr.z : cr.z + cr.d
-        addBox(
+  if (!customShell) {
+    const CT = 0.2
+    const COLUMN_OUT = 0.55
+    const OH = temple ? COLUMN_OUT + 0.35 : 0.5
+    const RIDGE_RISE = temple ? 0.7 : 1.0
+    addEntranceArch(
+      entries,
+      entranceShaft.alongZ,
+      cr,
+      farPositive,
+      ctx,
+      ABOVE,
+      RIDGE_RISE,
+      wallTex
+    )
+
+    if (temple) {
+      // The eaves slope down past the walls; the columns stop under them.
+      const halfLat = (entranceShaft.alongZ ? cr.w : cr.d) / 2
+      const top = ABOVE - (COLUMN_OUT * RIDGE_RISE) / halfLat - 0.4
+      colonnade = {
+        spots: addColonnade(
           entries,
-          DUNGEON_PILLAR_TEXTURE_IDX,
-          PILLAR_SIZE,
-          pillarH,
-          PILLAR_SIZE,
-          cornerX + sx * pillarOff,
-          pillarCy,
-          cornerZ + sz * pillarOff
-        )
+          cr,
+          temple.wallTexture,
+          COLUMN_OUT,
+          top,
+          entranceShaft.alongZ ? 'z' : 'x',
+          farPositive ? 0 : 1
+        ),
+        // Sunk 0.1 so the base never floats over dipping terrain.
+        height: top + 0.1,
+      }
+    } else {
+      // Decorative stone square pillars at the four footprint corners, protruding
+      // PILLAR_PROTRUDE proud of the wall outer faces (centre offset diagonally
+      // outward = wall outset + protrusion − half the pillar). Plain boxes from
+      // the ground to just under the roof.
+      const PILLAR_SIZE = 0.3
+      const PILLAR_PROTRUDE = 0.1
+      const pillarOff = T + PILLAR_PROTRUDE - PILLAR_SIZE / 2
+      const pillarBase = -0.3 // sink slightly so it never floats over dipping terrain
+      const pillarTop = ABOVE - 0.07 // stop short of the roof eaves
+      const pillarH = pillarTop - pillarBase
+      const pillarCy = (pillarTop + pillarBase) / 2
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          const cornerX = sx < 0 ? cr.x : cr.x + cr.w
+          const cornerZ = sz < 0 ? cr.z : cr.z + cr.d
+          addBox(
+            entries,
+            DUNGEON_PILLAR_TEXTURE_IDX,
+            PILLAR_SIZE,
+            pillarH,
+            PILLAR_SIZE,
+            cornerX + sx * pillarOff,
+            pillarCy,
+            cornerZ + sz * pillarOff
+          )
+        }
       }
     }
-  }
 
-  // Gabled gravel-stone roof on top, ridge along the run axis. The gable
-  // planes are the doorway edge (entry) and the far wall's *outer* face — so
-  // OH overhangs past the actual walls on both ends, not the footprint
-  // (the far wall is outset by T, which would otherwise eat the overhang).
-  // The entry-end gable triangle is omitted — the front wall above supplies it.
-  const roofShift = farPositive ? T / 2 : -T / 2
-  const alongZ = entranceShaft.alongZ
-  const [runDim, latDim] = alongZ ? [cr.d, cr.w] : [cr.w, cr.d]
-  // Entry gable is the low-coord end when farPositive, else the high-coord end.
-  const entryGableSign = farPositive ? -1 : 1
-  addGableRoof(
-    entries,
-    temple?.roofTexture ?? DUNGEON_CEILING_TEXTURE_IDX,
-    alongZ,
-    cr.x + cr.w / 2 + (alongZ ? 0 : roofShift),
-    cr.z + cr.d / 2 + (alongZ ? roofShift : 0),
-    runDim + T,
-    latDim,
-    ABOVE,
-    RIDGE_RISE,
-    OH,
-    OH,
-    CT,
-    entryGableSign
-  )
+    // Gabled gravel-stone roof on top, ridge along the run axis. The gable
+    // planes are the doorway edge (entry) and the far wall's *outer* face — so
+    // OH overhangs past the actual walls on both ends, not the footprint
+    // (the far wall is outset by T, which would otherwise eat the overhang).
+    // The entry-end gable triangle is omitted — the front wall above supplies it.
+    const roofShift = farPositive ? T / 2 : -T / 2
+    const alongZ = entranceShaft.alongZ
+    const [runDim, latDim] = alongZ ? [cr.d, cr.w] : [cr.w, cr.d]
+    // Entry gable is the low-coord end when farPositive, else the high-coord end.
+    const entryGableSign = farPositive ? -1 : 1
+    addGableRoof(
+      entries,
+      temple?.roofTexture ?? DUNGEON_CEILING_TEXTURE_IDX,
+      alongZ,
+      cr.x + cr.w / 2 + (alongZ ? 0 : roofShift),
+      cr.z + cr.d / 2 + (alongZ ? roofShift : 0),
+      runDim + T,
+      latDim,
+      ABOVE,
+      RIDGE_RISE,
+      OH,
+      OH,
+      CT,
+      entryGableSign
+    )
+  }
 
   // Descending stairs (no side wall — the walls above supply the sides; no
   // landings — terrain covers the entry row, the dark pit floor backs the deep

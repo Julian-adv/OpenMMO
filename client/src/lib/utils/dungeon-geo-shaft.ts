@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three'
 import type { GeoEntry } from './house-geo-utils'
-import type { DungeonShaft } from '../managers/dungeonManager'
+import { shaftCoverRun, type DungeonShaft } from '../managers/dungeonManager'
 import { addBox, quadMeshBuilder } from './dungeon-geo-primitives'
 import {
   SLAB_THICKNESS,
@@ -25,6 +25,47 @@ export {
   shaftContains,
   shaftStepCell,
 } from './dungeon-shaft'
+
+export interface EntranceFrame {
+  cr: { x: number; w: number; z: number; d: number }
+  cx: number
+  cz: number
+  halfRun: number
+  halfLat: number
+  fx: number
+  fz: number
+  rx: number
+  rz: number
+  baseYaw: number
+}
+
+export function computeEntranceFrame(
+  entranceShaft: DungeonShaft,
+  ctx: DungeonGeoCtx
+): EntranceFrame {
+  const r = shaftRect(entranceShaft, ctx)
+  const { inset, coverLen } = shaftCoverRun(
+    ctx.shaftLen,
+    entranceShaft.reversed
+  )
+  const cr = entranceShaft.alongZ
+    ? { x: r.x, w: r.w, z: r.z + inset, d: coverLen }
+    : { x: r.x + inset, w: coverLen, z: r.z, d: r.d }
+
+  const cx = cr.x + cr.w / 2
+  const cz = cr.z + cr.d / 2
+  const halfRun = (entranceShaft.alongZ ? cr.d : cr.w) / 2
+  const halfLat = (entranceShaft.alongZ ? cr.w : cr.d) / 2
+
+  const farPositive = !entranceShaft.reversed
+  const fx = entranceShaft.alongZ ? 0 : farPositive ? -1 : 1
+  const fz = entranceShaft.alongZ ? (farPositive ? -1 : 1) : 0
+  const rx = fz
+  const rz = -fx
+  const baseYaw = Math.atan2(fx, fz)
+
+  return { cr, cx, cz, halfRun, halfLat, fx, fz, rx, rz, baseYaw }
+}
 
 /**
  * Stair geometry for one shaft, local to the floor group. `topY`/`bottomY`

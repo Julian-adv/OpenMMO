@@ -1,6 +1,7 @@
-import { shaftCoverRun, type DungeonShaft } from '../managers/dungeonManager'
+import type { DungeonShaft } from '../managers/dungeonManager'
 import { dungeonCaveSeed } from './dungeon-cave-themes'
-import { shaftRect } from './dungeon-geo-shaft'
+import type { EntranceDecorTransform } from './dungeon-entrance-decor'
+import { computeEntranceFrame, type EntranceFrame } from './dungeon-geo-shaft'
 import type { DungeonGeoCtx } from './dungeon-geo-constants'
 import { createRng } from './simplex-noise'
 
@@ -20,15 +21,7 @@ export type GraveyardPropKind = keyof typeof GRAVEYARD_PROP_MODELS
 
 export const GRAVEYARD_FLAGSTONE_MODEL = 'objects/graveyard_flagstone.glb'
 
-export interface GraveyardTransform {
-  x: number
-  z: number
-  yaw: number
-  tiltX: number
-  tiltZ: number
-  scale: number
-  sink: number
-}
+export type GraveyardTransform = EntranceDecorTransform
 
 export interface GraveyardPropPlacement extends GraveyardTransform {
   kind: GraveyardPropKind
@@ -55,32 +48,13 @@ export function isGraveyardDungeon(dungeonId: string): boolean {
 export function buildGraveyardLayout(
   dungeonId: string,
   entranceShaft: DungeonShaft,
-  ctx: DungeonGeoCtx
+  ctx: DungeonGeoCtx,
+  frame?: EntranceFrame
 ): GraveyardLayout | null {
   if (!isGraveyardDungeon(dungeonId)) return null
 
-  const r = shaftRect(entranceShaft, ctx)
-  const { inset, coverLen } = shaftCoverRun(
-    ctx.shaftLen,
-    entranceShaft.reversed
-  )
-  const cr = entranceShaft.alongZ
-    ? { x: r.x, w: r.w, z: r.z + inset, d: coverLen }
-    : { x: r.x + inset, w: coverLen, z: r.z, d: r.d }
-
-  const cx = cr.x + cr.w / 2
-  const cz = cr.z + cr.d / 2
-  const halfRun = (entranceShaft.alongZ ? cr.d : cr.w) / 2
-  const halfLat = (entranceShaft.alongZ ? cr.w : cr.d) / 2
-
-  // Outward vector from building center through the open double doors.
-  const farPositive = !entranceShaft.reversed
-  const fx = entranceShaft.alongZ ? 0 : farPositive ? -1 : 1
-  const fz = entranceShaft.alongZ ? (farPositive ? -1 : 1) : 0
-  // Local +X image under rotation.y = atan2(fx, fz).
-  const rx = fz
-  const rz = -fx
-  const baseYaw = Math.atan2(fx, fz)
+  const { cx, cz, halfRun, halfLat, fx, fz, rx, rz, baseYaw } =
+    frame ?? computeEntranceFrame(entranceShaft, ctx)
 
   const compact = dungeonId === 'old_crypt'
   const ossuary = dungeonId === 'bone_ossuary'
@@ -125,17 +99,17 @@ export function buildGraveyardLayout(
 
   for (const side of [-1, 1] as const) {
     braziers.push(
-      place('graveyard_brazier', halfRun + 0.9, side * (halfLat + 1.05), 0, {
+      place('graveyard_brazier', halfRun + 1.0, side * (halfLat + 1.28), 0, {
         sink: 0.04,
       })
     )
   }
 
-  place('graveyard_ossuary_niche', -0.1, -(halfLat + 0.9), -Math.PI / 2, {
+  place('graveyard_ossuary_niche', -0.45, -(halfLat + 1.18), -Math.PI / 2, {
     sink: 0.08,
   })
   if (ossuary) {
-    place('graveyard_ossuary_niche', -0.1, halfLat + 0.9, Math.PI / 2, {
+    place('graveyard_ossuary_niche', -0.45, halfLat + 1.18, Math.PI / 2, {
       sink: 0.08,
     })
   }

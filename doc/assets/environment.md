@@ -105,6 +105,25 @@ white-cloud.jpg도 같은 폴더의 원본(5964px)을 2048px q85로 줄인 것.
   - `graveyard_dead_tree.glb`: 5,251 tris, 141 KB, 4.74×4.60×3.27m
 - 적용: `client/src/lib/utils/dungeon-graveyard.ts`가 `old_crypt`(앨더마크 내부용 소형 구역)·`skeleton_crypt`·`bone_ossuary` 지상 입구 주변에 입구 방향과 지형 높이에 맞춰 10종 소품(`THREE.InstancedMesh`)과 화로 광원을 배치한다.
 
+## Blackvein Mine Entrance Props / 검은맥 광산 입구 소품 키트 (2026-12-11)
+
+- 원화: [전체 입구 구도](../images/props/blackvein-mine-entrance-concept-v1.jpg), [신규 모듈 소품 6종 시트](../images/props/blackvein-mine-props-kit-concept-v1.jpg). OpenAI Codex built-in ImageGen(`codex exec`, codex-cli 0.170.0), **ChatGPT Pro 20x**, 생성 2026-12-11. OpenAI 출력물 이용 조건 적용.
+- 신규 3D 모델 6종(`client/public/models/objects/mine_*.glb`): Tripo Studio MCP(`tripo_image_to_model` HD v3.5 `v3.5-20261108`, `geometry_quality: "standard"`, `face_limit: 20000`, `pbr=true`, `delight=true`, `tripo_export_model` GLB 1024px)로 생성 후 `tools/process-entrance-prop.mjs`(정점 회전·실측 미터 스케일·바닥 중심 피벗·512×512 WebP q85·`gltf-transform dedup/weld/simplify(lockBorder)/prune/meshopt(medium)`)로 후처리했다. 원본·참조 크롭·작업 ID 기록은 [sources.json](../../assets/props/blackvein_mine/sources.json).
+  - `mine_yard_fence.glb`: 3,990 tris (원본 18,290, 3단 각목 방벽 정면·좌측면·후면 직교 멀티뷰), 178 KB, 2.25×1.24×0.30m
+  - `mine_yard_gate.glb`: 4,988 tris (원본 19,268), 164 KB, 5.30×4.07×1.49m
+  - `mine_lantern_post.glb`: 4,198 tris (원본 18,992), 141 KB, 0.75×2.65×1.44m
+  - `mine_winch_hoist.glb`: 4,496 tris (원본 19,624), 147 KB, 2.67×2.25×2.07m
+  - `mine_timber_stack.glb`: 5,390 tris (원본 18,800), 187 KB, 2.15×1.30×1.77m
+  - `mine_gravel_pad.glb`: 2,200 tris (원본 19,326), 137 KB, 2.35×0.18×2.36m
+- 기존 모델 재사용(6종): `mine_rail.glb`, `mine_cart.glb`, `mine_tool_rack.glb`, `mine_ore_heap.glb`, `mine_rubble.glb`, `mine_crystal_cluster.glb`(수정 발광 적용).
+- 적용: `client/src/lib/utils/dungeon-entrance-decor.ts`가 `blackvein_mine` 지상 입구 주변에 총 12종 소품(`THREE.InstancedMesh`)과 입구 등불 기둥 2개 광원을 배치한다.
+
+## Dungeon Entrance Building Shells / 던전 입구 건물 셸 (2026-12-11)
+
+- 제작: 각 던전 원화에 맞춘 4면 직교 입면도(정면·좌·우·후면, OpenAI Codex built-in ImageGen **ChatGPT Pro 20x**)를 Tripo Studio MCP `tripo_multiview_to_model` HD v3.5(`v3.5-20261108`, `face_limit: 20000`, `pbr=true`, `delight=true`, GLB 1024px)로 3D화한 뒤, `tools/blender-scripts/carve_entrance_shell.py`로 외형 실측 스케일 정렬·`2.04×2.86m` 아치 문틀/지하 계단실 불리언 절개·지붕 경사면 평탄화 및 커스텀 노멀 보정(사광 삼각형 음영 방지)을 적용하고 `gltf-transform dedup/weld/1024px WebP q86/prune/meshopt(medium)`로 압축했다.
+  - `entrance_shell_crypt.glb`: 17,988 tris, 569 KB, 4.15×4.68×4.55m — `old_crypt`·`skeleton_crypt`·`bone_ossuary`용 고딕 석조 납골당 입구([sources.json](../../assets/props/graveyard/sources.json)).
+  - `entrance_shell_mine.glb`: 18,358 tris, 578 KB, 3.88×4.76×4.65m — `blackvein_mine`용 석조·갱목 필라스터 광산 입구 건물([sources.json](../../assets/props/blackvein_mine/sources.json)).
+
 ## Two Moons Chapel / 두 달 교회 (2026-11-11)
 
 - 원화: [union-hall-concept-v2.png](../images/props/union-hall-concept-v2.png), 1536×1024 PNG. 두 달 신앙의 성당이자 가문 합병식 장소이며 사용자 확정 2026-11-11. OpenAI Codex built-in ImageGen, **ChatGPT Pro 20x**, 생성 2026-11-11. 외부 참조 이미지 없이 생성했으며 OpenAI 생성 출력물 이용 조건 적용. 밝은 석회암 벽, 슬레이트 박공지붕, 버트레스 5구간, 4단 석조 종탑. 장미창과 첨탑 끝의 맞물린 두 고리는 두 가문의 결합을 뜻한다. 목표 크기는 폭 12m·깊이 22m·처마 9m·용마루 15m·종탑 26m. [프롬프트·해시](../../assets/props/union-hall/concept-source-v2.json).
