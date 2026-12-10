@@ -1,5 +1,4 @@
 import { derived, get, writable } from 'svelte/store'
-import { passability_set_fences } from '../wasm/onlinerpg_shared'
 import { inventoryStore } from './inventoryStore'
 import {
   landscapingMode,
@@ -38,7 +37,6 @@ export function applyFenceVisibility(added: Fence[], removed: FenceEdge[]) {
   const next = new Map(get(fences))
   for (const edge of removed) next.delete(fenceKey(edge))
   for (const fence of added) next.set(fenceKey(fence.edge), fence)
-  passability_set_fences([...next.values()])
   fences.set(next)
 }
 
@@ -68,7 +66,6 @@ export function stopFenceMode() {
 }
 
 export function resetFences() {
-  if (get(fences).size) passability_set_fences([])
   fences.set(new Map())
   fencePending.set(false)
   landscapingPending.set(false)

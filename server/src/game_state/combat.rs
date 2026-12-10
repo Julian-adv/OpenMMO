@@ -866,7 +866,7 @@ impl super::GameState {
         }
         let walled_off = || {
             wall_between(
-                &self.passability_read(),
+                &self.passability_with_fences(),
                 player_position,
                 gate_position,
                 player_floor,
@@ -1914,7 +1914,7 @@ impl super::GameState {
         }
         audit.reason = "wall";
         if wall_between(
-            &self.passability_read(),
+            &self.passability_with_fences(),
             origin,
             position,
             snapshot.floor_level,
@@ -2315,7 +2315,7 @@ impl super::GameState {
         }
         if !reach.ignores_walls()
             && wall_between(
-                &self.passability_read(),
+                &self.passability_with_fences(),
                 monster_position,
                 target_position,
                 monster_floor_level,

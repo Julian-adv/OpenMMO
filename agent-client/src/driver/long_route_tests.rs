@@ -1,8 +1,6 @@
 use super::*;
-use crate::state::WorldCache;
 use onlinerpg_shared::fence::{Fence, FenceAxis, FenceEdge};
 use onlinerpg_shared::pathfinding::{PathTermination, DEFAULT_MAX_NODES};
-use onlinerpg_shared::PlayerId;
 
 fn edges(x0: i32, z0: i32, x1: i32, z1: i32, gaps: &[(i32, i32)]) -> Vec<FenceEdge> {
     (x0..x1)
@@ -21,9 +19,9 @@ fn cache_of<'a>(edges: impl Iterator<Item = &'a FenceEdge>) -> PassabilityCache 
             owner_id: 0,
         })
         .collect();
-    let mut world = WorldCache::new();
-    world.update_fences(PlayerId::from(1), &fences, &[]);
-    world.passability_cache().clone()
+    let mut cache = PassabilityCache::new();
+    onlinerpg_shared::fence::sync_passability(&mut cache, "walls", &fences);
+    cache
 }
 
 fn seen_from(all: &[FenceEdge], (x, z): (f32, f32)) -> PassabilityCache {

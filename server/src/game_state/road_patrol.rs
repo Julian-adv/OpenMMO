@@ -520,7 +520,7 @@ impl GameState {
         if !removed.is_empty() {
             let mut fences = self.fences.write().await;
             let groups = fences.drop_edges(&removed);
-            let mut cache = self.passability_write();
+            let mut cache = self.passability.write_fences();
             for (key, group) in groups {
                 fence::sync_passability(&mut cache, &key, &group);
             }
@@ -580,7 +580,7 @@ impl GameState {
     /// The estate fences and furniture penning in whoever stands at `start`,
     /// or `None` when nothing pens them in.
     async fn pen_at(&self, start: (i32, i32)) -> Option<RoadClearance> {
-        let cache = self.passability.snapshot();
+        let cache = self.passability_with_fences();
         let Pen { edges, furnished } = {
             let fences = self.fences.read().await;
             pen_around(&cache, &fences, self.roads.get(), start)?

@@ -240,6 +240,11 @@ impl super::GameState {
         self.passability.read()
     }
 
+    /// What monsters and melee lines see; players use `passability_read`.
+    pub(super) fn passability_with_fences(&self) -> std::sync::Arc<pathfinding::PassabilityCache> {
+        self.passability.with_fences()
+    }
+
     pub(super) fn passability_write(&self) -> super::passability_snapshot::Write<'_> {
         self.passability.write()
     }

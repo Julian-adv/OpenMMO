@@ -1,21 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { get } from 'svelte/store'
 
-vi.mock('../wasm/onlinerpg_shared', () => ({
-  passability_set_fences: vi.fn(),
-}))
+vi.mock('../wasm/onlinerpg_shared', () => ({}))
 
-import { passability_set_fences } from '../wasm/onlinerpg_shared'
 import { applyFenceVisibility, fences, refreshFenceHeights } from './fenceStore'
 import { WORLD_MIN_X, WORLD_MAX_X } from '../terrain/world-wrap'
 
 describe('fence terrain heights', () => {
   beforeEach(() => {
     fences.set(new Map())
-    vi.clearAllMocks()
   })
 
-  it('updates rendering and collision together from endpoints and midpoint', () => {
+  it('updates the height from endpoints and midpoint', () => {
     const fence = {
       edge: { x: 2, z: 1, axis: 'X' as const },
       y: 5,
@@ -26,12 +22,6 @@ describe('fence terrain heights', () => {
     refreshFenceHeights(sample)
     expect(sample.mock.calls.map(([x]) => x)).toEqual([2, 2.5, 3])
     expect([...get(fences).values()]).toEqual([{ ...fence, y: 8 }])
-    expect(passability_set_fences).toHaveBeenLastCalledWith([
-      { ...fence, y: 8 },
-    ])
-    vi.mocked(passability_set_fences).mockClear()
-    refreshFenceHeights(sample)
-    expect(passability_set_fences).not.toHaveBeenCalled()
   })
 
   it('keeps the server height until all terrain samples are loaded', () => {
@@ -41,10 +31,8 @@ describe('fence terrain heights', () => {
       owner_id: 1,
     }
     applyFenceVisibility([fence], [])
-    vi.mocked(passability_set_fences).mockClear()
     refreshFenceHeights((_x, z) => (z === 2 ? null : 10))
     expect([...get(fences).values()]).toEqual([fence])
-    expect(passability_set_fences).not.toHaveBeenCalled()
   })
 
   it('samples the wrapped endpoint at the world seam', () => {
