@@ -170,7 +170,7 @@ fn pen_around(
                 let (nx, nz) = (x + dx, z + dz);
                 if fences.get(&edge).is_some() {
                     edges.insert(edge);
-                } else if is_cell_under_furniture(cache, nx as f32, nz as f32, floor) {
+                } else if is_cell_under_furniture(cache, nx as f32, nz as f32, floor, None) {
                     furnished.insert((nx, nz));
                 }
             } else if seen.insert((x + dx, z + dz)) {
@@ -657,7 +657,8 @@ impl GameState {
     ) -> Result<(Vec<PatrolSeizure>, bool), &'static str> {
         let guard = self.surface_guard(player_id).await?;
         let floor = onlinerpg_shared::dungeon::passability_floor_for_level(0);
-        let seated = is_cell_under_furniture(&self.passability.snapshot(), guard.x, guard.z, floor);
+        let seated =
+            is_cell_under_furniture(&self.passability.snapshot(), guard.x, guard.z, floor, None);
         let (seized, penned) = if seated {
             Default::default()
         } else {

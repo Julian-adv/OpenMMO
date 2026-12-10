@@ -327,22 +327,45 @@ pub fn blocking_entry_for_mover<'a>(
     Some(info)
 }
 
-/// Whether furniture walls the cell at `(x, z)` in on all four sides, as it
-/// does every cell it stands on.
-pub fn is_cell_under_furniture(cache: &PassabilityCache, x: f32, z: f32, floor_level: u8) -> bool {
+pub fn is_cell_under_furniture(
+    cache: &PassabilityCache,
+    x: f32,
+    z: f32,
+    floor_level: u8,
+    y: Option<f32>,
+) -> bool {
     let cx = x.floor() + 0.5;
     let cz = z.floor() + 0.5;
     super::DIRS.iter().all(|&(dx, dz)| {
-        blocking_entries(
-            cache,
-            cx,
-            cz,
-            cx + dx as f32,
-            cz + dz as f32,
-            floor_level,
-            None,
-        )
-        .any(|(rp, _)| rp.yields_to_trapped_mover)
+        cache.iter().any(|(key, rp)| {
+            rp.yields_to_trapped_mover
+                && entry_blocks(
+                    key,
+                    rp,
+                    cx,
+                    cz,
+                    cx + dx as f32,
+                    cz + dz as f32,
+                    floor_level,
+                    y,
+                )
+                .is_some()
+        })
+    })
+}
+
+pub fn is_movement_blocked_by_non_yielding(
+    cache: &PassabilityCache,
+    from_x: f32,
+    from_z: f32,
+    to_x: f32,
+    to_z: f32,
+    floor_level: u8,
+    y: Option<f32>,
+) -> bool {
+    cache.iter().any(|(key, rp)| {
+        !rp.yields_to_trapped_mover
+            && entry_blocks(key, rp, from_x, from_z, to_x, to_z, floor_level, y).is_some()
     })
 }
 
@@ -550,6 +573,13 @@ fn move_blocked_on_floor(
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircleBlock {
+    Clear,
+    YieldingOnly,
+    Solid,
+}
+
 /// Whether a circle overlaps a blocking edge on the given floor.
 pub fn is_circle_blocked_on_floor(
     cache: &PassabilityCache,
@@ -562,6 +592,33 @@ pub fn is_circle_blocked_on_floor(
     is_circle_blocked_by_passability(cache.values(), x, z, r, floor_level, y)
 }
 
+pub fn circle_block_on_floor(
+    cache: &PassabilityCache,
+    x: f32,
+    z: f32,
+    r: f32,
+    floor_level: u8,
+    y: Option<f32>,
+) -> CircleBlock {
+    let mut yielding = false;
+    for rp in cache.values() {
+        if yielding && rp.yields_to_trapped_mover {
+            continue;
+        }
+        if entry_circle_blocked(rp, x, z, r, floor_level, y) {
+            if !rp.yields_to_trapped_mover {
+                return CircleBlock::Solid;
+            }
+            yielding = true;
+        }
+    }
+    if yielding {
+        CircleBlock::YieldingOnly
+    } else {
+        CircleBlock::Clear
+    }
+}
+
 pub fn is_circle_blocked_by_passability<'a>(
     entries: impl IntoIterator<Item = &'a RuntimePassability>,
     x: f32,
@@ -570,32 +627,34 @@ pub fn is_circle_blocked_by_passability<'a>(
     floor_level: u8,
     y: Option<f32>,
 ) -> bool {
-    for rp in entries {
-        if x + r < rp.min_x || x - r > rp.max_x || z + r < rp.min_z || z - r > rp.max_z {
-            continue;
-        }
+    entries
+        .into_iter()
+        .any(|rp| entry_circle_blocked(rp, x, z, r, floor_level, y))
+}
 
-        // Consult both floors so the far landing's seal does not block the mover.
-        let stair_mask = stairwell_floor_mask(rp, x - r, x + r, z - r, z + r, floor_level);
-        if stair_mask != 0 {
-            if stairwell_consult(rp, stair_mask, |f| circle_blocked_on_grid(rp, f, x, z, r))
-                .is_some()
-            {
-                return true;
-            }
-            continue;
-        }
-
-        for floor in &rp.floors {
-            if floor.floor_level == floor_level
-                && obstacle_reaches_y(floor, y)
-                && circle_blocked_on_grid(rp, floor, x, z, r)
-            {
-                return true;
-            }
-        }
+fn entry_circle_blocked(
+    rp: &RuntimePassability,
+    x: f32,
+    z: f32,
+    r: f32,
+    floor_level: u8,
+    y: Option<f32>,
+) -> bool {
+    if x + r < rp.min_x || x - r > rp.max_x || z + r < rp.min_z || z - r > rp.max_z {
+        return false;
     }
-    false
+
+    let stair_mask = stairwell_floor_mask(rp, x - r, x + r, z - r, z + r, floor_level);
+    if stair_mask != 0 {
+        return stairwell_consult(rp, stair_mask, |f| circle_blocked_on_grid(rp, f, x, z, r))
+            .is_some();
+    }
+
+    rp.floors.iter().any(|floor| {
+        floor.floor_level == floor_level
+            && obstacle_reaches_y(floor, y)
+            && circle_blocked_on_grid(rp, floor, x, z, r)
+    })
 }
 
 /// Whether a circle at `(x, z)` clips a blocking edge on one specific grid.

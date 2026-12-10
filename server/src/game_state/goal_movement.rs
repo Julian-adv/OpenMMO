@@ -142,16 +142,105 @@ impl GameState {
         profiles
     }
 
-    async fn leave_pose_for_move(&self, id: PlayerId, request_id: u32) {
+    async fn prepare_move_start(&self, id: PlayerId, request_id: u32) {
+        let (posed, trapped_at) = {
+            let players = self.players.read().await;
+            let Some(player) = players.get(&id) else {
+                return;
+            };
+            if player.object_type.is_some() {
+                (true, None)
+            } else if eligible(player) && player.floor_level >= 0 && player.mount.is_none() {
+                (false, Some((player.position, player.floor_level)))
+            } else {
+                return;
+            }
+        };
+        if !posed {
+            let Some((pos, floor_level)) = trapped_at else {
+                return;
+            };
+            if !pathfinding::is_cell_under_furniture(
+                &self.passability_read(),
+                wrap_world_x(pos.x),
+                pos.z,
+                floor_level as u8,
+                Some(pos.y),
+            ) {
+                return;
+            }
+        }
         let fresh = self
             .goal_moves
             .lock(id)
             .await
             .as_ref()
             .is_none_or(|state| state.newer(request_id));
-        if fresh {
+        if !fresh {
+            return;
+        }
+        if posed {
             self.clear_player_pose(&id, "move").await;
         }
+        self.escape_furniture_for_move(id).await;
+    }
+
+    async fn escape_furniture_for_move(&self, id: PlayerId) {
+        let snapshot = {
+            let players = self.players.read().await;
+            players
+                .get(&id)
+                .filter(|p| eligible(p) && p.floor_level >= 0 && p.mount.is_none())
+                .map(|p| (p.position, p.floor_level))
+        };
+        let Some((from, floor_level)) = snapshot else {
+            return;
+        };
+        let Some(escaped) = self.escape_furniture_position(from, floor_level).await else {
+            return;
+        };
+        let Some(movement) = self
+            .lock_player_movement(id, &[escaped], 0.0, false, None)
+            .await
+        else {
+            return;
+        };
+        if !eligible(&movement.player)
+            || movement.player.position != from
+            || movement.player.floor_level != floor_level
+            || movement.player.mount.is_some()
+        {
+            return;
+        }
+        let updated = {
+            let mut players = self.players.write().await;
+            let Some(player) = players.get_mut(&id) else {
+                return;
+            };
+            player.position = escaped;
+            player.clone()
+        };
+        drop(movement.regions);
+        tracing::info!(
+            player = %updated.name,
+            player_id = %id,
+            from_x = from.x,
+            from_z = from.z,
+            to_x = escaped.x,
+            to_z = escaped.z,
+            floor = floor_level,
+            "Nudged move start out of impassable furniture cell"
+        );
+        let message = ServerMessage::PlayerMoved {
+            player_id: id,
+            position: updated.position,
+            rotation: updated.rotation,
+            floor_level: updated.floor_level,
+            sprinting: false,
+        };
+        self.finish_position_update(&id, from, floor_level, updated, message)
+            .await;
+        drop(movement.state);
     }
 
     #[cfg(test)]
@@ -217,7 +306,7 @@ impl GameState {
                 .await;
             return;
         }
-        self.leave_pose_for_move(id, request_id).await;
+        self.prepare_move_start(id, request_id).await;
         let mut goals = self.goal_moves.lock(id).await;
         let Some(player) = self.players.read().await.get(&id).cloned() else {
             return;
@@ -967,15 +1056,14 @@ pub(super) fn swept_blocked(
     if pathfinding::is_circle_blocked_on_floor(cache, from.x, from.z, radius, floor, Some(from.y)) {
         return false;
     }
-    if pathfinding::is_circle_blocked_on_floor(
-        cache,
-        wrap_world_x(from.x + dx),
-        from.z + dz,
-        radius,
-        floor,
-        Some(from.y),
-    ) {
-        return true;
+    let to_x = wrap_world_x(from.x + dx);
+    let to_z = from.z + dz;
+    match pathfinding::circle_block_on_floor(cache, to_x, to_z, radius, floor, Some(from.y)) {
+        pathfinding::CircleBlock::Solid => return true,
+        pathfinding::CircleBlock::YieldingOnly => {
+            return !pathfinding::is_cell_sealed(cache, from.x, from.z, floor, Some(from.y));
+        }
+        pathfinding::CircleBlock::Clear => {}
     }
     let length = dx.hypot(dz);
     if length < 1e-5 {

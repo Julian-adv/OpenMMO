@@ -89,6 +89,24 @@ fn collision_y(
     floor_y
 }
 
+fn query_wrapped_seam<T>(
+    from_x: f32,
+    to_x: f32,
+    mut query: impl FnMut(f32, f32) -> Option<T>,
+) -> Option<T> {
+    if let Some(hit) = query(from_x, to_x) {
+        return Some(hit);
+    }
+    let seam_offset = if to_x >= WORLD_MAX_X {
+        -WORLD_WIDTH_X
+    } else if to_x < WORLD_MIN_X {
+        WORLD_WIDTH_X
+    } else {
+        return None;
+    };
+    query(from_x + seam_offset, to_x + seam_offset)
+}
+
 /// Check both seam representations at the sampled collision height.
 fn wrapped_block_info_at<'a>(
     cache: &'a pathfinding::PassabilityCache,
@@ -99,34 +117,45 @@ fn wrapped_block_info_at<'a>(
     floor_level: u8,
     y: f32,
 ) -> Option<pathfinding::BlockInfo<'a>> {
-    if let Some(info) = pathfinding::blocking_entry_for_mover(
-        cache,
-        from_x,
-        from_z,
-        to_x,
-        to_z,
-        floor_level,
-        Some(y),
-    ) {
-        return Some(info);
-    }
+    query_wrapped_seam(from_x, to_x, |fx, tx| {
+        pathfinding::blocking_entry_for_mover(cache, fx, from_z, tx, to_z, floor_level, Some(y))
+    })
+}
 
-    let seam_offset = if to_x >= WORLD_MAX_X {
-        -WORLD_WIDTH_X
-    } else if to_x < WORLD_MIN_X {
-        WORLD_WIDTH_X
-    } else {
-        return None;
-    };
-    pathfinding::blocking_entry_for_mover(
-        cache,
-        from_x + seam_offset,
-        from_z,
-        to_x + seam_offset,
-        to_z,
-        floor_level,
-        Some(y),
-    )
+fn wrapped_non_yielding_blocked(
+    cache: &pathfinding::PassabilityCache,
+    from_x: f32,
+    from_z: f32,
+    to_x: f32,
+    to_z: f32,
+    floor_level: u8,
+    y: f32,
+) -> bool {
+    query_wrapped_seam(from_x, to_x, |fx, tx| {
+        pathfinding::is_movement_blocked_by_non_yielding(
+            cache,
+            fx,
+            from_z,
+            tx,
+            to_z,
+            floor_level,
+            Some(y),
+        )
+        .then_some(())
+    })
+    .is_some()
+}
+
+fn cell_open_at(cache: &pathfinding::PassabilityCache, x: f32, z: f32, floor: u8, y: f32) -> bool {
+    !pathfinding::is_cell_sealed(cache, x, z, floor, Some(y))
+        && !pathfinding::is_circle_blocked_on_floor(
+            cache,
+            x,
+            z,
+            onlinerpg_shared::occupancy::BODY_RADIUS_M,
+            floor,
+            Some(y),
+        )
 }
 
 /// Cache floor index for a player, derived from the server's own position
@@ -234,6 +263,113 @@ impl super::GameState {
     pub(crate) fn has_surface_floor(&self, floor: u8, position: &crate::types::Position) -> bool {
         pathfinding::get_floor_y_base(&self.passability_read(), position.x, position.z, floor)
             .is_some()
+    }
+
+    pub(crate) async fn escape_furniture_position(
+        &self,
+        position: crate::types::Position,
+        floor_level: i8,
+    ) -> Option<crate::types::Position> {
+        const MAX_RADIUS: i32 = 3;
+        const GRID: usize = (MAX_RADIUS * 2 + 1) as usize;
+        const MAX_STEP_RISE_M: f32 = 0.75;
+
+        if floor_level < 0 || !position.is_finite() {
+            return None;
+        }
+        let floor = floor_level as u8;
+        let wx0 = onlinerpg_shared::wrap_world_x(position.x);
+        let mut candidates: Vec<(u8, f32, f32, f32)> = Vec::new();
+        {
+            let cache = self.passability_read();
+            if !pathfinding::is_cell_under_furniture(
+                &cache,
+                wx0,
+                position.z,
+                floor,
+                Some(position.y),
+            ) {
+                return None;
+            }
+            let sx = wx0.floor() as i32;
+            let sz = position.z.floor() as i32;
+            let mut visited = [false; GRID * GRID];
+            let mut queue = std::collections::VecDeque::with_capacity(GRID * GRID);
+            visited[(MAX_RADIUS as usize) + (MAX_RADIUS as usize) * GRID] = true;
+            queue.push_back((0i32, 0i32, 0u8));
+
+            while let Some((dx, dz, dist)) = queue.pop_front() {
+                let from_x = onlinerpg_shared::wrap_world_x((sx + dx) as f32 + 0.5);
+                let from_z = (sz + dz) as f32 + 0.5;
+                for &(step_x, step_z) in &pathfinding::DIRS {
+                    let ndx = dx + step_x;
+                    let ndz = dz + step_z;
+                    let idx = (ndx + MAX_RADIUS) as usize + (ndz + MAX_RADIUS) as usize * GRID;
+                    if visited[idx] {
+                        continue;
+                    }
+                    let to_x = from_x + step_x as f32;
+                    let to_z = from_z + step_z as f32;
+                    if wrapped_non_yielding_blocked(
+                        &cache, from_x, from_z, to_x, to_z, floor, position.y,
+                    ) {
+                        continue;
+                    }
+                    let wx = onlinerpg_shared::wrap_world_x(to_x);
+                    if floor > 0
+                        && pathfinding::storey_ground_y(&cache, floor, wx, to_z, position.y)
+                            .is_none()
+                    {
+                        continue;
+                    }
+                    visited[idx] = true;
+                    let ndist = dist + 1;
+                    if cell_open_at(&cache, wx, to_z, floor, position.y) {
+                        let dist_sq = onlinerpg_shared::shortest_world_delta_x(wx0, wx).powi(2)
+                            + (to_z - position.z).powi(2);
+                        candidates.push((ndist, dist_sq, wx, to_z));
+                    }
+                    if (ndist as i32) < MAX_RADIUS {
+                        queue.push_back((ndx, ndz, ndist));
+                    }
+                }
+            }
+        }
+
+        candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        for (_, _, x, z) in candidates {
+            let mut candidate = crate::types::Position {
+                x,
+                y: position.y,
+                z,
+            };
+            candidate.y = self
+                .surface_ground_y(floor, &candidate, position.y, None)
+                .await;
+            if !candidate.y.is_finite() || (candidate.y - position.y).abs() > MAX_STEP_RISE_M {
+                continue;
+            }
+            let on_building = {
+                let cache = self.passability_read();
+                if !cell_open_at(&cache, x, z, floor, candidate.y) {
+                    continue;
+                }
+                if floor == 0 && too_steep(&cache, &self.bridge_decks, floor, &position, &candidate)
+                {
+                    continue;
+                }
+                pathfinding::is_on_building_floor(&cache, x, z, floor)
+            };
+            if floor == 0 && !on_building {
+                if let Some((_, depth)) = self.ground_and_depth_at(x, z).await {
+                    if depth > 0.1 {
+                        continue;
+                    }
+                }
+            }
+            return Some(candidate);
+        }
+        None
     }
 
     pub(super) fn passability_read(&self) -> super::passability_snapshot::Read<'_> {
@@ -653,5 +789,175 @@ mod tests {
     fn a_leg_crossing_no_floor_keeps_its_reported_height() {
         let cache = two_storey_cache();
         assert_eq!(collision_y(&cache, 50.0, 50.0, 51.0, 50.0, 0, 7.0), 7.0);
+    }
+
+    #[tokio::test]
+    async fn escape_furniture_respects_walls_heights_and_upper_storeys() {
+        use crate::game_state::tests::make_flat_world_game_state;
+        use crate::types::Position;
+
+        let game = make_flat_world_game_state("escape_furniture_walls");
+        // 3x3 room (x=0..3, z=0..3) with solid perimeter walls.
+        let mut room_cells = vec![0u8; 9];
+        for z in 0..3 {
+            for x in 0..3 {
+                let mut mask = 0u8;
+                if z == 0 {
+                    mask |= 1;
+                }
+                if x == 2 {
+                    mask |= 2;
+                }
+                if z == 2 {
+                    mask |= 4;
+                }
+                if x == 0 {
+                    mask |= 8;
+                }
+                room_cells[x + z * 3] = mask;
+            }
+        }
+        let room_rp = RuntimePassability {
+            house_origin_x: 0.0,
+            house_origin_z: 0.0,
+            min_x: 0.0,
+            max_x: 3.0,
+            min_z: 0.0,
+            max_z: 3.0,
+            floors: vec![
+                RuntimeFloorGrid {
+                    floor_level: 0,
+                    origin_x: 0,
+                    origin_z: 0,
+                    width: 3,
+                    depth: 3,
+                    y_base: 5.0,
+                    wall_height: 3.0,
+                    cells: room_cells.clone(),
+                },
+                RuntimeFloorGrid {
+                    floor_level: 1,
+                    origin_x: 0,
+                    origin_z: 0,
+                    width: 3,
+                    depth: 3,
+                    y_base: 8.1,
+                    wall_height: 3.0,
+                    cells: room_cells,
+                },
+            ],
+            stairwells: Vec::new(),
+            yields_to_trapped_mover: false,
+            allows_projectiles: false,
+            is_ground: true,
+        };
+        let furniture = build_furniture_passability(&[
+            FurniturePiece {
+                cells: vec![(0, 0), (1, 0), (0, 1)],
+                floor_level: 0,
+                y_base: 5.0,
+                wall_height: 1.0,
+            },
+            FurniturePiece {
+                cells: vec![(0, 0)],
+                floor_level: 1,
+                y_base: 8.1,
+                wall_height: 1.0,
+            },
+        ])
+        .unwrap();
+        {
+            let mut cache = game.passability_write();
+            cache.insert("room".into(), room_rp);
+            cache.insert("furniture".into(), furniture);
+        }
+
+        // Corner (0, 0) is walled on N/W and blocked by furniture on E/S; must escape inside the room.
+        let escaped = game
+            .escape_furniture_position(
+                Position {
+                    x: 0.4,
+                    y: 5.0,
+                    z: 0.4,
+                },
+                0,
+            )
+            .await
+            .expect("should escape through adjacent furniture into open room cell");
+        assert!(escaped.x >= 0.0 && escaped.x < 3.0 && escaped.z >= 0.0 && escaped.z < 3.0);
+        assert_eq!(escaped.y, 5.0);
+        assert!(!onlinerpg_shared::pathfinding::is_cell_sealed(
+            &game.passability_read(),
+            escaped.x,
+            escaped.z,
+            0,
+            Some(5.0)
+        ));
+
+        // Above furniture height (e.g. mid-stairs): no nudge.
+        assert!(game
+            .escape_furniture_position(
+                Position {
+                    x: 0.5,
+                    y: 6.5,
+                    z: 0.5,
+                },
+                0,
+            )
+            .await
+            .is_none());
+
+        // Upper storey stays on floor 1 and inside the room.
+        let upstairs = game
+            .escape_furniture_position(
+                Position {
+                    x: 0.5,
+                    y: 8.1,
+                    z: 0.5,
+                },
+                1,
+            )
+            .await
+            .expect("should escape upstairs furniture inside room");
+        assert!(upstairs.x >= 0.0 && upstairs.x < 3.0 && upstairs.z >= 0.0 && upstairs.z < 3.0);
+        assert_eq!(upstairs.y, 8.1);
+
+        // Completely sealed by non-yielding walls: returns None, never crosses wall.
+        game.passability_write().insert(
+            "room".into(),
+            RuntimePassability {
+                house_origin_x: 0.0,
+                house_origin_z: 0.0,
+                min_x: 0.0,
+                max_x: 3.0,
+                min_z: 0.0,
+                max_z: 3.0,
+                floors: vec![RuntimeFloorGrid {
+                    floor_level: 0,
+                    origin_x: 0,
+                    origin_z: 0,
+                    width: 3,
+                    depth: 3,
+                    y_base: 5.0,
+                    wall_height: 3.0,
+                    cells: vec![15u8; 9],
+                }],
+                stairwells: Vec::new(),
+                yields_to_trapped_mover: false,
+                allows_projectiles: false,
+                is_ground: true,
+            },
+        );
+        assert!(game
+            .escape_furniture_position(
+                Position {
+                    x: 0.5,
+                    y: 5.0,
+                    z: 0.5,
+                },
+                0,
+            )
+            .await
+            .is_none());
     }
 }

@@ -730,3 +730,110 @@ async fn admin_characters_enter_in_god_mode() {
         );
     }
 }
+
+#[tokio::test]
+async fn entering_from_a_saved_chair_cell_nudges_to_an_adjacent_open_cell() {
+    use onlinerpg_shared::furniture::FurniturePlacement;
+    use onlinerpg_shared::housing::HouseData;
+
+    let game = Arc::new(crate::game_state::tests::make_test_game_state(
+        "entry_chair_escape",
+    ));
+    let mut inn: HouseData = serde_json::from_str(include_str!(
+        "../../../../data-src/house-templates/aldermark-inn.json"
+    ))
+    .unwrap();
+    inn.origin.y = 5.0;
+    game.passability_add_house(&inn).await;
+    game.sync_region_furniture(
+        -2,
+        4,
+        &[
+            FurniturePlacement {
+                id: 30,
+                type_id: "table".into(),
+                x: -1450.45,
+                y: 5.0,
+                z: 4753.4224,
+                rotation_deg: 0.0,
+                floor_level: 0,
+                open_doors: 0,
+            },
+            FurniturePlacement {
+                id: 128,
+                type_id: "chair".into(),
+                x: -1451.7,
+                y: 5.0,
+                z: 4753.42,
+                rotation_deg: 90.0,
+                floor_level: 0,
+                open_doors: 0,
+            },
+        ],
+    );
+
+    let (auth, db_path) = crate::game_state::tests::make_test_auth_with_path("entry_chair_escape");
+    let auth = Arc::new(auth);
+    let account = auth.login_google("entry-chair-escape").unwrap();
+    let character = auth
+        .create_character(
+            &account,
+            "ChairSleeper",
+            &roll_character_attributes(&CharacterClass::Knight, crate::types::Gender::Male),
+            16,
+            CharacterClass::Knight,
+            crate::types::Gender::Male,
+        )
+        .unwrap();
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute(
+            "UPDATE characters SET last_x = -1451.7, last_y = 5.0, last_z = 4753.42, floor_level = 0 WHERE id = ?1",
+            [character.id],
+        )
+        .unwrap();
+
+    let mut state = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
+    handle_handshake(
+        &client_info(onlinerpg_shared::PROTOCOL_VERSION, "web"),
+        &mut state,
+    );
+    finish_auth(&game, &auth, &mut state, account, false).await;
+    let request = onlinerpg_shared::serialize_client_msg(&ClientMessage::EnterGame {
+        character_id: character.id,
+    })
+    .unwrap();
+    let responses = handle_client_message(&request, &game, &auth, &test_auth_ctx(), &mut state)
+        .await
+        .unwrap();
+    let player = responses
+        .iter()
+        .find_map(|message| match message {
+            ServerMessage::JoinSuccess { player, .. } => Some(player),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("expected game entry, got {responses:?}"));
+
+    assert_ne!(
+        (
+            player.position.x.floor() as i32,
+            player.position.z.floor() as i32
+        ),
+        (-1452, 4753),
+        "spawn remained in chair cell: {:?}",
+        player.position
+    );
+    assert!(
+        game.escape_furniture_position(player.position, 0)
+            .await
+            .is_none(),
+        "spawn remained under furniture: {:?}",
+        player.position
+    );
+    assert!(
+        (-1454.0..=-1448.0).contains(&player.position.x)
+            && (4748.0..=4756.0).contains(&player.position.z),
+        "spawn left the inn room: {:?}",
+        player.position
+    );
+}

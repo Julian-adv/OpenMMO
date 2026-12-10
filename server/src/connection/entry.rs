@@ -352,6 +352,21 @@ pub(super) async fn enter_game(
                 player.mount,
             )
             .await;
+        if let Some(escaped) = game_state
+            .escape_furniture_position(player.position, player.floor_level)
+            .await
+        {
+            info!(
+                character = selected_character.name,
+                from_x = player.position.x,
+                from_z = player.position.z,
+                to_x = escaped.x,
+                to_z = escaped.z,
+                floor = player.floor_level,
+                "Nudged entry spawn out of impassable furniture cell"
+            );
+            player.position = escaped;
+        }
     }
     let id = player.id;
 

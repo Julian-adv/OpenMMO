@@ -2390,3 +2390,139 @@ async fn arriving_on_a_monster_steps_aside_but_a_corpse_is_ignored() {
         assert_eq!(gap > 0.7, steps, "{state:?}: gap {gap}");
     }
 }
+
+#[tokio::test]
+async fn standing_on_an_inn_chair_escapes_and_reaches_goal() {
+    use onlinerpg_shared::furniture::FurniturePlacement;
+    use onlinerpg_shared::housing::HouseData;
+
+    let game = make_flat_world_game_state("karl_inn_chair_escape");
+    let mut inn: HouseData = serde_json::from_str(include_str!(
+        "../../../../data-src/house-templates/aldermark-inn.json"
+    ))
+    .unwrap();
+    inn.origin.y = 5.0;
+    game.passability_add_house(&inn).await;
+    game.sync_region_furniture(
+        -2,
+        4,
+        &[
+            FurniturePlacement {
+                id: 30,
+                type_id: "table".into(),
+                x: -1450.45,
+                y: 5.0,
+                z: 4753.4224,
+                rotation_deg: 0.0,
+                floor_level: 0,
+                open_doors: 0,
+            },
+            FurniturePlacement {
+                id: 128,
+                type_id: "chair".into(),
+                x: -1451.7,
+                y: 5.0,
+                z: 4753.42,
+                rotation_deg: 90.0,
+                floor_level: 0,
+                open_doors: 0,
+            },
+        ],
+    );
+    let mut karl = make_player("Karl", -1451.7, 4753.42);
+    karl.position.y = 5.0;
+    let id = karl.id;
+    game.add_player(karl).await;
+    let mut rx = game.register_connection_channel(&id).await;
+
+    game.request_move_goal(id, 1, -1449.5, 4751.5, false).await;
+    next_path(&mut rx).await;
+    advance(&game, id, 15.0).await;
+    let after = game.players.read().await[&id].position;
+    assert!(
+        shortest_world_delta_x(after.x, -1449.5).hypot(after.z - 4751.5) < 0.6,
+        "Karl failed to escape chair cell: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn standing_on_furniture_escapes_on_direction_move() {
+    use onlinerpg_shared::furniture::FurniturePlacement;
+
+    let game = make_flat_world_game_state("direction_chair_escape");
+    game.sync_region_furniture(
+        0,
+        0,
+        &[FurniturePlacement {
+            id: 7,
+            type_id: "chair".into(),
+            x: 5.5,
+            y: 5.0,
+            z: 5.5,
+            rotation_deg: 0.0,
+            floor_level: 0,
+            open_doors: 0,
+        }],
+    );
+    let mut player = make_player("Walker", 5.5, 5.5);
+    player.position.y = 5.0;
+    let id = player.id;
+    game.add_player(player).await;
+    let _rx = game.register_connection_channel(&id).await;
+
+    game.request_move_direction(id, 1, 0.0, 1, 0, false).await;
+    let nudged = game.players.read().await[&id].position;
+    assert!(
+        !pathfinding::is_cell_sealed(&game.passability_read(), nudged.x, nudged.z, 0, Some(5.0)),
+        "direction move did not escape furniture cell: {nudged:?}"
+    );
+}
+
+#[test]
+fn swept_blocked_allows_exiting_center_of_sealed_furniture_cell_but_not_walls() {
+    use onlinerpg_shared::pathfinding::{
+        build_furniture_passability, FurniturePiece, RuntimeFloorGrid, RuntimePassability,
+    };
+
+    let furniture = build_furniture_passability(&[FurniturePiece {
+        cells: vec![(0, 0)],
+        floor_level: 0,
+        y_base: 5.0,
+        wall_height: 1.0,
+    }])
+    .unwrap();
+    let wall = RuntimePassability {
+        house_origin_x: 0.0,
+        house_origin_z: 0.0,
+        min_x: 0.0,
+        max_x: 1.0,
+        min_z: 0.0,
+        max_z: 1.0,
+        floors: vec![RuntimeFloorGrid {
+            floor_level: 0,
+            origin_x: 0,
+            origin_z: 0,
+            width: 1,
+            depth: 1,
+            y_base: 5.0,
+            wall_height: 3.0,
+            cells: vec![4], // south wall on z = 1.0
+        }],
+        stairwells: Vec::new(),
+        yields_to_trapped_mover: false,
+        allows_projectiles: false,
+        is_ground: true,
+    };
+    let cache = PassabilityCache::from([("furniture".into(), furniture), ("wall".into(), wall)]);
+    let center = Position {
+        x: 0.5,
+        y: 5.0,
+        z: 0.5,
+    };
+    // Exiting north across the furniture edge is allowed even within 0.3m of z = 0.0.
+    assert!(!swept_blocked(&cache, center, 0.0, -0.35, 0));
+    assert!(!swept_blocked(&cache, center, 0.0, -0.6, 0));
+    // Stepping south toward or across the non-yielding wall remains blocked.
+    assert!(swept_blocked(&cache, center, 0.0, 0.35, 0));
+    assert!(swept_blocked(&cache, center, 0.0, 0.6, 0));
+}

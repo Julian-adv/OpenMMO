@@ -78,7 +78,7 @@ impl GameState {
             .get(&id)
             .is_some_and(|p| p.health > 0)
         {
-            self.leave_pose_for_move(id, request_id).await;
+            self.prepare_move_start(id, request_id).await;
         }
         let profiles = self.movement_profiles_for(&[id]).await;
         let (mult, allowed) = profiles.get(&id).copied().unwrap_or((1.0, true));
