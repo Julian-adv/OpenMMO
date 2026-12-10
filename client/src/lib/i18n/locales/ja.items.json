@@ -608,5 +608,11 @@
   "honey_herb_porridge.name": "蜂蜜ハーブ粥",
   "honey_herb_porridge.description": "蜂蜜と煎じたハーブ入りの温かい麦粥。1時間、マナの回復が速くなります。",
   "sages_banquet.name": "賢者の定食",
-  "sages_banquet.description": "昔の学者たちが好んだという一皿。1時間、モンスターを倒すたびに得る経験値が増えます。"
+  "sages_banquet.description": "昔の学者たちが好んだという一皿。1時間、モンスターを倒すたびに得る経験値が増えます。",
+  "pet_puppy.name": "子犬",
+  "pet_puppy.description": "使うと背丈が半分ほどの子犬を呼び出したり帰したりします。あとをついて回り、近くに落ちた戦利品を拾ってきます。何度でも使えます。",
+  "pet_kitten.name": "子猫",
+  "pet_kitten.description": "使うと背丈が半分ほどの子猫を呼び出したり帰したりします。あとをついて回り、近くに落ちた戦利品を拾ってきます。何度でも使えます。",
+  "pet_bunny.name": "うさぎ",
+  "pet_bunny.description": "使うと背丈が半分ほどのうさぎを呼び出したり帰したりします。あとをついて回り、近くに落ちた戦利品を拾ってきます。何度でも使えます。"
 }

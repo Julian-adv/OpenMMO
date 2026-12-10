@@ -167,6 +167,7 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::ServerAnnouncement { .. } => "ServerAnnouncement",
         ServerMessage::OperatorNotice { .. } => "OperatorNotice",
         ServerMessage::PlayerMountChanged { .. } => "PlayerMountChanged",
+        ServerMessage::PlayerPetChanged { .. } => "PlayerPetChanged",
         ServerMessage::PlayerWetToggled { .. } => "PlayerWetToggled",
         ServerMessage::PlayerPetrifiedToggled { .. } => "PlayerPetrifiedToggled",
         ServerMessage::PlayerTitleChanged { .. } => "PlayerTitleChanged",

@@ -45,6 +45,7 @@ pub fn new_player(
         drank_at: 0,
         client_kind,
         mount: None,
+        pet: None,
         ready_at: crate::game_state::GameState::now_ms() + WORLD_LOADING_GRACE_MS,
         invulnerable: false,
         invisible: false,

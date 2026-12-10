@@ -608,5 +608,11 @@
   "honey_herb_porridge.name": "꿀 약초죽",
   "honey_herb_porridge.description": "꿀과 우린 약초를 넣은 따뜻한 귀리죽. 한 시간 동안 마나가 더 빨리 돌아옵니다.",
   "sages_banquet.name": "현자의 정식",
-  "sages_banquet.description": "옛 학자들이 즐겨 먹었다는 푸짐한 한 접시. 한 시간 동안 몬스터를 처치할 때마다 더 많이 배웁니다."
+  "sages_banquet.description": "옛 학자들이 즐겨 먹었다는 푸짐한 한 접시. 한 시간 동안 몬스터를 처치할 때마다 더 많이 배웁니다.",
+  "pet_puppy.name": "강아지",
+  "pet_puppy.description": "사용하면 캐릭터 절반만 한 강아지를 부르거나 돌려보냅니다. 주인을 따라다니며 근처에 떨어진 전리품을 물어 옵니다. 재사용 가능.",
+  "pet_kitten.name": "고양이",
+  "pet_kitten.description": "사용하면 캐릭터 절반만 한 고양이를 부르거나 돌려보냅니다. 주인을 따라다니며 근처에 떨어진 전리품을 물어 옵니다. 재사용 가능.",
+  "pet_bunny.name": "토끼",
+  "pet_bunny.description": "사용하면 캐릭터 절반만 한 토끼를 부르거나 돌려보냅니다. 주인을 따라다니며 근처에 떨어진 전리품을 물어 옵니다. 재사용 가능."
 }

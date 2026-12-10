@@ -608,5 +608,11 @@
   "honey_herb_porridge.name": "蜂蜜药草粥",
   "honey_herb_porridge.description": "加了蜂蜜和药草的温热燕麦粥。一小时内法力恢复更快。",
   "sages_banquet.name": "贤者套餐",
-  "sages_banquet.description": "据说是老学者们钟爱的一大盘。一小时内每次击杀获得更多经验。"
+  "sages_banquet.description": "据说是老学者们钟爱的一大盘。一小时内每次击杀获得更多经验。",
+  "pet_puppy.name": "小狗",
+  "pet_puppy.description": "使用后召唤或送回一只约半人高的小狗。它会跟着你，把附近掉落的战利品捡回来。可重复使用。",
+  "pet_kitten.name": "小猫",
+  "pet_kitten.description": "使用后召唤或送回一只约半人高的小猫。它会跟着你，把附近掉落的战利品捡回来。可重复使用。",
+  "pet_bunny.name": "小兔",
+  "pet_bunny.description": "使用后召唤或送回一只约半人高的小兔。它会跟着你，把附近掉落的战利品捡回来。可重复使用。"
 }

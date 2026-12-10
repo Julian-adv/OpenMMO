@@ -746,6 +746,8 @@
   "title.estate_disgrace": "Who Lost the Banner",
   "server.insufficientExchangeCurrency": "Not enough unlocked shards",
   "server.insufficientGold": "Not enough gold",
+  "server.petCalled": "Your pet follows you and fetches loot dropped nearby.",
+  "server.petDismissed": "Your pet trots off to rest.",
   "server.tooHeavy": "Too heavy to carry",
   "server.lootReserved": "{{name}} has first claim on this item.",
   "server.lootReservedAway": "Another player has first claim on this item.",

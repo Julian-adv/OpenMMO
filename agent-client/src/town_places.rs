@@ -97,6 +97,17 @@ static TOWN_PLACES: &[TownPlace] = &[
         ],
     },
     TownPlace {
+        id: "pet_stall",
+        name: "Pippa's Pet Stall",
+        npc: "Pippa",
+        summary: "companion pets that fetch loot",
+        x: -1469.5,
+        z: 4748.5,
+        floor: 0,
+        hours: "24h",
+        aliases: &["Pet Shop", "Pets", "Pippa", "피파", "펫샵", "애완동물"],
+    },
+    TownPlace {
         id: "moonthread_tailor",
         name: "Moonthread Tailor",
         npc: "Linnea",
@@ -360,6 +371,10 @@ mod tests {
             (
                 "inn_kitchen",
                 include_str!("../data/npcs/chef/schedule.json"),
+            ),
+            (
+                "pet_stall",
+                include_str!("../data/npcs/pet_keeper/schedule.json"),
             ),
             (
                 "moonthread_tailor",

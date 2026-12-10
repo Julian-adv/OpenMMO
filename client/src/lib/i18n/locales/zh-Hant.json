@@ -746,6 +746,8 @@
   "title.estate_disgrace": "失旗之人",
   "server.insufficientExchangeCurrency": "未鎖定的碎片不足",
   "server.insufficientGold": "金幣不足",
+  "server.petCalled": "寵物會跟在你身邊，把附近掉落的戰利品撿回來。",
+  "server.petDismissed": "寵物回去休息了。",
   "server.tooHeavy": "太重了，無法攜帶",
   "server.lootReserved": "{{name}}擁有這件物品的優先拾取權。",
   "server.lootReservedAway": "其他玩家擁有這件物品的優先拾取權。",

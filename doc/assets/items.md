@@ -302,6 +302,11 @@
       무게 0.5, 중첩 불가, 기본가 15000(1골드 50실버), Rica 판매. 사용 시 소모 없이 탑승·하차한다.
       말 모델은 [MAXDESIGN-3D의 Horse, CC BY 4.0](animals.md), 규칙은 [MOUNTS.md](../MOUNTS.md).
 
+- pet_puppy.png / pet_kitten.png / pet_bunny.png (펫 아이콘) — Pillow로 절차적으로 자체 제작, 2026-12-11.
+  외부 이미지·AI 생성물 없음. 프로젝트 자체 에셋으로 저장소 라이선스를 따른다.
+  512²로 그려 128² RGBA로 줄인 얼굴 아이콘이며 색은 게임 안 펫 모델과 같다.
+    - 재현: `python tools/build_pet_icons.py`. 바닥 모델은 없다(`worldModel` 비움). 규칙은 [PETS.md](../PETS.md).
+
 - 대물 물고기 5종(`trophy_*`)은 위 Fishing icons의 같은 어종 아이콘을 재사용한다. 새 이미지 생성 없음 (2026-09-09).
 - peddler_stall.png (Peddler's Stall 아이콘) — 새 에셋 없음. `client/public/models/objects/black_market_table.glb`를 그대로 렌더한 것이며, 원본 출처·라이선스는 [props.md](props.md)의 `black_market_table.glb` 항목을 따른다 (Meshy AI "Bottles and Scrolls", Pro 요금제, 2026-08-09 생성, 완전 소유권·상업 OK).
     - 가방 아이콘과 땅에 펼쳐지는 탁자가 같은 모델이다 — 아이콘이 곧 설명이 된다. `items.csv`의 `worldModel`도 같은 GLB를 가리킨다.

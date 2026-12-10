@@ -395,6 +395,18 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                 None => "[Mount] You dismounted.".to_string(),
             })
         }
+        ServerMessage::PlayerPetChanged { player_id, pet }
+            if state.self_player_id.as_ref() == Some(player_id) =>
+        {
+            Some(match pet {
+                Some(kind) => format!(
+                    "[Pet] Your {} is out; it fetches loot dropped within {:.0}m into your bag.",
+                    kind.label(),
+                    onlinerpg_shared::pet::PET_FETCH_RADIUS
+                ),
+                None => "[Pet] Your pet went away.".to_string(),
+            })
+        }
         ServerMessage::ServerAnnouncement { message } => Some(format!("[Announcement] {message}")),
         ServerMessage::ServerNotice { message } => {
             message.as_ref().map(|message| format!("[Notice] {message}"))

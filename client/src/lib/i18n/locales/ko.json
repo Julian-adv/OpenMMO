@@ -746,6 +746,8 @@
   "title.estate_disgrace": "깃발을 빼앗긴 자",
   "server.insufficientExchangeCurrency": "잠그지 않은 파편이 부족합니다",
   "server.insufficientGold": "골드가 부족합니다",
+  "server.petCalled": "펫이 곁을 따라다니며 근처에 떨어진 전리품을 물어 옵니다.",
+  "server.petDismissed": "펫이 쉬러 돌아갔습니다.",
   "server.tooHeavy": "너무 무거워서 들 수 없습니다",
   "server.lootReserved": "이 아이템은 {{name}}에게 우선권이 있습니다.",
   "server.lootReservedAway": "이 아이템은 다른 플레이어에게 우선권이 있습니다.",

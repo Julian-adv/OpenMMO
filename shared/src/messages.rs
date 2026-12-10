@@ -2417,6 +2417,11 @@ pub enum ServerMessage {
         player_id: PlayerId,
         mount: Option<crate::mount::MountKind>,
     },
+    /// A companion pet came out or went away (doc/PETS.md).
+    PlayerPetChanged {
+        player_id: PlayerId,
+        pet: Option<crate::pet::PetKind>,
+    },
     /// The `wet` soaking went up or came off this player (doc/DEBUFF.md).
     /// Cosmetic — only the footprint trail reads it.
     PlayerWetToggled {
@@ -3428,6 +3433,7 @@ impl ServerMessage {
             | Self::FishingFight { .. }
             | Self::FishingEnded { .. }
             | Self::PlayerMountChanged { .. }
+            | Self::PlayerPetChanged { .. }
             | Self::PlayerWetToggled { .. }
             | Self::PlayerPetrifiedToggled { .. }
             | Self::PlayerTitleChanged { .. }

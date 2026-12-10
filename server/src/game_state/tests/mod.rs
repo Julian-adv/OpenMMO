@@ -60,6 +60,7 @@ mod notice_board_tests;
 mod object_door_tests;
 mod party_tests;
 mod persistence_tests;
+mod pet_tests;
 mod petrify_tests;
 mod pickup_tests;
 mod player_interaction_tests;
@@ -173,6 +174,7 @@ pub(crate) fn make_player(id: &str, x: f32, z: f32) -> Player {
         drank_at: 0,
         client_kind: Default::default(),
         mount: None,
+        pet: None,
         ready_at: 0,
         invulnerable: false,
         invisible: false,

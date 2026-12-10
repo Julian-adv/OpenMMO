@@ -746,6 +746,8 @@
   "title.estate_disgrace": "旗を奪われし者",
   "server.insufficientExchangeCurrency": "ロックされていない欠片が足りません",
   "server.insufficientGold": "ゴールドが足りません",
+  "server.petCalled": "ペットがそばについて、近くに落ちた戦利品を拾ってきます。",
+  "server.petDismissed": "ペットは休みに戻りました。",
   "server.tooHeavy": "重すぎて持てません",
   "server.lootReserved": "このアイテムは{{name}}に優先権があります。",
   "server.lootReservedAway": "このアイテムは他のプレイヤーに優先権があります。",

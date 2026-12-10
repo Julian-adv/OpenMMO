@@ -1,7 +1,7 @@
 import { translate } from '../../i18n'
 import { get } from 'svelte/store'
 import { watchMode } from '../../stores/watchStore'
-import { updatePlayer } from '../../stores/gameStore'
+import { gameStore, updatePlayer } from '../../stores/gameStore'
 import { playPropSound } from '../../managers/sfxManager'
 import { groundItemManager } from '../../managers/groundItemManager'
 import { setInventory, playerGold } from '../../stores/inventoryStore'
@@ -53,6 +53,25 @@ function mapBuyback(
     price: Number(e.price),
     quantity: e.quantity,
   }))
+}
+
+let petFetchSeq = 0
+
+/** Sends a pet owner's pet dashing to where the loot lay. */
+function sendPetAfter(
+  pickerId: number | null | undefined,
+  at: { x: number; z: number }
+) {
+  if (pickerId == null) return
+  const state = get(gameStore)
+  const picker =
+    state.currentPlayer?.id === pickerId
+      ? state.currentPlayer
+      : state.otherPlayers.get(pickerId)
+  if (!picker?.pet) return
+  updatePlayer(pickerId, {
+    petFetch: { x: at.x, z: at.z, seq: ++petFetchSeq },
+  })
 }
 
 function announceGroundItem(
@@ -130,6 +149,7 @@ export const economyHandlers: HandlerMap = {
         ? groundItemManager.items.get(data.instance_id)
         : undefined
     groundItemManager.remove(data.instance_id)
+    if (taken) sendPetAfter(data.picked_up_by, taken.position)
     // Self currency pickups: the server's system line reports the payout.
     const selfCurrency =
       taken != null &&
@@ -147,6 +167,7 @@ export const economyHandlers: HandlerMap = {
   GroundItemQuantityChanged(data) {
     const pile = groundItemManager.items.get(data.instance_id)
     groundItemManager.setQuantity(data.instance_id, data.quantity)
+    if (pile) sendPetAfter(data.picked_up_by, pile.position)
     // The picker already got the server's took-X-left-Y system line.
     if (pile && !isSelfPlayer(data.picked_up_by)) {
       announceGroundItem(

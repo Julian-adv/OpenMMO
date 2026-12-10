@@ -315,6 +315,8 @@ pub struct EatEffect {
 pub enum UseEffect {
     /// Board or leave the mount this item carries.
     ToggleMount(onlinerpg_shared::mount::MountKind),
+    /// Call or dismiss the companion pet this item is (doc/PETS.md).
+    TogglePet(onlinerpg_shared::pet::PetKind),
     /// Restore HP by rolling the given dice notation.
     Heal(String),
     /// Restore satiation and regenerate HP from nutrition; `debuff` is
@@ -549,6 +551,9 @@ impl ItemDefinition {
             "cape_texture" => Some(UseEffect::PromptCapeTexture),
             "phoenix_talisman" => self.revive_hp_percent.map(UseEffect::ReviveInPlace),
             "house_scroll" => Some(UseEffect::PlaceHouse),
+            "pet" => {
+                onlinerpg_shared::pet::PetKind::from_item_id(&self.id).map(UseEffect::TogglePet)
+            }
             category => onlinerpg_shared::mount::MountKind::from_item_id(category)
                 .map(UseEffect::ToggleMount),
         }

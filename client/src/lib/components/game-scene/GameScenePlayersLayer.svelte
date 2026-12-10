@@ -853,6 +853,8 @@
       teleportHidden={$teleportHiddenPlayers.has(currentPlayer.id)}
       position={currentPlayer.position}
       mount={currentPlayer.mount}
+      pet={currentPlayer.pet}
+      petFetch={currentPlayer.petFetch}
       name={currentPlayer.name}
       title={currentPlayer.title}
       family={currentPlayer.family}
@@ -952,6 +954,8 @@
           lastDamageInfo={player.lastDamageInfo}
           lastRegenInfo={player.lastRegenInfo}
           mount={player.mount}
+          pet={player.pet}
+          petFetch={player.petFetch}
           gear={player.gear}
           {torchEffectsDisabled}
           npcPlayerId={player.isOfficialNpc ? player.id : undefined}

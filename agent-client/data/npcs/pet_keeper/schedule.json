@@ -1,0 +1,26 @@
+{
+  "schedule": [
+    {
+      "at": "day",
+      "pos": [
+        -1469.5,
+        0.9,
+        4748.5
+      ],
+      "rotation": -41.9,
+      "floor_level": 0,
+      "label": "minding her pets at the stall on the Aldermark road"
+    },
+    {
+      "at": "night",
+      "pos": [
+        -1469.5,
+        0.9,
+        4748.5
+      ],
+      "rotation": -41.9,
+      "floor_level": 0,
+      "label": "minding her pets at the stall on the Aldermark road"
+    }
+  ]
+}

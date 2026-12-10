@@ -1286,6 +1286,7 @@ impl super::GameState {
         };
         match effect {
             UseEffect::ToggleMount(kind) => self.toggle_mount(player_id, kind).await,
+            UseEffect::TogglePet(kind) => self.toggle_pet(player_id, kind).await,
             UseEffect::Heal(dice) => self.use_healing_item(player_id, instance_id, &dice).await,
             UseEffect::Eat(eat) => self.use_eat_item(player_id, instance_id, &eat, None).await,
             UseEffect::PlaceCampfire => self.use_campfire_kit(player_id, instance_id).await,
@@ -2576,7 +2577,7 @@ impl super::GameState {
         }
     }
 
-    async fn pickup_item_with_range(
+    pub(super) async fn pickup_item_with_range(
         &self,
         player_id: &PlayerId,
         instance_id: u64,
