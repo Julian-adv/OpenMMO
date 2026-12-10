@@ -78,6 +78,25 @@ static TOWN_PLACES: &[TownPlace] = &[
         ],
     },
     TownPlace {
+        id: "inn_kitchen",
+        name: "Brigid's Kitchen",
+        npc: "Brigid",
+        summary: "buff dishes (1 hour each)",
+        x: -1445.3,
+        z: 4749.4,
+        floor: 0,
+        hours: "24h",
+        aliases: &[
+            "Kitchen",
+            "Cook",
+            "Chef",
+            "Brigid",
+            "브리지드",
+            "요리사",
+            "주방",
+        ],
+    },
+    TownPlace {
         id: "moonthread_tailor",
         name: "Moonthread Tailor",
         npc: "Linnea",
@@ -338,6 +357,10 @@ mod tests {
                 include_str!("../data/npcs/wick/schedule.json"),
             ),
             ("inn", include_str!("../data/npcs/miriel/schedule.json")),
+            (
+                "inn_kitchen",
+                include_str!("../data/npcs/chef/schedule.json"),
+            ),
             (
                 "moonthread_tailor",
                 include_str!("../data/npcs/clothier/schedule.json"),

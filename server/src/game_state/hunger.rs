@@ -63,6 +63,15 @@ pub(super) fn satiation_for_save(
         .unwrap_or(onlinerpg_shared::hunger::SATIATION_START)
 }
 
+pub(super) fn lasting_buff_for_save(
+    hunger: &std::collections::HashMap<PlayerId, HungerData>,
+    player_id: &PlayerId,
+) -> Option<(String, u32)> {
+    hunger
+        .get(player_id)
+        .and_then(|d| d.lasting_for_save(Instant::now()))
+}
+
 pub(crate) fn hunger_update_msg(satiation: u32, debuff_mults: (f32, f32, f32)) -> ServerMessage {
     let (move_mult, attack_mult, carry_mult) = effective_multipliers(satiation, debuff_mults);
     ServerMessage::HungerUpdate {
@@ -179,6 +188,52 @@ impl super::GameState {
         hunger
             .get(player_id)
             .map_or(0, |data| data.debuff_hit_mod(Instant::now()))
+    }
+
+    pub(super) async fn hunger_damage_bonus(&self, player_id: &PlayerId) -> i32 {
+        let hunger = self.hunger.read().await;
+        hunger
+            .get(player_id)
+            .map_or(0, |data| data.damage_bonus(Instant::now()))
+    }
+
+    pub(super) async fn hunger_guard_bonus(&self, player_id: &PlayerId) -> i32 {
+        let hunger = self.hunger.read().await;
+        hunger
+            .get(player_id)
+            .map_or(0, |data| data.guard_bonus(Instant::now()))
+    }
+
+    /// Off-baseline (max mana, mana regen) multipliers; an absent id means (1, 1).
+    pub(super) async fn hunger_mana_mults(
+        &self,
+    ) -> std::collections::HashMap<PlayerId, (f32, f32)> {
+        let now = Instant::now();
+        let hunger = self.hunger.read().await;
+        hunger
+            .iter()
+            .filter(|(_, d)| !d.debuffs.is_empty())
+            .filter_map(|(pid, d)| {
+                let mults = d.mana_mults(now);
+                (mults != (1.0, 1.0)).then_some((*pid, mults))
+            })
+            .collect()
+    }
+
+    /// Kill XP after the recipient's own `xpMult` buffs.
+    pub(super) async fn boost_kill_xp(
+        &self,
+        recipients: &[(PlayerId, u32)],
+    ) -> Vec<(PlayerId, u32)> {
+        let now = Instant::now();
+        let hunger = self.hunger.read().await;
+        recipients
+            .iter()
+            .map(|&(pid, xp)| {
+                let mult = hunger.get(&pid).map_or(1.0, |d| d.xp_mult(now));
+                (pid, onlinerpg_shared::xp::boosted_xp(xp, mult))
+            })
+            .collect()
     }
 
     /// Weak and `blocksRegen`-debuffed players never regen; Hungry players

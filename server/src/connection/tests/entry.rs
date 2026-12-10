@@ -613,6 +613,7 @@ async fn enter_game_restores_only_current_dungeon_visits() {
                 dungeon_epoch: Some(epoch - i64::from(expired)),
                 gold: 123,
                 satiation: character.satiation,
+                lasting_buff: None,
                 active_ammo: None,
                 xp_recovery: Default::default(),
             }],

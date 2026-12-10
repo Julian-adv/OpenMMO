@@ -69,6 +69,14 @@ pub fn damage_xp_shares(base_xp: u32, damage: &[u32]) -> Vec<u32> {
     }
     shares
 }
+/// Kill XP under an `xpMult` buff, rounded up so a small kill still gains.
+/// Thousandths keep 1.1 from landing a hair above 110%.
+pub fn boosted_xp(xp: u32, mult: f32) -> u32 {
+    let permille = (mult * 1000.0).round().max(0.0) as u64;
+    (u64::from(xp) * permille)
+        .div_ceil(1000)
+        .min(u64::from(u32::MAX)) as u32
+}
 
 /// Equal per-member share of a monster's XP among `eligible_members` party
 /// members. The killing blow gets no special cut — it only triggers the
@@ -193,6 +201,15 @@ pub fn soup_recovered_by(lost: u64, minutes: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boosted_xp_rounds_up_and_leaves_the_unbuffed_alone() {
+        assert_eq!(boosted_xp(100, 1.0), 100);
+        assert_eq!(boosted_xp(100, 1.1), 110);
+        assert_eq!(boosted_xp(1, 1.1), 2);
+        assert_eq!(boosted_xp(0, 1.1), 0);
+        assert_eq!(boosted_xp(u32::MAX, 1.1), u32::MAX);
+    }
 
     #[test]
     fn monster_xp_no_guard_bonus() {

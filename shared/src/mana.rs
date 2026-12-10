@@ -24,6 +24,11 @@ pub fn max_mana(class: &CharacterClass, wis: u8, level: u32) -> u32 {
         as u32
 }
 
+/// A mana figure under a buff multiplier, rounded up to whole points.
+pub fn scaled_mana(amount: u32, mult: f32) -> u32 {
+    crate::xp::boosted_xp(amount, mult)
+}
+
 pub fn mana_regen_amount(wis: u8, level: u32) -> u32 {
     let base = 1 + i64::from(level / 5) + (i64::from(wis) - 10) / 2;
     ((3 * base + 2) / 5).max(1) as u32
@@ -58,6 +63,14 @@ mod tests {
         assert_eq!(max_mana(&CharacterClass::Wizard, 16, 5), 34);
         assert_eq!(max_mana(&CharacterClass::Knight, 9, 2), 15);
         assert_eq!(max_mana(&CharacterClass::Wizard, 255, u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn scaled_mana_rounds_up() {
+        assert_eq!(scaled_mana(17, 1.0), 17);
+        assert_eq!(scaled_mana(17, 1.2), 21);
+        assert_eq!(scaled_mana(1, 1.5), 2);
+        assert_eq!(scaled_mana(7, 1.5), 11);
     }
 
     #[test]

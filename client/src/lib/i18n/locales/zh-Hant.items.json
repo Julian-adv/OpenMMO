@@ -594,5 +594,19 @@
   "defense_purse_3.name": "上級守護錢袋",
   "defense_purse_3.description": "守住領地防衛戰所得的錢幣。使用後存入錢包。",
   "defense_purse_4.name": "頂級守護錢袋",
-  "defense_purse_4.description": "守住領地防衛戰所得的錢幣。使用後存入錢包。"
+  "defense_purse_4.description": "守住領地防衛戰所得的錢幣。使用後存入錢包。",
+  "hunters_roast.name": "獵人烤肉",
+  "hunters_roast.description": "用橡木炭火烤製的野豬肉。一小時內攻擊更有力。",
+  "ironpot_stew.name": "鐵鍋燉菜",
+  "ironpot_stew.description": "骨髓和根菜在鐵鍋裡燉了一整天的濃湯。一小時內更不容易被擊中。",
+  "swiftfoot_curry.name": "疾足咖哩",
+  "swiftfoot_curry.description": "薑和胡椒味十足的咖哩。一小時內腳步更快。",
+  "firepepper_skewers.name": "火椒烤串",
+  "firepepper_skewers.description": "抹了火椒烤製的肉串。一小時內攻擊更頻繁。",
+  "moonberry_tart.name": "月莓塔",
+  "moonberry_tart.description": "用雙月之夜採摘的淡色漿果做成的塔。一小時內法力上限提高。",
+  "honey_herb_porridge.name": "蜂蜜藥草粥",
+  "honey_herb_porridge.description": "加了蜂蜜和藥草的溫熱燕麥粥。一小時內法力恢復更快。",
+  "sages_banquet.name": "賢者套餐",
+  "sages_banquet.description": "據說是老學者們鍾愛的一大盤。一小時內每次擊殺獲得更多經驗。"
 }

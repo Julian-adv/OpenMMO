@@ -61,6 +61,7 @@ pub(super) fn build_save_data(
     xp: u64,
     gold: i64,
     satiation: u32,
+    lasting_buff: Option<(String, u32)>,
     active_ammo: Option<String>,
     mana: Option<u32>,
     dungeon_epoch: i64,
@@ -81,6 +82,7 @@ pub(super) fn build_save_data(
         dungeon_epoch: (player.floor_level < 0).then_some(dungeon_epoch),
         gold,
         satiation,
+        lasting_buff,
         active_ammo,
         xp_recovery,
     }
@@ -1016,6 +1018,7 @@ impl super::GameState {
                     *xp,
                     player_gold.get(player_id).copied().unwrap_or(0),
                     super::hunger::satiation_for_save(&hunger, player_id),
+                    super::hunger::lasting_buff_for_save(&hunger, player_id),
                     inventories
                         .get(player_id)
                         .and_then(|inv| inv.active_ammo.clone()),
@@ -1841,6 +1844,7 @@ impl super::GameState {
                     *xp,
                     gold,
                     satiation,
+                    super::hunger::lasting_buff_for_save(&hunger, pid),
                     ammo,
                     mana.get(pid).map(|data| data.mana),
                     dungeon_epoch,
@@ -1863,6 +1867,7 @@ impl super::GameState {
         let (xp, _) = player_chars.get(player_id)?;
         let gold = gold_map.get(player_id).copied().unwrap_or(0);
         let satiation = super::hunger::satiation_for_save(&hunger, player_id);
+        let lasting_buff = super::hunger::lasting_buff_for_save(&hunger, player_id);
         let ammo = self
             .inventories
             .read()
@@ -1878,6 +1883,7 @@ impl super::GameState {
             *xp,
             gold,
             satiation,
+            lasting_buff,
             ammo,
             mana,
             dungeon_epoch,

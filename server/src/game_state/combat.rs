@@ -611,6 +611,7 @@ impl super::GameState {
                 }
             }
         }
+        stats.guard += self.hunger_guard_bonus(player_id).await;
         stats.guard = self.abilities.read().await.guard(player_id, stats.guard);
         stats
     }
@@ -1262,6 +1263,7 @@ impl super::GameState {
         };
 
         let hit_mod = self.hunger_hit_mod(player_id).await + weapon.hit_mod;
+        let meal_damage = self.hunger_damage_bonus(player_id).await;
         let (guaranteed, raging) = {
             let abilities = self.abilities.read().await;
             (
@@ -1295,7 +1297,7 @@ impl super::GameState {
                 target_guard,
                 &weapon.dice,
                 ammo.as_ref().map(|round| round.dice.as_str()),
-                ability_mod + weapon.enchant + rage_bonus,
+                ability_mod + weapon.enchant + rage_bonus + meal_damage,
                 guaranteed,
             );
             if result.hit {
@@ -1636,10 +1638,11 @@ impl super::GameState {
     async fn grant_monster_kill_xp(&self, recipients: &[(PlayerId, u32)], monster_id: &str) {
         // Read-modify-write under one lock: a member can receive two kills'
         // shares concurrently, and a split read/write would lose one.
+        let recipients = self.boost_kill_xp(recipients).await;
         let mut grants = Vec::with_capacity(recipients.len());
         {
             let mut map = self.player_characters.write().await;
-            for &(player_id, xp_amount) in recipients {
+            for &(player_id, xp_amount) in &recipients {
                 if let Some(entry) = map.get_mut(&player_id) {
                     let old_xp = entry.0;
                     entry.0 += u64::from(xp_amount);
