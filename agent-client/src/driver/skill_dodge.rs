@@ -546,6 +546,7 @@ async fn wait_out_cast(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_skill_reaction(
     state: &Arc<Mutex<SharedState>>,
     cast: &ActiveMonsterSkill,

@@ -2918,10 +2918,8 @@ MP: 55/55";
                                     break;
                                 }
                             }
-                            ClientMessage::StopPlayerAttack { .. } => {
-                                if potion_drinks < 2 {
-                                    saw_stop = true;
-                                }
+                            ClientMessage::StopPlayerAttack { .. } if potion_drinks < 2 => {
+                                saw_stop = true;
                             }
                             _ => {}
                         }
