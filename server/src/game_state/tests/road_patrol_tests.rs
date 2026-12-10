@@ -111,7 +111,7 @@ async fn first_offence_is_impounded_and_bought_back_at_half_price() {
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].edge, edge(OFF_ROAD));
     assert!(!is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         2.5,
         1.5,
         3.5,
@@ -369,7 +369,7 @@ async fn a_penned_guard_forfeits_every_ring_around_it_without_warning() {
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].edge, edge(30));
     assert!(!is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         20.5,
         1.5,
         17.5,

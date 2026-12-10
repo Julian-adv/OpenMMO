@@ -138,7 +138,7 @@ impl GameState {
                 });
             fences.insert(fence);
         }
-        let mut cache = self.passability_write();
+        let mut cache = self.passability.write_fences();
         for (key, group) in groups {
             fence::sync_passability(&mut cache, &key, &group);
         }
@@ -202,7 +202,7 @@ impl GameState {
         for key in groups {
             let group: Vec<_> = fences.buckets[&key].values().cloned().collect();
             fence::sync_passability(
-                &mut self.passability_write(),
+                &mut self.passability.write_fences(),
                 &group[0].edge.cache_key(),
                 &group,
             );
@@ -264,7 +264,7 @@ impl GameState {
         for edge in &removed {
             fences.remove(edge);
             fence::sync_passability(
-                &mut self.passability_write(),
+                &mut self.passability.write_fences(),
                 &edge.cache_key(),
                 &fences.group(*edge),
             );
@@ -440,7 +440,7 @@ impl GameState {
         }
         let key = edge.cache_key();
         let group = fences.group(edge);
-        fence::sync_passability(&mut self.passability_write(), &key, &group);
+        fence::sync_passability(&mut self.passability.write_fences(), &key, &group);
         self.publish_subject_change(ServerMessage::FenceVisibility {
             added: if place { vec![fence] } else { vec![] },
             removed: if place { vec![] } else { vec![edge] },

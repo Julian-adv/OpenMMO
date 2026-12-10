@@ -36,7 +36,14 @@ async fn quantity(game: &GameState, name: &str) -> u32 {
 }
 
 fn blocked(game: &GameState) -> bool {
-    is_movement_blocked(&game.passability_read(), 1.5, 1.5, 2.5, 1.5, 0, Some(5.05))
+    let step = |cache: &onlinerpg_shared::pathfinding::PassabilityCache| {
+        is_movement_blocked(cache, 1.5, 1.5, 2.5, 1.5, 0, Some(5.05))
+    };
+    assert!(
+        !step(&game.passability_read()),
+        "players walk through fences"
+    );
+    step(&game.passability_with_fences())
 }
 
 #[tokio::test]
@@ -133,7 +140,7 @@ async fn fence_migration_preserves_ownership_and_reloads_current_terrain_height(
     let restarted = make_game_state_with("fence_height_restart", FenceTerrain(12.0), SeaOnlyWater);
     restarted.load_fences(&migrated).await.unwrap();
     assert!(!is_movement_blocked(
-        &restarted.passability_read(),
+        &restarted.passability_with_fences(),
         1.5,
         1.5,
         2.5,
@@ -142,7 +149,7 @@ async fn fence_migration_preserves_ownership_and_reloads_current_terrain_height(
         Some(13.0)
     ));
     assert!(is_movement_blocked(
-        &restarted.passability_read(),
+        &restarted.passability_with_fences(),
         1.5,
         1.5,
         2.5,
@@ -184,7 +191,7 @@ async fn fence_heights_and_collision_follow_saved_terrain_across_tile_edges() {
         .await
         .unwrap();
     assert!(!is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         1.5,
         1.5,
         2.5,
@@ -193,7 +200,7 @@ async fn fence_heights_and_collision_follow_saved_terrain_across_tile_edges() {
         Some(10.0)
     ));
     assert!(is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         1.5,
         1.5,
         2.5,
@@ -206,7 +213,7 @@ async fn fence_heights_and_collision_follow_saved_terrain_across_tile_edges() {
         if added.len() == 1 && added[0].edge == EDGE && (added[0].y - 9.0).abs() < 0.01
     )));
     assert!(is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         31.5,
         0.5,
         31.5,
@@ -218,7 +225,7 @@ async fn fence_heights_and_collision_follow_saved_terrain_across_tile_edges() {
         .await
         .unwrap();
     assert!(!is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         31.5,
         0.5,
         31.5,
@@ -227,7 +234,7 @@ async fn fence_heights_and_collision_follow_saved_terrain_across_tile_edges() {
         Some(10.0)
     ));
     assert!(is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         31.5,
         0.5,
         31.5,
@@ -248,7 +255,7 @@ async fn fence_heights_and_collision_follow_saved_terrain_across_tile_edges() {
         .unwrap();
     assert!(!blocked(&game));
     assert!(is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         1.5,
         1.5,
         2.5,
@@ -274,7 +281,7 @@ async fn fence_place_recover_and_restart_preserve_inventory_and_edges() {
     assert_eq!(quantity(&game, "Builder").await, 99);
     assert!(blocked(&game));
     assert!(!is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         1.5,
         1.5,
         1.5,
@@ -617,7 +624,7 @@ async fn fence_editing_reaches_the_whole_estate_and_notifies_the_owner() {
         m, ServerMessage::FenceVisibility { added, .. } if added.iter().any(|f| f.edge == edge)
     )));
     assert!(is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         30.5,
         1.5,
         31.5,
@@ -633,7 +640,7 @@ async fn fence_editing_reaches_the_whole_estate_and_notifies_the_owner() {
         m, ServerMessage::FenceVisibility { removed, .. } if removed.contains(&edge)
     )));
     assert!(!is_movement_blocked(
-        &game.passability_read(),
+        &game.passability_with_fences(),
         30.5,
         1.5,
         31.5,

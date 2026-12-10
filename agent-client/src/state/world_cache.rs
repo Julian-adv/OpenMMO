@@ -477,32 +477,16 @@ impl WorldCache {
         removed: &[onlinerpg_shared::fence::FenceEdge],
     ) {
         let view = self.fence_views.entry(viewer).or_default();
-        let mut changed = false;
         for edge in removed {
-            changed |= view.remove(edge).is_some();
+            view.remove(edge);
         }
         for fence in added {
-            if view.get(&fence.edge) != Some(fence) {
-                view.insert(fence.edge, fence.clone());
-                changed = true;
-            }
+            view.insert(fence.edge, fence.clone());
         }
-        if !changed {
-            return;
-        }
-        self.collision_revision = self.collision_revision.wrapping_add(1);
-        let fences: Vec<_> = view.values().cloned().collect();
-        onlinerpg_shared::fence::sync_passability(
-            &mut self.passability_cache,
-            &format!("fence-view:{viewer}"),
-            &fences,
-        );
     }
 
     pub fn remove_fence_view(&mut self, viewer: PlayerId) {
         self.fence_views.remove(&viewer);
-        self.passability_cache
-            .remove(&format!("fence-view:{viewer}"));
     }
 
     pub fn apply_fence_event(
@@ -1187,7 +1171,7 @@ mod interest_tests {
     }
 
     #[test]
-    fn duplicate_fence_events_preserve_routes_and_shared_collision() {
+    fn fence_events_keep_each_viewers_fences() {
         use onlinerpg_shared::fence::{Fence, FenceAxis, FenceEdge};
         let mut cache = WorldCache::new();
         let (a, b) = (PlayerId::from(1), PlayerId::from(2));
@@ -1212,11 +1196,6 @@ mod interest_tests {
         for viewer in [a, b] {
             cache.apply_fence_event(viewer, &event);
         }
-        let revision = cache.collision_revision;
-        for viewer in [a, b] {
-            cache.apply_fence_event(viewer, &event);
-        }
-        assert_eq!(cache.collision_revision, revision);
 
         fence.y = 1.0;
         event.revision = 2;
@@ -1226,10 +1205,7 @@ mod interest_tests {
             removed: vec![],
         }];
         cache.apply_fence_event(a, &event);
-        assert!(cache.collision_revision > revision);
-        let revision = cache.collision_revision;
         cache.apply_fence_event(b, &event);
-        assert_eq!(cache.collision_revision, revision);
         for viewer in [a, b] {
             assert_eq!(cache.fence_views[&viewer][&fence.edge], fence);
         }
@@ -1240,26 +1216,13 @@ mod interest_tests {
             removed: vec![fence.edge],
         }];
         cache.apply_fence_event(a, &event);
-        let revision = cache.collision_revision;
-        cache.apply_fence_event(a, &event);
-        assert_eq!(cache.collision_revision, revision);
-        assert!(!cache
-            .passability_cache
-            .contains_key(&format!("fence-view:{a}")));
-        assert!(cache
-            .passability_cache
-            .contains_key(&format!("fence-view:{b}")));
+        assert!(!cache.fence_views[&a].contains_key(&fence.edge));
+        assert_eq!(cache.fence_views[&b][&fence.edge], fence);
 
         event.revision = 3;
         event.change = InterestChange::Delete;
         cache.apply_fence_event(b, &event);
-        assert!(cache.collision_revision > revision);
-        assert!(!cache
-            .passability_cache
-            .contains_key(&format!("fence-view:{b}")));
-        let revision = cache.collision_revision;
-        cache.apply_fence_event(b, &event);
-        assert_eq!(cache.collision_revision, revision);
+        assert!(!cache.fence_views[&b].contains_key(&fence.edge));
     }
 
     #[test]
