@@ -66,7 +66,9 @@ use onlinerpg_shared::ClientMessage;
 
 pub(crate) use action::wants_reroll;
 pub(crate) use action::Roles;
-pub use action::{move_attacks_nearest, parse_attack_action, ParsedAttackAction};
+pub use action::{
+    parse_attack_action, parse_move_then_attack, ParsedAttackAction, ParsedMoveThenAttack,
+};
 use backoff::PromptBackoff;
 use combat::{defend_self, load_attack_cooldown};
 use execute::{append_memory, handle_response};

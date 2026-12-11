@@ -12,7 +12,9 @@ pub(in crate::driver) use command::{
 };
 pub(in crate::driver) use meta::asks_for_great_chest;
 pub(crate) use parse::wants_reroll;
-pub use parse::{move_attacks_nearest, parse_attack_action, ParsedAttackAction};
+pub use parse::{
+    parse_attack_action, parse_move_then_attack, ParsedAttackAction, ParsedMoveThenAttack,
+};
 pub(in crate::driver) use parse::{parse_turn_tolerant, ParsedTurn};
 pub(crate) use specs::Roles;
 pub(in crate::driver) use specs::{action_docs, action_reference, role_action_reference};
@@ -108,6 +110,10 @@ pub(in crate::driver) enum AgentAction {
         stop_on_attack: bool,
         #[serde(default)]
         then_attack_nearest: bool,
+        #[serde(default, alias = "heal_hp_percent", alias = "auto_potion_hp_percent")]
+        potion_hp_percent: Option<u32>,
+        #[serde(default, alias = "potion_item")]
+        potion: Option<String>,
     },
     /// Keep following a character: re-approach whenever they move, until the
     /// LLM issues anything else that walks us somewhere, or the target is lost.

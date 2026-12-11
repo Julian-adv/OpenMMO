@@ -1536,6 +1536,8 @@ fn only_speech_and_waiting_report_themselves() {
             sprint: None,
             stop_on_attack: false,
             then_attack_nearest: false,
+            potion_hp_percent: None,
+            potion: None,
         },
         AgentAction::Attack {
             monster_id: "m21".to_string(),
@@ -1594,4 +1596,46 @@ fn attack_hits_parses_aliases_and_rejects_zero() {
         .is_err(),
         "hits=0 must be rejected"
     );
+}
+
+#[test]
+fn move_auto_potion_parses_aliases_and_forwards_for_then_attack_nearest() {
+    for (pct_key, item_key) in [
+        ("potion_hp_percent", "potion"),
+        ("heal_hp_percent", "potion_item"),
+        ("auto_potion_hp_percent", "potion"),
+    ] {
+        let json = serde_json::json!({
+            "type": "move",
+            "depth": 25,
+            "then_attack_nearest": true,
+            pct_key: 65,
+            item_key: "greater_healing_potion"
+        });
+        let AgentAction::Move {
+            potion_hp_percent,
+            potion,
+            ..
+        } = parse_single_action(&serde_json::json!({ "actions": [&json] }).to_string())
+        else {
+            panic!("expected Move");
+        };
+        assert_eq!(potion_hp_percent, Some(65), "{pct_key}");
+        assert_eq!(
+            potion.as_deref(),
+            Some("greater_healing_potion"),
+            "{item_key}"
+        );
+
+        let forwarded = parse_move_then_attack(&json).unwrap().auto_potion.unwrap();
+        assert_eq!(forwarded.hp_percent, 65);
+        assert_eq!(forwarded.item.as_deref(), Some("greater_healing_potion"));
+    }
+
+    assert!(parse_move_then_attack(&serde_json::json!({
+        "type": "move",
+        "depth": 25,
+        "potion_hp_percent": 65
+    }))
+    .is_none());
 }

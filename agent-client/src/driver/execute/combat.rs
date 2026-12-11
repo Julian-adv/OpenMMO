@@ -6,8 +6,9 @@ use tracing::{info, warn};
 use crate::state::SharedState;
 
 use super::super::action::{attack_command, AgentAbility, AgentAction};
-use super::super::combat::{chase_monster, no_ammo_note, ChaseResult};
-use super::super::walk::LostReason;
+use super::super::combat::{no_ammo_note, walk_chase, ChaseResult};
+use super::super::skill_dodge::AutoPotion;
+use super::super::walk::{LostReason, WalkTo};
 use super::{send_or_log, wait_for_answer, TurnCtx};
 
 pub(super) async fn try_handle(
@@ -20,6 +21,8 @@ pub(super) async fn try_handle(
             monster_id,
             sprint,
             skill,
+            potion_hp_percent,
+            potion,
             hits,
             ..
         } => {
@@ -44,7 +47,15 @@ pub(super) async fn try_handle(
                 id
             };
             info!("Agent attacking monster {resolved_id}, chasing...");
-            match chase_monster(state, &resolved_id, *sprint).await {
+            let auto_potion = AutoPotion::new(*potion_hp_percent, potion.as_deref());
+            match walk_chase(
+                state,
+                &WalkTo::Monster(&resolved_id),
+                *sprint,
+                auto_potion.as_ref(),
+            )
+            .await
+            {
                 ChaseResult::InRange => {
                     let mut s = state.lock().await;
                     if let Some(face_cmd) = s.face_monster_command(&resolved_id) {

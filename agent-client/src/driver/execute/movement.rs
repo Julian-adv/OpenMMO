@@ -7,12 +7,10 @@ use crate::dungeon::ChestKind;
 use crate::state::{MoveTarget, MoveTargetError, SharedState};
 
 use super::super::action::{resolve_move_goal, AgentAction, GoalError, MoveBasis};
-use super::super::combat::{
-    approach_player, chase_monster, follow_player, no_ammo_note, walk_to_ground_item,
-    walk_to_point, ChaseResult,
-};
-use super::super::movement::{execute_move, MoveResult};
-use super::super::walk::LostReason;
+use super::super::combat::{follow_player, no_ammo_note, walk_chase, walk_to_point, ChaseResult};
+use super::super::movement::{execute_move_with, MoveResult};
+use super::super::skill_dodge::AutoPotion;
+use super::super::walk::{LostReason, WalkOpts, WalkTo};
 use super::combat::unreachable_note;
 use super::items::{approach_beside, pick_chest, Approach};
 use super::{send_or_log, wait_for_answer, TurnCtx};
@@ -180,6 +178,8 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
         sprint,
         stop_on_attack,
         then_attack_nearest,
+        potion_hp_percent,
+        potion,
     } = action
     else {
         return;
@@ -187,6 +187,7 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
     let sprint = *sprint;
     let stop_on_attack = *stop_on_attack;
     let then_attack_nearest = *then_attack_nearest;
+    let auto_potion = AutoPotion::new(*potion_hp_percent, potion.as_deref());
     let named = target.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     let (start_floor, plan) = {
@@ -309,80 +310,96 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
         MovePlan::Dungeon { id, depth } => {
             move_to_dungeon_floor(
                 state,
-                depth,
-                x.zip(*z),
-                id.as_deref(),
-                sprint,
-                stop_on_attack,
+                DungeonMove {
+                    depth,
+                    goal_xz: x.zip(*z),
+                    named: id.as_deref(),
+                    sprint,
+                    stop_on_attack,
+                    emit_events: true,
+                    auto_potion: auto_potion.as_ref(),
+                },
             )
             .await
         }
-        MovePlan::Character { id, name } => match approach_player(state, &id, sprint).await {
-            ChaseResult::InRange => {
-                info!("Agent walked up to {name}");
-                let mut s = state.lock().await;
-                if let Some(face_cmd) = s.face_player_command(&id) {
-                    send_or_log(&mut s, face_cmd, "face-character move").await;
+        MovePlan::Character { id, name } => {
+            match walk_chase(state, &WalkTo::Character(&id), sprint, auto_potion.as_ref()).await {
+                ChaseResult::InRange => {
+                    info!("Agent walked up to {name}");
+                    let mut s = state.lock().await;
+                    if let Some(face_cmd) = s.face_player_command(&id) {
+                        send_or_log(&mut s, face_cmd, "face-character move").await;
+                    }
+                    s.push_agent_event(format!(
+                        "[Arrived] You walked up to character {} ({name}) and now stand \
+                         right next to them. No further movement is needed to interact.",
+                        id.get()
+                    ));
+                    true
                 }
-                s.push_agent_event(format!(
-                    "[Arrived] You walked up to character {} ({name}) and now stand \
-                     right next to them. No further movement is needed to interact.",
-                    id.get()
-                ));
-                true
-            }
-            ChaseResult::Lost(loss) => {
-                warn!("move: could not reach '{name}' ({loss:?})");
-                let why = match loss {
-                    LostReason::TargetGone => "they moved out of sight".to_string(),
-                    LostReason::TooFar(d) => format!("they are {d:.0}m away, too far to follow"),
-                    other => other.clause(),
-                };
-                state
-                    .lock()
-                    .await
-                    .push_agent_event(format!("[MoveFailed] You could not reach {name} — {why}."));
-                false
-            }
-            ChaseResult::Error => {
-                error!("move: error while approaching '{name}'");
-                state.lock().await.push_agent_event(format!(
-                    "[MoveFailed] Something went wrong walking to {name}."
-                ));
-                false
-            }
-        },
-        MovePlan::Monster { id } => match chase_monster(state, &id, sprint).await {
-            ChaseResult::InRange => {
-                info!("Agent walked up to monster {id}");
-                let mut s = state.lock().await;
-                if let Some(face_cmd) = s.face_monster_command(&id) {
-                    send_or_log(&mut s, face_cmd, "face-monster move").await;
+                ChaseResult::Lost(loss) => {
+                    warn!("move: could not reach '{name}' ({loss:?})");
+                    let why = match loss {
+                        LostReason::TargetGone => "they moved out of sight".to_string(),
+                        LostReason::TooFar(d) => {
+                            format!("they are {d:.0}m away, too far to follow")
+                        }
+                        other => other.clause(),
+                    };
+                    state.lock().await.push_agent_event(format!(
+                        "[MoveFailed] You could not reach {name} — {why}."
+                    ));
+                    false
                 }
-                s.push_agent_event(format!(
-                    "[Arrived] You stand within striking distance of {id}. \
-                     Attack it with {{\"type\": \"attack\", \"target\": \"{id}\"}}."
-                ));
-                true
+                ChaseResult::Error => {
+                    error!("move: error while approaching '{name}'");
+                    state.lock().await.push_agent_event(format!(
+                        "[MoveFailed] Something went wrong walking to {name}."
+                    ));
+                    false
+                }
             }
-            ChaseResult::Lost(loss) => {
-                warn!("move: could not reach monster {id} ({loss:?})");
-                state
-                    .lock()
-                    .await
-                    .push_agent_event(unreachable_note(&id, &loss));
-                false
+        }
+        MovePlan::Monster { id } => {
+            match walk_chase(state, &WalkTo::Monster(&id), sprint, auto_potion.as_ref()).await {
+                ChaseResult::InRange => {
+                    info!("Agent walked up to monster {id}");
+                    let mut s = state.lock().await;
+                    if let Some(face_cmd) = s.face_monster_command(&id) {
+                        send_or_log(&mut s, face_cmd, "face-monster move").await;
+                    }
+                    s.push_agent_event(format!(
+                        "[Arrived] You stand within striking distance of {id}. \
+                         Attack it with {{\"type\": \"attack\", \"target\": \"{id}\"}}."
+                    ));
+                    true
+                }
+                ChaseResult::Lost(loss) => {
+                    warn!("move: could not reach monster {id} ({loss:?})");
+                    state
+                        .lock()
+                        .await
+                        .push_agent_event(unreachable_note(&id, &loss));
+                    false
+                }
+                ChaseResult::Error => {
+                    error!("move: error while chasing monster {id}");
+                    state.lock().await.push_agent_event(format!(
+                        "[MoveFailed] Something went wrong walking to {id}."
+                    ));
+                    false
+                }
             }
-            ChaseResult::Error => {
-                error!("move: error while chasing monster {id}");
-                state.lock().await.push_agent_event(format!(
-                    "[MoveFailed] Something went wrong walking to {id}."
-                ));
-                false
-            }
-        },
+        }
         MovePlan::GroundItem { instance_id, name } => {
-            match walk_to_ground_item(state, instance_id, sprint).await {
+            match walk_chase(
+                state,
+                &WalkTo::GroundItem(instance_id),
+                sprint,
+                auto_potion.as_ref(),
+            )
+            .await
+            {
                 ChaseResult::InRange => {
                     info!("Agent walked to ground item {name} [{instance_id}]");
                     state.lock().await.push_agent_event(format!(
@@ -408,14 +425,25 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
             }
         }
         MovePlan::Sighting { approach, what } => {
-            walk_to_sighting(state, approach, &what, sprint).await
+            walk_to_sighting(state, approach, &what, sprint, auto_potion.as_ref()).await
         }
         MovePlan::Walk {
             name,
             goal,
             floor,
             stop_after,
-        } => execute_move_and_report(state, name.as_deref(), goal, floor, sprint, stop_after).await,
+        } => {
+            execute_move_and_report(
+                state,
+                name.as_deref(),
+                goal,
+                floor,
+                sprint,
+                stop_after,
+                auto_potion.as_ref(),
+            )
+            .await
+        }
         MovePlan::Aborted => false,
     };
 
@@ -498,6 +526,7 @@ async fn execute_move_and_report(
     floor: u8,
     sprint: Option<bool>,
     stop_after: Option<u64>,
+    auto_potion: Option<&AutoPotion>,
 ) -> bool {
     let coords = format!("({gx:.1}, {gz:.1})");
     let dest = name.unwrap_or(&coords);
@@ -505,7 +534,20 @@ async fn execute_move_and_report(
         Some(n) => std::borrow::Cow::Owned(format!("{n} {coords}")),
         None => std::borrow::Cow::Borrowed(coords.as_str()),
     };
-    match execute_move(state, gx, gz, floor, sprint, stop_after).await {
+    match execute_move_with(
+        state,
+        gx,
+        gz,
+        floor,
+        WalkOpts {
+            sprint,
+            stop_on_attack_after: stop_after,
+            auto_potion,
+            ..Default::default()
+        },
+    )
+    .await
+    {
         MoveResult::Arrived => {
             info!("Agent arrived at {arrived_dest}");
             let mut s = state.lock().await;
@@ -617,6 +659,7 @@ async fn walk_to_sighting(
     approach: Option<Approach>,
     what: &str,
     sprint: Option<bool>,
+    auto_potion: Option<&AutoPotion>,
 ) -> bool {
     let Some((pos, floor, range)) = approach else {
         let mut s = state.lock().await;
@@ -625,7 +668,18 @@ async fn walk_to_sighting(
         ));
         return false;
     };
-    let (reached, outcome) = match walk_to_point(state, pos, floor, range, sprint).await {
+    let (reached, outcome) = match walk_chase(
+        state,
+        &WalkTo::Point {
+            pos,
+            floor_level: floor,
+            arrive_range: range,
+        },
+        sprint,
+        auto_potion,
+    )
+    .await
+    {
         ChaseResult::InRange => (true, format!("[Arrived] You stand next to {what}.")),
         ChaseResult::Lost(loss) => (
             false,
@@ -662,6 +716,7 @@ struct DungeonMove<'a> {
     sprint: Option<bool>,
     stop_on_attack: bool,
     emit_events: bool,
+    auto_potion: Option<&'a AutoPotion>,
 }
 
 pub(in crate::driver) async fn escort_to_dungeon_floor(
@@ -680,33 +735,15 @@ pub(in crate::driver) async fn escort_to_dungeon_floor(
             sprint,
             stop_on_attack: false,
             emit_events: false,
+            auto_potion: None,
         },
     )
     .await
 }
 
-async fn move_to_dungeon_floor(
-    state: &Arc<Mutex<SharedState>>,
-    depth: Option<i32>,
-    goal_xz: Option<(f32, f32)>,
-    named: Option<&str>,
-    sprint: Option<bool>,
-    stop_on_attack: bool,
-) -> bool {
+async fn move_to_dungeon_floor(state: &Arc<Mutex<SharedState>>, req: DungeonMove<'_>) -> bool {
     matches!(
-        move_to_dungeon_floor_inner(
-            state,
-            DungeonMove {
-                depth,
-                goal_xz,
-                named,
-                sprint,
-                stop_on_attack,
-                emit_events: true,
-            },
-        )
-        .await
-        .0,
+        move_to_dungeon_floor_inner(state, req).await.0,
         MoveResult::Arrived | MoveResult::Blocked(LostReason::Attacked)
     )
 }
@@ -722,7 +759,9 @@ async fn move_to_dungeon_floor_inner(
         sprint,
         stop_on_attack,
         emit_events,
+        auto_potion,
     } = req;
+    let mut warned_no_potion = false;
     let depth = depth.map(|d| d.unsigned_abs().min(u8::MAX as u32) as u8);
 
     let (dungeon, outside, floor_level, stop_after) = {
@@ -818,7 +857,21 @@ async fn move_to_dungeon_floor_inner(
         }
         legs.push((dungeon.entrance.x, dungeon.entrance.z, 0));
         for (x, z, floor) in legs {
-            match execute_move(state, x, z, floor, sprint, stop_after).await {
+            match execute_move_with(
+                state,
+                x,
+                z,
+                floor,
+                WalkOpts {
+                    sprint,
+                    stop_on_attack_after: stop_after,
+                    auto_potion,
+                    warned_no_potion: Some(&mut warned_no_potion),
+                    ..Default::default()
+                },
+            )
+            .await
+            {
                 MoveResult::Blocked(LostReason::Attacked) => {
                     if emit_events {
                         push_dungeon_attack_stop(state, &dungeon.name).await;
@@ -885,34 +938,49 @@ async fn move_to_dungeon_floor_inner(
         let Some((next, pos, floor)) = dungeon.step_towards(cur_depth, depth) else {
             return (MoveResult::Blocked(LostReason::NoPath), dungeon_name);
         };
-        final_result = execute_move(state, pos.x, pos.z, floor, sprint, stop_after).await;
+        final_result = execute_move_with(
+            state,
+            pos.x,
+            pos.z,
+            floor,
+            WalkOpts {
+                sprint,
+                stop_on_attack_after: stop_after,
+                auto_potion,
+                warned_no_potion: Some(&mut warned_no_potion),
+                ..Default::default()
+            },
+        )
+        .await;
         match final_result {
             MoveResult::Arrived => cur_depth = next,
             _ => break,
         }
     }
     if matches!(final_result, MoveResult::Arrived) {
-        if let Some((gx, gz)) = goal_xz {
-            final_result = execute_move(
-                state,
-                gx,
-                gz,
-                dungeon.passability_floor(depth),
-                sprint,
-                stop_after,
-            )
-            .await;
+        let final_xz = if let Some(xz) = goal_xz {
+            Some(xz)
         } else if start_depth == depth {
             let Some(landing) = dungeon.arrival_position(depth) else {
                 return (MoveResult::Blocked(LostReason::NoPath), dungeon_name);
             };
-            final_result = execute_move(
+            Some((landing.x, landing.z))
+        } else {
+            None
+        };
+        if let Some((gx, gz)) = final_xz {
+            final_result = execute_move_with(
                 state,
-                landing.x,
-                landing.z,
+                gx,
+                gz,
                 dungeon.passability_floor(depth),
-                sprint,
-                stop_after,
+                WalkOpts {
+                    sprint,
+                    stop_on_attack_after: stop_after,
+                    auto_potion,
+                    warned_no_potion: Some(&mut warned_no_potion),
+                    ..Default::default()
+                },
             )
             .await;
         }

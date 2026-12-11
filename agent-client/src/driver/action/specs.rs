@@ -233,6 +233,11 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   Add "then_attack_nearest": true to immediately fight the nearest living monster
   on arrival (or your attacker if stopped by an attack):
   {"type": "move", "depth": 2, "then_attack_nearest": true}
+  Add "potion_hp_percent" (and optional "potion") to drink healing potions
+  automatically while moving whenever HP drops below that share, without
+  interrupting your walk (also carried into the fight when "then_attack_nearest"
+  is set):
+  {"type": "move", "depth": 25, "potion_hp_percent": 60}
   To come back up to the surface:
   {"type": "move", "depth": 0}"#,
     },

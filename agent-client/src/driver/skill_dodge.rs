@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use super::combat::walk_to_point;
+use super::walk::{walk_with, WalkOpts, WalkTo};
 use crate::state::{ActiveMonsterSkill, SharedState};
 
 const DODGE_ARRIVE_RANGE: f32 = 0.75;
@@ -383,12 +383,15 @@ pub struct AutoPotion {
 }
 
 impl AutoPotion {
-    pub fn new(hp_percent: Option<u32>, item: Option<String>) -> Option<Self> {
+    pub fn new(hp_percent: Option<u32>, item: Option<&str>) -> Option<Self> {
         let pct = hp_percent?.min(100);
         if pct == 0 {
             return None;
         }
-        let item = item.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let item = item
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         Some(Self {
             hp_percent: pct,
             item,
@@ -641,7 +644,20 @@ pub async fn execute_skill_reaction(
     if !limit.is_zero() {
         let _ = tokio::time::timeout(
             limit,
-            walk_to_point(state, dest, cast.floor_level, DODGE_ARRIVE_RANGE, sprint),
+            walk_with(
+                state,
+                &WalkTo::Point {
+                    pos: dest,
+                    floor_level: cast.floor_level,
+                    arrive_range: DODGE_ARRIVE_RANGE,
+                },
+                WalkOpts {
+                    sprint,
+                    auto_potion,
+                    warned_no_potion: Some(warned_no_potion),
+                    ..Default::default()
+                },
+            ),
         )
         .await;
     }
@@ -889,7 +905,7 @@ mod tests {
 
         // Preferred tier missing -> falls back to remaining healing potions.
         s.last_potion_sent_at = None;
-        let pref = AutoPotion::new(Some(90), Some("greater_healing_potion".into())).unwrap();
+        let pref = AutoPotion::new(Some(90), Some("greater_healing_potion")).unwrap();
         let wait4 = try_auto_drink_potion(&mut s, Some(&pref), &mut warned).await;
         assert!(wait4.is_some());
         assert!(matches!(

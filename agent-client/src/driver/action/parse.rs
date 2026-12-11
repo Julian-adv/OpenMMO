@@ -244,12 +244,33 @@ fn extract_json(text: &str) -> &str {
     trimmed
 }
 
-pub fn move_attacks_nearest(value: &serde_json::Value) -> bool {
-    value.get("type").and_then(serde_json::Value::as_str) == Some("move")
-        && value
+pub struct ParsedMoveThenAttack {
+    pub auto_potion: Option<crate::driver::skill_dodge::AutoPotion>,
+}
+
+pub fn parse_move_then_attack(value: &serde_json::Value) -> Option<ParsedMoveThenAttack> {
+    if value.get("type").and_then(serde_json::Value::as_str) != Some("move")
+        || !value
             .get("then_attack_nearest")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
+    {
+        return None;
+    }
+    let hp_percent = [
+        "potion_hp_percent",
+        "heal_hp_percent",
+        "auto_potion_hp_percent",
+    ]
+    .into_iter()
+    .find_map(|k| value.get(k)?.as_u64())
+    .map(|n| n.min(u64::from(u32::MAX)) as u32);
+    let item = ["potion", "potion_item"]
+        .into_iter()
+        .find_map(|k| value.get(k)?.as_str());
+    Some(ParsedMoveThenAttack {
+        auto_potion: crate::driver::skill_dodge::AutoPotion::new(hp_percent, item),
+    })
 }
 
 pub struct ParsedAttackAction {
@@ -279,7 +300,10 @@ pub fn parse_attack_action(
             target: monster_id,
             reactions: crate::driver::skill_dodge::parse_skill_reactions(&on_skill)?,
             retreat_hp_percent,
-            auto_potion: crate::driver::skill_dodge::AutoPotion::new(potion_hp_percent, potion),
+            auto_potion: crate::driver::skill_dodge::AutoPotion::new(
+                potion_hp_percent,
+                potion.as_deref(),
+            ),
             hits,
         })),
         Ok(_) => Ok(None),

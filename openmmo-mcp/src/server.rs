@@ -6,8 +6,8 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::game::{AttackOptions, Game};
-use agent_client::driver::SkillReaction;
+use crate::game::{AttackOptions, Game, WalkOptions};
+use agent_client::driver::{AutoPotion, SkillReaction};
 
 pub struct Server {
     game: Arc<Game>,
@@ -51,6 +51,12 @@ struct WalkParams {
     sprint: Option<bool>,
     /// Immediately attack the nearest living monster on arrival (or your attacker if stopped on attack). Defaults to false.
     then_attack_nearest: Option<bool>,
+    /// Automatically drink a healing potion from your bag while walking whenever health falls below this share of the maximum (1..=100), without interrupting movement.
+    #[serde(default, alias = "heal_hp_percent", alias = "auto_potion_hp_percent")]
+    potion_hp_percent: Option<u32>,
+    /// Optional healing potion id or name to prefer when `potion_hp_percent` triggers (omit to pick automatically by missing HP).
+    #[serde(default, alias = "potion_item")]
+    potion: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -135,8 +141,7 @@ impl Server {
                         continue_attackers: p.continue_attackers,
                         sprint: p.sprint,
                         on_skill: p.on_skill,
-                        potion_hp_percent: p.potion_hp_percent,
-                        potion: p.potion,
+                        auto_potion: AutoPotion::new(p.potion_hp_percent, p.potion.as_deref()),
                         hits: p.hits,
                     },
                 )
@@ -145,7 +150,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Walk to world coordinates (metres on the x and z axes), routing around obstacles and through doors (sprinting by default when satiation allows; pass sprint=false to walk). Pass then_attack_nearest=true to immediately fight the nearest living monster on arrival. Returns once the character arrives, finishes fighting, or gives up."
+        description = "Walk to world coordinates (metres on the x and z axes), routing around obstacles and through doors (sprinting by default when satiation allows; pass sprint=false to walk). Pass potion_hp_percent (e.g. 60) to drink healing potions automatically while moving without interrupting the walk (and optional potion to prefer a specific tier). Pass then_attack_nearest=true to immediately fight the nearest living monster on arrival. Returns once the character arrives, finishes fighting, or gives up."
     )]
     async fn walk_to(&self, Parameters(p): Parameters<WalkParams>) -> CallToolResult {
         reply(
@@ -153,10 +158,13 @@ impl Server {
                 .walk_to(
                     p.x,
                     p.z,
-                    p.floor,
-                    p.stop_on_attack.unwrap_or(false),
-                    p.sprint,
-                    p.then_attack_nearest.unwrap_or(false),
+                    WalkOptions {
+                        storey: p.floor,
+                        stop_on_attack: p.stop_on_attack.unwrap_or(false),
+                        sprint: p.sprint,
+                        then_attack_nearest: p.then_attack_nearest.unwrap_or(false),
+                        auto_potion: AutoPotion::new(p.potion_hp_percent, p.potion.as_deref()),
+                    },
                 )
                 .await,
         )

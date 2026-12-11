@@ -13,6 +13,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::long_route::{toward, LongRoute, MAX_LEG};
+use super::skill_dodge::{try_auto_drink_potion, AutoPotion};
 use crate::dungeon::{DoorApproach, Dungeon};
 use crate::geom::PlanarDelta;
 use crate::state::{SharedState, WorldCache};
@@ -233,13 +234,31 @@ pub enum Walked {
     Error,
 }
 
+#[derive(Default)]
+pub(crate) struct WalkOpts<'a> {
+    pub background: bool,
+    pub sprint: Option<bool>,
+    pub stop_on_attack_after: Option<u64>,
+    pub auto_potion: Option<&'a AutoPotion>,
+    pub warned_no_potion: Option<&'a mut bool>,
+}
+
 pub async fn walk(
     state: &Arc<Mutex<SharedState>>,
     to: &WalkTo<'_>,
     background: bool,
     sprint: Option<bool>,
 ) -> Walked {
-    walk_stopping_on_attack_after(state, to, background, sprint, None).await
+    walk_with(
+        state,
+        to,
+        WalkOpts {
+            background,
+            sprint,
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 pub async fn walk_stopping_on_attack(
@@ -248,32 +267,35 @@ pub async fn walk_stopping_on_attack(
     background: bool,
     sprint: Option<bool>,
     stop_on_attack: bool,
+    auto_potion: Option<&AutoPotion>,
 ) -> Walked {
-    let stop_after = if stop_on_attack {
+    let stop_on_attack_after = if stop_on_attack {
         Some(state.lock().await.self_attacked_count())
     } else {
         None
     };
-    walk_stopping_on_attack_after(state, to, background, sprint, stop_after).await
-}
-
-pub(crate) async fn walk_stopping_on_attack_after(
-    state: &Arc<Mutex<SharedState>>,
-    to: &WalkTo<'_>,
-    background: bool,
-    sprint: Option<bool>,
-    stop_on_attack_after: Option<u64>,
-) -> Walked {
-    let mut owned_request = None;
-    let result = walk_inner(
+    walk_with(
         state,
         to,
-        background,
-        sprint,
-        stop_on_attack_after,
-        &mut owned_request,
+        WalkOpts {
+            background,
+            sprint,
+            stop_on_attack_after,
+            auto_potion,
+            warned_no_potion: None,
+        },
     )
-    .await;
+    .await
+}
+
+pub(crate) async fn walk_with(
+    state: &Arc<Mutex<SharedState>>,
+    to: &WalkTo<'_>,
+    opts: WalkOpts<'_>,
+) -> Walked {
+    let background = opts.background;
+    let mut owned_request = None;
+    let result = walk_inner(state, to, opts, &mut owned_request).await;
     let mut s = state.lock().await;
     if owned_request == Some(s.move_request_id)
         && s.move_status
@@ -289,11 +311,18 @@ pub(crate) async fn walk_stopping_on_attack_after(
 async fn walk_inner(
     state: &Arc<Mutex<SharedState>>,
     to: &WalkTo<'_>,
-    background: bool,
-    sprint: Option<bool>,
-    stop_on_attack_after: Option<u64>,
+    opts: WalkOpts<'_>,
     owned_request: &mut Option<u32>,
 ) -> Walked {
+    let WalkOpts {
+        background,
+        sprint,
+        stop_on_attack_after,
+        auto_potion,
+        warned_no_potion,
+    } = opts;
+    let mut local_warned = false;
+    let warned_no_potion = warned_no_potion.unwrap_or(&mut local_warned);
     let tuning = to.tuning(&*state.lock().await);
     let schedule = matches!(to, WalkTo::Schedule { .. });
     let fixed = matches!(to, WalkTo::Place { .. } | WalkTo::Schedule { .. });
@@ -308,6 +337,7 @@ async fn walk_inner(
         sprint,
         deadline,
         stop_on_attack_after,
+        auto_potion,
     };
     let mut last_goal: Option<(f32, f32)> = None;
     let mut last_target: Option<(f32, f32, u8)> = None;
@@ -356,6 +386,7 @@ async fn walk_inner(
         if s.relocations != relocations {
             return Walked::Lost(LostReason::Desynced);
         }
+        try_auto_drink_potion(&mut s, auto_potion, warned_no_potion).await;
         if door_opts.attacked(&s) {
             return Walked::Lost(LostReason::Attacked);
         }
@@ -554,8 +585,15 @@ async fn walk_inner(
                 };
                 drop(s);
                 let attempt = if doors_opened < tuning.max_doors {
-                    open_blocking_door_with(state, door_dest, candidates, door_opts, owned_request)
-                        .await
+                    open_blocking_door_with(
+                        state,
+                        door_dest,
+                        candidates,
+                        door_opts,
+                        warned_no_potion,
+                        owned_request,
+                    )
+                    .await
                 } else {
                     DoorAttempt::NoDoor
                 };
@@ -872,14 +910,15 @@ fn in_surface_corridor(from: (f32, f32), dest: (f32, f32), point: (f32, f32)) ->
 }
 
 #[derive(Clone, Copy)]
-struct DoorWalkOpts {
+struct DoorWalkOpts<'a> {
     background: bool,
     sprint: Option<bool>,
     deadline: Option<Instant>,
     stop_on_attack_after: Option<u64>,
+    auto_potion: Option<&'a AutoPotion>,
 }
 
-impl DoorWalkOpts {
+impl DoorWalkOpts<'_> {
     fn attacked(self, s: &SharedState) -> bool {
         self.stop_on_attack_after
             .is_some_and(|n| s.self_attacked_count() != n)
@@ -913,7 +952,8 @@ async fn open_blocking_door_with(
     state: &Arc<Mutex<SharedState>>,
     dest: (f32, f32, u8),
     mut candidates: Vec<DoorCandidate>,
-    opts: DoorWalkOpts,
+    opts: DoorWalkOpts<'_>,
+    warned_no_potion: &mut bool,
     owned_request: &mut Option<u32>,
 ) -> DoorAttempt {
     if opts.expired(Instant::now()) {
@@ -946,7 +986,17 @@ async fn open_blocking_door_with(
             break;
         };
         let door = candidates.remove(idx);
-        match approach_and_toggle(state, door, Some(hint), opts, owned_request, &mut tried).await {
+        match approach_and_toggle(
+            state,
+            door,
+            Some(hint),
+            opts,
+            Some(&mut *warned_no_potion),
+            owned_request,
+            &mut tried,
+        )
+        .await
+        {
             Probe::Toggled => return DoorAttempt::Toggled,
             Probe::Aborted => return DoorAttempt::Aborted,
             Probe::Unreached => {}
@@ -974,7 +1024,8 @@ async fn approach_and_toggle(
     state: &Arc<Mutex<SharedState>>,
     door: DoorCandidate,
     side_hint: Option<(f32, f32)>,
-    opts: DoorWalkOpts,
+    opts: DoorWalkOpts<'_>,
+    mut warned_no_potion: Option<&mut bool>,
     owned_request: &mut Option<u32>,
     tried: &mut Vec<String>,
 ) -> Probe {
@@ -1073,6 +1124,9 @@ async fn approach_and_toggle(
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 let mut s = state.lock().await;
+                if let Some(warned) = warned_no_potion.as_deref_mut() {
+                    try_auto_drink_potion(&mut s, opts.auto_potion, warned).await;
+                }
                 if s.move_request_id != id || opts.attacked(&s) {
                     return Probe::Aborted;
                 }
@@ -1240,9 +1294,10 @@ async fn open_shortcut_door(
         sprint,
         deadline: None,
         stop_on_attack_after: None,
+        auto_potion: None,
     };
     let toggled = matches!(
-        approach_and_toggle(state, door, None, opts, owned_request, &mut tried).await,
+        approach_and_toggle(state, door, None, opts, None, owned_request, &mut tried).await,
         Probe::Toggled
     );
     if !toggled {
@@ -1344,8 +1399,8 @@ fn closed_doors_on_our_floor(s: &SharedState) -> Vec<DoorCandidate> {
 mod tests {
     use super::*;
     use crate::state::tests::{
-        add_house_to_view, dungeon_state, ground_item, house, monster, p, room, sealed_box,
-        test_player, test_state,
+        add_house_to_view, bag_item, dungeon_state, ground_item, house, monster, p, room,
+        sealed_box, test_player, test_state,
     };
     use onlinerpg_shared::housing::{PassabilityGrid, RoomData, RoomType, WallConfig, WallVariant};
     use onlinerpg_shared::ServerMessage;
@@ -1934,6 +1989,7 @@ mod tests {
                 false,
                 None,
                 true,
+                None,
             )
             .await,
             Walked::Lost(LostReason::Attacked)
@@ -2062,5 +2118,121 @@ mod tests {
             Walked::Arrived
         );
         task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn walk_drinks_auto_potion_mid_walk_without_stopping_movement() {
+        let (mut s, mut rx) = test_state();
+        let mut player = test_player(0.0, 0.0);
+        player.health = 100;
+        player.max_health = 100;
+        let player_id = player.id;
+        s.self_player_id = Some(player_id);
+        s.self_player = Some(player);
+        s.self_bag.push(bag_item(42, "healing_potion", 2));
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected initial PlayerMoveGoal");
+            };
+            {
+                let mut s = driver.lock().await;
+                s.push_event(move_progress(request_id, 5.0, MoveStatus::Moving));
+                s.self_player.as_mut().unwrap().health = 45;
+            }
+            let mut drank = 0usize;
+            let mut saw_stop = false;
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < deadline && drank == 0 {
+                match tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
+                    Ok(Some(ClientMessage::UseItem { instance_id: 42 })) => {
+                        drank += 1;
+                        let mut s = driver.lock().await;
+                        s.self_player.as_mut().unwrap().health = 90;
+                    }
+                    Ok(Some(ClientMessage::PlayerMoveStop { .. })) => saw_stop = true,
+                    Ok(Some(_)) | Err(_) => {}
+                    Ok(None) => break,
+                }
+            }
+            driver
+                .lock()
+                .await
+                .push_event(move_progress(request_id, 20.0, MoveStatus::Arrived));
+            (drank, saw_stop)
+        });
+
+        let potion = AutoPotion::new(Some(60), None);
+        assert_eq!(
+            walk_stopping_on_attack(
+                &state,
+                &WalkTo::Place {
+                    x: 20.0,
+                    z: 0.0,
+                    floor: 0,
+                },
+                false,
+                None,
+                false,
+                potion.as_ref(),
+            )
+            .await,
+            Walked::Arrived
+        );
+        let (drank, saw_stop) = task.await.unwrap();
+        assert_eq!(drank, 1);
+        assert!(!saw_stop, "drinking a potion must not stop movement");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn walk_auto_potion_warns_once_when_bag_empty() {
+        let (mut s, mut rx) = test_state();
+        let mut player = test_player(0.0, 0.0);
+        player.health = 40;
+        player.max_health = 100;
+        s.self_player_id = Some(player.id);
+        s.self_player = Some(player);
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected initial PlayerMoveGoal");
+            };
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            driver
+                .lock()
+                .await
+                .push_event(move_progress(request_id, 10.0, MoveStatus::Arrived));
+        });
+
+        let potion = AutoPotion::new(Some(60), None);
+        assert_eq!(
+            walk_stopping_on_attack(
+                &state,
+                &WalkTo::Place {
+                    x: 10.0,
+                    z: 0.0,
+                    floor: 0,
+                },
+                false,
+                None,
+                false,
+                potion.as_ref(),
+            )
+            .await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
+        let warnings = state
+            .lock()
+            .await
+            .drain_agent_events()
+            .into_iter()
+            .filter(|msg| msg.starts_with("[AutoPotion]"))
+            .count();
+        assert_eq!(warnings, 1, "expected a single empty-potion warning");
     }
 }

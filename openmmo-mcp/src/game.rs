@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use agent_client::driver::{
     adventurer_actions, combat_stop_reason, execute_skill_reaction, format_event,
-    move_attacks_nearest, next_threatening_skill, parse_attack_action, parse_skill_reactions,
+    next_threatening_skill, parse_attack_action, parse_move_then_attack, parse_skill_reactions,
     run_actions, tick_combat, try_auto_drink_potion, wait_for_combat_tick, walk_stopping_on_attack,
-    AutoPotion, LostReason, ParsedAttackAction, SkillReaction, SkillReactionOutcome,
-    SkillReactions, WalkTo, Walked,
+    AutoPotion, LostReason, ParsedAttackAction, ParsedMoveThenAttack, SkillReaction,
+    SkillReactionOutcome, SkillReactions, WalkTo, Walked,
 };
 use agent_client::dungeon::Dungeon;
 use agent_client::google_auth::{
@@ -397,6 +397,9 @@ fn subject(line: &str) -> Option<&str> {
     if line.starts_with("[MonsterSpawned] ") {
         return Some(line);
     }
+    if line.starts_with("[AutoPotion] ") {
+        return Some("[AutoPotion]");
+    }
     None
 }
 
@@ -438,7 +441,7 @@ fn quiet(lines: Vec<String>, own_name: Option<&str>) -> Vec<String> {
 
 enum CombatSplit {
     Attack(ParsedAttackAction),
-    MoveThenAttack,
+    MoveThenAttack(ParsedMoveThenAttack),
 }
 
 fn parse_combat_splits(actions: &[serde_json::Value]) -> Result<Vec<Option<CombatSplit>>, String> {
@@ -447,8 +450,8 @@ fn parse_combat_splits(actions: &[serde_json::Value]) -> Result<Vec<Option<Comba
         .map(|action| {
             if let Some(parsed) = parse_attack_action(action)? {
                 Ok(Some(CombatSplit::Attack(parsed)))
-            } else if move_attacks_nearest(action) {
-                Ok(Some(CombatSplit::MoveThenAttack))
+            } else if let Some(parsed) = parse_move_then_attack(action) {
+                Ok(Some(CombatSplit::MoveThenAttack(parsed)))
             } else {
                 Ok(None)
             }
@@ -482,9 +485,17 @@ pub struct AttackOptions {
     pub continue_attackers: Option<bool>,
     pub sprint: Option<bool>,
     pub on_skill: Option<HashMap<String, SkillReaction>>,
-    pub potion_hp_percent: Option<u32>,
-    pub potion: Option<String>,
+    pub auto_potion: Option<AutoPotion>,
     pub hits: Option<std::num::NonZeroU32>,
+}
+
+#[derive(Default)]
+pub struct WalkOptions {
+    pub storey: Option<i32>,
+    pub stop_on_attack: bool,
+    pub sprint: Option<bool>,
+    pub then_attack_nearest: bool,
+    pub auto_potion: Option<AutoPotion>,
 }
 
 struct SkillGuardSpec {
@@ -1187,12 +1198,16 @@ impl Game {
         })
     }
 
-    async fn report(state: &Arc<Mutex<SharedState>>, outcome: &str) -> String {
-        let mut s = state.lock().await;
-        let events = Self::take_events(&mut s);
-        format!("{outcome}\n{}\n{events}", position_line(&s))
+    fn report_locked(s: &mut SharedState, outcome: &str) -> String {
+        let events = Self::take_events(s);
+        format!("{outcome}\n{}\n{events}", position_line(s))
             .trim()
             .to_string()
+    }
+
+    async fn report(state: &Arc<Mutex<SharedState>>, outcome: &str) -> String {
+        let mut s = state.lock().await;
+        Self::report_locked(&mut s, outcome)
     }
 
     pub async fn attack(&self, monster_id: &str, opts: AttackOptions) -> anyhow::Result<String> {
@@ -1200,7 +1215,6 @@ impl Game {
             Some(raw) => parse_skill_reactions(&raw).map_err(anyhow::Error::msg)?,
             None => HashMap::new(),
         };
-        let auto_potion = AutoPotion::new(opts.potion_hp_percent, opts.potion);
         let state = self.state().await?;
         let waiting_cast = self
             .cancel_skill_guard()
@@ -1214,7 +1228,7 @@ impl Game {
                 retreat_hp_percent: opts.retreat_hp_percent,
                 continue_attackers: opts.continue_attackers.unwrap_or(opts.hits.is_none()),
                 on_skill: &reactions,
-                auto_potion: auto_potion.as_ref(),
+                auto_potion: opts.auto_potion.as_ref(),
                 waiting_cast,
                 hit_limit: opts.hits.map(|max| HitLimit {
                     max,
@@ -1291,15 +1305,20 @@ impl Game {
         let mut outcome = String::new();
         let mut start = 0;
         while start < actions.len() {
-            let (end, attack) = parsed_combat[start..]
+            let (end, split) = parsed_combat[start..]
                 .iter()
                 .enumerate()
-                .find_map(|(offset, parsed)| match parsed {
-                    Some(CombatSplit::Attack(attack)) => Some((start + offset + 1, Some(attack))),
-                    Some(CombatSplit::MoveThenAttack) => Some((start + offset + 1, None)),
-                    None => None,
-                })
+                .find_map(|(offset, parsed)| parsed.as_ref().map(|s| (start + offset + 1, Some(s))))
                 .unwrap_or((actions.len(), None));
+            let attack = match split {
+                Some(CombatSplit::Attack(attack)) => Some(attack),
+                _ => None,
+            };
+            let auto_potion = match split {
+                Some(CombatSplit::Attack(attack)) => attack.auto_potion.as_ref(),
+                Some(CombatSplit::MoveThenAttack(m)) => m.auto_potion.as_ref(),
+                None => None,
+            };
             let mut chunk = &actions[start..end];
             start = end;
             if attack
@@ -1327,7 +1346,7 @@ impl Game {
                         retreat_hp_percent: attack.and_then(|a| a.retreat_hp_percent),
                         continue_attackers: hit_limit.is_none(),
                         on_skill: attack.map_or(&empty_reactions, |a| &a.reactions),
-                        auto_potion: attack.and_then(|a| a.auto_potion.as_ref()),
+                        auto_potion,
                         waiting_cast: waiting_cast.take(),
                         hit_limit,
                         deadline: limit,
@@ -1374,31 +1393,24 @@ impl Game {
         }
     }
 
-    pub async fn walk_to(
-        &self,
-        x: f32,
-        z: f32,
-        storey: Option<i32>,
-        stop_on_attack: bool,
-        sprint: Option<bool>,
-        then_attack_nearest: bool,
-    ) -> anyhow::Result<String> {
+    pub async fn walk_to(&self, x: f32, z: f32, opts: WalkOptions) -> anyhow::Result<String> {
         let state = self.state().await?;
         self.cancel_skill_guard().await;
         let (x, z, floor) = state
             .lock()
             .await
-            .resolve_goal(x, z, storey)
+            .resolve_goal(x, z, opts.storey)
             .map_err(|why| anyhow::anyhow!("you cannot go to ({x:.1}, {z:.1}): {why}"))?;
         let outcome = walk_stopping_on_attack(
             &state,
             &WalkTo::Place { x, z, floor },
             false,
-            sprint,
-            stop_on_attack,
+            opts.sprint,
+            opts.stop_on_attack,
+            opts.auto_potion.as_ref(),
         )
         .await;
-        if then_attack_nearest
+        if opts.then_attack_nearest
             && matches!(
                 outcome,
                 Walked::Arrived | Walked::Lost(LostReason::Attacked)
@@ -1410,29 +1422,25 @@ impl Game {
                     .attack(
                         &monster_id,
                         AttackOptions {
-                            sprint,
+                            sprint: opts.sprint,
+                            auto_potion: opts.auto_potion,
                             ..Default::default()
                         },
                     )
                     .await;
             }
         }
-        let (at, attacker) = {
-            let s = state.lock().await;
-            let attacker = matches!(outcome, Walked::Lost(LostReason::Attacked))
-                .then(|| s.last_attacker_label())
-                .flatten();
-            (position_line(&s), attacker)
-        };
-        Ok(match outcome {
-            Walked::Arrived => format!("Arrived.\n{at}"),
-            Walked::Lost(LostReason::Attacked) => match attacker {
-                Some(who) => format!("Stopped: you were attacked by {who}.\n{at}"),
-                None => format!("Stopped: {}.\n{at}", LostReason::Attacked.clause()),
+        let mut s = state.lock().await;
+        let summary: std::borrow::Cow<'static, str> = match outcome {
+            Walked::Arrived => "Arrived.".into(),
+            Walked::Lost(LostReason::Attacked) => match s.last_attacker_label() {
+                Some(who) => format!("Stopped: you were attacked by {who}.").into(),
+                None => format!("Stopped: {}.", LostReason::Attacked.clause()).into(),
             },
-            Walked::Lost(reason) => format!("Stopped: {}.\n{at}", reason.clause()),
-            Walked::Error => format!("Stopped: the move could not be sent.\n{at}"),
-        })
+            Walked::Lost(reason) => format!("Stopped: {}.", reason.clause()).into(),
+            Walked::Error => "Stopped: the move could not be sent.".into(),
+        };
+        Ok(Self::report_locked(&mut s, &summary))
     }
 
     async fn admin_command(
@@ -1930,7 +1938,12 @@ mod tests {
         }
     }
 
-    fn move_arrived(request_id: u32, x: f32, z: f32) -> onlinerpg_shared::ServerMessage {
+    fn move_progress(
+        request_id: u32,
+        x: f32,
+        z: f32,
+        status: onlinerpg_shared::messages::MoveStatus,
+    ) -> onlinerpg_shared::ServerMessage {
         onlinerpg_shared::ServerMessage::PlayerMoveProgress {
             request_id,
             position: onlinerpg_shared::Position { x, y: 0.0, z },
@@ -1939,8 +1952,17 @@ mod tests {
             next_waypoint: 0,
             speed: 0.0,
             server_time_ms: 0,
-            status: onlinerpg_shared::messages::MoveStatus::Arrived,
+            status,
         }
+    }
+
+    fn move_arrived(request_id: u32, x: f32, z: f32) -> onlinerpg_shared::ServerMessage {
+        move_progress(
+            request_id,
+            x,
+            z,
+            onlinerpg_shared::messages::MoveStatus::Arrived,
+        )
     }
 
     fn spawn_kills(
@@ -3223,6 +3245,85 @@ MP: 55/55";
             cmds.iter()
                 .any(|c| matches!(c, ClientMessage::StopPlayerAttack { .. })),
             "expected StopPlayerAttack on hit-limited timeout, got {cmds:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn act_move_drinks_auto_potion_during_walk_and_forwards_to_then_attack_nearest() {
+        use super::Game;
+        use onlinerpg_shared::messages::MoveStatus;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        {
+            let mut s = state.lock().await;
+            s.self_bag.push(bag_item(77, "healing_potion", 5));
+        }
+
+        let sim_state = Arc::clone(&state);
+        let sim = tokio::spawn(async move {
+            let mut drank_during_walk = 0usize;
+            let mut drank_during_fight = 0usize;
+            let mut in_fight = false;
+            let mut hit_sent = false;
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        {
+                            let mut s = sim_state.lock().await;
+                            s.push_event(move_progress(request_id, 5.0, 0.0, MoveStatus::Moving));
+                            s.self_player.as_mut().unwrap().health = 45;
+                        }
+                        let st = Arc::clone(&sim_state);
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(120)).await;
+                            st.lock().await.push_event(move_arrived(request_id, x, z));
+                        });
+                    }
+                    ClientMessage::UseItem { instance_id: 77 } => {
+                        let mut s = sim_state.lock().await;
+                        s.push_event(ServerMessage::PlayerHealthUpdate {
+                            player_id: 1.into(),
+                            health: 95,
+                            max_health: 100,
+                        });
+                        if in_fight {
+                            drank_during_fight += 1;
+                            s.push_event(monster_dead("m1"));
+                            break;
+                        }
+                        drank_during_walk += 1;
+                    }
+                    ClientMessage::StartPlayerAttack { .. } if !hit_sent => {
+                        in_fight = true;
+                        hit_sent = true;
+                        sim_state.lock().await.push_event(monster_attack("m1", 50));
+                    }
+                    _ => {}
+                }
+            }
+            (drank_during_walk, drank_during_fight)
+        });
+
+        let actions = [serde_json::json!({
+            "type": "move",
+            "x": 1.0,
+            "z": 0.0,
+            "then_attack_nearest": true,
+            "potion_hp_percent": 60
+        })];
+        let outcome = Game::run_act_sequence(&state, &actions).await;
+        assert_eq!(outcome, "The fight is over.");
+        drop(state);
+        let (drank_during_walk, drank_during_fight) = sim.await.unwrap();
+        assert_eq!(drank_during_walk, 1, "expected auto-potion during walk");
+        assert_eq!(
+            drank_during_fight, 1,
+            "expected auto-potion forwarded to then_attack_nearest fight"
         );
     }
 }

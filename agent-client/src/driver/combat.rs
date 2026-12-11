@@ -18,7 +18,8 @@ const ANIMATION_DURATIONS_PATH: &str = "data/animation_durations.json";
 const EMBEDDED_ANIMATION_DURATIONS: &str = include_str!("../../data/animation_durations.json");
 const MAX_OUT_OF_RANGE_RETRIES: u8 = 2;
 
-use super::walk::{walk, LostReason, WalkTo, Walked};
+use super::skill_dodge::AutoPotion;
+use super::walk::{walk, walk_stopping_on_attack, LostReason, WalkTo, Walked};
 
 /// The server's gate for opening a chest or a prop (`CHEST_INTERACT_RANGE`,
 /// `PROP_INTERACT_RANGE`), which it measures from the chest — not from where
@@ -233,8 +234,19 @@ impl From<Walked> for ChaseResult {
     }
 }
 
+pub(super) async fn walk_chase(
+    state: &Arc<Mutex<SharedState>>,
+    to: &WalkTo<'_>,
+    sprint: Option<bool>,
+    auto_potion: Option<&AutoPotion>,
+) -> ChaseResult {
+    walk_stopping_on_attack(state, to, false, sprint, false, auto_potion)
+        .await
+        .into()
+}
+
 /// Chase the monster until we're in attack range.
-pub(super) async fn chase_monster(
+async fn chase_monster(
     state: &Arc<Mutex<SharedState>>,
     monster_id: &str,
     sprint: Option<bool>,
