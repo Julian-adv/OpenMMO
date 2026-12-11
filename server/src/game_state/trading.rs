@@ -206,15 +206,15 @@ impl super::GameState {
         .await;
     }
 
-    /// Whether `npc_player_id` is an awake land registrar within range.
-    pub(super) async fn at_land_registrar(
+    pub(super) async fn land_registrar(
         &self,
         player_id: &PlayerId,
         npc_player_id: &PlayerId,
-    ) -> bool {
+    ) -> Option<TraderDef> {
         self.validate_trader(player_id, npc_player_id)
             .await
-            .is_ok_and(|trader| trader.is_land_registrar())
+            .ok()
+            .filter(|trader| trader.is_land_registrar())
     }
 
     /// Validate that `npc_player_id` is a trading NPC within range of the
@@ -285,7 +285,11 @@ impl super::GameState {
                 active_deals,
                 wishlist: Vec::new(),
                 stock: Vec::new(),
-                buyback: self.buyback_list(player_id, &def.npc_name).await,
+                buyback: if TraderDef::Merchant(def).buys_items() {
+                    self.buyback_list(player_id, &def.npc_name).await
+                } else {
+                    Vec::new()
+                },
                 price_index_percent: self.price_index_percent().await,
             },
             TraderDef::Resident(def) => ServerMessage::ShopState {
@@ -302,17 +306,25 @@ impl super::GameState {
         }
     }
 
-    async fn tee_shop_state_to_watchers(
+    pub(super) async fn tee_shop_state_to_watchers(
         &self,
         player_id: &PlayerId,
         npc_player_id: &PlayerId,
         def: &TraderDef,
     ) {
-        if !self.is_watched(player_id) {
+        let Some(watch) = self.active_watch(player_id) else {
             return;
-        }
+        };
         let state = self.build_shop_state(player_id, npc_player_id, def).await;
-        self.tee_to_watchers(player_id, &state);
+        watch.tee_message(&state);
+    }
+
+    pub(super) async fn has_open_shop(&self, merchant_id: &PlayerId, player_id: &PlayerId) -> bool {
+        self.open_shops
+            .read()
+            .await
+            .get(merchant_id)
+            .is_some_and(|customers| customers.contains_key(player_id))
     }
 
     pub async fn open_shop(&self, player_id: &PlayerId, npc_player_id: &PlayerId, register: bool) {

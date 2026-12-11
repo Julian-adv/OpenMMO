@@ -227,13 +227,20 @@ impl SharedState {
             .collect()
     }
 
-    /// The hiring office's manager, if in sight on our floor.
+    fn nearby_official_npc(&self, npc_id: &str) -> Option<(PlayerId, &'static str, Position)> {
+        let name = crate::shop_info::npc_by_id(npc_id)?.npc_name.as_str();
+        self.players_on_my_floor().find_map(|(id, p)| {
+            (p.is_official_npc && p.name == name).then_some((*id, name, p.position))
+        })
+    }
+
     pub fn nearby_maid_manager(&self) -> Option<PlayerId> {
-        let name = crate::shop_info::npc_by_id(onlinerpg_shared::maid::MAID_MANAGER)?
-            .npc_name
-            .as_str();
-        self.players_on_my_floor()
-            .find_map(|(id, p)| (p.is_official_npc && p.name == name).then_some(*id))
+        self.nearby_official_npc(onlinerpg_shared::maid::MAID_MANAGER)
+            .map(|(id, _, _)| id)
+    }
+
+    pub fn nearby_land_registrar(&self) -> Option<(PlayerId, &'static str, Position)> {
+        self.nearby_official_npc("steward")
     }
 
     /// The nearest estate furniture of this kind within `max_dist`.

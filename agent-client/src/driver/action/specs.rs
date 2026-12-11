@@ -38,6 +38,9 @@ impl Roles {
             | "remove_fence"
             | "landscaping_info"
             | "paint_landscape"
+            | "land_account"
+            | "land_deposit"
+            | "land_withdraw"
             | "open_storage_chest"
             | "storage_chest_deposit"
             | "storage_chest_withdraw"
@@ -444,8 +447,10 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         ],
         aliases: &[],
         doc: r#"- Hire a maid for your estate or work as a maid (doc: hiring office). Beside
-  Hortensia at the hiring office, look at the roster and offers, hire a maid
-  for your estate ("day" or "night" shift), or sign up:
+  Hortensia at the hiring office, look at the roster, wages (2g/shift; office
+  maids up to 10 days with no fee, player applicants up to 30 days with a 10%
+  office fee) and offers, hire a maid for your estate ("day" or "night" shift),
+  or sign up:
   {"type": "maid_office"}
   {"type": "maid_hire", "target": "Fenna", "shift": "night", "days": 3}
   {"type": "maid_apply", "intro": "Quiet and quick with soup"}
@@ -519,6 +524,22 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   radius: 0.5..=10.0 (default 1.5), strength: 1..=10 (default 10).
   Spot: {"type": "paint_landscape", "palette": "stone_path", "x": -1450.5, "z": 4760.5, "radius": 2.0}
   Road: {"type": "paint_landscape", "palette": "gravel", "x": -1450.5, "z": 4760.5, "end_x": -1440.5, "end_z": 4760.5, "radius": 1.5}"#,
+    },
+    ActionSpec {
+        names: &["land_account", "land_deposit", "land_withdraw"],
+        aliases: &[
+            "estate_tax",
+            "tax_account",
+            "tax_deposit",
+            "pay_tax",
+            "tax_withdraw",
+        ],
+        doc: r#"- Check your estate treasury and land tax at the Land Registry (Aldwin), or
+  deposit / withdraw copper (1g = 10000, 1s = 100). If taxes are overdue,
+  depositing enough to cover the restore cost pays it immediately:
+  {"type": "land_account"}
+  {"type": "land_deposit", "amount": 20000}
+  {"type": "land_withdraw", "amount": 10000}"#,
     },
     ActionSpec {
         names: &["watch_work", "watch_accept", "watch_rack"],

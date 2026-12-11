@@ -1657,3 +1657,44 @@ fn move_parses_stop_on_aggro() {
     };
     assert!(stop_on_aggro);
 }
+
+#[test]
+fn land_account_actions_parse_with_aliases_and_string_amounts() {
+    for json in [
+        r#"{"actions": [{"type": "land_account"}]}"#,
+        r#"{"actions": [{"type": "estate_tax"}]}"#,
+        r#"{"actions": [{"type": "tax_account"}]}"#,
+    ] {
+        assert!(
+            matches!(parse_single_action(json), AgentAction::LandAccount),
+            "{json}"
+        );
+    }
+
+    for json in [
+        r#"{"actions": [{"type": "land_deposit", "amount": 20000}]}"#,
+        r#"{"actions": [{"type": "tax_deposit", "copper": "20000"}]}"#,
+        r#"{"actions": [{"type": "pay_tax", "gold": 20000}]}"#,
+    ] {
+        assert!(
+            matches!(
+                parse_single_action(json),
+                AgentAction::LandDeposit { amount: 20_000 }
+            ),
+            "{json}"
+        );
+    }
+
+    for json in [
+        r#"{"actions": [{"type": "land_withdraw", "amount": 5000}]}"#,
+        r#"{"actions": [{"type": "tax_withdraw", "copper": "5000"}]}"#,
+    ] {
+        assert!(
+            matches!(
+                parse_single_action(json),
+                AgentAction::LandWithdraw { amount: 5_000 }
+            ),
+            "{json}"
+        );
+    }
+}

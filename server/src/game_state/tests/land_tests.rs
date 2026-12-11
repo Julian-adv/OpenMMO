@@ -1532,3 +1532,62 @@ async fn land_tax_inactive_owner_misses_payment_despite_funded_account() {
         (1, 2000)
     );
 }
+
+#[tokio::test]
+async fn land_account_action_opens_registrar_window_for_watchers() {
+    let game = make_test_game_state("land_account_watch");
+    let auth = make_test_auth("land_account_watch");
+    let account = auth.login_google("land-account-watch").unwrap();
+    let (_character, _rx) = land_owner(&game, &auth, &account, "Settler").await;
+    let owner = pid("Settler");
+    let steward = pid("npc_steward");
+    let mut npc = make_player("npc_steward", 1.0, 1.0);
+    npc.name = "Aldwin".to_string();
+    npc.is_official_npc = true;
+    game.add_player(npc).await;
+
+    let watch = game.account_watch("land-account-watch");
+    let mut watch_rx = watch.attach().unwrap();
+    game.watch_player(owner, &watch);
+
+    game.land_account_action(&owner, &steward, None, &auth)
+        .await;
+    let first = onlinerpg_shared::deserialize_server_msg(
+        &watch_rx.try_recv().expect("ShopState for watcher"),
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            first,
+            ServerMessage::ShopState {
+                merchant_player_id,
+                ref merchant_name,
+                ..
+            } if merchant_player_id == steward && merchant_name == "Aldwin"
+        ),
+        "unexpected watcher message: {first:?}"
+    );
+
+    game.open_shop(&owner, &steward, true).await;
+    game.land_account_action(&owner, &steward, None, &auth)
+        .await;
+    assert!(
+        watch_rx.try_recv().is_err(),
+        "already-open shop must not re-tee ShopState on land_account polls"
+    );
+    game.close_shop(&owner, &steward).await;
+
+    game.players
+        .write()
+        .await
+        .get_mut(&steward)
+        .unwrap()
+        .position
+        .x = 100.0;
+    game.land_account_action(&owner, &steward, None, &auth)
+        .await;
+    assert!(
+        watch_rx.try_recv().is_err(),
+        "out-of-range request must not open Aldwin window for watchers"
+    );
+}

@@ -12,7 +12,7 @@ use onlinerpg_shared::ClientMessage;
 use super::super::action::{
     resolve_landscaping_palette, AgentAction, FenceEditArgs, PaintLandscapeArgs, PickupRef, Qty,
 };
-use super::super::combat::walk_to_point;
+use super::super::combat::{approach_player, walk_to_point};
 use super::{
     resolve_bag_lines, resolve_qty_lines, send_and_wait, send_or_log, wait_for_answer,
     walk_then_send, TurnCtx, BOARD_ARRIVE_M, BOARD_REACH_SEARCH_M,
@@ -128,6 +128,22 @@ pub(super) async fn try_handle(
     if let AgentAction::PaintLandscape(args) = action {
         handle_paint_landscape(state, args).await;
         return true;
+    }
+
+    match action {
+        AgentAction::LandAccount => {
+            handle_land_account(state, None, action.label()).await;
+            return true;
+        }
+        AgentAction::LandDeposit { amount } => {
+            handle_land_account(state, Some((*amount, true)), action.label()).await;
+            return true;
+        }
+        AgentAction::LandWithdraw { amount } => {
+            handle_land_account(state, Some((*amount, false)), action.label()).await;
+            return true;
+        }
+        _ => {}
     }
 
     if let Some((board, sprint)) = action.notice_board() {
@@ -944,6 +960,84 @@ async fn handle_paint_landscape(state: &Arc<Mutex<SharedState>>, args: &PaintLan
         "paint_landscape",
         |s| s.landscape_edit_replies,
     )
+    .await;
+}
+
+const LAND_REGISTRAR_REACH_M: f32 = 5.5;
+
+async fn handle_land_account(
+    state: &Arc<Mutex<SharedState>>,
+    transfer: Option<(i64, bool)>,
+    label: &str,
+) {
+    if let Some((amount, _)) = transfer {
+        if amount <= 0 {
+            state.lock().await.push_agent_event(
+                "[LandAccountFailed] Amount must be positive copper (1g = 10000, 1s = 100)."
+                    .to_string(),
+            );
+            return;
+        }
+    }
+    let found = {
+        let mut s = state.lock().await;
+        match s.nearby_land_registrar() {
+            Some((id, name, pos)) => {
+                let needs_approach = s.self_player.as_ref().is_some_and(|me| {
+                    crate::geom::PlanarDelta::between(&me.position, &pos).dist
+                        > LAND_REGISTRAR_REACH_M
+                });
+                Some((id, name, needs_approach))
+            }
+            None => {
+                let registrar = crate::shop_info::npc_by_id("steward")
+                    .map(|n| n.npc_name.as_str())
+                    .unwrap_or("Aldwin");
+                s.push_agent_event(format!(
+                    "[LandAccountFailed] {registrar} (Land Registrar) is not nearby — move to \"Land Registry\" first."
+                ));
+                None
+            }
+        }
+    };
+    let Some((merchant_player_id, name, needs_approach)) = found else {
+        return;
+    };
+    if needs_approach {
+        if let Some(why) = approach_player(state, &merchant_player_id, None)
+            .await
+            .shortfall()
+        {
+            let mut s = state.lock().await;
+            let in_range = s
+                .self_player
+                .as_ref()
+                .zip(s.nearby_players.get(&merchant_player_id))
+                .is_some_and(|(me, npc)| {
+                    crate::geom::PlanarDelta::between(&me.position, &npc.position).dist
+                        <= LAND_REGISTRAR_REACH_M
+                });
+            if !in_range {
+                s.push_agent_event(format!("[LandAccountFailed] Could not reach {name}{why}."));
+                return;
+            }
+        }
+    }
+    let cmd = match transfer {
+        None => ClientMessage::LandAccount { merchant_player_id },
+        Some((amount, true)) => ClientMessage::LandDeposit {
+            merchant_player_id,
+            amount,
+        },
+        Some((amount, false)) => ClientMessage::LandWithdraw {
+            merchant_player_id,
+            amount,
+        },
+    };
+    send_and_wait(state, cmd, label, |s| {
+        s.land_account_replies
+            .wrapping_add(s.system_message_replies)
+    })
     .await;
 }
 

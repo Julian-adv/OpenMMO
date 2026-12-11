@@ -167,22 +167,21 @@ impl super::GameState {
             .remove(&id);
     }
 
-    pub(crate) fn is_watched(&self, id: &PlayerId) -> bool {
+    pub(crate) fn active_watch(&self, id: &PlayerId) -> Option<Arc<AccountWatch>> {
         self.player_watches
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
-            .is_some_and(|watch| watch.is_watched())
+            .filter(|watch| watch.is_watched())
+            .cloned()
+    }
+
+    pub(crate) fn is_watched(&self, id: &PlayerId) -> bool {
+        self.active_watch(id).is_some()
     }
 
     pub(crate) fn tee_to_watchers(&self, id: &PlayerId, msg: &ServerMessage) {
-        let watch = self
-            .player_watches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(id)
-            .cloned();
-        if let Some(watch) = watch {
+        if let Some(watch) = self.active_watch(id) {
             watch.tee_message(msg);
         }
     }

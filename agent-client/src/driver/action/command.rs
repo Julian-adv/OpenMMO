@@ -287,6 +287,9 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::RemoveFence(_)
         | AgentAction::LandscapingInfo
         | AgentAction::PaintLandscape(_)
+        | AgentAction::LandAccount
+        | AgentAction::LandDeposit { .. }
+        | AgentAction::LandWithdraw { .. }
         | AgentAction::Reroll
         | AgentAction::Wait => None,
     }

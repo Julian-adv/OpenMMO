@@ -325,6 +325,18 @@ pub(in crate::driver) enum AgentAction {
         alias = "landscape"
     )]
     PaintLandscape(PaintLandscapeArgs),
+    #[serde(rename = "land_account", alias = "estate_tax", alias = "tax_account")]
+    LandAccount,
+    #[serde(rename = "land_deposit", alias = "tax_deposit", alias = "pay_tax")]
+    LandDeposit {
+        #[serde(alias = "copper", alias = "gold")]
+        amount: i64,
+    },
+    #[serde(rename = "land_withdraw", alias = "tax_withdraw")]
+    LandWithdraw {
+        #[serde(alias = "copper", alias = "gold")]
+        amount: i64,
+    },
     /// Ask the guard captain for a day's watch work, or for the pay.
     #[serde(rename = "watch_work")]
     WatchWork,

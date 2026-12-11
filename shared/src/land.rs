@@ -1,1 +1,2 @@
 pub const LAND_CLAIM_MIN_LEVEL: u32 = 10;
+pub const LAND_FORECLOSURE_MISSED: u32 = 6;

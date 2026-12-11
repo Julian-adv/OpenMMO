@@ -7,7 +7,7 @@ use serde::Serialize;
 const WORLD_PLOTS_X: i32 = WORLD_TILES_X * 2;
 pub const LAND_TAX_PER_PLOT: i64 = 2_000;
 pub const LAND_INACTIVE_MONTHS: i64 = 16;
-pub const LAND_FORECLOSURE_MISSED: u32 = 6;
+pub use onlinerpg_shared::land::LAND_FORECLOSURE_MISSED;
 
 pub(crate) struct EstateCleanup {
     pub id: i64,

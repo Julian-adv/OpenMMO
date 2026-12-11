@@ -1240,57 +1240,118 @@ impl SharedState {
                 contracts,
                 ..
             } => {
+                use crate::shop_info::format_price;
+                use onlinerpg_shared::maid::{
+                    office_fee, MAX_DAYS, OFFICE_FEE_PERCENT, OFFICIAL_MAX_DAYS, SHIFT_WAGE,
+                };
+                use std::fmt::Write as _;
+
                 self.maid_replies += 1;
                 self.maid_offers = offers.iter().map(|offer| offer.offer_id).collect();
+                self.maid_contract = contracts.first().map(|c| c.contract_id);
                 self.maid_roster = entries
                     .iter()
                     .map(|e| (e.character_id, e.name.clone()))
                     .collect();
-                let listed = entries
-                    .iter()
-                    .map(|e| {
-                        let hired = e
-                            .hired
-                            .map(|s| format!(", hired {s:?}"))
-                            .unwrap_or_default();
-                        format!(
-                            "{}{} Lv.{} ({} shifts, served {}/{}{hired})",
-                            e.name,
-                            if e.official { " [office]" } else { "" },
-                            e.level,
-                            e.record.shifts,
-                            e.record.served,
-                            e.record.guests
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                let mut text = format!("[Maid] Roster: {listed}.");
+                let shift_pay = format_price(SHIFT_WAGE);
+                let applicant_shift_cost = format_price(SHIFT_WAGE + office_fee(SHIFT_WAGE));
+                let office_terms = format!("{shift_pay}/shift, max {OFFICIAL_MAX_DAYS}d");
+                let applicant_terms = format!(
+                    "{shift_pay}/shift (+{OFFICE_FEE_PERCENT}% fee = {applicant_shift_cost}/shift), max {MAX_DAYS}d"
+                );
+                let mut text = String::from("[Maid] Roster: ");
+                for (i, e) in entries.iter().enumerate() {
+                    if i > 0 {
+                        text.push_str("; ");
+                    }
+                    let terms = if e.official {
+                        office_terms.as_str()
+                    } else {
+                        applicant_terms.as_str()
+                    };
+                    let _ = write!(
+                        text,
+                        "{}{} Lv.{} ({terms}; {} shifts, served {}/{}",
+                        e.name,
+                        if e.official { " [office]" } else { "" },
+                        e.level,
+                        e.record.shifts,
+                        e.record.served,
+                        e.record.guests,
+                    );
+                    if let Some(shift) = e.hired {
+                        let _ = write!(text, ", hired {shift:?}");
+                    }
+                    text.push(')');
+                }
+                let _ = write!(
+                    text,
+                    ". Wages: {shift_pay}/shift (office maids: max {OFFICIAL_MAX_DAYS} days, no fee; player applicants: max {MAX_DAYS} days, +{OFFICE_FEE_PERCENT}% office fee = {applicant_shift_cost}/shift)."
+                );
                 text.push_str(match intro {
                     Some(_) => " You are on the roster.",
                     None => " You are not on the roster; join with maid_apply.",
                 });
                 for offer in offers {
-                    text.push_str(&format!(
-                        " Offer #{}: {} ({}), {:?} shift, {} days — take it with maid_accept.",
+                    let pay = format_price(i64::from(offer.days) * SHIFT_WAGE);
+                    let _ = write!(
+                        text,
+                        " Offer #{}: {} ({}), {:?} shift, {} days (pay {pay}) — take it with maid_accept.",
                         offer.offer_id,
                         offer.estate_name,
                         offer.owner_name,
                         offer.shift,
                         offer.days
-                    ));
+                    );
                 }
                 for contract in contracts {
-                    text.push_str(&format!(
-                        " Contract #{} at {}: {:?} shift, {}/{} shifts worked.",
-                        contract.contract_id,
-                        contract.estate_name,
-                        contract.shift,
-                        contract.shifts_done,
-                        contract.days
-                    ));
+                    write_maid_contract(&mut text, contract);
                 }
                 self.push_agent_event(text);
+            }
+            ServerMessage::MaidContracts { contracts } => {
+                self.maid_replies += 1;
+                self.maid_contract = contracts.first().map(|c| c.contract_id);
+                let text = if contracts.is_empty() {
+                    "[Maid] No active maid contracts.".to_string()
+                } else {
+                    let mut out = "[Maid] Active contracts:".to_string();
+                    for contract in contracts {
+                        write_maid_contract(&mut out, contract);
+                    }
+                    out
+                };
+                self.push_agent_event(text);
+            }
+            ServerMessage::LandAccountState {
+                treasury,
+                plots,
+                monthly_tax,
+                next_tax,
+                next_due,
+                due_in_seconds,
+                missed,
+                recovery_cost,
+                free_months,
+                error,
+                ..
+            } => {
+                self.land_account_replies += 1;
+                if let Some(err) = error {
+                    self.push_agent_event(format!("[LandAccountFailed] {err}"));
+                } else {
+                    self.push_agent_event(format_land_account(&LandAccountSummary {
+                        treasury: *treasury,
+                        plots: *plots,
+                        monthly_tax: *monthly_tax,
+                        next_tax: *next_tax,
+                        next_due,
+                        due_in_seconds: *due_in_seconds,
+                        missed: *missed,
+                        recovery_cost: *recovery_cost,
+                        free_months: *free_months,
+                    }));
+                }
             }
             ServerMessage::MaidDuty { duty } => {
                 self.maid_replies += 1;
@@ -2603,4 +2664,120 @@ impl SharedState {
     pub fn take_live_wake(&mut self) -> bool {
         std::mem::take(&mut self.live_wake)
     }
+}
+
+fn write_maid_contract(out: &mut String, c: &onlinerpg_shared::maid::MaidContractView) {
+    use crate::shop_info::format_price;
+    use std::fmt::Write as _;
+
+    let _ = write!(out, " Contract #{}", c.contract_id);
+    if c.as_owner {
+        let _ = write!(out, " (maid {})", c.maid_name);
+    }
+    let _ = write!(
+        out,
+        " at {}: {:?} shift, {}/{} shifts worked, paid {} of {} escrow.",
+        c.estate_name,
+        c.shift,
+        c.shifts_done,
+        c.days,
+        format_price(c.paid),
+        format_price(c.escrow),
+    );
+}
+
+struct LandAccountSummary<'a> {
+    treasury: i64,
+    plots: u32,
+    monthly_tax: i64,
+    next_tax: i64,
+    next_due: &'a onlinerpg_shared::GameDateTime,
+    due_in_seconds: u64,
+    missed: u32,
+    recovery_cost: i64,
+    free_months: u32,
+}
+
+fn write_copper_with_raw(out: &mut String, copper: i64) {
+    use std::fmt::Write as _;
+
+    out.push_str(&crate::shop_info::format_price(copper));
+    if copper >= 100 {
+        let _ = write!(out, " ({copper}c)");
+    }
+}
+
+fn format_land_account(a: &LandAccountSummary<'_>) -> String {
+    use crate::shop_info::format_price;
+    use onlinerpg_shared::land::LAND_FORECLOSURE_MISSED;
+    use std::fmt::Write as _;
+
+    let mut out = String::from("[LandAccount] Treasury: ");
+    write_copper_with_raw(&mut out, a.treasury);
+    out.push('.');
+    if a.plots == 0 {
+        out.push_str(" No estate claimed (0 plots); no tax is due.");
+        return out;
+    }
+    let plot_word = if a.plots == 1 { "plot" } else { "plots" };
+    let _ = write!(
+        out,
+        " {} {plot_word}, monthly tax {}, next tax {} (due Y{} M{} D{} {:02}:{:02}, ~",
+        a.plots,
+        format_price(a.monthly_tax),
+        format_price(a.next_tax),
+        a.next_due.year,
+        a.next_due.month,
+        a.next_due.day,
+        a.next_due.hour,
+        a.next_due.minute,
+    );
+    let hours = a.due_in_seconds.div_ceil(3600);
+    if hours >= 24 {
+        let _ = write!(out, "{}d {}h", hours / 24, hours % 24);
+    } else {
+        let _ = write!(out, "{hours}h");
+    }
+    out.push_str(" real time).");
+    if a.free_months > 0 {
+        let word = if a.free_months == 1 {
+            "payment"
+        } else {
+            "payments"
+        };
+        let _ = write!(out, " Next {} tax {word} waived.", a.free_months);
+    }
+    match a.missed {
+        0 if a.treasury < a.next_tax => {
+            out.push_str(
+                " Status: Current (insufficient funds for next payment; deposit at least ",
+            );
+            write_copper_with_raw(&mut out, a.next_tax - a.treasury);
+            out.push_str(").");
+        }
+        0 => out.push_str(" Status: Current."),
+        missed if missed >= LAND_FORECLOSURE_MISSED => {
+            let _ = write!(
+                out,
+                " Status: Foreclosed ({missed} missed payments; estate is being reclaimed)."
+            );
+        }
+        missed => {
+            let status = match missed {
+                1 => "Grace period",
+                2..=3 => "Abandoned",
+                _ => "Ruined",
+            };
+            let word = if missed == 1 { "payment" } else { "payments" };
+            let _ = write!(
+                out,
+                " Status: {status} ({missed} missed {word}). Restore cost: "
+            );
+            write_copper_with_raw(&mut out, a.recovery_cost);
+            out.push_str("; additional deposit needed: ");
+            write_copper_with_raw(&mut out, (a.recovery_cost - a.treasury).max(0));
+            out.push('.');
+        }
+    }
+    out
 }

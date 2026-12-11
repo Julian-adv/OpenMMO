@@ -92,13 +92,16 @@
     session !== null &&
       getNpcCapabilities(session.merchantName).traderId === 'steward'
   )
+  const registrarMerchantId = $derived(
+    isRegistrar ? session?.merchantPlayerId : undefined
+  )
+  const activeMerchantId = $derived(
+    session && session.merchantPlayerId >= 0 ? session.merchantPlayerId : null
+  )
   let transfer = $state<'deposit' | 'withdraw' | null>(null)
 
   $effect(() => {
-    const merchantId = isRegistrar ? session?.merchantPlayerId : undefined
-    landAccount.set(null)
-    landAccountError.set(null)
-    landTransferPending.set(false)
+    const merchantId = registrarMerchantId
     transfer = null
     if (watchMode || merchantId === undefined || merchantId < 0) return
     networkManager.sendLandAccount(merchantId)
@@ -169,8 +172,8 @@
   const isResident = $derived(session !== null && session.wishlist.length > 0)
 
   $effect(() => {
-    if (!session || session.merchantPlayerId < 0) return
-    const merchantId = session.merchantPlayerId
+    const merchantId = activeMerchantId
+    if (merchantId === null) return
     const timer = setInterval(() => {
       now = Date.now()
       const me = get(gameStore).currentPlayer

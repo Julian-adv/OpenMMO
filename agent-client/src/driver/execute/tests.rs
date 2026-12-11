@@ -1934,3 +1934,137 @@ async fn furniture_maid_fishing_and_friends_wait_for_server_reply() {
         "{agent_events:?}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn land_account_actions_validate_amount_require_registrar_and_wait_for_reply() {
+    use onlinerpg_shared::{ClientMessage, GameDateTime, PlayerId, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let state = Arc::new(Mutex::new(s));
+
+    let bad_amount = serde_json::json!({
+        "actions": [{"type": "land_deposit", "amount": 0}]
+    })
+    .to_string();
+    handle_response(&state, &bad_amount, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[LandAccountFailed] Amount must be positive copper")),
+        "{events:?}"
+    );
+
+    let absent = serde_json::json!({
+        "actions": [{"type": "land_account"}]
+    })
+    .to_string();
+    handle_response(&state, &absent, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[LandAccountFailed] Aldwin (Land Registrar) is not nearby")),
+        "{events:?}"
+    );
+
+    {
+        let mut st = state.lock().await;
+        let mut aldwin = test_player(1.5, 0.0);
+        aldwin.id = PlayerId::from(19);
+        aldwin.name = "Aldwin".into();
+        aldwin.is_official_npc = true;
+        st.nearby_players.insert(aldwin.id, aldwin);
+    }
+
+    let due = GameDateTime {
+        year: 2,
+        month: 6,
+        day: 1,
+        hour: 0,
+        minute: 0,
+    };
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        let mut treasury = 10_000i64;
+        while let Some(cmd) = rx.recv().await {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            let mut st = sim_state.lock().await;
+            match cmd {
+                ClientMessage::LandAccount { merchant_player_id } => {
+                    seen.push(("account", merchant_player_id, 0));
+                }
+                ClientMessage::LandDeposit {
+                    merchant_player_id,
+                    amount,
+                } => {
+                    treasury += amount;
+                    seen.push(("deposit", merchant_player_id, amount));
+                }
+                ClientMessage::LandWithdraw {
+                    merchant_player_id,
+                    amount,
+                } => {
+                    treasury -= amount;
+                    seen.push(("withdraw", merchant_player_id, amount));
+                }
+                _ => continue,
+            }
+            st.push_event(ServerMessage::LandAccountState {
+                merchant_player_id: PlayerId::from(19),
+                treasury,
+                plots: 1,
+                monthly_tax: 10_000,
+                next_tax: 10_000,
+                next_due: due.clone(),
+                due_in_seconds: 36_000,
+                missed: 0,
+                recovery_cost: 0,
+                free_months: 0,
+                error: None,
+            });
+            if seen.len() == 3 {
+                break;
+            }
+        }
+        seen
+    });
+
+    let actions = serde_json::json!({
+        "actions": [
+            {"type": "land_account"},
+            {"type": "land_deposit", "amount": 20000},
+            {"type": "land_withdraw", "amount": 5000}
+        ]
+    })
+    .to_string();
+    handle_response(&state, &actions, &None, &None, false).await;
+    assert_eq!(
+        sim.await.unwrap(),
+        vec![
+            ("account", PlayerId::from(19), 0),
+            ("deposit", PlayerId::from(19), 20_000),
+            ("withdraw", PlayerId::from(19), 5_000),
+        ]
+    );
+
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events.iter().any(|e| e.contains("Treasury: 1g (10000c).")),
+        "{events:?}"
+    );
+    assert!(
+        events.iter().any(|e| e.contains("Treasury: 3g (30000c).")),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("Treasury: 2g 50s (25000c).")),
+        "{events:?}"
+    );
+}

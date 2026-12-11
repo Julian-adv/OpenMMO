@@ -72,9 +72,17 @@ impl GameState {
         transfer: Option<(i64, bool)>,
         auth: &AuthService,
     ) {
-        let result = self
-            .try_land_account_action(player_id, merchant_id, transfer, auth)
-            .await;
+        let result = match self.land_registrar(player_id, merchant_id).await {
+            Some(trader) => {
+                if !self.has_open_shop(merchant_id, player_id).await {
+                    self.tee_shop_state_to_watchers(player_id, merchant_id, &trader)
+                        .await;
+                }
+                self.try_land_account_action(player_id, transfer, auth)
+                    .await
+            }
+            None => Err("Visit the Land Registrar to manage your tax account."),
+        };
         let (account, error) = match result {
             Ok(account) => (account, None),
             Err(reason) => (Default::default(), Some(reason.to_string())),
@@ -109,13 +117,9 @@ impl GameState {
     async fn try_land_account_action(
         &self,
         player_id: &PlayerId,
-        merchant_id: &PlayerId,
         transfer: Option<(i64, bool)>,
         auth: &AuthService,
     ) -> Result<crate::auth::LandAccount, &'static str> {
-        if !self.at_land_registrar(player_id, merchant_id).await {
-            return Err("Visit the Land Registrar to manage your tax account.");
-        }
         self.tick_land_taxes(auth).await;
         let auth = auth.clone();
         let Some((amount, deposit)) = transfer else {

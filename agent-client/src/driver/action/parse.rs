@@ -143,6 +143,7 @@ fn normalize_targets(value: &mut serde_json::Value) {
                     "target", "id", "hat_id", "hat", "amount", "gold", "copper", "coins",
                 ],
             ),
+            "land_account" => coerce_id_fields(action, &["amount", "copper", "gold"]),
             "sell" | "buy" | "buyback" => {
                 let Some(obj) = action.as_object_mut() else {
                     continue;

@@ -463,7 +463,7 @@ impl super::GameState {
         T: Send + 'static,
         F: FnOnce(i64) -> Result<Result<T, &'static str>, AuthError> + Send + 'static,
     {
-        let refusal = if !self.at_land_registrar(player_id, merchant_id).await {
+        let refusal = if self.land_registrar(player_id, merchant_id).await.is_none() {
             Some("file family papers with the Land Registrar.".to_string())
         } else if self
             .reject_if_trading(player_id, "file family papers")

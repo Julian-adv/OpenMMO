@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store'
+import { shopSession } from './tradeStore'
 
 export interface LandAccount {
   merchant_player_id: number
@@ -17,3 +18,17 @@ export interface LandAccount {
 export const landAccount = writable<LandAccount | null>(null)
 export const landAccountError = writable<string | null>(null)
 export const landTransferPending = writable(false)
+
+export function resetLandAccount() {
+  landAccount.set(null)
+  landAccountError.set(null)
+  landTransferPending.set(false)
+}
+
+let lastMerchantId: number | null = null
+shopSession.subscribe((session) => {
+  const merchantId = session ? session.merchantPlayerId : null
+  if (merchantId === lastMerchantId) return
+  lastMerchantId = merchantId
+  resetLandAccount()
+})

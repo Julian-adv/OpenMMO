@@ -883,3 +883,205 @@ fn defeat_requests_respawn_options_formats_nearby_and_clears_on_respawn() {
     s.push_event(ServerMessage::PlayerRespawned { player: revived });
     assert!(s.respawn_options.is_none());
 }
+
+#[test]
+fn maid_roster_and_contracts_report_wages_fees_and_escrow() {
+    use onlinerpg_shared::maid::{
+        MaidContractView, MaidOfferView, MaidRecord, MaidRosterEntry, MaidShift,
+    };
+
+    let (mut s, _rx) = test_state();
+    s.push_event(ServerMessage::MaidRoster {
+        npc_player_id: PlayerId::from(5),
+        entries: vec![
+            MaidRosterEntry {
+                character_id: 10,
+                name: "Bina".into(),
+                level: 4,
+                female: true,
+                intro: "Swift service".into(),
+                record: MaidRecord {
+                    shifts: 12,
+                    absent: 0,
+                    guests: 20,
+                    served: 19,
+                    ended_by_owner: 0,
+                },
+                official: true,
+                hired: None,
+            },
+            MaidRosterEntry {
+                character_id: 11,
+                name: "Nora".into(),
+                level: 6,
+                female: true,
+                intro: "Here to help".into(),
+                record: MaidRecord {
+                    shifts: 3,
+                    absent: 0,
+                    guests: 5,
+                    served: 5,
+                    ended_by_owner: 0,
+                },
+                official: false,
+                hired: Some(MaidShift::Night),
+            },
+        ],
+        intro: Some("Available".into()),
+        offers: vec![MaidOfferView {
+            offer_id: 42,
+            estate_name: "Oak House".into(),
+            owner_name: "jake5".into(),
+            shift: MaidShift::Day,
+            days: 3,
+        }],
+        contracts: vec![MaidContractView {
+            contract_id: 99,
+            estate_name: "Oak House".into(),
+            owner_name: "jake5".into(),
+            maid_name: "Bina".into(),
+            official: true,
+            as_owner: true,
+            shift: MaidShift::Day,
+            days: 5,
+            shifts_done: 2,
+            escrow: 100_000,
+            paid: 40_000,
+        }],
+        owns_estate: true,
+    });
+
+    assert_eq!(s.maid_replies, 1);
+    assert_eq!(s.maid_contract, Some(99));
+    let events = s.drain_agent_events();
+    assert_eq!(events.len(), 1);
+    let line = &events[0];
+    assert!(
+        line.contains("Bina [office] Lv.4 (2g/shift, max 10d;"),
+        "{line}"
+    );
+    assert!(
+        line.contains("Nora Lv.6 (2g/shift (+10% fee = 2g 20s/shift), max 30d;"),
+        "{line}"
+    );
+    assert!(
+        line.contains("Wages: 2g/shift (office maids: max 10 days, no fee; player applicants: max 30 days, +10% office fee = 2g 20s/shift)."),
+        "{line}"
+    );
+    assert!(
+        line.contains("Offer #42: Oak House (jake5), Day shift, 3 days (pay 6g)"),
+        "{line}"
+    );
+    assert!(
+        line.contains("Contract #99 (maid Bina) at Oak House: Day shift, 2/5 shifts worked, paid 4g of 10g escrow."),
+        "{line}"
+    );
+
+    s.push_event(ServerMessage::MaidRoster {
+        npc_player_id: PlayerId::from(5),
+        entries: vec![],
+        intro: None,
+        offers: vec![],
+        contracts: vec![],
+        owns_estate: false,
+    });
+    assert_eq!(s.maid_replies, 2);
+    assert_eq!(s.maid_contract, None);
+    s.drain_agent_events();
+
+    s.push_event(ServerMessage::MaidContracts { contracts: vec![] });
+    assert_eq!(s.maid_replies, 3);
+    assert_eq!(s.maid_contract, None);
+    let events = s.drain_agent_events();
+    assert_eq!(events, vec!["[Maid] No active maid contracts."]);
+}
+
+#[test]
+fn land_account_state_formats_treasury_tax_overdue_and_error() {
+    use onlinerpg_shared::GameDateTime;
+
+    let (mut s, _rx) = test_state();
+    let due = GameDateTime {
+        year: 3,
+        month: 4,
+        day: 12,
+        hour: 9,
+        minute: 30,
+    };
+    let msg = |treasury,
+               plots,
+               monthly_tax,
+               next_tax,
+               due_in_seconds,
+               missed,
+               recovery_cost,
+               free_months,
+               error: Option<&str>| ServerMessage::LandAccountState {
+        merchant_player_id: PlayerId::from(19),
+        treasury,
+        plots,
+        monthly_tax,
+        next_tax,
+        next_due: due.clone(),
+        due_in_seconds,
+        missed,
+        recovery_cost,
+        free_months,
+        error: error.map(str::to_string),
+    };
+
+    s.push_event(msg(0, 0, 0, 0, 0, 0, 0, 0, None));
+    assert_eq!(s.land_account_replies, 1);
+    assert_eq!(
+        s.drain_agent_events(),
+        vec!["[LandAccount] Treasury: 0c. No estate claimed (0 plots); no tax is due."]
+    );
+
+    s.push_event(msg(50_000, 0, 0, 0, 0, 0, 0, 0, None));
+    assert_eq!(
+        s.drain_agent_events(),
+        vec!["[LandAccount] Treasury: 5g (50000c). No estate claimed (0 plots); no tax is due."]
+    );
+
+    s.push_event(msg(15_000, 2, 20_000, 20_000, 90_000, 0, 0, 1, None));
+    let events = s.drain_agent_events();
+    assert_eq!(events.len(), 1);
+    let line = &events[0];
+    assert!(line.contains("Treasury: 1g 50s (15000c)."), "{line}");
+    assert!(
+        line.contains(
+            "2 plots, monthly tax 2g, next tax 2g (due Y3 M4 D12 09:30, ~1d 1h real time)."
+        ),
+        "{line}"
+    );
+    assert!(line.contains("Next 1 tax payment waived."), "{line}");
+    assert!(
+        line.contains(
+            "Status: Current (insufficient funds for next payment; deposit at least 50s (5000c))."
+        ),
+        "{line}"
+    );
+
+    s.push_event(msg(10_000, 1, 10_000, 10_000, 7_200, 2, 25_000, 0, None));
+    let events = s.drain_agent_events();
+    let line = &events[0];
+    assert!(line.contains("1 plot,"), "{line}");
+    assert!(
+        line.contains("Status: Abandoned (2 missed payments). Restore cost: 2g 50s (25000c); additional deposit needed: 1g 50s (15000c)."),
+        "{line}"
+    );
+
+    s.push_event(msg(0, 1, 10_000, 10_000, 0, 6, 0, 0, None));
+    let events = s.drain_agent_events();
+    assert!(
+        events[0].contains("Status: Foreclosed (6 missed payments; estate is being reclaimed)."),
+        "{events:?}"
+    );
+
+    s.push_event(msg(0, 0, 0, 0, 0, 0, 0, 0, Some("Not enough gold.")));
+    assert_eq!(s.land_account_replies, 6);
+    assert_eq!(
+        s.drain_agent_events(),
+        vec!["[LandAccountFailed] Not enough gold."]
+    );
+}
