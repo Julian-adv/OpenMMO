@@ -38,7 +38,7 @@
 
 ## 요리사
 
-- 레지스트리 id `chef`, 이름 Brigid(브리지드), 여관 1층에 선다(`agent-client/data/npcs/chef/`). 일반 식사 서빙은 기존대로 메이드가 맡고, Brigid는 버프 요리만 판다.
+- 레지스트리 id `chef`, 이름 Brigid(브리지드), 여관 1층에 선다(`agent-client/data/npcs/chef/`). 일반 식사 서빙은 기존대로 메이드가 맡고, Brigid는 버프 요리만 판다. 버프 요리는 `useDebuff`가 있어 `meal::is_servable`에서 빠지므로 메이드의 식탁 서빙 메뉴에 오르지 않는다.
 - `merchants.csv`에 `chef` 행, `npcs.csv`에 `merchant` 클래스 행이 있다. 매입률은 여관 메이드와 같은 35%다.
 - 운영 서버에 세우려면 agent-client 설정에 `[[npcs]] id = "chef"`(계정 `npc_chef`)를 추가해야 한다(`config.toml.example`).
 - 서 있는 자리 (-1445.3, 1.3, 4749.4)는 Miriel의 자리와 식탁 사이 동선 위로 골랐다. 실제 배치물과 겹치는지는 게임 안에서 확인하지 못했다.

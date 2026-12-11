@@ -380,6 +380,10 @@ impl GameState {
         } else {
             None
         };
+        let meal_guard = match &target {
+            InspectionTarget::Player { player_id: id } => self.hunger_guard_bonus(id).await,
+            InspectionTarget::Monster { .. } => 0,
+        };
         let players = self.players.read().await;
         let caster = players
             .get(player_id)
@@ -443,7 +447,8 @@ impl GameState {
                     })
                     .collect();
                 let guard = chars.get(id).map(|(_, a)| i32::from(a.guard)).unwrap_or(10)
-                    + inv.map(|inv| self.equipped_guard(inv)).unwrap_or(0);
+                    + inv.map(|inv| self.equipped_guard(inv)).unwrap_or(0)
+                    + meal_guard;
                 (
                     player.position,
                     player.floor_level,

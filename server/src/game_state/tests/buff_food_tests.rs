@@ -67,6 +67,32 @@ fn every_buff_dish_costs_five_gold_and_carries_an_hour_buff() {
     }
 }
 
+#[test]
+fn buff_dishes_stay_off_the_table_service_menu() {
+    let defs = ItemDefs::load();
+    let servable = |id: &str| {
+        let def = defs.get(id).unwrap_or_else(|| panic!("{id} missing"));
+        onlinerpg_shared::meal::is_servable(
+            def.category.as_deref(),
+            def.world_model.as_deref(),
+            def.nutrition,
+            def.use_debuff.as_deref(),
+        )
+    };
+    assert!(servable("inn_soup"));
+    for dish in [
+        "hunters_roast",
+        "ironpot_stew",
+        "swiftfoot_curry",
+        "firepepper_skewers",
+        "moonberry_tart",
+        "honey_herb_porridge",
+        "sages_banquet",
+    ] {
+        assert!(!servable(dish), "{dish}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_buff_dish_is_eaten_even_when_full_and_lasts_an_hour() {
     let game_state = make_test_game_state("buff_full");
