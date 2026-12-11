@@ -78,12 +78,16 @@ impl MealSlot {
     }
 }
 
-/// What a maid may put on a table: food or drink that has a world model.
-/// Everything else is refused server-side.
+/// What a maid may put on a table: food or drink that has a world model and
+/// no use effect of its own. Everything else is refused server-side.
 pub fn is_servable(
     category: Option<&str>,
     world_model: Option<&str>,
     nutrition: Option<u32>,
+    use_debuff: Option<&str>,
 ) -> bool {
-    matches!(category, Some("food" | "drink")) && world_model.is_some() && nutrition.is_some()
+    matches!(category, Some("food" | "drink"))
+        && world_model.is_some()
+        && nutrition.is_some()
+        && use_debuff.is_none()
 }

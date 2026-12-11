@@ -33,6 +33,8 @@ pub struct ItemDef {
     pub world_model: Option<String>,
     #[serde(default)]
     pub nutrition: Option<u32>,
+    #[serde(rename = "useDebuff", default)]
+    pub use_debuff: Option<String>,
     #[serde(rename = "grillsInto", default)]
     pub grills_into: Option<String>,
     #[serde(default)]
@@ -99,6 +101,7 @@ impl ItemDef {
             self.category.as_deref(),
             self.world_model.as_deref(),
             self.nutrition,
+            self.use_debuff.as_deref(),
         )
     }
 

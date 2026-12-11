@@ -586,6 +586,7 @@ impl super::GameState {
                     1,
                 ))
         };
+        stats.guard += self.hunger_guard_bonus(player_id).await;
         if let Some(inv) = self.inventories.read().await.get(player_id) {
             stats.guard += self.equipped_guard(inv);
             stats.critical_chance_percent = self.equipped_critical_chance_percent(inv);
@@ -611,7 +612,6 @@ impl super::GameState {
                 }
             }
         }
-        stats.guard += self.hunger_guard_bonus(player_id).await;
         stats.guard = self.abilities.read().await.guard(player_id, stats.guard);
         stats
     }
