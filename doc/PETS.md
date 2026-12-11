@@ -53,7 +53,7 @@
 ## 에셋
 
 - **펫 모델**: GLB 없이 `petCompanion.ts`가 three.js 기본 도형(구·원기둥·원뿔)으로 만든다. 외부 모델·텍스처·AI 생성물이 없고 저장소 라이선스를 따른다. 걷기는 다리 흔들기와 몸통 들썩임, 토끼는 깡충 뛰기로 표현한다. 리깅된 모델로 바꿀 때는 `PetCompanion`의 `build`와 `animate`만 갈아 끼우면 된다([assets/animals.md](assets/animals.md)).
-- **아이콘**: `tools/build_pet_icons.py`가 Pillow로 그린 128² RGBA 얼굴 아이콘 3장([assets/items.md](assets/items.md)).
+- **아이콘**: `tools/build_pet_icons.py`가 Pillow로 그린 128² RGBA 아이콘 3장(앉은 모습, 살짝 위에서 본 3/4 구도)([assets/items.md](assets/items.md)).
 - **바닥 모델**: `worldModel`을 비워 두어 기본 바닥 표시를 쓴다.
 
 ## 테스트

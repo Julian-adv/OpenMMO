@@ -26,23 +26,39 @@ def polygon(draw, points, fill):
 
 
 def draw_pet(look):
+    """Seated pet in a raised three-quarter view, turned toward the viewer's left."""
     image = Image.new("RGBA", (SIZE * SCALE, SIZE * SCALE), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    for side in (-1, 1):
-        x = 64 + side * 30
-        if look["ears"] == "floppy":
-            ellipse(draw, 64 + side * 38, 66, 12, 26, look["inner"])
-        elif look["ears"] == "pointed":
-            polygon(draw, [(x - 16, 48), (x + side * 6, 14), (x + 16, 48)], look["fur"])
-            polygon(draw, [(x - 7, 44), (x + side * 4, 26), (x + 8, 44)], look["inner"])
-        else:
-            ellipse(draw, 64 + side * 17, 32, 10, 28, look["fur"])
-            ellipse(draw, 64 + side * 17, 34, 4, 18, look["inner"])
-    ellipse(draw, 64, 76, 38, 34, look["fur"])
-    ellipse(draw, 64, 90, 19, 15, look["accent"])
-    for side in (-1, 1):
-        ellipse(draw, 64 + side * 16, 68, 5, 6, DARK)
-    ellipse(draw, 64, 84, 5, 4, DARK)
+    fur, accent, inner = look["fur"], look["accent"], look["inner"]
+    if look["ears"] == "long":
+        ellipse(draw, 104, 96, 10, 10, accent)
+    else:
+        ellipse(draw, 104, 100, 14, 7, fur)
+    ellipse(draw, 76, 88, 34, 28, fur)
+    ellipse(draw, 62, 96, 17, 17, accent)
+    ellipse(draw, 94, 110, 15, 8, fur)
+    ellipse(draw, 48, 112, 9, 7, fur)
+    ellipse(draw, 70, 115, 10, 7, fur)
+    hx, hy = 54, 52
+    if look["ears"] == "floppy":
+        ellipse(draw, hx + 30, hy - 2, 9, 20, inner)
+    elif look["ears"] == "pointed":
+        polygon(draw, [(hx + 8, hy - 22), (hx + 30, hy - 44), (hx + 32, hy - 10)], fur)
+    else:
+        ellipse(draw, hx + 20, hy - 36, 8, 24, fur)
+    ellipse(draw, hx, hy, 32, 28, fur)
+    if look["ears"] == "floppy":
+        ellipse(draw, hx - 30, hy + 4, 9, 20, inner)
+    elif look["ears"] == "pointed":
+        polygon(draw, [(hx - 30, hy - 10), (hx - 22, hy - 46), (hx - 2, hy - 24)], fur)
+        polygon(draw, [(hx - 24, hy - 16), (hx - 20, hy - 36), (hx - 9, hy - 23)], inner)
+    else:
+        ellipse(draw, hx - 6, hy - 38, 9, 26, fur)
+        ellipse(draw, hx - 6, hy - 36, 3, 17, inner)
+    ellipse(draw, hx - 9, hy + 12, 15, 11, accent)
+    ellipse(draw, hx - 17, hy - 3, 4, 6, DARK)
+    ellipse(draw, hx + 7, hy - 4, 5, 6, DARK)
+    ellipse(draw, hx - 10, hy + 7, 4, 3, DARK)
     return image.resize((SIZE, SIZE), Image.LANCZOS)
 
 

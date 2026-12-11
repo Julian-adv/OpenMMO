@@ -198,7 +198,8 @@ impl GameState {
         let max_weight = self.max_carry_weight(owner).await;
         let inventories = self.inventories.read().await;
         inventories.get(owner).is_some_and(|inv| {
-            max_weight - self.calc_total_weight(inv, armor_mult) + 1e-3 >= weight
+            let headroom = max_weight - self.calc_total_weight(inv, armor_mult);
+            (headroom / weight + 1e-3).floor() >= 1.0
         })
     }
 }
