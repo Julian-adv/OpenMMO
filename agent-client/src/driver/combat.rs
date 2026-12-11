@@ -19,7 +19,7 @@ const EMBEDDED_ANIMATION_DURATIONS: &str = include_str!("../../data/animation_du
 const MAX_OUT_OF_RANGE_RETRIES: u8 = 2;
 
 use super::skill_dodge::AutoPotion;
-use super::walk::{walk, walk_stopping_on_attack, LostReason, WalkTo, Walked};
+use super::walk::{walk, walk_with, LostReason, StopAfter, WalkOpts, WalkTo, Walked};
 
 /// The server's gate for opening a chest or a prop (`CHEST_INTERACT_RANGE`,
 /// `PROP_INTERACT_RANGE`), which it measures from the chest — not from where
@@ -238,11 +238,21 @@ pub(super) async fn walk_chase(
     state: &Arc<Mutex<SharedState>>,
     to: &WalkTo<'_>,
     sprint: Option<bool>,
+    stop_after: StopAfter,
     auto_potion: Option<&AutoPotion>,
 ) -> ChaseResult {
-    walk_stopping_on_attack(state, to, false, sprint, false, auto_potion)
-        .await
-        .into()
+    walk_with(
+        state,
+        to,
+        WalkOpts {
+            sprint,
+            stop_after,
+            auto_potion,
+            ..Default::default()
+        },
+    )
+    .await
+    .into()
 }
 
 /// Chase the monster until we're in attack range.

@@ -505,6 +505,7 @@ impl SharedState {
                     drop(world);
                     self.nearby_players.clear();
                     self.nearby_monsters.clear();
+                    self.clear_combat_tracking();
                     self.recent_monsters.clear();
                     self.active_monster_skills.clear();
                     self.ground_items.clear();
@@ -644,6 +645,7 @@ impl SharedState {
                 self.ability_ready_at.clear();
                 self.buff_expires_at.clear();
                 self.active_monster_skills.clear();
+                self.clear_combat_tracking();
                 self.recent_monsters.clear();
                 self.player_trade = Default::default();
                 self.set_self_fishing(false);
@@ -911,6 +913,7 @@ impl SharedState {
             } => {
                 self.nearby_players = players.iter().map(|p| (p.id, p.clone())).collect();
                 self.nearby_monsters = monsters.clone();
+                self.clear_combat_tracking();
                 self.recent_monsters.clear();
                 self.ground_items.clear();
                 for item in ground_items {
@@ -1067,6 +1070,7 @@ impl SharedState {
             }
             ServerMessage::PlayerDead { player_id } => {
                 self.set_player_health(player_id, 0);
+                self.monster_chasing.retain(|_, pid| pid != player_id);
                 if self.self_player_id == Some(*player_id) {
                     self.active_auto_attack = None;
                     self.combat_notify.notify_one();
@@ -1175,6 +1179,7 @@ impl SharedState {
             | ServerMessage::PlayerDisappeared { player_id } => {
                 self.nearby_players.remove(player_id);
                 self.seen_nearby_players.remove(player_id);
+                self.monster_chasing.retain(|_, pid| pid != player_id);
                 // Out of earshot: the tune is gone, and [PlayerLeft] already
                 // says why — no second line about it.
                 self.music_performers.remove(player_id);
@@ -1501,11 +1506,24 @@ impl SharedState {
             }
             ServerMessage::MonsterSpawned { monster } => {
                 self.recent_monsters.remove(&monster.id);
+                self.monster_chasing.remove(&monster.id);
                 self.nearby_monsters
                     .insert(monster.id.clone(), monster.clone());
             }
+            ServerMessage::MonsterDormant {
+                monster_id,
+                dormant,
+            } => {
+                if *dormant {
+                    self.monster_chasing.remove(monster_id);
+                }
+                if let Some(monster) = self.nearby_monsters.get_mut(monster_id) {
+                    monster.dormant = *dormant;
+                }
+            }
             ServerMessage::MonsterDead { monster_id, .. } => {
                 self.combat_monsters.remove(monster_id);
+                self.monster_chasing.remove(monster_id);
                 self.recent_monsters.remove(monster_id);
                 let had_skill = self.active_monster_skills.remove(monster_id).is_some();
                 if let Some(monster) = self.nearby_monsters.get_mut(monster_id) {
@@ -1522,7 +1540,6 @@ impl SharedState {
                 }
             }
             ServerMessage::MonsterRemoved { monster_id } => {
-                self.combat_monsters.remove(monster_id);
                 if self
                     .watch_attack_hits
                     .load(std::sync::atomic::Ordering::Relaxed)
@@ -2093,6 +2110,7 @@ impl SharedState {
                 position,
                 rotation,
                 state,
+                chasing,
                 ..
             } => {
                 if self.apply_monster_pose(monster_id, *position, *rotation, *state)
@@ -2101,6 +2119,7 @@ impl SharedState {
                 {
                     self.combat_notify.notify_one();
                 }
+                self.record_monster_chase(monster_id, *state, chasing.map(|c| c.player_id));
             }
             ServerMessage::HouseSpawned { ref house } => {
                 self.world_cache.write().unwrap().add_house(house.clone());

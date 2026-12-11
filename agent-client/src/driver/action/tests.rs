@@ -1535,6 +1535,7 @@ fn only_speech_and_waiting_report_themselves() {
             floor: None,
             sprint: None,
             stop_on_attack: false,
+            stop_on_aggro: false,
             then_attack_nearest: false,
             potion_hp_percent: None,
             potion: None,
@@ -1638,4 +1639,21 @@ fn move_auto_potion_parses_aliases_and_forwards_for_then_attack_nearest() {
         "potion_hp_percent": 65
     }))
     .is_none());
+}
+
+#[test]
+fn move_parses_stop_on_aggro() {
+    let AgentAction::Move { stop_on_aggro, .. } =
+        parse_single_action(r#"{"actions": [{"type": "move", "x": 1.0, "z": 2.0}]}"#)
+    else {
+        panic!("expected Move");
+    };
+    assert!(!stop_on_aggro);
+
+    let AgentAction::Move { stop_on_aggro, .. } = parse_single_action(
+        r#"{"actions": [{"type": "move", "x": 1.0, "z": 2.0, "stop_on_aggro": true}]}"#,
+    ) else {
+        panic!("expected Move");
+    };
+    assert!(stop_on_aggro);
 }

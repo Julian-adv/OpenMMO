@@ -47,9 +47,11 @@ struct WalkParams {
     floor: Option<i32>,
     /// Stop immediately if a monster attacks you on the way. Defaults to false.
     stop_on_attack: Option<bool>,
+    /// Stop immediately if a monster notices you and starts chasing on the way (before it hits you). Defaults to false.
+    stop_on_aggro: Option<bool>,
     /// Sprint while moving when satiation allows (> 300). Defaults to true; pass false to walk and save satiation.
     sprint: Option<bool>,
-    /// Immediately attack the nearest living monster on arrival (or your attacker if stopped on attack). Defaults to false.
+    /// Immediately attack the nearest living monster on arrival (or the monster that attacked or aggroed you if stopped early). Defaults to false.
     then_attack_nearest: Option<bool>,
     /// Automatically drink a healing potion from your bag while walking whenever health falls below this share of the maximum (1..=100), without interrupting movement.
     #[serde(default, alias = "heal_hp_percent", alias = "auto_potion_hp_percent")]
@@ -150,7 +152,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Walk to world coordinates (metres on the x and z axes), routing around obstacles and through doors (sprinting by default when satiation allows; pass sprint=false to walk). Pass potion_hp_percent (e.g. 60) to drink healing potions automatically while moving without interrupting the walk (and optional potion to prefer a specific tier). Pass then_attack_nearest=true to immediately fight the nearest living monster on arrival. Returns once the character arrives, finishes fighting, or gives up."
+        description = "Walk to world coordinates (metres on the x and z axes), routing around obstacles and through doors (sprinting by default when satiation allows; pass sprint=false to walk). Pass stop_on_aggro=true to stop as soon as a monster notices you and starts chasing (before it hits you). Pass potion_hp_percent (e.g. 60) to drink healing potions automatically while moving without interrupting the walk (and optional potion to prefer a specific tier). Pass then_attack_nearest=true to immediately fight the nearest living monster on arrival. Returns once the character arrives, finishes fighting, or gives up."
     )]
     async fn walk_to(&self, Parameters(p): Parameters<WalkParams>) -> CallToolResult {
         reply(
@@ -161,6 +163,7 @@ impl Server {
                     WalkOptions {
                         storey: p.floor,
                         stop_on_attack: p.stop_on_attack.unwrap_or(false),
+                        stop_on_aggro: p.stop_on_aggro.unwrap_or(false),
                         sprint: p.sprint,
                         then_attack_nearest: p.then_attack_nearest.unwrap_or(false),
                         auto_potion: AutoPotion::new(p.potion_hp_percent, p.potion.as_deref()),

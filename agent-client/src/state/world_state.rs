@@ -757,23 +757,49 @@ Use the readiness status above. Wait for server success or failure feedback."#,
         }
 
         if !self.dialogue_only() {
+            use std::fmt::Write as _;
             let priest = sp.is_some_and(|p| p.class == onlinerpg_shared::CharacterClass::Priest);
             for m in self.monsters_on_my_floor() {
-                let undead = if priest && crate::monster_defs::is_undead(&m.monster_type) {
-                    " (undead)"
-                } else {
-                    ""
-                };
-                lines.push(format!(
-                    "Monster: {} [{}]{undead} {} state={} at ({:.1}, {:.1}, {:.1})",
+                let mut line = String::with_capacity(96);
+                let _ = write!(
+                    line,
+                    "Monster: {} [{}]",
                     crate::monster_defs::monster_name(&m.monster_type),
                     m.id,
+                );
+                if priest && crate::monster_defs::is_undead(&m.monster_type) {
+                    line.push_str(" (undead)");
+                }
+                let _ = write!(
+                    line,
+                    " {} state={}",
                     hp_text(m.health, m.max_health),
-                    m.state,
-                    m.position.x,
-                    m.position.y,
-                    m.position.z
-                ));
+                    m.state
+                );
+                if !m.is_dead() {
+                    if m.dormant {
+                        line.push_str(" (dormant)");
+                    }
+                    match self.monster_chasing.get(&m.id) {
+                        Some(pid) if self.self_player_id == Some(*pid) => {
+                            line.push_str(" chasing you");
+                        }
+                        Some(pid) => {
+                            let _ = write!(line, " chasing {}", self.visible_name(pid));
+                        }
+                        None => {}
+                    }
+                }
+                let _ = write!(
+                    line,
+                    " at ({:.1}, {:.1}, {:.1})",
+                    m.position.x, m.position.y, m.position.z
+                );
+                if let Some(me) = sp {
+                    let d = crate::geom::PlanarDelta::between(&me.position, &m.position).dist;
+                    let _ = write!(line, ", {d:.0}m away");
+                }
+                lines.push(line);
             }
         }
 

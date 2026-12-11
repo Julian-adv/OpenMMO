@@ -824,7 +824,10 @@ pub(super) async fn execute_move(
         goal_floor,
         walk::WalkOpts {
             sprint,
-            stop_on_attack_after,
+            stop_after: walk::StopAfter {
+                attack: stop_on_attack_after,
+                aggro: None,
+            },
             ..Default::default()
         },
     )

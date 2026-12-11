@@ -29,6 +29,132 @@ fn monster_state_and_sightings_use_display_names() {
 }
 
 #[test]
+fn monster_aggro_event_fires_once_and_look_shows_distance_chasing_and_dormant() {
+    use onlinerpg_shared::monster_ai::ChaseAim;
+    use onlinerpg_shared::MonsterState;
+
+    let (mut s, _rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    let my_id = me.id;
+    s.self_player_id = Some(my_id);
+    s.self_player = Some(me);
+
+    let mut statue = monster("m1");
+    statue.monster_type = "garden_statue".into();
+    statue.dormant = true;
+    statue.position = p(3.0, 0.0, 4.0);
+    s.nearby_monsters.insert("m1".into(), statue);
+
+    let mut goblin = monster("m2");
+    goblin.monster_type = "goblin".into();
+    goblin.position = p(10.0, 0.0, 0.0);
+    s.nearby_monsters.insert("m2".into(), goblin);
+
+    let world = s.format_world_state();
+    assert!(
+        world.contains("Monster: Waking Statue [m1]")
+            && world.contains("(dormant)")
+            && world.contains(", 5m away"),
+        "{world}"
+    );
+    assert!(
+        world.contains("Monster: Goblin [m2]") && world.contains(", 10m away"),
+        "{world}"
+    );
+
+    let aim = Some(ChaseAim {
+        player_id: my_id,
+        stop_range: 1.5,
+    });
+    s.push_event(ServerMessage::MonsterMoved {
+        monster_id: "m2".into(),
+        position: p(8.0, 0.0, 0.0),
+        rotation: 0.0,
+        state: MonsterState::Run,
+        target_position: p(0.0, 0.0, 0.0),
+        chasing: aim,
+    });
+    // Transitioning Chase -> Hit / Attack -> Chase must not re-fire [MonsterAggro].
+    s.push_event(ServerMessage::MonsterMoved {
+        monster_id: "m2".into(),
+        position: p(6.0, 0.0, 0.0),
+        rotation: 0.0,
+        state: MonsterState::Hit,
+        target_position: p(6.0, 0.0, 0.0),
+        chasing: None,
+    });
+    s.push_event(ServerMessage::MonsterMoved {
+        monster_id: "m2".into(),
+        position: p(2.0, 0.0, 0.0),
+        rotation: 0.0,
+        state: MonsterState::Attack,
+        target_position: p(0.0, 0.0, 0.0),
+        chasing: None,
+    });
+    s.push_event(ServerMessage::MonsterMoved {
+        monster_id: "m2".into(),
+        position: p(3.0, 0.0, 0.0),
+        rotation: 0.0,
+        state: MonsterState::Run,
+        target_position: p(0.0, 0.0, 0.0),
+        chasing: aim,
+    });
+
+    let aggros: Vec<_> = s
+        .drain_agent_events()
+        .into_iter()
+        .filter(|e| e.starts_with("[MonsterAggro]"))
+        .collect();
+    assert_eq!(aggros.len(), 1, "{aggros:?}");
+    assert!(
+        aggros[0].contains("Goblin [m2]") && aggros[0].contains("8m away"),
+        "{aggros:?}"
+    );
+
+    // Chasing monster is preferred over a closer idle monster in nearest_combat_target.
+    assert_eq!(s.nearest_combat_target().as_deref(), Some("m2"));
+
+    let world2 = s.format_world_state();
+    assert!(
+        world2.contains("Monster: Goblin [m2]")
+            && world2.contains("chasing you")
+            && world2.contains(", 3m away"),
+        "{world2}"
+    );
+
+    // MonsterDormant updates the dormant tag in look.
+    s.push_event(ServerMessage::MonsterDormant {
+        monster_id: "m1".into(),
+        dormant: false,
+    });
+    let world3 = s.format_world_state();
+    assert!(!world3.contains("(dormant)"), "{world3}");
+
+    // Post-death hits must not re-insert a dead monster into chasing or bump aggro count.
+    s.push_event(ServerMessage::MonsterDead {
+        monster_id: "m2".into(),
+        dropped_weapon_item_def_id: None,
+    });
+    let aggro_before_dead_hit = s.self_aggroed_count();
+    s.record_self_combat("m2", true);
+    assert_eq!(s.self_aggroed_count(), aggro_before_dead_hit);
+    assert!(!s.format_world_state().contains("chasing you"));
+
+    // PlayerDead clears chasing targeting that player.
+    s.push_event(ServerMessage::MonsterMoved {
+        monster_id: "m1".into(),
+        position: p(3.0, 0.0, 4.0),
+        rotation: 0.0,
+        state: MonsterState::Run,
+        target_position: p(0.0, 0.0, 0.0),
+        chasing: aim,
+    });
+    assert!(s.format_world_state().contains("chasing you"));
+    s.push_event(ServerMessage::PlayerDead { player_id: my_id });
+    assert!(!s.format_world_state().contains("chasing you"));
+}
+
+#[test]
 fn fence_visibility_is_shared_without_one_npc_removing_anothers_collision() {
     use onlinerpg_shared::fence::{Fence, FenceAxis, FenceEdge};
     use onlinerpg_shared::pathfinding::is_movement_blocked;

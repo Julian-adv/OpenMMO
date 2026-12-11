@@ -4,6 +4,17 @@ const COMBAT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 const ASSIST_RANGE_M: f32 = 20.0;
 const RETALIATE_RANGE_M: f32 = 10.0;
 
+fn set_id(slot: &mut Option<String>, value: &str) {
+    match slot {
+        Some(id) if id == value => {}
+        Some(id) => {
+            id.clear();
+            id.push_str(value);
+        }
+        None => *slot = Some(value.to_owned()),
+    }
+}
+
 impl SharedState {
     pub(crate) fn dialogue_only(&self) -> bool {
         self.self_player.as_ref().is_some_and(|player| {
@@ -35,16 +46,28 @@ impl SharedState {
             )
     }
 
+    fn set_monster_chasing(&mut self, monster_id: &str, pid: PlayerId) -> Option<PlayerId> {
+        if let Some(slot) = self.monster_chasing.get_mut(monster_id) {
+            Some(std::mem::replace(slot, pid))
+        } else {
+            self.monster_chasing.insert(monster_id.to_owned(), pid);
+            None
+        }
+    }
+
     pub(super) fn record_self_combat(&mut self, monster_id: &str, attacked_self: bool) {
         if attacked_self {
             self.self_attacked_count = self.self_attacked_count.wrapping_add(1);
-            match &mut self.last_attacker_id {
-                Some(id) if id == monster_id => {}
-                Some(id) => {
-                    id.clear();
-                    id.push_str(monster_id);
+            set_id(&mut self.last_attacker_id, monster_id);
+            if let Some(self_id) = self.self_player_id {
+                let live = !self.dialogue_only()
+                    && self
+                        .nearby_monsters
+                        .get(monster_id)
+                        .is_some_and(|m| live_on_floor(m, self.self_floor_level));
+                if live && self.set_monster_chasing(monster_id, self_id) != Some(self_id) {
+                    self.record_self_aggro(monster_id);
                 }
-                None => self.last_attacker_id = Some(monster_id.to_owned()),
             }
         }
         let now = tokio::time::Instant::now();
@@ -59,19 +82,80 @@ impl SharedState {
         }
     }
 
+    pub(super) fn record_monster_chase(
+        &mut self,
+        monster_id: &str,
+        state: MonsterState,
+        chasing: Option<PlayerId>,
+    ) {
+        let Some(pid) = chasing else {
+            if !matches!(state, MonsterState::Attack | MonsterState::Hit) {
+                self.monster_chasing.remove(monster_id);
+            }
+            return;
+        };
+        let Some(monster_pos) = self
+            .nearby_monsters
+            .get(monster_id)
+            .filter(|m| live_on_floor(m, self.self_floor_level))
+            .map(|m| m.position)
+        else {
+            self.monster_chasing.remove(monster_id);
+            return;
+        };
+        let prev = self.set_monster_chasing(monster_id, pid);
+        if self.self_player_id != Some(pid) || prev == Some(pid) || self.dialogue_only() {
+            return;
+        }
+        let name = self
+            .nearby_monsters
+            .get(monster_id)
+            .map(|m| crate::monster_defs::monster_name(&m.monster_type))
+            .unwrap_or(monster_id);
+        let msg = match self.self_player.as_ref() {
+            Some(me) => {
+                let d = crate::geom::PlanarDelta::between(&me.position, &monster_pos).dist;
+                format!(
+                    "[MonsterAggro] {name} [{monster_id}] noticed you ({d:.0}m away) and is closing in."
+                )
+            }
+            None => format!("[MonsterAggro] {name} [{monster_id}] noticed you and is closing in."),
+        };
+        self.record_self_aggro(monster_id);
+        self.push_ambient_event(msg);
+    }
+
+    fn record_self_aggro(&mut self, monster_id: &str) {
+        self.self_aggroed_count = self.self_aggroed_count.wrapping_add(1);
+        set_id(&mut self.last_aggro_id, monster_id);
+    }
+
     pub(crate) fn self_attacked_count(&self) -> u64 {
         self.self_attacked_count
     }
 
-    pub fn last_attacker_label(&self) -> Option<String> {
-        let id = self.last_attacker_id.as_deref()?;
-        Some(match self.nearby_monsters.get(id) {
+    pub(crate) fn self_aggroed_count(&self) -> u64 {
+        self.self_aggroed_count
+    }
+
+    fn monster_label(&self, id: &str) -> String {
+        match self.nearby_monsters.get(id) {
             Some(m) => format!(
                 "{} [{id}]",
                 crate::monster_defs::monster_name(&m.monster_type)
             ),
             None => format!("[{id}]"),
-        })
+        }
+    }
+
+    pub fn last_attacker_label(&self) -> Option<String> {
+        let id = self.last_attacker_id.as_deref()?;
+        Some(self.monster_label(id))
+    }
+
+    pub fn last_aggro_label(&self) -> Option<String> {
+        let id = self.last_aggro_id.as_deref()?;
+        Some(self.monster_label(id))
     }
 
     /// Nearest live monster on our floor that recently attacked us.
@@ -87,7 +171,30 @@ impl SharedState {
     }
 
     pub fn nearest_combat_target(&self) -> Option<String> {
-        self.next_attacker().or_else(|| self.nearest_live_monster())
+        self.next_attacker()
+            .or_else(|| self.nearest_chaser())
+            .or_else(|| self.nearest_live_monster())
+    }
+
+    fn nearest_chaser(&self) -> Option<String> {
+        if self.player_trade_in_progress() || self.monster_chasing.is_empty() {
+            return None;
+        }
+        let self_id = self.self_player_id?;
+        let player = self
+            .self_player
+            .as_ref()
+            .filter(|p| p.health > 0 && !p.petrified)?;
+        self.monster_chasing
+            .iter()
+            .filter(|(_, pid)| **pid == self_id)
+            .filter_map(|(id, _)| {
+                let m = self.nearby_monsters.get(id)?;
+                live_on_floor(m, self.self_floor_level)
+                    .then(|| (m.position.dist_xz_sq(&player.position), id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id.clone())
     }
 
     fn nearest_live_monster(&self) -> Option<String> {

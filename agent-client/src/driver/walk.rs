@@ -206,6 +206,8 @@ pub enum LostReason {
 
     Attacked,
 
+    Aggroed,
+
     Desynced,
 }
 
@@ -221,7 +223,21 @@ impl LostReason {
                 "the way on is a locked door and you hold no key for it".to_string()
             }
             Self::Attacked => "you were attacked on the way".to_string(),
+            Self::Aggroed => "a monster noticed you and started chasing".to_string(),
             Self::Desynced => "the ground kept refusing your steps".to_string(),
+        }
+    }
+
+    pub fn clause_for(&self, state: &SharedState) -> String {
+        match self {
+            Self::Attacked => state
+                .last_attacker_label()
+                .map_or_else(|| self.clause(), |who| format!("{who} attacked you")),
+            Self::Aggroed => state.last_aggro_label().map_or_else(
+                || self.clause(),
+                |who| format!("{who} noticed you and started chasing"),
+            ),
+            _ => self.clause(),
         }
     }
 }
@@ -234,11 +250,45 @@ pub enum Walked {
     Error,
 }
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct StopAfter {
+    pub attack: Option<u64>,
+    pub aggro: Option<u64>,
+}
+
+impl StopAfter {
+    pub(crate) fn snapshot(s: &SharedState, on_attack: bool, on_aggro: bool) -> Self {
+        Self {
+            attack: on_attack.then_some(s.self_attacked_count()),
+            aggro: on_aggro.then_some(s.self_aggroed_count()),
+        }
+    }
+
+    fn reason(self, s: &SharedState) -> Option<LostReason> {
+        if self.attack.is_some_and(|n| s.self_attacked_count() != n) {
+            Some(LostReason::Attacked)
+        } else if self.aggro.is_some_and(|n| s.self_aggroed_count() != n) {
+            Some(LostReason::Aggroed)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct WalkConfig<'a> {
+    pub background: bool,
+    pub sprint: Option<bool>,
+    pub stop_on_attack: bool,
+    pub stop_on_aggro: bool,
+    pub auto_potion: Option<&'a AutoPotion>,
+}
+
 #[derive(Default)]
 pub(crate) struct WalkOpts<'a> {
     pub background: bool,
     pub sprint: Option<bool>,
-    pub stop_on_attack_after: Option<u64>,
+    pub stop_after: StopAfter,
     pub auto_potion: Option<&'a AutoPotion>,
     pub warned_no_potion: Option<&'a mut bool>,
 }
@@ -261,27 +311,25 @@ pub async fn walk(
     .await
 }
 
-pub async fn walk_stopping_on_attack(
+pub async fn walk_configured(
     state: &Arc<Mutex<SharedState>>,
     to: &WalkTo<'_>,
-    background: bool,
-    sprint: Option<bool>,
-    stop_on_attack: bool,
-    auto_potion: Option<&AutoPotion>,
+    cfg: WalkConfig<'_>,
 ) -> Walked {
-    let stop_on_attack_after = if stop_on_attack {
-        Some(state.lock().await.self_attacked_count())
+    let stop_after = if cfg.stop_on_attack || cfg.stop_on_aggro {
+        let s = state.lock().await;
+        StopAfter::snapshot(&s, cfg.stop_on_attack, cfg.stop_on_aggro)
     } else {
-        None
+        StopAfter::default()
     };
     walk_with(
         state,
         to,
         WalkOpts {
-            background,
-            sprint,
-            stop_on_attack_after,
-            auto_potion,
+            background: cfg.background,
+            sprint: cfg.sprint,
+            stop_after,
+            auto_potion: cfg.auto_potion,
             warned_no_potion: None,
         },
     )
@@ -317,7 +365,7 @@ async fn walk_inner(
     let WalkOpts {
         background,
         sprint,
-        stop_on_attack_after,
+        stop_after,
         auto_potion,
         warned_no_potion,
     } = opts;
@@ -336,7 +384,7 @@ async fn walk_inner(
         background,
         sprint,
         deadline,
-        stop_on_attack_after,
+        stop_after,
         auto_potion,
     };
     let mut last_goal: Option<(f32, f32)> = None;
@@ -387,8 +435,8 @@ async fn walk_inner(
             return Walked::Lost(LostReason::Desynced);
         }
         try_auto_drink_potion(&mut s, auto_potion, warned_no_potion).await;
-        if door_opts.attacked(&s) {
-            return Walked::Lost(LostReason::Attacked);
+        if let Some(reason) = door_opts.stop_reason(&s) {
+            return Walked::Lost(reason);
         }
         if schedule && s.schedule_combat_active() {
             if request_id == Some(s.move_request_id)
@@ -614,8 +662,8 @@ async fn walk_inner(
                     }
                     DoorAttempt::Aborted if !must_open_door => {
                         let s = state.lock().await;
-                        return Walked::Lost(if door_opts.attacked(&s) {
-                            LostReason::Attacked
+                        return Walked::Lost(if let Some(reason) = door_opts.stop_reason(&s) {
+                            reason
                         } else if door_opts.expired(Instant::now()) {
                             LostReason::Timeout
                         } else if owned_request.is_some_and(|id| id != s.move_request_id) {
@@ -626,8 +674,8 @@ async fn walk_inner(
                     }
                     DoorAttempt::NoDoor | DoorAttempt::Blocked | DoorAttempt::Aborted => {
                         let s = state.lock().await;
-                        return Walked::Lost(if door_opts.attacked(&s) {
-                            LostReason::Attacked
+                        return Walked::Lost(if let Some(reason) = door_opts.stop_reason(&s) {
+                            reason
                         } else if locked_door_without_key(&s) {
                             LostReason::LockedDoor
                         } else {
@@ -914,14 +962,17 @@ struct DoorWalkOpts<'a> {
     background: bool,
     sprint: Option<bool>,
     deadline: Option<Instant>,
-    stop_on_attack_after: Option<u64>,
+    stop_after: StopAfter,
     auto_potion: Option<&'a AutoPotion>,
 }
 
 impl DoorWalkOpts<'_> {
-    fn attacked(self, s: &SharedState) -> bool {
-        self.stop_on_attack_after
-            .is_some_and(|n| s.self_attacked_count() != n)
+    fn stop_reason(self, s: &SharedState) -> Option<LostReason> {
+        self.stop_after.reason(s)
+    }
+
+    fn interrupted(self, s: &SharedState) -> bool {
+        self.stop_reason(s).is_some()
     }
 
     fn expired(self, now: Instant) -> bool {
@@ -969,7 +1020,7 @@ async fn open_blocking_door_with(
         }
         let (world_cache, from, floor) = {
             let s = state.lock().await;
-            if opts.attacked(&s) {
+            if opts.interrupted(&s) {
                 return DoorAttempt::Aborted;
             }
             let Some(player) = s.self_player.as_ref() else {
@@ -1082,7 +1133,7 @@ async fn approach_and_toggle(
             }
             let (world_cache, from, floor) = {
                 let s = state.lock().await;
-                if opts.attacked(&s) {
+                if opts.interrupted(&s) {
                     return Probe::Aborted;
                 }
                 let Some(player) = s.self_player.as_ref() else {
@@ -1101,7 +1152,7 @@ async fn approach_and_toggle(
             let is_final = PlanarDelta::xz(leg.0, leg.1, side.0, side.1).dist <= 0.1;
             let id = {
                 let mut s = state.lock().await;
-                if opts.attacked(&s) {
+                if opts.interrupted(&s) {
                     return Probe::Aborted;
                 }
                 let Ok(id) = s
@@ -1127,7 +1178,7 @@ async fn approach_and_toggle(
                 if let Some(warned) = warned_no_potion.as_deref_mut() {
                     try_auto_drink_potion(&mut s, opts.auto_potion, warned).await;
                 }
-                if s.move_request_id != id || opts.attacked(&s) {
+                if s.move_request_id != id || opts.interrupted(&s) {
                     return Probe::Aborted;
                 }
                 if s.world_cache.read().unwrap().is_door_open(&door.door) {
@@ -1293,7 +1344,7 @@ async fn open_shortcut_door(
         background,
         sprint,
         deadline: None,
-        stop_on_attack_after: None,
+        stop_after: StopAfter::default(),
         auto_potion: None,
     };
     let toggled = matches!(
@@ -1979,17 +2030,17 @@ mod tests {
         });
 
         assert_eq!(
-            walk_stopping_on_attack(
+            walk_configured(
                 &state,
                 &WalkTo::Place {
                     x: 20.0,
                     z: 0.0,
                     floor: 0,
                 },
-                false,
-                None,
-                true,
-                None,
+                WalkConfig {
+                    stop_on_attack: true,
+                    ..Default::default()
+                },
             )
             .await,
             Walked::Lost(LostReason::Attacked)
@@ -2166,17 +2217,17 @@ mod tests {
 
         let potion = AutoPotion::new(Some(60), None);
         assert_eq!(
-            walk_stopping_on_attack(
+            walk_with(
                 &state,
                 &WalkTo::Place {
                     x: 20.0,
                     z: 0.0,
                     floor: 0,
                 },
-                false,
-                None,
-                false,
-                potion.as_ref(),
+                WalkOpts {
+                    auto_potion: potion.as_ref(),
+                    ..Default::default()
+                },
             )
             .await,
             Walked::Arrived
@@ -2210,17 +2261,17 @@ mod tests {
 
         let potion = AutoPotion::new(Some(60), None);
         assert_eq!(
-            walk_stopping_on_attack(
+            walk_with(
                 &state,
                 &WalkTo::Place {
                     x: 10.0,
                     z: 0.0,
                     floor: 0,
                 },
-                false,
-                None,
-                false,
-                potion.as_ref(),
+                WalkOpts {
+                    auto_potion: potion.as_ref(),
+                    ..Default::default()
+                },
             )
             .await,
             Walked::Arrived
@@ -2234,5 +2285,74 @@ mod tests {
             .filter(|msg| msg.starts_with("[AutoPotion]"))
             .count();
         assert_eq!(warnings, 1, "expected a single empty-potion warning");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn walk_with_stop_on_aggro_stops_when_monster_starts_chasing_before_hitting() {
+        let (mut s, mut rx) = test_state();
+        let player = test_player(0.0, 0.0);
+        let player_id = player.id;
+        s.self_player_id = Some(player_id);
+        s.self_player = Some(player);
+        let mut gob = monster("m9");
+        gob.monster_type = "goblin".into();
+        gob.position = p(12.0, 0.0, 0.0);
+        s.nearby_monsters.insert("m9".into(), gob);
+        let state = Arc::new(Mutex::new(s));
+
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected initial PlayerMoveGoal");
+            };
+            {
+                let mut s = driver.lock().await;
+                s.push_event(move_progress(request_id, 5.0, MoveStatus::Moving));
+                s.push_event(ServerMessage::MonsterMoved {
+                    monster_id: "m9".into(),
+                    position: p(11.0, 0.0, 0.0),
+                    rotation: 0.0,
+                    state: onlinerpg_shared::MonsterState::Run,
+                    target_position: p(5.0, 0.0, 0.0),
+                    chasing: Some(onlinerpg_shared::monster_ai::ChaseAim {
+                        player_id,
+                        stop_range: 1.5,
+                    }),
+                });
+            }
+            let stop = rx.recv().await;
+            assert!(
+                matches!(stop, Some(ClientMessage::PlayerMoveStop { .. })),
+                "expected PlayerMoveStop after aggro, got {stop:?}"
+            );
+        });
+
+        assert_eq!(
+            walk_configured(
+                &state,
+                &WalkTo::Place {
+                    x: 20.0,
+                    z: 0.0,
+                    floor: 0,
+                },
+                WalkConfig {
+                    stop_on_aggro: true,
+                    ..Default::default()
+                },
+            )
+            .await,
+            Walked::Lost(LostReason::Aggroed)
+        );
+        task.await.unwrap();
+        let mut s = state.lock().await;
+        assert_eq!(s.last_aggro_label().as_deref(), Some("Goblin [m9]"));
+        let aggro_events: Vec<_> = s
+            .drain_agent_events()
+            .into_iter()
+            .filter(|e| e.starts_with("[MonsterAggro]"))
+            .collect();
+        assert_eq!(aggro_events.len(), 1, "{aggro_events:?}");
+        assert!(aggro_events[0].contains("Goblin [m9]"), "{aggro_events:?}");
+        assert!(aggro_events[0].contains("6m away"), "{aggro_events:?}");
     }
 }

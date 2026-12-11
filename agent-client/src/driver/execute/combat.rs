@@ -8,7 +8,7 @@ use crate::state::SharedState;
 use super::super::action::{attack_command, AgentAbility, AgentAction};
 use super::super::combat::{no_ammo_note, walk_chase, ChaseResult};
 use super::super::skill_dodge::AutoPotion;
-use super::super::walk::{LostReason, WalkTo};
+use super::super::walk::{LostReason, StopAfter, WalkTo};
 use super::{send_or_log, wait_for_answer, TurnCtx};
 
 pub(super) async fn try_handle(
@@ -52,6 +52,7 @@ pub(super) async fn try_handle(
                 state,
                 &WalkTo::Monster(&resolved_id),
                 *sprint,
+                StopAfter::default(),
                 auto_potion.as_ref(),
             )
             .await
@@ -135,7 +136,10 @@ pub(super) fn unreachable_note(monster_id: &str, loss: &LostReason) -> String {
             "[Unreachable] No route leads to monster {monster_id} from here — it is \
              behind walls or on another floor. Pick a reachable monster."
         ),
-        LostReason::LockedDoor | LostReason::Attacked | LostReason::Desynced => format!(
+        LostReason::LockedDoor
+        | LostReason::Attacked
+        | LostReason::Aggroed
+        | LostReason::Desynced => format!(
             "[Unreachable] You could not reach monster {monster_id} — {}. Move first, or \
              pick a different target.",
             loss.clause()

@@ -108,6 +108,9 @@ pub(in crate::driver) enum AgentAction {
         /// Stop moving immediately if a monster attacks you on the way.
         #[serde(default)]
         stop_on_attack: bool,
+        /// Stop moving immediately if a monster notices you and starts chasing on the way.
+        #[serde(default)]
+        stop_on_aggro: bool,
         #[serde(default)]
         then_attack_nearest: bool,
         #[serde(default, alias = "heal_hp_percent", alias = "auto_potion_hp_percent")]

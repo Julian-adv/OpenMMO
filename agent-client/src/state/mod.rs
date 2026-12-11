@@ -582,8 +582,11 @@ pub struct SharedState {
     /// LLM reacts mid-walk instead of at the next scheduled turn.
     sighted_pois: HashSet<String>,
     combat_monsters: HashMap<String, (tokio::time::Instant, bool)>,
+    monster_chasing: HashMap<String, PlayerId>,
     self_attacked_count: u64,
     last_attacker_id: Option<String>,
+    self_aggroed_count: u64,
+    last_aggro_id: Option<String>,
     /// Synthetic agent-side events (e.g. "player appeared nearby")
     agent_events: Vec<String>,
     /// Quote what other players and NPCs wrote (see `player_words`).
@@ -840,8 +843,11 @@ impl SharedState {
             bad_song_title_refused: false,
             sighted_pois: HashSet::new(),
             combat_monsters: HashMap::new(),
+            monster_chasing: HashMap::new(),
             self_attacked_count: 0,
             last_attacker_id: None,
+            self_aggroed_count: 0,
+            last_aggro_id: None,
             agent_events: Vec::new(),
             quote_player_text: false,
             self_pose_echoes: 0,

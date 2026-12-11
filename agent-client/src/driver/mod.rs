@@ -48,7 +48,7 @@ pub use skill_dodge::{
     try_auto_drink_potion, wait_for_combat_tick, AutoPotion, SkillReaction, SkillReactionOutcome,
     SkillReactions,
 };
-pub use walk::{walk, walk_stopping_on_attack, LostReason, WalkTo, Walked};
+pub use walk::{walk, walk_configured, LostReason, WalkConfig, WalkTo, Walked};
 
 use std::collections::HashSet;
 use std::sync::Arc;

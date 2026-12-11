@@ -228,10 +228,12 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   them. A key on the ground is the most important thing in the dungeon — pick
   it up before anything else. The world state says which key you need and
   whether you have it. Add "stop_on_attack": true to stop as soon as a monster
-  attacks you on the way:
+  attacks you on the way, or "stop_on_aggro": true to stop as soon as a monster
+  notices you and starts chasing (before it reaches you):
   {"type": "move", "depth": 2, "stop_on_attack": true}
+  {"type": "move", "x": 10.0, "z": -5.0, "stop_on_aggro": true}
   Add "then_attack_nearest": true to immediately fight the nearest living monster
-  on arrival (or your attacker if stopped by an attack):
+  on arrival (or the monster that attacked or aggroed you if stopped early):
   {"type": "move", "depth": 2, "then_attack_nearest": true}
   Add "potion_hp_percent" (and optional "potion") to drink healing potions
   automatically while moving whenever HP drops below that share, without

@@ -362,8 +362,16 @@ impl SharedState {
     pub(crate) fn adopt_floor_level(&mut self, floor_level: i8) {
         if self.self_floor_level != floor_level {
             self.recent_monsters.clear();
+            self.monster_chasing.clear();
         }
         self.self_floor_level = floor_level;
+    }
+
+    pub(super) fn clear_combat_tracking(&mut self) {
+        self.combat_monsters.clear();
+        self.monster_chasing.clear();
+        self.last_attacker_id = None;
+        self.last_aggro_id = None;
     }
 
     /// Clear the monster, pending movement, and sighting on every removal path.
@@ -372,6 +380,8 @@ impl SharedState {
         id: &str,
     ) -> Option<(String, onlinerpg_shared::Monster)> {
         let removed = self.nearby_monsters.remove_entry(id);
+        self.combat_monsters.remove(id);
+        self.monster_chasing.remove(id);
         self.latest_monster_moves.remove(id);
         self.sighted_pois.remove(&format!("m:{id}"));
         removed
@@ -379,9 +389,8 @@ impl SharedState {
 
     /// Relocation invalidates any active walk.
     pub(super) fn relocate_self(&mut self, position: Position, rotation: f32, floor_level: i8) {
-        self.combat_monsters.clear();
+        self.clear_combat_tracking();
         self.recent_monsters.clear();
-        self.last_attacker_id = None;
         self.apply_move_progress(position, rotation, floor_level);
         self.invalidate_position();
         self.teleport_pending_until = None;

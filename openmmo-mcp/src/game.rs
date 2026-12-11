@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use agent_client::driver::{
     adventurer_actions, combat_stop_reason, execute_skill_reaction, format_event,
     next_threatening_skill, parse_attack_action, parse_move_then_attack, parse_skill_reactions,
-    run_actions, tick_combat, try_auto_drink_potion, wait_for_combat_tick, walk_stopping_on_attack,
+    run_actions, tick_combat, try_auto_drink_potion, wait_for_combat_tick, walk_configured,
     AutoPotion, LostReason, ParsedAttackAction, ParsedMoveThenAttack, SkillReaction,
-    SkillReactionOutcome, SkillReactions, WalkTo, Walked,
+    SkillReactionOutcome, SkillReactions, WalkConfig, WalkTo, Walked,
 };
 use agent_client::dungeon::Dungeon;
 use agent_client::google_auth::{
@@ -493,6 +493,7 @@ pub struct AttackOptions {
 pub struct WalkOptions {
     pub storey: Option<i32>,
     pub stop_on_attack: bool,
+    pub stop_on_aggro: bool,
     pub sprint: Option<bool>,
     pub then_attack_nearest: bool,
     pub auto_potion: Option<AutoPotion>,
@@ -1401,19 +1402,22 @@ impl Game {
             .await
             .resolve_goal(x, z, opts.storey)
             .map_err(|why| anyhow::anyhow!("you cannot go to ({x:.1}, {z:.1}): {why}"))?;
-        let outcome = walk_stopping_on_attack(
+        let outcome = walk_configured(
             &state,
             &WalkTo::Place { x, z, floor },
-            false,
-            opts.sprint,
-            opts.stop_on_attack,
-            opts.auto_potion.as_ref(),
+            WalkConfig {
+                sprint: opts.sprint,
+                stop_on_attack: opts.stop_on_attack,
+                stop_on_aggro: opts.stop_on_aggro,
+                auto_potion: opts.auto_potion.as_ref(),
+                ..Default::default()
+            },
         )
         .await;
         if opts.then_attack_nearest
             && matches!(
                 outcome,
-                Walked::Arrived | Walked::Lost(LostReason::Attacked)
+                Walked::Arrived | Walked::Lost(LostReason::Attacked | LostReason::Aggroed)
             )
         {
             let target = state.lock().await.nearest_combat_target();
@@ -1433,11 +1437,7 @@ impl Game {
         let mut s = state.lock().await;
         let summary: std::borrow::Cow<'static, str> = match outcome {
             Walked::Arrived => "Arrived.".into(),
-            Walked::Lost(LostReason::Attacked) => match s.last_attacker_label() {
-                Some(who) => format!("Stopped: you were attacked by {who}.").into(),
-                None => format!("Stopped: {}.", LostReason::Attacked.clause()).into(),
-            },
-            Walked::Lost(reason) => format!("Stopped: {}.", reason.clause()).into(),
+            Walked::Lost(reason) => format!("Stopped: {}.", reason.clause_for(&s)).into(),
             Walked::Error => "Stopped: the move could not be sent.".into(),
         };
         Ok(Self::report_locked(&mut s, &summary))

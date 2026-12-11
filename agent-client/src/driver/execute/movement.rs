@@ -10,7 +10,7 @@ use super::super::action::{resolve_move_goal, AgentAction, GoalError, MoveBasis}
 use super::super::combat::{follow_player, no_ammo_note, walk_chase, walk_to_point, ChaseResult};
 use super::super::movement::{execute_move_with, MoveResult};
 use super::super::skill_dodge::AutoPotion;
-use super::super::walk::{LostReason, WalkOpts, WalkTo};
+use super::super::walk::{LostReason, StopAfter, WalkOpts, WalkTo};
 use super::combat::unreachable_note;
 use super::items::{approach_beside, pick_chest, Approach};
 use super::{send_or_log, wait_for_answer, TurnCtx};
@@ -160,7 +160,6 @@ enum MovePlan {
         name: Option<String>,
         goal: (f32, f32),
         floor: u8,
-        stop_after: Option<u64>,
     },
     Aborted,
 }
@@ -177,6 +176,7 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
         floor,
         sprint,
         stop_on_attack,
+        stop_on_aggro,
         then_attack_nearest,
         potion_hp_percent,
         potion,
@@ -186,13 +186,15 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
     };
     let sprint = *sprint;
     let stop_on_attack = *stop_on_attack;
+    let stop_on_aggro = *stop_on_aggro;
     let then_attack_nearest = *then_attack_nearest;
     let auto_potion = AutoPotion::new(*potion_hp_percent, potion.as_deref());
     let named = target.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    let (start_floor, plan) = {
+    let (start_floor, stop_after, plan) = {
         let mut s = state.lock().await;
         let start_floor = then_attack_nearest.then_some(s.self_floor_level);
+        let stop_after = StopAfter::snapshot(&s, stop_on_attack, stop_on_aggro);
         let resolved = match named {
             Some(name) => match s.resolve_move_target(name) {
                 Ok(t) => Some(t),
@@ -250,12 +252,10 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                     MovePlan::Aborted
                 } else {
                     let goal = s.walkable_near(x, z, floor);
-                    let stop_after = stop_on_attack.then_some(s.self_attacked_count());
                     MovePlan::Walk {
                         name: Some(name),
                         goal,
                         floor,
-                        stop_after,
                     }
                 }
             }
@@ -271,7 +271,6 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                             name: None,
                             goal: (cx, cz),
                             floor: path_floor,
-                            stop_after: stop_on_attack.then_some(s.self_attacked_count()),
                         },
                         Err(why) => {
                             warn!("move: refused ({gx:.1}, {gz:.1}) floor {floor:?}: {why}");
@@ -303,7 +302,7 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                 }
             }
         };
-        (start_floor, plan)
+        (start_floor, stop_after, plan)
     };
 
     let reached_for_combat = match plan {
@@ -316,6 +315,7 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                     named: id.as_deref(),
                     sprint,
                     stop_on_attack,
+                    stop_on_aggro,
                     emit_events: true,
                     auto_potion: auto_potion.as_ref(),
                 },
@@ -323,7 +323,15 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
             .await
         }
         MovePlan::Character { id, name } => {
-            match walk_chase(state, &WalkTo::Character(&id), sprint, auto_potion.as_ref()).await {
+            match walk_chase(
+                state,
+                &WalkTo::Character(&id),
+                sprint,
+                stop_after,
+                auto_potion.as_ref(),
+            )
+            .await
+            {
                 ChaseResult::InRange => {
                     info!("Agent walked up to {name}");
                     let mut s = state.lock().await;
@@ -335,6 +343,11 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                          right next to them. No further movement is needed to interact.",
                         id.get()
                     ));
+                    true
+                }
+                ChaseResult::Lost(reason @ (LostReason::Attacked | LostReason::Aggroed)) => {
+                    let mut s = state.lock().await;
+                    push_combat_stop(&mut s, &format!("on the way to {name}"), reason);
                     true
                 }
                 ChaseResult::Lost(loss) => {
@@ -361,7 +374,15 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
             }
         }
         MovePlan::Monster { id } => {
-            match walk_chase(state, &WalkTo::Monster(&id), sprint, auto_potion.as_ref()).await {
+            match walk_chase(
+                state,
+                &WalkTo::Monster(&id),
+                sprint,
+                stop_after,
+                auto_potion.as_ref(),
+            )
+            .await
+            {
                 ChaseResult::InRange => {
                     info!("Agent walked up to monster {id}");
                     let mut s = state.lock().await;
@@ -372,6 +393,11 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                         "[Arrived] You stand within striking distance of {id}. \
                          Attack it with {{\"type\": \"attack\", \"target\": \"{id}\"}}."
                     ));
+                    true
+                }
+                ChaseResult::Lost(reason @ (LostReason::Attacked | LostReason::Aggroed)) => {
+                    let mut s = state.lock().await;
+                    push_combat_stop(&mut s, &format!("on the way to {id}"), reason);
                     true
                 }
                 ChaseResult::Lost(loss) => {
@@ -396,6 +422,7 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                 state,
                 &WalkTo::GroundItem(instance_id),
                 sprint,
+                stop_after,
                 auto_potion.as_ref(),
             )
             .await
@@ -407,6 +434,11 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
                          Take it with {{\"type\": \"pickup\", \"target\": \
                          {instance_id}}}."
                     ));
+                    true
+                }
+                ChaseResult::Lost(reason @ (LostReason::Attacked | LostReason::Aggroed)) => {
+                    let mut s = state.lock().await;
+                    push_combat_stop(&mut s, &format!("on the way to {name}"), reason);
                     true
                 }
                 ChaseResult::Lost(loss) => {
@@ -425,22 +457,28 @@ async fn handle_move(state: &Arc<Mutex<SharedState>>, action: &AgentAction, ctx:
             }
         }
         MovePlan::Sighting { approach, what } => {
-            walk_to_sighting(state, approach, &what, sprint, auto_potion.as_ref()).await
+            walk_to_sighting(
+                state,
+                approach,
+                &what,
+                sprint,
+                stop_after,
+                auto_potion.as_ref(),
+            )
+            .await
         }
-        MovePlan::Walk {
-            name,
-            goal,
-            floor,
-            stop_after,
-        } => {
+        MovePlan::Walk { name, goal, floor } => {
             execute_move_and_report(
                 state,
                 name.as_deref(),
                 goal,
                 floor,
-                sprint,
-                stop_after,
-                auto_potion.as_ref(),
+                WalkOpts {
+                    sprint,
+                    stop_after,
+                    auto_potion: auto_potion.as_ref(),
+                    ..Default::default()
+                },
             )
             .await
         }
@@ -511,12 +549,11 @@ async fn target_moved(
     was.dist_xz_sq(&now) > FOLLOW_PROGRESS_M * FOLLOW_PROGRESS_M
 }
 
-fn push_attack_stop(s: &mut SharedState, place: &str) {
-    let note = match s.last_attacker_label() {
-        Some(attacker) => format!("[MoveStopped] Stopped {place} because {attacker} attacked you."),
-        None => format!("[MoveStopped] Stopped {place} because you were attacked."),
-    };
-    s.push_agent_event(note);
+fn push_combat_stop(s: &mut SharedState, place: &str, reason: LostReason) {
+    s.push_agent_event(format!(
+        "[MoveStopped] Stopped {place} because {}.",
+        reason.clause_for(s)
+    ));
 }
 
 async fn execute_move_and_report(
@@ -524,9 +561,7 @@ async fn execute_move_and_report(
     name: Option<&str>,
     (gx, gz): (f32, f32),
     floor: u8,
-    sprint: Option<bool>,
-    stop_after: Option<u64>,
-    auto_potion: Option<&AutoPotion>,
+    opts: WalkOpts<'_>,
 ) -> bool {
     let coords = format!("({gx:.1}, {gz:.1})");
     let dest = name.unwrap_or(&coords);
@@ -534,20 +569,7 @@ async fn execute_move_and_report(
         Some(n) => std::borrow::Cow::Owned(format!("{n} {coords}")),
         None => std::borrow::Cow::Borrowed(coords.as_str()),
     };
-    match execute_move_with(
-        state,
-        gx,
-        gz,
-        floor,
-        WalkOpts {
-            sprint,
-            stop_on_attack_after: stop_after,
-            auto_potion,
-            ..Default::default()
-        },
-    )
-    .await
-    {
+    match execute_move_with(state, gx, gz, floor, opts).await {
         MoveResult::Arrived => {
             info!("Agent arrived at {arrived_dest}");
             let mut s = state.lock().await;
@@ -556,9 +578,9 @@ async fn execute_move_and_report(
             ));
             true
         }
-        MoveResult::Blocked(LostReason::Attacked) => {
+        MoveResult::Blocked(reason @ (LostReason::Attacked | LostReason::Aggroed)) => {
             let mut s = state.lock().await;
-            push_attack_stop(&mut s, &format!("on the way to {dest}"));
+            push_combat_stop(&mut s, &format!("on the way to {dest}"), reason);
             true
         }
         MoveResult::Blocked(reason) => {
@@ -659,6 +681,7 @@ async fn walk_to_sighting(
     approach: Option<Approach>,
     what: &str,
     sprint: Option<bool>,
+    stop_after: StopAfter,
     auto_potion: Option<&AutoPotion>,
 ) -> bool {
     let Some((pos, floor, range)) = approach else {
@@ -668,7 +691,7 @@ async fn walk_to_sighting(
         ));
         return false;
     };
-    let (reached, outcome) = match walk_chase(
+    match walk_chase(
         state,
         &WalkTo::Point {
             pos,
@@ -676,22 +699,37 @@ async fn walk_to_sighting(
             arrive_range: range,
         },
         sprint,
+        stop_after,
         auto_potion,
     )
     .await
     {
-        ChaseResult::InRange => (true, format!("[Arrived] You stand next to {what}.")),
-        ChaseResult::Lost(loss) => (
-            false,
-            format!("[MoveFailed] You did not reach {what} — {}.", loss.clause()),
-        ),
-        ChaseResult::Error => (
-            false,
-            format!("[MoveFailed] Something went wrong walking to {what}."),
-        ),
-    };
-    state.lock().await.push_agent_event(outcome);
-    reached
+        ChaseResult::InRange => {
+            state
+                .lock()
+                .await
+                .push_agent_event(format!("[Arrived] You stand next to {what}."));
+            true
+        }
+        ChaseResult::Lost(reason @ (LostReason::Attacked | LostReason::Aggroed)) => {
+            let mut s = state.lock().await;
+            push_combat_stop(&mut s, &format!("on the way to {what}"), reason);
+            true
+        }
+        ChaseResult::Lost(loss) => {
+            state.lock().await.push_agent_event(format!(
+                "[MoveFailed] You did not reach {what} — {}.",
+                loss.clause()
+            ));
+            false
+        }
+        ChaseResult::Error => {
+            state.lock().await.push_agent_event(format!(
+                "[MoveFailed] Something went wrong walking to {what}."
+            ));
+            false
+        }
+    }
 }
 
 pub(super) fn stopped_short_note(
@@ -715,6 +753,7 @@ struct DungeonMove<'a> {
     named: Option<&'a str>,
     sprint: Option<bool>,
     stop_on_attack: bool,
+    stop_on_aggro: bool,
     emit_events: bool,
     auto_potion: Option<&'a AutoPotion>,
 }
@@ -734,6 +773,7 @@ pub(in crate::driver) async fn escort_to_dungeon_floor(
             named,
             sprint,
             stop_on_attack: false,
+            stop_on_aggro: false,
             emit_events: false,
             auto_potion: None,
         },
@@ -744,7 +784,7 @@ pub(in crate::driver) async fn escort_to_dungeon_floor(
 async fn move_to_dungeon_floor(state: &Arc<Mutex<SharedState>>, req: DungeonMove<'_>) -> bool {
     matches!(
         move_to_dungeon_floor_inner(state, req).await.0,
-        MoveResult::Arrived | MoveResult::Blocked(LostReason::Attacked)
+        MoveResult::Arrived | MoveResult::Blocked(LostReason::Attacked | LostReason::Aggroed)
     )
 }
 
@@ -758,6 +798,7 @@ async fn move_to_dungeon_floor_inner(
         named,
         sprint,
         stop_on_attack,
+        stop_on_aggro,
         emit_events,
         auto_potion,
     } = req;
@@ -838,7 +879,7 @@ async fn move_to_dungeon_floor_inner(
             );
         }
         s.request_dungeon_doors_here();
-        let stop_after = stop_on_attack.then_some(s.self_attacked_count());
+        let stop_after = StopAfter::snapshot(&s, stop_on_attack, stop_on_aggro);
         (dungeon, outside, floor_level, stop_after)
     };
     let dungeon_name = (!emit_events).then(|| dungeon.name.clone());
@@ -864,7 +905,7 @@ async fn move_to_dungeon_floor_inner(
                 floor,
                 WalkOpts {
                     sprint,
-                    stop_on_attack_after: stop_after,
+                    stop_after,
                     auto_potion,
                     warned_no_potion: Some(&mut warned_no_potion),
                     ..Default::default()
@@ -872,11 +913,11 @@ async fn move_to_dungeon_floor_inner(
             )
             .await
             {
-                MoveResult::Blocked(LostReason::Attacked) => {
+                MoveResult::Blocked(reason @ (LostReason::Attacked | LostReason::Aggroed)) => {
                     if emit_events {
-                        push_dungeon_attack_stop(state, &dungeon.name).await;
+                        push_dungeon_combat_stop(state, &dungeon.name, reason).await;
                     }
-                    return (MoveResult::Blocked(LostReason::Attacked), dungeon_name);
+                    return (MoveResult::Blocked(reason), dungeon_name);
                 }
                 MoveResult::Blocked(reason) => {
                     if emit_events || reason != LostReason::LockedDoor {
@@ -945,7 +986,7 @@ async fn move_to_dungeon_floor_inner(
             floor,
             WalkOpts {
                 sprint,
-                stop_on_attack_after: stop_after,
+                stop_after,
                 auto_potion,
                 warned_no_potion: Some(&mut warned_no_potion),
                 ..Default::default()
@@ -976,7 +1017,7 @@ async fn move_to_dungeon_floor_inner(
                 dungeon.passability_floor(depth),
                 WalkOpts {
                     sprint,
-                    stop_on_attack_after: stop_after,
+                    stop_after,
                     auto_potion,
                     warned_no_potion: Some(&mut warned_no_potion),
                     ..Default::default()
@@ -990,9 +1031,9 @@ async fn move_to_dungeon_floor_inner(
             info!("Agent reached {} floor {depth}", dungeon.name);
             emit_events.then(|| format!("[Arrived] You are on floor {depth} of {}.", dungeon.name))
         }
-        MoveResult::Blocked(LostReason::Attacked) => {
+        MoveResult::Blocked(reason @ (LostReason::Attacked | LostReason::Aggroed)) => {
             if emit_events {
-                push_dungeon_attack_stop(state, &dungeon.name).await;
+                push_dungeon_combat_stop(state, &dungeon.name, reason).await;
             }
             None
         }
@@ -1025,14 +1066,18 @@ async fn move_to_dungeon_floor_inner(
     (final_result, dungeon_name)
 }
 
-async fn push_dungeon_attack_stop(state: &Arc<Mutex<SharedState>>, dungeon_name: &str) {
+async fn push_dungeon_combat_stop(
+    state: &Arc<Mutex<SharedState>>,
+    dungeon_name: &str,
+    reason: LostReason,
+) {
     let mut s = state.lock().await;
     let place = if s.self_floor_level < 0 {
         format!("on floor {} of {dungeon_name}", s.self_floor_level.abs())
     } else {
         format!("on the way to {dungeon_name}")
     };
-    push_attack_stop(&mut s, &place);
+    push_combat_stop(&mut s, &place, reason);
 }
 
 async fn stand_up(state: &Arc<Mutex<SharedState>>) -> bool {
