@@ -304,7 +304,7 @@
 
 - pet_puppy.png / pet_kitten.png / pet_bunny.png (펫 아이콘) — Pillow로 절차적으로 자체 제작, 2026-12-11.
   외부 이미지·AI 생성물 없음. 프로젝트 자체 에셋으로 저장소 라이선스를 따른다.
-  512²로 그려 128² RGBA로 줄인 얼굴 아이콘이며 색은 게임 안 펫 모델과 같다.
+  512²로 그려 128² RGBA로 줄인 앉은 모습의 3/4 구도 아이콘이며 색은 게임 안 펫 모델과 같다.
     - 재현: `python tools/build_pet_icons.py`. 바닥 모델은 없다(`worldModel` 비움). 규칙은 [PETS.md](../PETS.md).
 
 - 대물 물고기 5종(`trophy_*`)은 위 Fishing icons의 같은 어종 아이콘을 재사용한다. 새 이미지 생성 없음 (2026-09-09).
