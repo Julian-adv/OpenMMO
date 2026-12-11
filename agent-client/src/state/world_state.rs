@@ -753,6 +753,9 @@ Use the readiness status above. Wait for server success or failure feedback."#,
                 if let Some(shop) = crate::shop_info::shop_line_for(&p.name, index) {
                     lines.push(shop);
                 }
+                if let Some(salon) = crate::salon_info::salon_hint_line_for(&p.name) {
+                    lines.push(salon.to_string());
+                }
             }
         }
 

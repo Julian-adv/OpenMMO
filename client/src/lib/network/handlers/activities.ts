@@ -2,7 +2,11 @@ import { translate, type MessageKey } from '../../i18n'
 import { endMining, noteMiningSwing, setMining } from '../../stores/miningStore'
 import { showPropText } from '../../effects/prop-text-queue'
 import { get } from 'svelte/store'
-import { updatePlayer, reportSkillFailure } from '../../stores/gameStore'
+import {
+  isFocalPlayer,
+  updatePlayer,
+  reportSkillFailure,
+} from '../../stores/gameStore'
 import { remotePlayerManager } from '../../managers/remotePlayerManager'
 import { FishingAnimationName } from '../../types/animations'
 import {
@@ -30,7 +34,7 @@ import {
   removeBobber,
 } from '../../stores/fishingStore'
 import { getItemDef, itemDisplayName } from '../../data/itemDefs'
-import { openSalonFromChair } from '../../stores/salonStore'
+import { openSalonFromChair, salonSession } from '../../stores/salonStore'
 import { currentDungeonDepth } from '../../stores/dungeonStore'
 import {
   startMusicPerformance,
@@ -141,10 +145,12 @@ export const activitiesHandlers: HandlerMap = {
     if (data.object_type !== MUSIC_EMOTE_ANIM) {
       stopPlayerInstrument(data.player_id)
     }
+    if (data.object_type === 'chair' && isFocalPlayer(data.player_id)) {
+      openSalonFromChair()
+    }
     if (isSelfPlayer(data.player_id)) {
       ctx.events.interactionChanged.emit(data)
       if (!data.object_type) emoteStopRequest.set(true)
-      if (data.object_type === 'chair') openSalonFromChair()
       // Our own /emote went to the server unresolved; this broadcast is
       // its reply, the way PlayerMusicStarted starts /play_music.
       if (data.object_type && SLASH_EMOTE_ANIMS.has(data.object_type)) {
@@ -168,6 +174,12 @@ export const activitiesHandlers: HandlerMap = {
         data.object_id
       )
     } else {
+      if (
+        remoteObjectInteractions.get(data.player_id)?.objectType === 'chair' &&
+        isFocalPlayer(data.player_id)
+      ) {
+        salonSession.set(null)
+      }
       remoteObjectInteractions.delete(data.player_id)
       remotePlayerManager.handleStopInteraction(data.player_id)
     }

@@ -1085,3 +1085,56 @@ fn land_account_state_formats_treasury_tax_overdue_and_error() {
         vec!["[LandAccountFailed] Not enough gold."]
     );
 }
+
+#[test]
+fn appearance_change_result_and_odette_world_hint() {
+    use onlinerpg_shared::character::{CharacterAppearance, FaceStyle, HairStyle};
+    use onlinerpg_shared::salon::SalonError;
+
+    let (mut s, _rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me.clone());
+    let mut odette = test_player(1.0, 0.0);
+    odette.id = PlayerId::from(21);
+    odette.name = "Odette".into();
+    odette.is_official_npc = true;
+    s.nearby_players.insert(odette.id, odette);
+
+    let world = s.format_world_state();
+    assert!(
+        world.contains("Salon: face (1g), hair (50s), hair/eye color (20s)"),
+        "{world}"
+    );
+
+    let next = CharacterAppearance {
+        face: FaceStyle::Rugged,
+        hair: HairStyle::WavyBone,
+        ..CharacterAppearance::default()
+    };
+    s.push_event(ServerMessage::PlayerAppearanceChanged {
+        player_id: me.id,
+        appearance: next,
+    });
+    s.push_event(ServerMessage::AppearanceChangeResult {
+        price: 15_000,
+        error: None,
+    });
+    assert_eq!(s.appearance_replies, 1);
+    let events = s.drain_agent_events();
+    assert_eq!(events.len(), 1);
+    assert!(
+        events[0].contains("[Salon] Restyled for 1g 50s (face=rugged, hair=wavy_bone,"),
+        "{events:?}"
+    );
+
+    s.push_event(ServerMessage::AppearanceChangeResult {
+        price: 0,
+        error: Some(SalonError::Asleep),
+    });
+    assert_eq!(s.appearance_replies, 2);
+    assert_eq!(
+        s.drain_agent_events(),
+        vec!["[SalonFailed] The hairdresser is asleep. Come back during the day."]
+    );
+}

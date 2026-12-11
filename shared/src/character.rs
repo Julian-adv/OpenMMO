@@ -33,6 +33,17 @@ pub enum FaceStyle {
 }
 
 impl FaceStyle {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Rugged => "rugged",
+            Self::Ranger => "ranger",
+            Self::Custom => "custom",
+            Self::Elegant => "elegant",
+            Self::Mature => "mature",
+        }
+    }
+
     fn is_female(self) -> bool {
         matches!(self, Self::Custom | Self::Elegant | Self::Mature)
     }
@@ -55,6 +66,21 @@ pub enum HairStyle {
 }
 
 impl HairStyle {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Crop => "crop",
+            Self::WavyBone => "wavy_bone",
+            Self::None => "none",
+            Self::Ranger => "ranger",
+            Self::Bob => "bob",
+            Self::Long => "long",
+            Self::Ponytail => "ponytail",
+            Self::LongBangs => "long_bangs",
+            Self::LongWavy => "long_wavy",
+            Self::Twintail => "twintail",
+        }
+    }
+
     fn is_female(self) -> bool {
         matches!(
             self,
@@ -75,6 +101,14 @@ impl HairStyle {
         }
     }
 
+    pub fn original_color(self) -> AppearanceColor {
+        if self.is_female() {
+            self.texture_color()
+        } else {
+            default_hair_color()
+        }
+    }
+
     /// Mean albedo of the female hair texture, so legacy rows keep their original look.
     fn texture_color(self) -> AppearanceColor {
         AppearanceColor(match self {
@@ -92,10 +126,16 @@ impl HairStyle {
 #[serde(try_from = "String", into = "String")]
 pub struct AppearanceColor(u32);
 
-impl TryFrom<String> for AppearanceColor {
-    type Error = &'static str;
+impl AppearanceColor {
+    pub const fn from_rgb(rgb: u32) -> Self {
+        Self(rgb & 0xff_ffff)
+    }
+}
 
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+impl std::str::FromStr for AppearanceColor {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         value
             .strip_prefix('#')
             .filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -105,17 +145,31 @@ impl TryFrom<String> for AppearanceColor {
     }
 }
 
-impl From<AppearanceColor> for String {
-    fn from(value: AppearanceColor) -> Self {
-        format!("#{:06x}", value.0)
+impl std::fmt::Display for AppearanceColor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{:06x}", self.0)
     }
 }
 
-fn default_hair_color() -> AppearanceColor {
+impl TryFrom<String> for AppearanceColor {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl From<AppearanceColor> for String {
+    fn from(value: AppearanceColor) -> Self {
+        value.to_string()
+    }
+}
+
+const fn default_hair_color() -> AppearanceColor {
     AppearanceColor(0x604332)
 }
 
-fn default_eye_color() -> AppearanceColor {
+const fn default_eye_color() -> AppearanceColor {
     AppearanceColor(0x786545)
 }
 
@@ -149,6 +203,10 @@ impl Default for CharacterAppearance {
 }
 
 impl CharacterAppearance {
+    pub const fn default_eye_color() -> AppearanceColor {
+        default_eye_color()
+    }
+
     /// Whether this class and gender has a body that takes face and hair choices.
     pub fn is_styled(class: &CharacterClass, gender: Gender) -> bool {
         matches!(

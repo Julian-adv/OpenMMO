@@ -2068,3 +2068,108 @@ async fn land_account_actions_validate_amount_require_registrar_and_wait_for_rep
         "{events:?}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn salon_lists_styles_with_descriptions_and_applies_appearance_change() {
+    use onlinerpg_shared::character::{FaceStyle, HairStyle};
+    use onlinerpg_shared::{ClientMessage, PlayerId, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    let my_id = me.id;
+    s.self_player_id = Some(my_id);
+    s.self_player = Some(me);
+    let state = Arc::new(Mutex::new(s));
+
+    let absent = serde_json::json!({"actions": [{"type": "salon"}]}).to_string();
+    handle_response(&state, &absent, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[SalonFailed] Odette (Hairdresser) is not nearby")),
+        "{events:?}"
+    );
+
+    {
+        let mut st = state.lock().await;
+        let mut odette = test_player(2.0, 0.0);
+        odette.id = PlayerId::from(21);
+        odette.name = "Odette".into();
+        odette.is_official_npc = true;
+        st.nearby_players.insert(odette.id, odette);
+    }
+
+    let menu = serde_json::json!({"actions": [{"type": "salon"}]}).to_string();
+    handle_response(&state, &menu, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[Salon] Silver Comb Salon")
+                && e.contains("rugged — broad square jaw")
+                && e.contains("wavy_bone — long center-parted waves")),
+        "{events:?}"
+    );
+
+    let invalid = serde_json::json!({
+        "actions": [{"type": "change_appearance", "hair": "twintail"}]
+    })
+    .to_string();
+    handle_response(&state, &invalid, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[SalonFailed] Unknown hairstyle 'twintail'")),
+        "{events:?}"
+    );
+
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        while let Some(cmd) = rx.recv().await {
+            if let ClientMessage::ChangeAppearance {
+                npc_player_id,
+                appearance,
+            } = cmd
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                let mut st = sim_state.lock().await;
+                st.push_event(ServerMessage::PlayerAppearanceChanged {
+                    player_id: my_id,
+                    appearance,
+                });
+                st.push_event(ServerMessage::AppearanceChangeResult {
+                    price: 17_000,
+                    error: None,
+                });
+                return (npc_player_id, appearance);
+            }
+        }
+        panic!("ChangeAppearance not sent");
+    });
+
+    let restyle = serde_json::json!({
+        "actions": [{
+            "type": "change_appearance",
+            "face": "rugged",
+            "hair": "wavy_bone",
+            "hair_color": "blond"
+        }]
+    })
+    .to_string();
+    handle_response(&state, &restyle, &None, &None, false).await;
+    let (npc_id, appearance) = sim.await.unwrap();
+    assert_eq!(npc_id, PlayerId::from(21));
+    assert_eq!(appearance.face, FaceStyle::Rugged);
+    assert_eq!(appearance.hair, HairStyle::WavyBone);
+    assert_eq!(String::from(appearance.hair_color), "#d9b878");
+
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events.iter().any(|e| e.contains(
+            "[Salon] Restyled for 1g 70s (face=rugged, hair=wavy_bone, hair_color=blond (#d9b878)"
+        )),
+        "{events:?}"
+    );
+}

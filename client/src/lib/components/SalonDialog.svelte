@@ -111,7 +111,7 @@
           <AppearanceFields
             gender={player.gender}
             appearance={draft}
-            disabled={session.pending}
+            disabled={session.pending || watchMode}
             onChange={(appearance) => (draft = appearance)}
           />
         </div>
@@ -148,7 +148,7 @@
       <button type="button" class="secondary" onclick={close}
         >{$t('common.close')}</button
       >
-      {#if styled}
+      {#if styled && !watchMode}
         <button
           type="button"
           class="secondary"
@@ -158,7 +158,7 @@
         <button
           type="button"
           disabled={session.pending || total === 0 || short}
-          onclick={() => !watchMode && draft && requestRestyle(draft)}
+          onclick={() => draft && requestRestyle(draft)}
           >{$t('salon.confirm')}</button
         >
       {/if}

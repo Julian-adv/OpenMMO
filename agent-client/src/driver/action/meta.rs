@@ -33,6 +33,7 @@ impl AgentAction {
             | Self::LandAccount
             | Self::LandDeposit { .. }
             | Self::LandWithdraw { .. }
+            | Self::Salon { .. }
             | Self::Fish { .. }
             | Self::Respawn { .. }
             | Self::Sit { .. }
@@ -283,6 +284,7 @@ impl AgentAction {
             | Self::LandAccount
             | Self::LandDeposit { .. }
             | Self::LandWithdraw { .. }
+            | Self::Salon { .. }
             | Self::Fish { .. }
             | Self::StopFishing
             | Self::Sit { .. }
@@ -409,6 +411,7 @@ impl AgentAction {
             Self::LandAccount => "land_account",
             Self::LandDeposit { .. } => "land_deposit",
             Self::LandWithdraw { .. } => "land_withdraw",
+            Self::Salon { .. } => "salon",
             Self::WatchWork => "watch_work",
             Self::WatchAccept => "watch_accept",
             Self::WatchRack => "watch_rack",

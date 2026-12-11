@@ -41,6 +41,7 @@ impl Roles {
             | "land_account"
             | "land_deposit"
             | "land_withdraw"
+            | "salon"
             | "open_storage_chest"
             | "storage_chest_deposit"
             | "storage_chest_withdraw"
@@ -540,6 +541,18 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "land_account"}
   {"type": "land_deposit", "amount": 20000}
   {"type": "land_withdraw", "amount": 10000}"#,
+    },
+    ActionSpec {
+        names: &["salon"],
+        aliases: &["change_appearance", "restyle", "salon_menu"],
+        doc: r##"- At Silver Comb Salon (Odette, open day), view your current look, prices
+  (face 1g, hair 50s, hair color 20s, eye color 20s), and all face/hairstyle
+  options with descriptions:
+  {"type": "salon"}
+  Change any combination of face, hair, hair_color, or eye_color (preset color
+  names, "original", or "#rrggbb" — charged only for changed parts; aliases:
+  "change_appearance", "restyle"):
+  {"type": "salon", "face": "rugged", "hair": "wavy_bone", "hair_color": "blond", "eye_color": "blue"}"##,
     },
     ActionSpec {
         names: &["watch_work", "watch_accept", "watch_rack"],

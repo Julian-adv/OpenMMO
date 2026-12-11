@@ -290,6 +290,7 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::LandAccount
         | AgentAction::LandDeposit { .. }
         | AgentAction::LandWithdraw { .. }
+        | AgentAction::Salon { .. }
         | AgentAction::Reroll
         | AgentAction::Wait => None,
     }

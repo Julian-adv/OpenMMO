@@ -44,7 +44,11 @@ import { earnedTitles } from '../../stores/titleStore'
 import { titleNameNow } from '../../data/titleDefs'
 import { skillsStore } from '../../stores/skillsStore'
 import { pendingPartySummons } from '../../stores/partyStore'
-import { applySalonResult } from '../../stores/salonStore'
+import {
+  applySalonResult,
+  openSalonFromChair,
+  salonSession,
+} from '../../stores/salonStore'
 import {
   applyBlessResult,
   applyBookmarks,
@@ -405,6 +409,7 @@ export const playerHandlers: HandlerMap = {
     updatePlayer(data.player_id, { appearance: data.appearance })
   },
   AppearanceChangeResult(data) {
+    if (watchMode && !data.error && !get(salonSession)) openSalonFromChair()
     applySalonResult(data)
   },
   Bookmarks(data) {

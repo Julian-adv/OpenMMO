@@ -143,6 +143,24 @@ pub(super) async fn try_handle(
             handle_land_account(state, Some((*amount, false)), action.label()).await;
             return true;
         }
+        AgentAction::Salon {
+            face,
+            hair,
+            hair_color,
+            eye_color,
+        } => {
+            handle_salon(
+                state,
+                &crate::salon_info::SalonRequest {
+                    face: face.as_deref(),
+                    hair: hair.as_deref(),
+                    hair_color: hair_color.as_deref(),
+                    eye_color: eye_color.as_deref(),
+                },
+            )
+            .await;
+            return true;
+        }
         _ => {}
     }
 
@@ -963,7 +981,81 @@ async fn handle_paint_landscape(state: &Arc<Mutex<SharedState>>, args: &PaintLan
     .await;
 }
 
-const LAND_REGISTRAR_REACH_M: f32 = 5.5;
+const OFFICIAL_NPC_REACH_M: f32 = 5.5;
+
+struct OfficialNpc {
+    fail_tag: &'static str,
+    npc_id: &'static str,
+    role_label: &'static str,
+    place_name: &'static str,
+    fallback_name: &'static str,
+}
+
+const LAND_REGISTRAR: OfficialNpc = OfficialNpc {
+    fail_tag: "LandAccountFailed",
+    npc_id: "steward",
+    role_label: "Land Registrar",
+    place_name: "Land Registry",
+    fallback_name: "Aldwin",
+};
+
+const SALON_HAIRDRESSER: OfficialNpc = OfficialNpc {
+    fail_tag: "SalonFailed",
+    npc_id: onlinerpg_shared::salon::HAIRDRESSER,
+    role_label: "Hairdresser",
+    place_name: "Silver Comb Salon",
+    fallback_name: "Odette",
+};
+
+async fn reach_official_npc(
+    state: &Arc<Mutex<SharedState>>,
+    npc: &OfficialNpc,
+) -> Option<onlinerpg_shared::PlayerId> {
+    let found = {
+        let mut s = state.lock().await;
+        match s.nearby_official_npc(npc.npc_id) {
+            Some((id, name, pos)) => {
+                let needs_approach = s.self_player.as_ref().is_some_and(|me| {
+                    crate::geom::PlanarDelta::between(&me.position, &pos).dist
+                        > OFFICIAL_NPC_REACH_M
+                });
+                Some((id, name, needs_approach))
+            }
+            None => {
+                let name = crate::shop_info::npc_by_id(npc.npc_id)
+                    .map(|n| n.npc_name.as_str())
+                    .unwrap_or(npc.fallback_name);
+                s.push_agent_event(format!(
+                    "[{}] {name} ({}) is not nearby — move to \"{}\" first.",
+                    npc.fail_tag, npc.role_label, npc.place_name
+                ));
+                None
+            }
+        }
+    };
+    let (npc_player_id, name, needs_approach) = found?;
+    if needs_approach {
+        if let Some(why) = approach_player(state, &npc_player_id, None)
+            .await
+            .shortfall()
+        {
+            let mut s = state.lock().await;
+            let in_range = s
+                .self_player
+                .as_ref()
+                .zip(s.nearby_players.get(&npc_player_id))
+                .is_some_and(|(me, target)| {
+                    crate::geom::PlanarDelta::between(&me.position, &target.position).dist
+                        <= OFFICIAL_NPC_REACH_M
+                });
+            if !in_range {
+                s.push_agent_event(format!("[{}] Could not reach {name}{why}.", npc.fail_tag));
+                return None;
+            }
+        }
+    }
+    Some(npc_player_id)
+}
 
 async fn handle_land_account(
     state: &Arc<Mutex<SharedState>>,
@@ -979,50 +1071,9 @@ async fn handle_land_account(
             return;
         }
     }
-    let found = {
-        let mut s = state.lock().await;
-        match s.nearby_land_registrar() {
-            Some((id, name, pos)) => {
-                let needs_approach = s.self_player.as_ref().is_some_and(|me| {
-                    crate::geom::PlanarDelta::between(&me.position, &pos).dist
-                        > LAND_REGISTRAR_REACH_M
-                });
-                Some((id, name, needs_approach))
-            }
-            None => {
-                let registrar = crate::shop_info::npc_by_id("steward")
-                    .map(|n| n.npc_name.as_str())
-                    .unwrap_or("Aldwin");
-                s.push_agent_event(format!(
-                    "[LandAccountFailed] {registrar} (Land Registrar) is not nearby — move to \"Land Registry\" first."
-                ));
-                None
-            }
-        }
-    };
-    let Some((merchant_player_id, name, needs_approach)) = found else {
+    let Some(merchant_player_id) = reach_official_npc(state, &LAND_REGISTRAR).await else {
         return;
     };
-    if needs_approach {
-        if let Some(why) = approach_player(state, &merchant_player_id, None)
-            .await
-            .shortfall()
-        {
-            let mut s = state.lock().await;
-            let in_range = s
-                .self_player
-                .as_ref()
-                .zip(s.nearby_players.get(&merchant_player_id))
-                .is_some_and(|(me, npc)| {
-                    crate::geom::PlanarDelta::between(&me.position, &npc.position).dist
-                        <= LAND_REGISTRAR_REACH_M
-                });
-            if !in_range {
-                s.push_agent_event(format!("[LandAccountFailed] Could not reach {name}{why}."));
-                return;
-            }
-        }
-    }
     let cmd = match transfer {
         None => ClientMessage::LandAccount { merchant_player_id },
         Some((amount, true)) => ClientMessage::LandDeposit {
@@ -1038,6 +1089,46 @@ async fn handle_land_account(
         s.land_account_replies
             .wrapping_add(s.system_message_replies)
     })
+    .await;
+}
+
+async fn handle_salon(state: &Arc<Mutex<SharedState>>, req: &crate::salon_info::SalonRequest<'_>) {
+    let Some(npc_player_id) = reach_official_npc(state, &SALON_HAIRDRESSER).await else {
+        return;
+    };
+    if req.is_empty() {
+        let mut s = state.lock().await;
+        if let Some(me) = s.self_player.as_ref() {
+            let menu = crate::salon_info::format_salon_menu(me);
+            s.push_agent_event(menu);
+        }
+        return;
+    }
+    let wanted = {
+        let mut s = state.lock().await;
+        let Some(me) = s.self_player.as_ref() else {
+            return;
+        };
+        match crate::salon_info::apply_salon_request(&me.appearance, &me.class, me.gender, req) {
+            Ok(appearance) => Some(appearance),
+            Err(reason) => {
+                s.push_agent_event(format!("[SalonFailed] {reason}"));
+                None
+            }
+        }
+    };
+    let Some(appearance) = wanted else {
+        return;
+    };
+    send_and_wait(
+        state,
+        ClientMessage::ChangeAppearance {
+            npc_player_id,
+            appearance,
+        },
+        "salon",
+        |s| s.appearance_replies.wrapping_add(s.system_message_replies),
+    )
     .await;
 }
 

@@ -13,6 +13,7 @@ pub mod openai;
 pub mod openrouter;
 pub mod orchestrator;
 pub mod process_group;
+pub mod salon_info;
 pub mod session;
 pub mod shop_info;
 pub mod splat;

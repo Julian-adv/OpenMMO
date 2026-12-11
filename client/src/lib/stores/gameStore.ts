@@ -272,6 +272,11 @@ export const resetGameStore = () => {
 
 const MAX_MESSAGES = 100
 
+let cachedWatchedPlayerId: number | null = null
+watchedPlayerId.subscribe((id) => {
+  cachedWatchedPlayerId = id
+})
+
 export const updatePlayer = (
   playerId: number,
   playerData: Partial<LocalPlayer> | Partial<RemotePlayer>
@@ -287,17 +292,18 @@ export const updatePlayer = (
       if (existingPlayer) {
         state.otherPlayers.set(playerId, { ...existingPlayer, ...playerData })
       }
-      const { health, maxHealth, level } = playerData
       if (
         state.currentPlayer?.id === WATCHER_SELF_ID &&
-        (health ?? maxHealth ?? level) !== undefined &&
-        playerId === get(watchedPlayerId)
+        playerId === cachedWatchedPlayerId
       ) {
-        state.currentPlayer = {
-          ...state.currentPlayer,
-          ...(health !== undefined && { health }),
-          ...(maxHealth !== undefined && { maxHealth }),
-          ...(level !== undefined && { level }),
+        const { health, maxHealth, level, appearance } = playerData
+        if ((health ?? maxHealth ?? level ?? appearance) !== undefined) {
+          const next = { ...state.currentPlayer }
+          if (health !== undefined) next.health = health
+          if (maxHealth !== undefined) next.maxHealth = maxHealth
+          if (level !== undefined) next.level = level
+          if (appearance !== undefined) next.appearance = appearance
+          state.currentPlayer = next
         }
       }
     }
@@ -326,7 +332,8 @@ const addMessageTo = (
 export const isFocalPlayer = (
   playerId: number,
   state: GameState = get(gameStore)
-) => state.currentPlayer?.id === playerId || playerId === get(watchedPlayerId)
+) =>
+  state.currentPlayer?.id === playerId || playerId === cachedWatchedPlayerId
 
 export const addChatMessage = (entry: ChatEntry) =>
   addMessageTo('chatMessages', entry)

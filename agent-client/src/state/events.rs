@@ -1146,6 +1146,30 @@ impl SharedState {
                     me.appearance = *appearance;
                 }
             }
+            ServerMessage::AppearanceChangeResult { price, error } => {
+                self.appearance_replies += 1;
+                if let Some(err) = error {
+                    self.push_agent_event(format!(
+                        "[SalonFailed] {}",
+                        crate::salon_info::salon_error_text(*err)
+                    ));
+                } else {
+                    let mut out = format!(
+                        "[Salon] Restyled for {}",
+                        crate::shop_info::format_price(*price)
+                    );
+                    if let Some(me) = self.self_player.as_ref() {
+                        out.push_str(" (");
+                        crate::salon_info::write_appearance(
+                            &mut out,
+                            &me.appearance.for_character(&me.class, me.gender),
+                        );
+                        out.push(')');
+                    }
+                    out.push('.');
+                    self.push_agent_event(out);
+                }
+            }
             ServerMessage::PlayerFamilyChanged { player_id, family } => {
                 if let Some(p) = self.nearby_players.get_mut(player_id) {
                     p.family = family.clone();

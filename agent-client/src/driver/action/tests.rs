@@ -1698,3 +1698,44 @@ fn land_account_actions_parse_with_aliases_and_string_amounts() {
         );
     }
 }
+
+#[test]
+fn salon_actions_parse_menu_and_change_appearance_aliases() {
+    for json in [
+        r#"{"actions": [{"type": "salon"}]}"#,
+        r#"{"actions": [{"type": "salon_menu"}]}"#,
+    ] {
+        assert!(
+            matches!(
+                parse_single_action(json),
+                AgentAction::Salon {
+                    face: None,
+                    hair: None,
+                    hair_color: None,
+                    eye_color: None
+                }
+            ),
+            "{json}"
+        );
+    }
+
+    for json in [
+        r#"{"actions": [{"type": "change_appearance", "face": "rugged", "hair": "wavy_bone", "hair_color": "blond", "eye_color": "blue"}]}"#,
+        r#"{"actions": [{"type": "restyle", "face_style": "rugged", "hair_style": "wavy_bone", "hair_color": "blond", "eye_color": "blue"}]}"#,
+        r#"{"actions": [{"type": "salon", "face": "rugged", "hairstyle": "wavy_bone", "hair_color": "blond", "eye_color": "blue"}]}"#,
+    ] {
+        let AgentAction::Salon {
+            face,
+            hair,
+            hair_color,
+            eye_color,
+        } = parse_single_action(json)
+        else {
+            panic!("expected Salon for {json}");
+        };
+        assert_eq!(face.as_deref(), Some("rugged"));
+        assert_eq!(hair.as_deref(), Some("wavy_bone"));
+        assert_eq!(hair_color.as_deref(), Some("blond"));
+        assert_eq!(eye_color.as_deref(), Some("blue"));
+    }
+}

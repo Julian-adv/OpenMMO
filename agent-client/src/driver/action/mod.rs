@@ -337,6 +337,22 @@ pub(in crate::driver) enum AgentAction {
         #[serde(alias = "copper", alias = "gold")]
         amount: i64,
     },
+    #[serde(
+        rename = "salon",
+        alias = "change_appearance",
+        alias = "restyle",
+        alias = "salon_menu"
+    )]
+    Salon {
+        #[serde(default, alias = "face_style")]
+        face: Option<String>,
+        #[serde(default, alias = "hair_style", alias = "hairstyle")]
+        hair: Option<String>,
+        #[serde(default)]
+        hair_color: Option<String>,
+        #[serde(default)]
+        eye_color: Option<String>,
+    },
     /// Ask the guard captain for a day's watch work, or for the pay.
     #[serde(rename = "watch_work")]
     WatchWork,
