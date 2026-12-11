@@ -85,48 +85,102 @@ pub struct CodexAppServer {
     fallback: FallbackWindow,
 }
 
+const RECOVERY_PROBES_REQUIRED: u32 = 3;
+const MAX_COOLDOWN_MULTIPLIER: u32 = 3;
+
+#[derive(Default)]
+struct FallbackState {
+    until: Option<Instant>,
+    probe_successes: u32,
+    streak: u32,
+    last_closed: Option<Instant>,
+}
+
 /// Shared by every NPC: one slow turn moves them all to the fallback.
 #[derive(Clone, Default)]
-struct FallbackWindow(Arc<Mutex<Option<Instant>>>);
+struct FallbackWindow(Arc<Mutex<FallbackState>>);
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Window {
     Closed,
     Open,
     Expired,
 }
 
-fn window_at(until: Option<Instant>) -> Window {
-    match until {
-        None => Window::Closed,
-        Some(until) if Instant::now() < until => Window::Open,
-        Some(_) => Window::Expired,
-    }
+#[derive(Debug, PartialEq, Eq)]
+enum ProbeOutcome {
+    Confirming(u32),
+    Closed,
 }
 
 impl FallbackWindow {
     #[cfg(test)]
     fn state(&self) -> Window {
-        window_at(*lock(&self.0))
-    }
-
-    /// Where the next turn goes. Once expired, one caller probes the primary
-    /// while the window holds the others on the fallback for `probe`.
-    fn route(&self, probe: Duration) -> Window {
-        let mut until = lock(&self.0);
-        let window = window_at(*until);
-        if window == Window::Expired {
-            *until = Some(Instant::now() + probe);
+        match lock(&self.0).until {
+            None => Window::Closed,
+            Some(until) if Instant::now() < until => Window::Open,
+            Some(_) => Window::Expired,
         }
-        window
     }
 
-    fn open(&self, cooldown: Duration) {
-        *lock(&self.0) = Some(Instant::now() + cooldown);
+    /// Once expired, one caller probes the primary while others stay on the
+    /// fallback for `probe`.
+    fn route(&self, probe: Duration) -> Window {
+        let mut state = lock(&self.0);
+        let Some(until) = state.until else {
+            return Window::Closed;
+        };
+        let now = Instant::now();
+        if now < until {
+            Window::Open
+        } else {
+            state.until = Some(now + probe);
+            Window::Expired
+        }
+    }
+
+    fn open(&self, base: Duration, route: Window) -> Duration {
+        let now = Instant::now();
+        let mut state = lock(&self.0);
+        if route == Window::Closed && state.until.is_some() {
+            return base.saturating_mul(state.streak.max(1));
+        }
+        let recent_close = state
+            .last_closed
+            .is_some_and(|closed| now.saturating_duration_since(closed) < base);
+        if route == Window::Expired || recent_close {
+            state.streak = (state.streak + 1).min(MAX_COOLDOWN_MULTIPLIER);
+        } else {
+            state.streak = 1;
+        }
+        state.probe_successes = 0;
+        let cooldown = base.saturating_mul(state.streak);
+        state.until = Some(now + cooldown);
+        cooldown
+    }
+
+    fn reset_probe_progress(&self) {
+        lock(&self.0).probe_successes = 0;
+    }
+
+    fn record_probe_success(&self) -> Option<ProbeOutcome> {
+        let now = Instant::now();
+        let mut state = lock(&self.0);
+        state.until?;
+        state.probe_successes += 1;
+        if state.probe_successes >= RECOVERY_PROBES_REQUIRED {
+            state.until = None;
+            state.probe_successes = 0;
+            state.last_closed = Some(now);
+            Some(ProbeOutcome::Closed)
+        } else {
+            state.until = Some(now);
+            Some(ProbeOutcome::Confirming(state.probe_successes))
+        }
     }
 
     fn close(&self) {
-        lock(&self.0).take();
+        *lock(&self.0) = FallbackState::default();
     }
 }
 
@@ -228,23 +282,27 @@ async fn send_with_fallback(
     if route == Window::Open {
         return send_pinned(session, window, spec, prompt, fallback_model, after).await;
     }
-    let primary_won = |text: String| {
-        if route == Window::Expired {
-            window.close();
-            info!(
-                "[{}] Codex {primary_model} answered again; fallback closed",
-                spec.label
-            );
-        }
-        text
-    };
-
     let (overload_tx, mut overloads) = mpsc::unbounded_channel();
     let primary = session.run_turn(spec, prompt, Some(overload_tx));
     tokio::pin!(primary);
     let (primary_error, reason) = tokio::select! {
         result = &mut primary => match result {
-            Ok(text) => return Ok(primary_won(text)),
+            Ok(text) => {
+                if route == Window::Expired {
+                    match window.record_probe_success() {
+                        Some(ProbeOutcome::Closed) => info!(
+                            "[{}] Codex {primary_model} answered {RECOVERY_PROBES_REQUIRED} times in a row; fallback closed",
+                            spec.label
+                        ),
+                        Some(ProbeOutcome::Confirming(succeeded)) => info!(
+                            "[{}] Codex {primary_model} probe {succeeded}/{RECOVERY_PROBES_REQUIRED} succeeded; verifying recovery",
+                            spec.label
+                        ),
+                        None => {}
+                    }
+                }
+                return Ok(text);
+            }
             Err(error) if failed_from_overload(&error) => {
                 (Some(error), "failed with overload".to_string())
             }
@@ -253,6 +311,9 @@ async fn send_with_fallback(
         Some(reason) = overloads.recv() => (None, reason),
         _ = tokio::time::sleep(after) => (None, format!("gave no answer in {}s", after.as_secs())),
     };
+    if route == Window::Expired {
+        window.reset_probe_progress();
+    }
     info!(
         "[{}] Codex {primary_model} {reason}; racing {fallback_model}",
         spec.label
@@ -261,10 +322,12 @@ async fn send_with_fallback(
     let fallback_done = |result: anyhow::Result<String>| {
         match &result {
             Ok(_) => {
-                window.open(Duration::from_secs(config.fallback_cooldown_secs));
+                let cooldown =
+                    window.open(Duration::from_secs(config.fallback_cooldown_secs), route);
                 warn!(
                     "[{}] Codex {primary_model} {reason}; {fallback_model} answered, so every turn uses it for {}s",
-                    spec.label, config.fallback_cooldown_secs
+                    spec.label,
+                    cooldown.as_secs()
                 );
             }
             Err(error) => warn!(
@@ -281,12 +344,12 @@ async fn send_with_fallback(
     }
     tokio::select! {
         result = &mut primary => match result {
-            Ok(text) => Ok(primary_won(text)),
+            Ok(text) => Ok(text),
             Err(error) => fallback_done(backup.await).map_err(|_| error),
         },
         result = &mut backup => match fallback_done(result) {
             Ok(text) => Ok(text),
-            Err(_) => primary.await.map(primary_won),
+            Err(_) => primary.await,
         },
     }
 }
@@ -1037,7 +1100,12 @@ fn thread_start_params(spec: TurnSpec<'_>) -> Value {
                 "image_generation": false,
                 "goals": false,
                 "apps": false,
-                "plugins": false
+                "plugins": false,
+                "sleep_tool": false,
+                "multi_agent": false,
+                "browser_use": false,
+                "computer_use": false,
+                "code_mode_host": false
             },
             "web_search": "disabled"
         }
@@ -1340,7 +1408,16 @@ mod tests {
             assert_eq!(thread["params"]["ephemeral"], false);
             assert_eq!(thread["params"]["sandbox"], "read-only");
             assert_eq!(thread["params"]["approvalPolicy"], "never");
-            assert_eq!(thread["params"]["config"]["features"]["shell_tool"], false);
+            for feature in [
+                "shell_tool",
+                "sleep_tool",
+                "multi_agent",
+                "browser_use",
+                "computer_use",
+                "code_mode_host",
+            ] {
+                assert_eq!(thread["params"]["config"]["features"][feature], false);
+            }
             assert_eq!(thread["params"]["config"]["web_search"], "disabled");
             assert_eq!(thread["params"]["baseInstructions"], "system");
             write_message(
@@ -1769,18 +1846,25 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_window_keeps_turns_on_the_fallback_until_one_probe_succeeds() {
+    async fn the_window_closes_only_after_consecutive_probes_succeed() {
         let (session, mut seen) = scripted(vec![
             (
                 PRIMARY,
                 vec![
                     Act::Hang,
-                    Act::AnswerAfter(Duration::from_secs(1), "primary again"),
+                    Act::AnswerAfter(Duration::from_secs(1), "probe 1"),
+                    Act::AnswerAfter(Duration::from_secs(1), "probe 2"),
+                    Act::AnswerAfter(Duration::from_secs(1), "probe 3"),
                 ],
             ),
             (
                 FALLBACK,
-                vec![Act::Answer("one"), Act::Answer("two"), Act::Answer("held")],
+                vec![
+                    Act::Answer("one"),
+                    Act::Answer("two"),
+                    Act::Answer("held 1"),
+                    Act::Answer("held 2"),
+                ],
             ),
         ]);
         let window = FallbackWindow::default();
@@ -1790,17 +1874,103 @@ mod tests {
         assert_eq!(send(&session, &window, &config).await.unwrap(), "two");
         tokio::time::advance(Duration::from_secs(config.fallback_cooldown_secs)).await;
         assert_eq!(window.state(), Window::Expired);
-        let (probe, held) = tokio::join!(
-            send(&session, &window, &config),
-            send(&session, &window, &config)
-        );
 
-        assert_eq!(probe.unwrap(), "primary again");
-        assert_eq!(held.unwrap(), "held");
-        let mut started = started_models(&mut seen);
-        started[3..].sort();
-        assert_eq!(started, [PRIMARY, FALLBACK, FALLBACK, FALLBACK, PRIMARY]);
+        for (probe_reply, held_reply) in [("probe 1", "held 1"), ("probe 2", "held 2")] {
+            let (probe, held) = tokio::join!(
+                send(&session, &window, &config),
+                send(&session, &window, &config)
+            );
+            assert_eq!(probe.unwrap(), probe_reply);
+            assert_eq!(held.unwrap(), held_reply);
+            assert_eq!(window.state(), Window::Expired);
+        }
+
+        assert_eq!(send(&session, &window, &config).await.unwrap(), "probe 3");
         assert_eq!(window.state(), Window::Closed);
+        let started = started_models(&mut seen);
+        assert_eq!(started.iter().filter(|m| m.as_str() == PRIMARY).count(), 4);
+        assert_eq!(started.iter().filter(|m| m.as_str() == FALLBACK).count(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_probe_resets_progress_and_backs_off_cooldown() {
+        let (session, _seen) = scripted(vec![
+            (
+                PRIMARY,
+                vec![
+                    Act::Hang,
+                    Act::Answer("probe 1"),
+                    Act::Hang,
+                    Act::Hang,
+                    Act::Hang,
+                ],
+            ),
+            (
+                FALLBACK,
+                vec![
+                    Act::Answer("fb 1"),
+                    Act::Answer("fb 2"),
+                    Act::Answer("fb 3"),
+                    Act::Answer("fb 4"),
+                ],
+            ),
+        ]);
+        let window = FallbackWindow::default();
+        let config = CodexConfig::default();
+        let base = Duration::from_secs(config.fallback_cooldown_secs);
+
+        assert_eq!(send(&session, &window, &config).await.unwrap(), "fb 1");
+        tokio::time::advance(base).await;
+        assert_eq!(window.state(), Window::Expired);
+
+        assert_eq!(send(&session, &window, &config).await.unwrap(), "probe 1");
+        assert_eq!(send(&session, &window, &config).await.unwrap(), "fb 2");
+        tokio::time::advance(base).await;
+        assert_eq!(window.state(), Window::Open);
+        tokio::time::advance(base).await;
+        assert_eq!(window.state(), Window::Expired);
+
+        assert_eq!(send(&session, &window, &config).await.unwrap(), "fb 3");
+        tokio::time::advance(base * 2).await;
+        assert_eq!(window.state(), Window::Open);
+        tokio::time::advance(base).await;
+        assert_eq!(window.state(), Window::Expired);
+
+        assert_eq!(send(&session, &window, &config).await.unwrap(), "fb 4");
+        tokio::time::advance(base * 3).await;
+        assert_eq!(window.state(), Window::Expired);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_initial_failures_do_not_double_bump_cooldown_and_healthy_period_resets() {
+        let window = FallbackWindow::default();
+        let base = Duration::from_secs(600);
+        let probe = Duration::from_secs(30);
+        let close_via_probes = |w: &FallbackWindow| {
+            for succeeded in 1..RECOVERY_PROBES_REQUIRED {
+                assert_eq!(w.route(probe), Window::Expired);
+                assert_eq!(
+                    w.record_probe_success(),
+                    Some(ProbeOutcome::Confirming(succeeded))
+                );
+            }
+            assert_eq!(w.route(probe), Window::Expired);
+            assert_eq!(w.record_probe_success(), Some(ProbeOutcome::Closed));
+        };
+
+        assert_eq!(window.open(base, Window::Closed), base);
+        assert_eq!(window.open(base, Window::Closed), base);
+
+        tokio::time::advance(base).await;
+        close_via_probes(&window);
+        assert_eq!(window.record_probe_success(), None);
+        assert_eq!(window.state(), Window::Closed);
+        assert_eq!(window.open(base, Window::Closed), base * 2);
+
+        tokio::time::advance(base * 2).await;
+        close_via_probes(&window);
+        tokio::time::advance(base).await;
+        assert_eq!(window.open(base, Window::Closed), base);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1814,7 +1984,10 @@ mod tests {
         ]);
         let window = FallbackWindow::default();
         let config = CodexConfig::default();
-        window.open(Duration::from_secs(config.fallback_cooldown_secs));
+        window.open(
+            Duration::from_secs(config.fallback_cooldown_secs),
+            Window::Closed,
+        );
         let started = Instant::now();
 
         assert_eq!(
@@ -1831,7 +2004,10 @@ mod tests {
         let (session, mut seen) = scripted(vec![(FALLBACK, vec![Act::Answer("fast")])]);
         let window = FallbackWindow::default();
         let config = CodexConfig::default();
-        window.open(Duration::from_secs(config.fallback_cooldown_secs));
+        window.open(
+            Duration::from_secs(config.fallback_cooldown_secs),
+            Window::Closed,
+        );
 
         assert_eq!(send(&session, &window, &config).await.unwrap(), "fast");
         assert_eq!(started_models(&mut seen), [FALLBACK]);
