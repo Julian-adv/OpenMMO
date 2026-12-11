@@ -155,6 +155,61 @@ fn monster_aggro_event_fires_once_and_look_shows_distance_chasing_and_dormant() 
 }
 
 #[test]
+fn monster_leash_emits_once_when_chasing_monster_walks_back() {
+    use onlinerpg_shared::monster_ai::ChaseAim;
+    use onlinerpg_shared::MonsterState;
+
+    let (mut s, _rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    let my_id = me.id;
+    s.self_player_id = Some(my_id);
+    s.self_player = Some(me);
+
+    let mut barkan = monster("m34");
+    barkan.monster_type = "barkan".into();
+    barkan.position = p(12.0, 0.0, 0.0);
+    s.nearby_monsters.insert("m34".into(), barkan);
+
+    let aim = Some(ChaseAim {
+        player_id: my_id,
+        stop_range: 2.0,
+    });
+    let moved = |x, state, chasing| ServerMessage::MonsterMoved {
+        monster_id: "m34".into(),
+        position: p(x, 0.0, 0.0),
+        rotation: 0.0,
+        state,
+        target_position: p(40.0, 0.0, 0.0),
+        chasing,
+    };
+
+    s.push_event(moved(10.0, MonsterState::Run, aim));
+    let _ = s.drain_agent_events();
+
+    for x in [12.0, 15.0] {
+        s.push_event(moved(x, MonsterState::Walk, None));
+    }
+    let leashes: Vec<_> = s
+        .drain_agent_events()
+        .into_iter()
+        .filter(|e| e.starts_with("[Leash]"))
+        .collect();
+    assert_eq!(leashes.len(), 1, "{leashes:?}");
+    assert!(leashes[0].contains("Barkan [m34]"), "{leashes:?}");
+    assert!(!s.format_world_state().contains("chasing you"));
+
+    for state in [MonsterState::Run, MonsterState::Idle] {
+        s.push_event(moved(14.0, MonsterState::Run, aim));
+        let _ = s.drain_agent_events();
+        s.push_event(moved(16.0, state, None));
+        assert!(s
+            .drain_agent_events()
+            .iter()
+            .all(|e| !e.starts_with("[Leash]")));
+    }
+}
+
+#[test]
 fn fence_visibility_is_shared_without_one_npc_removing_anothers_collision() {
     use onlinerpg_shared::fence::{Fence, FenceAxis, FenceEdge};
     use onlinerpg_shared::pathfinding::is_movement_blocked;

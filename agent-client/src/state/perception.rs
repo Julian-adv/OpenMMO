@@ -89,8 +89,30 @@ impl SharedState {
         chasing: Option<PlayerId>,
     ) {
         let Some(pid) = chasing else {
-            if !matches!(state, MonsterState::Attack | MonsterState::Hit) {
-                self.monster_chasing.remove(monster_id);
+            if self.monster_chasing.is_empty()
+                || matches!(state, MonsterState::Attack | MonsterState::Hit)
+            {
+                return;
+            }
+            let Some(prev) = self.monster_chasing.remove(monster_id) else {
+                return;
+            };
+            if state != MonsterState::Walk
+                || self.self_player_id != Some(prev)
+                || self.dialogue_only()
+                || !self.self_player.as_ref().is_some_and(|me| me.health > 0)
+            {
+                return;
+            }
+            if let Some(m) = self
+                .nearby_monsters
+                .get(monster_id)
+                .filter(|m| live_on_floor(m, self.self_floor_level))
+            {
+                let name = crate::monster_defs::monster_name(&m.monster_type);
+                self.push_ambient_event(format!(
+                    "[Leash] {name} [{monster_id}] broke off pursuit and is walking back."
+                ));
             }
             return;
         };
@@ -100,7 +122,9 @@ impl SharedState {
             .filter(|m| live_on_floor(m, self.self_floor_level))
             .map(|m| m.position)
         else {
-            self.monster_chasing.remove(monster_id);
+            if !self.monster_chasing.is_empty() {
+                self.monster_chasing.remove(monster_id);
+            }
             return;
         };
         let prev = self.set_monster_chasing(monster_id, pid);
