@@ -1504,19 +1504,31 @@ async fn land_tax_inactive_owner_misses_payment_despite_funded_account() {
     let month: i64 = conn
         .query_row("SELECT month FROM land_tax_periods", [], |row| row.get(0))
         .unwrap();
+    let now = crate::auth::unix_now();
+    let cutoff = 16 * crate::game_state::time::REAL_MONTH_DURATION_SECONDS;
     conn.execute("UPDATE land_estates SET treasury=100000, free_months=0", [])
         .unwrap();
     conn.execute(
-        "UPDATE characters SET last_seen_at=0 WHERE id=?1",
-        [character],
+        "UPDATE characters SET last_seen_at=?1 WHERE id=?2",
+        rusqlite::params![now - (cutoff - 60), character],
     )
     .unwrap();
     auth.collect_land_taxes(month + 1, &[]).unwrap();
     let state = auth.land_account(character).unwrap();
-    assert_eq!((state.treasury, state.missed), (100000, 1));
-    assert!(auth
-        .gold_sinks(crate::auth::unix_now() + 3600, 24)
-        .unwrap()
-        .entries
-        .is_empty());
+    assert_eq!((state.treasury, state.missed), (98000, 0));
+
+    conn.execute(
+        "UPDATE characters SET last_seen_at=?1 WHERE id=?2",
+        rusqlite::params![now - (cutoff + 60), character],
+    )
+    .unwrap();
+    auth.collect_land_taxes(month + 2, &[]).unwrap();
+    let state = auth.land_account(character).unwrap();
+    assert_eq!((state.treasury, state.missed), (98000, 1));
+    let sinks = auth.gold_sinks(now + 3600, 24).unwrap();
+    assert_eq!(sinks.entries.len(), 1);
+    assert_eq!(
+        (sinks.entries[0].quantity, sinks.entries[0].gold),
+        (1, 2000)
+    );
 }

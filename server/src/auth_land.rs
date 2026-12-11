@@ -6,6 +6,7 @@ use serde::Serialize;
 
 const WORLD_PLOTS_X: i32 = WORLD_TILES_X * 2;
 pub const LAND_TAX_PER_PLOT: i64 = 2_000;
+pub const LAND_INACTIVE_MONTHS: i64 = 16;
 pub const LAND_FORECLOSURE_MISSED: u32 = 6;
 
 pub(crate) struct EstateCleanup {
@@ -262,24 +263,29 @@ impl AuthService {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
-        let month_seconds = (crate::game_state::time::REAL_DAY_DURATION_SECONDS
-            * onlinerpg_shared::moon::GAME_DAYS_PER_MONTH as f64)
-            as i64;
+        let now = super::unix_now();
+        let month_seconds = crate::game_state::time::REAL_MONTH_DURATION_SECONDS;
+        let inactive_secs = LAND_INACTIVE_MONTHS * month_seconds;
         let mut collected = GoldSinkRecord {
-            timestamp: super::unix_now(),
+            timestamp: now,
             sink: GoldSink::LandTax,
             quantity: 0,
             gold: 0,
         };
+        let mut update_estate = tx.prepare(
+            "UPDATE land_estates SET treasury=?2, missed=?3, free_months=?4 WHERE id=?1",
+        )?;
+        let mut update_period =
+            tx.prepare("UPDATE land_tax_periods SET month=?2 WHERE estate_id=?1")?;
         for (id, account, mut treasury, mut missed, mut free, last, seen, plots) in rows {
             let tax = plots * LAND_TAX_PER_PLOT;
+            let is_online = online_accounts.contains(&account);
             for period in last + 1..=month {
                 if missed >= LAND_FORECLOSURE_MISSED {
                     break;
                 }
-                let inactive = !online_accounts.contains(&account)
-                    && super::unix_now() - (month - period) * month_seconds - seen
-                        > 8 * month_seconds;
+                let inactive =
+                    !is_online && now - (month - period) * month_seconds - seen > inactive_secs;
                 if free > 0 {
                     free -= 1;
                 } else if !inactive && missed == 0 && treasury >= tax {
@@ -290,15 +296,11 @@ impl AuthService {
                     missed = missed.saturating_add(1);
                 }
             }
-            tx.execute(
-                "UPDATE land_estates SET treasury=?2, missed=?3, free_months=?4 WHERE id=?1",
-                params![id, treasury, missed, free],
-            )?;
-            tx.execute(
-                "UPDATE land_tax_periods SET month=?2 WHERE estate_id=?1",
-                params![id, month],
-            )?;
+            update_estate.execute(params![id, treasury, missed, free])?;
+            update_period.execute(params![id, month])?;
         }
+        drop(update_estate);
+        drop(update_period);
         if collected.quantity > 0 {
             Self::write_gold_sinks(&tx, &[collected])?;
         }
