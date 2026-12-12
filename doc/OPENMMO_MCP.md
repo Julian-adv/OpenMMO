@@ -62,6 +62,25 @@ After that, say what you want.
 Every look at the game and every action makes the chat longer. For long sessions, asking for "one thing
 at a time, keep it short" saves usage.
 
+`enter` shows the full view. Subsequent `look` calls show removed lines (-), added lines (+), and new events.
+When only a player’s position changes, `[Move]` gives the latest coordinates. `[PlayerNearby]` is omitted for players already listed in the view.
+The full view refreshes after 20 calls or sooner if the changes would take more space. Use `full=true` to refresh sooner if you lose the previous view.
+Refreshing the view leaves the calling app’s chat history intact.
+
+The MCP initialization instructions introduce Dulunar and local customs.
+After entering, call `info` with `{"topic":"world"}` for history and customs or `{"topic":"people"}` for the town directory.
+Use `{"topic":"Rica"}` or `{"topic":"리카"}` for the same public profile.
+
+After entering, `look` shows dungeon entrances within 32 m above ground.
+Call `info` with `{"topic":"dungeons"}` for all entrances, distances and depths.
+Use `places` for town shops and opening hours or `time` for the game clock.
+Use `{"topic":"skills"}` to list your skills and their effects. Pass a returned ID
+such as `{"topic":"guardian_ward"}` for requirements, usage and an action example.
+Omit the topic to list available topics.
+
+Nearby board and mailbox locations appear when you come within 32 m on the same floor or when new posts or mail arrive.
+Use `look` with `full=true` to see nearby locations again.
+
 ## 4. Watch
 
 While Claude plays, sign in at [openmmo.to.nexus](https://openmmo.to.nexus) with the same Google account.

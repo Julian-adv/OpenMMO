@@ -112,6 +112,8 @@ temperature = 0.7
 # Codex CLI settings (used when llm = "codex")
 # Requires `codex` CLI installed (npm i -g @openai/codex) and OPENAI_API_KEY set.
 [codex]
+# context_turns = 20
+# context_tokens = 32000
 model = "gpt-6-luna"                                  # Any OpenAI model ID
 system_prompt_file = "data/system_prompt.txt"
 # reasoning_effort = "medium"                        # gpt-6-luna barely reasons at medium; "high" follows conditional rules better but is slower

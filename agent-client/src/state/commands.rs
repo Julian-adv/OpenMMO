@@ -4,17 +4,22 @@ use super::*;
 
 const POTION_COOLDOWN_SLACK_MS: u64 = 50;
 
+pub(super) fn animation_delay_ms(key: &str) -> Option<u64> {
+    static TIMING: OnceLock<serde_json::Value> = OnceLock::new();
+    TIMING
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("../../../data/player_anim_timing.json"))
+                .unwrap_or_default()
+        })
+        .get(key)?
+        .get("delayMs")?
+        .as_u64()
+}
+
 fn auto_potion_cooldown() -> std::time::Duration {
     static COOLDOWN: OnceLock<std::time::Duration> = OnceLock::new();
     *COOLDOWN.get_or_init(|| {
-        let parsed: serde_json::Value =
-            serde_json::from_str(include_str!("../../../data/player_anim_timing.json"))
-                .unwrap_or_default();
-        let base_ms = parsed
-            .get("healing_potion_cooldown")
-            .and_then(|v| v.get("delayMs"))
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(1000);
+        let base_ms = animation_delay_ms("healing_potion_cooldown").unwrap_or(1000);
         std::time::Duration::from_millis(base_ms + POTION_COOLDOWN_SLACK_MS)
     })
 }

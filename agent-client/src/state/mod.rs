@@ -119,6 +119,20 @@ pub struct ServeRequest {
     pub dishes: Vec<String>,
 }
 
+#[derive(Debug)]
+pub struct PendingLine {
+    text: String,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl std::ops::Deref for PendingLine {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
 /// Push onto a capped ring: the oldest entry falls off past `cap`.
 fn push_capped<T>(q: &mut VecDeque<T>, item: T, cap: usize) {
     q.push_back(item);
@@ -206,6 +220,7 @@ pub use notice_board::refusal_text as notice_board_refusal_text;
 pub(crate) use notice_board::BOARD_SIGHT_M;
 mod perception;
 mod player_trade;
+mod skill_info;
 mod social;
 mod stall;
 mod terrain_summary;
@@ -379,6 +394,7 @@ pub struct SharedState {
     /// Laid-out stalls in our AOI, so a merchant knows its own is out.
     pub stalls: HashMap<u64, onlinerpg_shared::stall::Stall>,
     pub open_stall: Option<stall::StallPanel>,
+    facilities: notice_board::Facilities,
     pub open_notice_board: Option<notice_board::NoticeBoardPanel>,
     pub open_mailbox: Option<mail::MailboxPanel>,
     /// Boards whose last peek showed an expired paper, for the registrar's notice round.
@@ -516,10 +532,10 @@ pub struct SharedState {
     /// offerable_keepsake_ids`) — what `take_up_instrument` keeps out of
     /// its hands, since an offer only reaches items in the bag.
     pub keepsake_ids: Vec<String>,
-    events: Vec<ServerMessage>,
+    events: Vec<(Option<tokio::time::Instant>, ServerMessage)>,
     /// Previously consumed conversation context.
     chat_history: VecDeque<String>,
-    pending_chat: VecDeque<String>,
+    pending_chat: VecDeque<PendingLine>,
     pub queued_llm_priority: Option<crate::llm_scheduler::RequestPriority>,
     /// Titles of our own recent performances, oldest first (`MAX_RECENT_SONGS`).
     recent_songs: VecDeque<String>,
@@ -588,7 +604,7 @@ pub struct SharedState {
     self_aggroed_count: u64,
     last_aggro_id: Option<String>,
     /// Synthetic agent-side events (e.g. "player appeared nearby")
-    agent_events: Vec<String>,
+    agent_events: Vec<PendingLine>,
     /// Quote what other players and NPCs wrote (see `player_words`).
     pub quote_player_text: bool,
     /// Counts server echoes of our own pose, so sit and stand can wait for theirs.
@@ -627,7 +643,7 @@ pub struct SharedState {
     /// see [`Self::push_ambient_event`].
     action_events_pushed: u64,
     /// An action's own result is waiting for the next prompt.
-    action_result_waiting: bool,
+    action_result_deadline: Option<tokio::time::Instant>,
     /// Terrain height sampler (shared across NPC connections)
     pub height_sampler: Arc<HeightSampler>,
     pub splat_sampler: Arc<crate::splat::SplatSampler>,
@@ -749,6 +765,7 @@ impl SharedState {
             campfires: HashMap::new(),
             stalls: HashMap::new(),
             open_stall: None,
+            facilities: Default::default(),
             open_notice_board: None,
             open_mailbox: None,
             boards_with_expired_notices: HashSet::new(),
@@ -880,7 +897,7 @@ impl SharedState {
             door_opened_seq: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,
-            action_result_waiting: false,
+            action_result_deadline: None,
             height_sampler,
             splat_sampler,
             world_cache,

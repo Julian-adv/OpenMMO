@@ -110,10 +110,53 @@ pub fn adventurer_actions() -> Vec<ActionDoc> {
     })
 }
 
-/// Trait for LLM backends that can send a prompt and return a text response.
+#[derive(Debug)]
+pub(crate) struct PromptSections {
+    pub world_end: usize,
+    pub memory_end: usize,
+    pub context_end: usize,
+    pub fresh_start: usize,
+    pub suppressed_facilities: String,
+}
+
+#[derive(Debug)]
+pub struct LlmPrompt {
+    pub(crate) text: String,
+    pub(crate) sections: Option<PromptSections>,
+}
+
+impl LlmPrompt {
+    pub(crate) fn plain(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            sections: None,
+        }
+    }
+}
+
+impl std::ops::Deref for LlmPrompt {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for LlmPrompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+pub(crate) fn valid_turn(text: &str) -> bool {
+    action::parse_turn_tolerant(text).is_ok()
+}
+
 #[async_trait]
 pub trait LlmBackend: Send + Sync {
     async fn send_message(&self, content: &str) -> anyhow::Result<String>;
+    async fn send_prompt(&self, prompt: &LlmPrompt) -> anyhow::Result<String> {
+        self.send_message(prompt).await
+    }
 }
 
 /// Load a system prompt layer from file. A `{{ACTIONS}}` slot is filled with
@@ -719,7 +762,7 @@ pub async fn llm_driver(
     let mut prompt_backoff = PromptBackoff::default();
     // The relocation count at targeting time; a teleport since drops the target.
     let mut attack_target: Option<(String, Option<bool>, u32)> = None;
-    let mut llm_in_flight: Option<Spawned<anyhow::Result<String>>> = None;
+    let mut llm_in_flight: Option<Spawned<Option<anyhow::Result<String>>>> = None;
     let mut prompt_pending_since: Option<Instant> = None;
     // Track last chat/combat activity to decide polling interval
     let mut last_activity_at = Instant::now() - idle_interval;
@@ -825,19 +868,19 @@ pub async fn llm_driver(
             discard_turn(&mut s);
             info!("[{label}] LLM driver: NPC is sleeping, skipping initial prompt");
         } else if always_active || s.has_nearby_human_players() {
-            drop(s);
             let priority = RequestPriority::new(LlmPriority::Routine);
-            let tale = {
-                let mut s = state.lock().await;
-                s.queued_llm_priority = Some(priority.clone());
-                tale_for(
-                    &tales,
-                    &schedule,
-                    active_schedule.0,
-                    &s,
-                    &mut tale_offered_at,
-                )
-            };
+            if let Some(urgency) = s.pending_event_urgency() {
+                priority.promote(urgency.into());
+            }
+            s.queued_llm_priority = Some(priority.clone());
+            let tale = tale_for(
+                &tales,
+                &schedule,
+                active_schedule.0,
+                &s,
+                &mut tale_offered_at,
+            );
+            drop(s);
             info!("[{label}] LLM driver: queuing initial world state");
             let result = scheduler
                 .submit_deferred(
@@ -854,31 +897,23 @@ pub async fn llm_driver(
                     ),
                 )
                 .await;
-            prompt_backoff.record_result(&result, &label);
-            match result {
-                Ok(response) => {
-                    let has_action = active_schedule
-                        .0
-                        .is_some_and(|i| schedule[i].action.is_some());
-                    let skip_movement = {
-                        let s = state.lock().await;
-                        has_action || s.trade_busy || s.self_fishing || s.schedule_combat_active()
-                    };
-                    let target = handle_response(
-                        &state,
-                        &response,
-                        &memory_file,
-                        &favor_file,
-                        skip_movement,
-                    )
-                    .await;
-                    let relocations = state.lock().await.relocations;
-                    attack_target = target.map(|(id, sprint)| (id, sprint, relocations));
-                    advance_tale_if_sung(&state, &mut tales, &mut tale_offered_at).await;
-                }
-                Err(e) => {
-                    error!("[{label}] LLM initial prompt failed: {e}");
-                }
+            if result.is_none() {
+                finish_queue_wait(&mut *state.lock().await);
+            }
+            if let Some(response) = llm_response(result, &label, &mut prompt_backoff) {
+                let has_action = active_schedule
+                    .0
+                    .is_some_and(|i| schedule[i].action.is_some());
+                let skip_movement = {
+                    let s = state.lock().await;
+                    has_action || s.trade_busy || s.self_fishing || s.schedule_combat_active()
+                };
+                let target =
+                    handle_response(&state, &response, &memory_file, &favor_file, skip_movement)
+                        .await;
+                let relocations = state.lock().await.relocations;
+                attack_target = target.map(|(id, sprint)| (id, sprint, relocations));
+                advance_tale_if_sung(&state, &mut tales, &mut tale_offered_at).await;
             }
             last_prompt_at = Instant::now();
         } else {
@@ -1023,7 +1058,7 @@ pub async fn llm_driver(
             )
             .await
             {
-                state.lock().await.push_ambient_event_quiet(notice);
+                state.lock().await.push_urgent_event_quiet(notice);
                 prompt_pending_since = Some(Instant::now());
                 pending_urgency = LlmPriority::Urgent;
                 force_prompt = true;
@@ -1237,7 +1272,7 @@ pub async fn llm_driver(
             // The same leave-taking a schedule transition does: a visit
             // must not walk off mid-follow or leave a stall behind.
             movement::stop_current_entry(&state, &schedule, active_schedule.0, &label).await;
-            state.lock().await.push_ambient_event_quiet(event);
+            state.lock().await.push_urgent_event_quiet(event);
             // One event, not a burst: no debounce, no pacing floor.
             prompt_pending_since = Some(Instant::now());
             pending_urgency = LlmPriority::Urgent;
@@ -1752,17 +1787,23 @@ pub async fn llm_driver(
 
         // === Check if LLM response arrived ===
         if llm_in_flight.as_ref().is_some_and(Spawned::is_finished) {
-            let handle = llm_in_flight.take().unwrap();
+            let mut handle = llm_in_flight.take().unwrap();
+            let result = (&mut handle.0)
+                .await
+                .unwrap_or_else(|e| Some(Err(e.into())));
             last_prompt_at = Instant::now();
             {
                 let mut s = state.lock().await;
+                if result.is_none() {
+                    finish_queue_wait(&mut s);
+                }
                 pending_urgency = s
                     .pending_event_urgency()
                     .map(LlmPriority::from)
                     .unwrap_or(LlmPriority::Idle)
                     .min(s.take_wake_urgency().into());
             }
-            if let Some(response) = await_llm_response(handle, &label, &mut prompt_backoff).await {
+            if let Some(response) = llm_response(result, &label, &mut prompt_backoff) {
                 // A live visit walk or catch trip owns the body; the LLM turn
                 // may talk but not move.
                 let routine_walk =
@@ -1848,6 +1889,7 @@ pub async fn llm_driver(
                 pending_urgency = LlmPriority::Idle;
                 continue;
             }
+            s.expire_routine_events();
             let event_urgency = s.pending_event_urgency();
             if event_urgency.is_none() && !periodic_due {
                 pending_urgency = LlmPriority::Idle;
@@ -1905,7 +1947,7 @@ async fn run_prompt(
     let memory = load_memory_tail(&memory_file);
     let prompt = {
         let mut s = state.lock().await;
-        s.queued_llm_priority = None;
+        finish_queue_wait(&mut s);
         s.take_wake_urgency();
         let events = s.drain_events();
         let mut agent_events = s.drain_agent_events();
@@ -1916,7 +1958,7 @@ async fn run_prompt(
             ));
         }
         let prompt = build_prompt(
-            &s,
+            &mut s,
             &events,
             &agent_events,
             &schedule,
@@ -1932,7 +1974,7 @@ async fn run_prompt(
         "[{label}] LLM driver: sending current prompt ({} bytes)",
         prompt.len()
     );
-    let reply = invoker.send_message(&prompt).await?;
+    let reply = invoker.send_prompt(&prompt).await?;
     // A malformed reply would discard the whole turn; one more try on the
     // same prompt usually comes back well formed.
     let Err(e) = action::parse_turn_tolerant(&reply) else {
@@ -1940,7 +1982,7 @@ async fn run_prompt(
     };
     warn!("[{label}] Unparseable reply ({e}); retrying the same prompt");
     warn!("[{label}] Raw response: {reply}");
-    invoker.send_message(&prompt).await
+    invoker.send_prompt(&prompt).await
 }
 
 /// Keep the tale set in step with the schedule: draw it when a `tales`
@@ -2469,16 +2511,17 @@ fn load_memory_tail(memory_file: &Option<String>) -> Option<String> {
     Some(lines[start..].join("\n"))
 }
 
-/// Record the finished request and apply backoff on backend or task errors.
-async fn await_llm_response(
-    mut handle: Spawned<anyhow::Result<String>>,
+fn finish_queue_wait(s: &mut SharedState) {
+    s.queued_llm_priority = None;
+    s.expire_routine_events();
+}
+
+fn llm_response(
+    result: Option<anyhow::Result<String>>,
     label: &str,
     backoff: &mut PromptBackoff,
 ) -> Option<String> {
-    let result = (&mut handle.0)
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|r| r);
+    let result = result?;
     backoff.record_result(&result, label);
     match result {
         Ok(response) => Some(response),
@@ -2703,7 +2746,7 @@ mod tests {
             s.push_event(chat("미리엘, 빵 두 개 주세요"));
             s.push_event(chat("Actually, three please"));
         }
-        call.await.unwrap();
+        call.await.unwrap().unwrap();
         let first = prompts.lock().unwrap()[0].clone();
         assert!(first.contains("Where can I buy food?"));
         assert!(first.contains("Actually, three please"));

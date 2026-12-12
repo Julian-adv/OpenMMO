@@ -39,7 +39,7 @@ fn write_landscaping_palettes(out: &mut String, palette: &[u8]) {
 /// the surface summary a `TerrainSummaryJob` rendered outside the state lock.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_prompt(
-    state: &SharedState,
+    state: &mut SharedState,
     events: &[ServerMessage],
     agent_events: &[String],
     schedule: &[ScheduleEntry],
@@ -47,13 +47,14 @@ pub(super) fn build_prompt(
     memory: Option<&str>,
     terrain: Option<&str>,
     tale: Option<String>,
-) -> String {
+) -> super::LlmPrompt {
     let mut prompt = String::new();
     let dialogue_only = state.dialogue_only();
     let relevant = |line: &str| !dialogue_only || !crate::monster_defs::is_combat_report(line);
 
     prompt.push_str("=== CURRENT STATE ===\n");
-    prompt.push_str(&state.format_world_state());
+    let world = state.take_world_state(false);
+    prompt.push_str(&world);
     prompt.push_str("\nUse player names without titles in actions and favor updates.\n");
     if !dialogue_only && state.schedule_combat_active() {
         prompt.push_str("Your routine is paused during combat. Defend yourself; patrols and excavation resume when safe.\n");
@@ -63,6 +64,7 @@ pub(super) fn build_prompt(
         prompt.push('\n');
     }
 
+    let world_end = prompt.len();
     if let Some(memory) = memory {
         let memory = memory
             .lines()
@@ -75,6 +77,8 @@ pub(super) fn build_prompt(
             prompt.push('\n');
         }
     }
+
+    let memory_end = prompt.len();
 
     // A customer is mid-trade: stay put and keep helping them. Movement is
     // suppressed server-side regardless, but telling the LLM keeps its
@@ -135,6 +139,7 @@ pub(super) fn build_prompt(
         prompt.push_str(&tale);
     }
 
+    let context_end = prompt.len();
     if !state.chat_history().is_empty() {
         prompt.push_str(
             "\n=== RECENT CONVERSATION (background only; do not answer old lines again) ===\n",
@@ -148,6 +153,7 @@ pub(super) fn build_prompt(
         }
     }
 
+    let fresh_start = prompt.len();
     if !state.pending_chat().is_empty() {
         prompt
             .push_str("\n=== NEW CONVERSATION (reply when a response fits naturally, even without your name; do not reply to every line) ===\n");
@@ -157,29 +163,49 @@ pub(super) fn build_prompt(
         }
     }
 
-    let has_server_events = events.iter().any(|e| format_event(state, e).is_some());
-    if has_server_events || !agent_events.is_empty() {
-        prompt.push_str("\n=== EVENTS ===\nRespond to [Urgent] triggers using the conversation above; other events inform your routine.\n");
-        for event in events {
-            if let Some(line) = format_event(state, event) {
-                if state.classify_event(event) == crate::state::EventUrgency::Urgent {
-                    prompt.push_str("[Urgent] ");
-                }
-                prompt.push_str(&line);
-                prompt.push('\n');
+    if !events.is_empty() || !agent_events.is_empty() {
+        let shown = crate::view_delta::VisiblePlayers::new(&world);
+        let mut first = true;
+        let mut append = |line: &str, urgent: bool| {
+            if !urgent && shown.covers(line) {
+                return;
             }
-        }
-        for line in agent_events {
-            if dialogue_only && (line.starts_with("[CombatEnded]") || !relevant(line)) {
-                continue;
+            if first {
+                prompt.push_str("\n=== EVENTS ===\nRespond to [Urgent] triggers using the conversation above; other events inform your routine.\n");
+                first = false;
+            }
+            if urgent {
+                prompt.push_str("[Urgent] ");
             }
             prompt.push_str(line);
             prompt.push('\n');
+        };
+        for event in events {
+            if let Some(line) = format_event(state, event) {
+                append(
+                    &line,
+                    state.classify_event(event) == crate::state::EventUrgency::Urgent,
+                );
+            }
+        }
+        for line in agent_events {
+            if !dialogue_only || (!line.starts_with("[CombatEnded]") && relevant(line)) {
+                append(line, false);
+            }
         }
     }
 
     prompt.push_str("\nWhat do you do?");
-    prompt
+    super::LlmPrompt {
+        text: prompt,
+        sections: Some(super::PromptSections {
+            world_end,
+            memory_end,
+            context_end,
+            fresh_start,
+            suppressed_facilities: state.take_suppressed_facilities(),
+        }),
+    }
 }
 
 /// Format a server event as a human-readable line for LLM prompts.
@@ -1476,6 +1502,47 @@ mod tests {
     use super::{build_prompt, caught_line, format_event};
 
     #[test]
+    fn visible_player_moves_once_and_unlisted_arrivals_survive() {
+        let (mut state, _rx) = test_state();
+        let me = test_player(0.0, 0.0);
+        let mut guest = test_player(2.0, 0.0);
+        guest.id = PlayerId::from(me.id.get() + 1);
+        guest.name = "Rose".into();
+        state.self_player_id = Some(me.id);
+        state.self_player = Some(me);
+        state.nearby_players.insert(guest.id, guest.clone());
+        let before = build_prompt(&mut state, &[], &[], &[], None, None, None, None);
+        guest.position.x = 3.0;
+        let event = ServerMessage::PlayerMoved {
+            player_id: guest.id,
+            position: guest.position,
+            rotation: 0.0,
+            floor_level: 0,
+            sprinting: false,
+        };
+        state.push_event(event.clone());
+        let after = build_prompt(
+            &mut state,
+            &[event],
+            &[
+                "[PlayerNearby] Rose Lv.1 appeared".into(),
+                "[PlayerNearby] Rose Jr Lv.1 appeared".into(),
+            ],
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(after.contains("Player: Rose "));
+        assert!(!after.contains("[PlayerNearby] Rose Lv.") && !after.contains("[Move] Rose "));
+        assert!(after.contains("[PlayerNearby] Rose Jr "));
+        let delta = crate::view_delta::world_changes(&before, &after);
+        assert_eq!(delta.matches("[Move] Rose ->").count(), 1, "{delta}");
+        assert!(!delta.contains("Player: Rose "));
+    }
+
+    #[test]
     fn ysolde_dialogue_keeps_the_question_and_omits_incidental_combat_context() {
         let (mut state, _rx) = test_state();
         let mut me = test_player(0.0, 0.0);
@@ -1523,7 +1590,7 @@ mod tests {
             player_id: visitor.id,
             message: "여기서 뭐해?".into(),
         });
-        let prompt = build_prompt(&state, &combat, &sightings, &[], None,
+        let prompt = build_prompt(&mut state, &combat, &sightings, &[], None,
             Some("Warned jake5 about a gnoll.\njake5 prefers Korean.\nBarkan stole Terraclash's heart."), None, None);
         assert!(prompt.contains("여기서 뭐해?"));
         assert!(prompt.contains("jake5 prefers Korean"));
@@ -1542,7 +1609,7 @@ mod tests {
 
     #[test]
     fn monster_events_use_display_names() {
-        let (state, _rx) = test_state();
+        let (mut state, _rx) = test_state();
         let mut monster = crate::state::tests::monster("m21");
         monster.monster_type = "scp939".into();
         let spawned = ServerMessage::MonsterSpawned {
@@ -1561,7 +1628,16 @@ mod tests {
             tip_hats: Vec::new(),
             meals: Vec::new(),
         };
-        let prompt = build_prompt(&state, &[world, spawned], &[], &[], None, None, None, None);
+        let prompt = build_prompt(
+            &mut state,
+            &[world, spawned],
+            &[],
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
         assert!(prompt.contains("Monster: Stalker [m21]"), "{prompt}");
         assert!(!prompt.contains("scp939"), "{prompt}");
     }
@@ -1700,7 +1776,7 @@ mod tests {
         state.drain_events();
         state.finish_conversation();
 
-        let prompt = build_prompt(&state, &[], &[], &[], None, None, None, None);
+        let prompt = build_prompt(&mut state, &[], &[], &[], None, None, None, None);
         assert!(prompt.contains("RECENT CONVERSATION"), "{prompt}");
         assert!(
             prompt.contains("[Chat] jake1: first song please"),
@@ -1716,7 +1792,7 @@ mod tests {
         );
 
         let prompt = build_prompt(
-            &state,
+            &mut state,
             &[],
             &[],
             &[],
@@ -1733,19 +1809,19 @@ mod tests {
     /// over there is no section to sing from.
     #[test]
     fn a_tale_is_a_section_of_its_own() {
-        let (state, _rx) = test_state();
+        let (mut state, _rx) = test_state();
         let deed = crate::tales::Deed::parse(
             "2026-09-02 | Alder | Alder slew the Ogre Warlord. Celebrate the victory.",
         )
         .unwrap();
         let section = crate::tales::prompt_section(&deed, crate::tales::Lang::Korean, true);
-        let prompt = build_prompt(&state, &[], &[], &[], None, None, None, Some(section));
+        let prompt = build_prompt(&mut state, &[], &[], &[], None, None, None, Some(section));
         assert!(prompt.contains("=== CURRENT TALE"), "{prompt}");
         assert!(prompt.contains("Automatic rotation: DUE"), "{prompt}");
         assert!(prompt.contains("Alder slew the Ogre Warlord"), "{prompt}");
         assert!(prompt.contains("Hero: Alder"), "{prompt}");
         assert!(prompt.contains("Language: Korean"), "{prompt}");
-        let prompt = build_prompt(&state, &[], &[], &[], None, None, None, None);
+        let prompt = build_prompt(&mut state, &[], &[], &[], None, None, None, None);
         assert!(!prompt.contains("CURRENT TALE"), "{prompt}");
     }
 

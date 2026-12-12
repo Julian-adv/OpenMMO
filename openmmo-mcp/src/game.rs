@@ -36,44 +36,56 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const ATTACK_TURN: Duration = Duration::from_secs(20);
 const DEFAULT_RETREAT_HP_PERCENT: u32 = 30;
 
-/// Lines `look` always repeats: what can change under the character.
-const LIVE_PREFIXES: [&str; 13] = [
-    "You:",
-    "Facing:",
-    "You are DEFEATED",
-    "You are indoors",
-    "[Marker]",
-    "MP:",
-    "Hunger:",
-    "Player:",
-    "Monster:",
-    "Item on ground:",
-    "Campfire nearby:",
-    "Your party:",
-    "Plate of ",
-];
-/// Only a full look lists these: their distances shift with every step.
-const DISTANT_PREFIXES: [&str; 2] = ["Dungeon:", "Place:"];
+#[derive(Default)]
+struct LookHistory {
+    previous: String,
+    since_full: u32,
+}
 
-fn filter_look_lines(
-    view: &str,
-    shown: &std::collections::HashSet<String>,
-    full: bool,
-) -> (String, usize) {
-    let mut out = String::new();
-    let mut omitted = 0;
-    for line in view.lines() {
-        let live = LIVE_PREFIXES.iter().any(|p| line.starts_with(p));
-        let distant = DISTANT_PREFIXES.iter().any(|p| line.starts_with(p));
-        let fresh = !distant && !shown.contains(line);
-        if full || live || fresh {
-            out.push_str(line);
-            out.push('\n');
-        } else {
-            omitted += 1;
+impl LookHistory {
+    fn append_events(&self, out: &mut String, events: Vec<String>) {
+        if events.is_empty() {
+            return;
+        }
+        let shown = agent_client::view_delta::VisiblePlayers::new(&self.previous);
+        let mut first = true;
+        for event in events {
+            if shown.covers(&event) {
+                continue;
+            }
+            if first {
+                out.push_str("\nSince your last look:\n");
+                first = false;
+            }
+            let _ = writeln!(out, "{event}");
         }
     }
-    (out, omitted)
+
+    fn needs_full(&self) -> bool {
+        self.previous.is_empty() || self.since_full + 1 >= agent_client::view_delta::SNAPSHOT_TURNS
+    }
+
+    fn render(&mut self, view: String, full: bool) -> String {
+        let current = view
+            .lines()
+            .filter(|line| !line.starts_with("Place:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let out = if full {
+            self.since_full = 0;
+            view
+        } else {
+            self.since_full += 1;
+            let delta = agent_client::view_delta::world_changes(&self.previous, &current);
+            if delta.is_empty() {
+                "No state changes.".into()
+            } else {
+                delta
+            }
+        };
+        self.previous = current;
+        out
+    }
 }
 
 /// Not confidential (RFC 8252 §8.5), but kept out of the repo.
@@ -360,10 +372,6 @@ fn resolve_tp_command(args: &str, dungeons: &[Arc<Dungeon>]) -> Result<TpAction,
     Err(TP_USAGE.to_string())
 }
 
-fn lines_of(view: &str) -> HashSet<String> {
-    view.lines().map(str::to_string).collect()
-}
-
 fn initial_state_ready(s: &SharedState) -> bool {
     let Some(player) = s.self_player.as_ref() else {
         return false;
@@ -540,7 +548,7 @@ pub struct Game {
     world: World,
     accounts: Mutex<Accounts>,
     session: Mutex<Option<Session>>,
-    shown: Mutex<HashSet<String>>,
+    shown: Mutex<LookHistory>,
     skill_guard: Mutex<Option<SkillGuard>>,
 }
 
@@ -595,7 +603,7 @@ impl Game {
             world: World::open(terrain, &cache.to_string_lossy(), api_base_url),
             accounts: Mutex::new(Accounts::default()),
             session: Mutex::new(None),
-            shown: Mutex::new(HashSet::new()),
+            shown: Mutex::new(LookHistory::default()),
             skill_guard: Mutex::new(None),
         }
     }
@@ -850,7 +858,7 @@ impl Game {
         };
         if switched {
             self.leave().await;
-            self.shown.lock().await.clear();
+            *self.shown.lock().await = LookHistory::default();
         }
         let lobby = self.lobby().await?;
         let out = if lobby.characters.is_empty() {
@@ -917,15 +925,15 @@ impl Game {
         loop {
             let now = Instant::now();
             {
-                let s = state.lock().await;
+                let mut s = state.lock().await;
                 if s.self_player.is_some() {
                     let since = *joined_at.get_or_insert(now);
                     if initial_state_ready(&s)
                         || now.saturating_duration_since(since) >= INITIAL_SYNC_GRACE
                         || now >= deadline
                     {
-                        let view = s.format_world_state();
-                        *self.shown.lock().await = lines_of(&view);
+                        let view = s.take_world_state(true);
+                        let view = self.shown.lock().await.render(view, true);
                         return Ok(format!(
                             "Entered in {} ms.\n{view}",
                             started.elapsed().as_millis()
@@ -947,6 +955,10 @@ impl Game {
     }
 
     fn take_events(s: &mut SharedState) -> String {
+        Self::take_event_lines(s).join("\n")
+    }
+
+    fn take_event_lines(s: &mut SharedState) -> Vec<String> {
         let events = s.drain_events();
         let mut lines: Vec<String> = events
             .iter()
@@ -959,28 +971,29 @@ impl Game {
             .collect();
         lines.extend(s.drain_agent_events());
         let own_name = s.self_player.as_ref().map(|p| p.name.as_str());
-        quiet(lines, own_name).join("\n")
+        quiet(lines, own_name)
+    }
+
+    pub async fn info(&self, topic: Option<&str>) -> anyhow::Result<String> {
+        let state = self.state().await?;
+        let s = state.lock().await;
+        Ok(s.game_info(topic))
     }
 
     pub async fn look(&self, full: bool) -> anyhow::Result<String> {
         let state = self.state().await?;
         let mut s = state.lock().await;
-        let view = s.format_world_state();
-        let events = Self::take_events(&mut s);
-        drop(s);
-
         let mut shown = self.shown.lock().await;
-        let (mut out, omitted) = filter_look_lines(&view, &shown, full);
-        *shown = lines_of(&view);
-        if omitted > 0 {
-            let _ = writeln!(
-                out,
-                "({omitted} unchanged lines omitted; look with full=true lists them)"
-            );
+        let full = full || shown.needs_full();
+        let view = s.take_world_state(full);
+        let view_len = view.len();
+        let mut out = shown.render(view, full);
+        if !full && out.len() > view_len {
+            out = shown.render(s.format_world_state(), true);
         }
-        if !events.is_empty() {
-            let _ = write!(out, "\nSince your last look:\n{events}\n");
-        }
+        let events = Self::take_event_lines(&mut s);
+        drop(s);
+        shown.append_events(&mut out, events);
         Ok(out)
     }
 
@@ -2228,24 +2241,52 @@ mod tests {
     }
 
     #[test]
-    fn incremental_look_omits_place_and_dungeon_lines_until_full() {
-        let view = "\
-You: Hero Lv.10 Priest HP 78/78 at (-1450.0, 0.7, 4720.0)
-Dungeon: Old Crypt entrance at (-1450, 4720), 0m away, 5 floors deep
-Place: Moonthread Tailor (Linnea, clothing shop) at (-1484.5, 4791.6), 79m away — open 06:30-22:00
-MP: 55/55";
-        let shown = std::collections::HashSet::new();
+    fn look_reports_only_the_latest_position_and_unlisted_arrivals() {
+        let mut history = super::LookHistory::default();
+        let initial =
+            "Player: Osric (NPC) [townsperson, sergeant] Lv.50 alive (HP hidden) at (1, 2, 3)";
+        history.render(initial.into(), true);
+        let moved = initial.replace("(1, 2, 3)", "(4, 5, 6)");
+        let mut out = history.render(moved.clone(), false);
+        history.append_events(
+            &mut out,
+            [
+                "[Move] Osric -> (2, 3, 4)",
+                "[Move] Osric -> (4, 5, 6)",
+                "[PlayerNearby] Osric Lv.50 appeared 9m away at (1, 2, 3)",
+                "[PlayerNearby] Osric Jr Lv.1 appeared 20m away at (4, 5, 6)",
+                "[Time] 07:15",
+            ]
+            .map(String::from)
+            .into(),
+        );
+        assert_eq!(out, "[Move] Osric -> (4, 5, 6)\n\nSince your last look:\n[PlayerNearby] Osric Jr Lv.1 appeared 20m away at (4, 5, 6)\n[Time] 07:15\n");
+        assert_eq!(history.render(moved.clone(), false), "No state changes.");
+        let changed = moved.replace("alive", "dead");
+        assert_eq!(
+            history.render(changed.clone(), false),
+            format!("- {moved}\n+ {changed}\n")
+        );
+    }
 
-        let (brief, omitted) = super::filter_look_lines(view, &shown, false);
-        assert_eq!(omitted, 2);
-        assert!(brief.contains("You: Hero"));
-        assert!(!brief.contains("Dungeon:"));
-        assert!(!brief.contains("Place:"));
-
-        let (full, full_omitted) = super::filter_look_lines(view, &shown, true);
-        assert_eq!(full_omitted, 0);
-        assert!(full.contains("Dungeon: Old Crypt"));
-        assert!(full.contains("Place: Moonthread Tailor"));
+    #[test]
+    fn incremental_look_reports_removals_and_periodically_resets() {
+        let mut history = super::LookHistory::default();
+        let initial = "You: Hero\nPlayer: Alice\nPlace: Shop";
+        assert!(history.needs_full());
+        assert_eq!(history.render(initial.into(), true), initial);
+        let next = "You: Hero\nDungeon: Old Crypt\nPlace: Shop";
+        assert_eq!(
+            history.render(next.into(), false),
+            "- Player: Alice\n+ Dungeon: Old Crypt\n"
+        );
+        for _ in 1..agent_client::view_delta::SNAPSHOT_TURNS - 1 {
+            assert!(!history.needs_full());
+            assert_eq!(history.render(next.into(), false), "No state changes.");
+        }
+        assert!(history.needs_full());
+        assert_eq!(history.render(next.into(), true), next);
+        assert!(!history.needs_full());
     }
 
     fn rune_slash_started(monster_id: &str) -> onlinerpg_shared::ServerMessage {

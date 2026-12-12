@@ -45,6 +45,8 @@ fn default_one() -> u32 {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type")]
 pub(in crate::driver) enum AgentAction {
+    #[serde(rename = "info")]
+    Info { topic: Option<String> },
     #[serde(rename = "say", alias = "chat")]
     Say { message: String },
     #[serde(rename = "recite")]

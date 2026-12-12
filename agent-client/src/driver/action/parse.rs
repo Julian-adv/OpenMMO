@@ -52,6 +52,26 @@ impl ParsedTurn {
     }
 }
 
+#[derive(Deserialize)]
+struct InfoArguments {
+    topic: Option<String>,
+}
+
+fn is_info_call(value: &serde_json::Value) -> bool {
+    value.get("type").is_none() && value.get("name").and_then(|n| n.as_str()) == Some("info")
+}
+
+fn parse_action(value: &serde_json::Value) -> serde_json::Result<AgentAction> {
+    if is_info_call(value) {
+        let topic = match value.get("arguments") {
+            Some(args) => InfoArguments::deserialize(args)?.topic,
+            None => None,
+        };
+        return Ok(AgentAction::Info { topic });
+    }
+    AgentAction::deserialize(value)
+}
+
 /// Parses each action independently so one malformed action does not discard the turn.
 pub(in crate::driver) fn parse_turn_tolerant(text: &str) -> anyhow::Result<ParsedTurn> {
     let json_str = extract_json(text);
@@ -59,30 +79,32 @@ pub(in crate::driver) fn parse_turn_tolerant(text: &str) -> anyhow::Result<Parse
         serde_json::from_str(json_str).map_err(|e| anyhow::anyhow!("{e}"))?;
     normalize_targets(&mut value);
 
-    let (memory_update, favor, raw_actions) = match value {
-        serde_json::Value::Object(mut map) => {
-            let memory_update = match map.remove("memory_update") {
-                Some(serde_json::Value::String(s)) => Some(s),
-                _ => None,
-            };
-            let favor = map.remove("favor").filter(|v| !v.is_null());
-            let raw_actions = map.remove("actions");
-            (memory_update, favor, raw_actions)
-        }
-        _ => (None, None, None),
+    let memory_update = value.get_mut("memory_update").and_then(|v| match v.take() {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    });
+    let favor = value
+        .get_mut("favor")
+        .map(serde_json::Value::take)
+        .filter(|v| !v.is_null());
+    let raw_actions = match value.get("actions") {
+        None if is_info_call(&value) => Some(std::slice::from_ref(&value)),
+        Some(serde_json::Value::Array(items)) => Some(items.as_slice()),
+        _ => None,
     };
 
     let mut actions = Vec::new();
     let mut errors = Vec::new();
     match raw_actions {
-        Some(serde_json::Value::Array(arr)) => {
+        Some(arr) => {
             actions.reserve(arr.len());
-            for elem in &arr {
-                match AgentAction::deserialize(elem) {
+            for elem in arr {
+                match parse_action(elem) {
                     Ok(action) => actions.push(action),
                     Err(e) => {
                         let kind = elem
                             .get("type")
+                            .or_else(|| elem.get("name"))
                             .and_then(|t| t.as_str())
                             .unwrap_or("(no type)");
                         errors.push(format!("action \"{kind}\": {e} — that action was skipped"));
@@ -90,7 +112,7 @@ pub(in crate::driver) fn parse_turn_tolerant(text: &str) -> anyhow::Result<Parse
                 }
             }
         }
-        Some(_) => errors
+        None if value.get("actions").is_some() => errors
             .push("\"actions\" must be a JSON array of action objects — nothing ran".to_string()),
         None => errors.push(
             "your reply has no \"actions\" array — nothing ran. Send \

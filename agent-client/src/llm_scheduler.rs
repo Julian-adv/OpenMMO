@@ -1,29 +1,24 @@
-//! LLM Scheduler: centralized priority queue + concurrency limiter for LLM calls.
-//!
-//! All NPC drivers submit LLM requests through the scheduler instead of calling
-//! backends directly. The scheduler dispatches requests respecting `max_concurrent`
-//! and preventing urgent traffic from starving routine requests.
+//! Shared priority queue and concurrency limit for NPC LLM calls.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::time::Instant;
 
 use async_trait::async_trait;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 use tracing::{debug, info};
 
 use crate::driver::LlmBackend;
 use crate::state::EventUrgency;
 
-const ROUTINE_WAIT_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const ROUTINE_TTL: Duration = Duration::from_secs(60);
+const ROUTINE_LOG_THRESHOLD: Duration = Duration::from_secs(10);
 
 tokio::task_local! {
-    /// How long the request waited for a slot before this task was dispatched.
-    /// Published into the dispatched task so an observer running inside it (the
-    /// spectator panel's backend wrapper) can attribute the wait without the
-    /// scheduler having to know that observer exists.
+    /// Queue time reported by the spectator panel.
     static QUEUE_WAIT: Duration;
 }
 
@@ -55,19 +50,32 @@ impl From<EventUrgency> for LlmPriority {
 }
 
 #[derive(Clone)]
-pub struct RequestPriority(Arc<AtomicU8>);
+pub struct RequestPriority(Arc<PriorityState>);
+
+struct PriorityState {
+    level: AtomicU8,
+    deadline_changed: OnceLock<Arc<Notify>>,
+}
 
 impl RequestPriority {
     pub fn new(priority: LlmPriority) -> Self {
-        Self(Arc::new(AtomicU8::new(priority as u8)))
+        Self(Arc::new(PriorityState {
+            level: AtomicU8::new(priority as u8),
+            deadline_changed: OnceLock::new(),
+        }))
     }
 
     pub fn promote(&self, priority: LlmPriority) {
-        self.0.fetch_min(priority as u8, Ordering::Relaxed);
+        let previous = self.0.level.fetch_min(priority as u8, Ordering::Relaxed);
+        if previous == LlmPriority::Idle as u8 && priority == LlmPriority::Routine {
+            if let Some(notify) = self.0.deadline_changed.get() {
+                notify.notify_one();
+            }
+        }
     }
 
     fn get(&self) -> LlmPriority {
-        match self.0.load(Ordering::Relaxed) {
+        match self.0.level.load(Ordering::Relaxed) {
             0 => LlmPriority::Urgent,
             1 => LlmPriority::Routine,
             _ => LlmPriority::Idle,
@@ -79,21 +87,28 @@ struct LlmRequest {
     priority: RequestPriority,
     submitted_at: Instant,
     run: Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>>,
-    response_tx: oneshot::Sender<anyhow::Result<String>>,
+    expires: bool,
+    response_tx: oneshot::Sender<Option<anyhow::Result<String>>>,
     label: String,
 }
 
 impl LlmRequest {
-    fn dispatch_key(&self, now: Instant) -> (u8, Instant) {
-        let priority = self.priority.get();
-        let rank = if priority == LlmPriority::Routine
-            && now.saturating_duration_since(self.submitted_at) >= ROUTINE_WAIT_LIMIT
-        {
-            0
-        } else {
-            priority as u8 + 1
-        };
-        (rank, self.submitted_at)
+    fn deadline(&self) -> Option<Instant> {
+        (self.expires && self.priority.get() == LlmPriority::Routine)
+            .then(|| self.submitted_at + ROUTINE_TTL)
+    }
+
+    fn expire(self) {
+        info!(
+            "LLM request expired npc={} priority=Routine wait={:.1}s",
+            self.label,
+            self.submitted_at.elapsed().as_secs_f64()
+        );
+        let _ = self.response_tx.send(None);
+    }
+
+    fn dispatch_key(&self) -> (LlmPriority, Instant) {
+        (self.priority.get(), self.submitted_at)
     }
 }
 
@@ -117,7 +132,12 @@ impl TimeoutBackend {
 #[async_trait]
 impl LlmBackend for TimeoutBackend {
     async fn send_message(&self, content: &str) -> anyhow::Result<String> {
-        tokio::time::timeout(self.timeout, self.inner.send_message(content))
+        self.send_prompt(&crate::driver::LlmPrompt::plain(content))
+            .await
+    }
+
+    async fn send_prompt(&self, content: &crate::driver::LlmPrompt) -> anyhow::Result<String> {
+        tokio::time::timeout(self.timeout, self.inner.send_prompt(content))
             .await
             .map_err(|_| anyhow::anyhow!("LLM call timed out after {}s", self.timeout.as_secs()))?
     }
@@ -127,18 +147,20 @@ impl LlmBackend for TimeoutBackend {
 #[derive(Clone)]
 pub struct LlmScheduler {
     request_tx: mpsc::UnboundedSender<LlmRequest>,
+    deadline_changed: Arc<Notify>,
     request_timeout: Duration,
 }
 
 impl LlmScheduler {
-    /// Create a new scheduler and spawn its background task.
-    ///
-    /// `max_concurrent`: maximum number of simultaneous LLM calls across all NPCs.
-    /// `request_timeout`: what every backend is wrapped in before it can be
-    /// submitted — it guards the slot, not any one provider.
+    /// Start the shared scheduler with a per-call backend timeout.
     pub fn new(max_concurrent: usize, request_timeout: Duration) -> Self {
         let (request_tx, request_rx) = mpsc::unbounded_channel();
-        tokio::spawn(scheduler_loop(request_rx, max_concurrent));
+        let deadline_changed = Arc::new(Notify::new());
+        tokio::spawn(scheduler_loop(
+            request_rx,
+            max_concurrent,
+            deadline_changed.clone(),
+        ));
         info!(
             "LLM scheduler started (max_concurrent={}, request_timeout={}s)",
             max_concurrent,
@@ -146,6 +168,7 @@ impl LlmScheduler {
         );
         Self {
             request_tx,
+            deadline_changed,
             request_timeout,
         }
     }
@@ -154,10 +177,7 @@ impl LlmScheduler {
         self.request_timeout
     }
 
-    /// Submit an LLM request and wait for the response.
-    ///
-    /// The request is queued by priority. When a slot is available, the scheduler
-    /// dispatches the call and returns the result.
+    /// Queue an LLM request and wait for its response.
     pub async fn submit(
         &self,
         label: &str,
@@ -165,18 +185,39 @@ impl LlmScheduler {
         prompt: String,
         invoker: Arc<dyn LlmBackend>,
     ) -> anyhow::Result<String> {
-        self.submit_deferred(label, RequestPriority::new(priority), async move {
+        self.enqueue(label, RequestPriority::new(priority), false, async move {
             invoker.send_message(&prompt).await
         })
         .await
+        .expect("fixed prompts do not expire")
     }
 
+    /// A queued routine turn can expire before the prompt is built.
     pub async fn submit_deferred<F>(
         &self,
         label: &str,
         priority: RequestPriority,
         run: F,
-    ) -> anyhow::Result<String>
+    ) -> Option<anyhow::Result<String>>
+    where
+        F: Future<Output = anyhow::Result<String>> + Send + 'static,
+    {
+        if priority.get() == LlmPriority::Idle {
+            priority
+                .0
+                .deadline_changed
+                .get_or_init(|| self.deadline_changed.clone());
+        }
+        self.enqueue(label, priority, true, run).await
+    }
+
+    async fn enqueue<F>(
+        &self,
+        label: &str,
+        priority: RequestPriority,
+        expires: bool,
+        run: F,
+    ) -> Option<anyhow::Result<String>>
     where
         F: Future<Output = anyhow::Result<String>> + Send + 'static,
     {
@@ -185,51 +226,67 @@ impl LlmScheduler {
             "LLM request queued npc={label} priority={:?}",
             priority.get()
         );
-        self.request_tx
+        if self
+            .request_tx
             .send(LlmRequest {
+                expires,
                 priority,
                 submitted_at: Instant::now(),
                 run: Box::pin(run),
                 response_tx,
                 label: label.to_string(),
             })
-            .map_err(|_| anyhow::anyhow!("LLM scheduler shut down"))?;
+            .is_err()
+        {
+            return Some(Err(anyhow::anyhow!("LLM scheduler shut down")));
+        }
         response_rx
             .await
-            .map_err(|_| anyhow::anyhow!("LLM scheduler dropped request"))?
+            .unwrap_or_else(|_| Some(Err(anyhow::anyhow!("LLM scheduler dropped request"))))
     }
 }
 
-/// The scheduler's main loop. Receives requests, queues by priority, dispatches
-/// up to `max_concurrent` at a time.
 async fn scheduler_loop(
     mut request_rx: mpsc::UnboundedReceiver<LlmRequest>,
     max_concurrent: usize,
+    deadline_changed: Arc<Notify>,
 ) {
     let mut queue: Vec<LlmRequest> = Vec::new();
     let mut in_flight: usize = 0;
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<()>();
 
     loop {
-        // Dispatch as many queued requests as slots allow
         while in_flight < max_concurrent {
-            let now = Instant::now();
+            // Include requests already buffered when the slot opened.
+            for _ in 0..request_rx.len() {
+                let Ok(request) = request_rx.try_recv() else {
+                    break;
+                };
+                queue.push(request);
+            }
             let next = queue
                 .iter()
                 .enumerate()
-                .min_by_key(|(_, r)| r.dispatch_key(now))
-                .map(|(i, _)| i);
-            if let Some(index) = next {
+                .map(|(i, r)| (i, r.dispatch_key()))
+                .min_by_key(|(_, key)| *key);
+            if let Some((index, (priority, _))) = next {
                 let req = queue.remove(index);
                 // Skip requests whose receiver has been dropped (NPC disconnected)
                 if req.response_tx.is_closed() {
                     debug!("[Scheduler] Skipping orphaned request for '{}'", req.label);
                     continue;
                 }
+                if req
+                    .deadline()
+                    .is_some_and(|deadline| deadline <= Instant::now())
+                {
+                    req.expire();
+                    continue;
+                }
                 in_flight += 1;
                 debug!(
                     "[Scheduler] Dispatching {:?} request for '{}' ({} in flight, {} queued)",
-                    req.priority.get(),
+                    priority,
                     req.label,
                     in_flight,
                     queue.len()
@@ -239,13 +296,13 @@ async fn scheduler_loop(
                 info!(
                     "LLM request dispatched npc={} priority={:?} wait={:.1}s routine_overdue={}",
                     req.label,
-                    req.priority.get(),
+                    priority,
                     waited.as_secs_f64(),
-                    req.dispatch_key(now).0 == 0
+                    priority == LlmPriority::Routine && waited >= ROUTINE_LOG_THRESHOLD
                 );
                 tokio::spawn(QUEUE_WAIT.scope(waited, async move {
                     let result = req.run.await;
-                    let _ = req.response_tx.send(result);
+                    let _ = req.response_tx.send(Some(result));
                     let _ = done_tx.send(());
                 }));
             } else {
@@ -253,8 +310,15 @@ async fn scheduler_loop(
             }
         }
 
-        // Wait for new request or completion notification
+        let deadline = queue.iter().filter_map(LlmRequest::deadline).min();
         tokio::select! {
+          _ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() => {
+            let now = Instant::now();
+            for req in queue.extract_if(.., |r| r.deadline().is_some_and(|d| d <= now)) {
+                req.expire();
+            }
+          }
+          _ = deadline_changed.notified() => {}
           recv = request_rx.recv() => {
             match recv {
               Some(req) => {
@@ -287,12 +351,16 @@ mod tests {
     fn queued_request(
         priority: LlmPriority,
         submitted_at: Instant,
-    ) -> (LlmRequest, oneshot::Receiver<anyhow::Result<String>>) {
+    ) -> (
+        LlmRequest,
+        oneshot::Receiver<Option<anyhow::Result<String>>>,
+    ) {
         let (response_tx, response_rx) = oneshot::channel();
         (
             LlmRequest {
                 priority: RequestPriority::new(priority),
                 submitted_at,
+                expires: true,
                 run: Box::pin(async { Ok(String::new()) }),
                 response_tx,
                 label: "test".into(),
@@ -302,15 +370,14 @@ mod tests {
     }
 
     #[test]
-    fn routine_gets_the_next_slot_only_after_ten_seconds() {
-        let submitted_at = Instant::now();
-        let (routine, _routine_rx) = queued_request(LlmPriority::Routine, submitted_at);
-        let (urgent, _urgent_rx) = queued_request(LlmPriority::Urgent, submitted_at);
-        let before = submitted_at + ROUTINE_WAIT_LIMIT - Duration::from_nanos(1);
-        let due = submitted_at + ROUTINE_WAIT_LIMIT;
-        assert!(urgent.dispatch_key(before) < routine.dispatch_key(before));
-        assert!(routine.dispatch_key(due) < urgent.dispatch_key(due));
-        assert_eq!(routine.priority.get(), LlmPriority::Routine);
+    fn urgent_always_precedes_routine_regardless_of_wait() {
+        let now = Instant::now();
+        let (urgent, _urgent_rx) = queued_request(LlmPriority::Urgent, now);
+        for age in [0, 10, 20, 3600] {
+            let (routine, _rx) =
+                queued_request(LlmPriority::Routine, now - Duration::from_secs(age));
+            assert!(urgent.dispatch_key() < routine.dispatch_key());
+        }
     }
 
     #[test]
@@ -319,16 +386,16 @@ mod tests {
         let now = submitted_at + Duration::from_secs(3600);
         let (request, _rx) = queued_request(LlmPriority::Idle, submitted_at);
         let (routine, _routine_rx) = queued_request(LlmPriority::Routine, now);
-        assert!(routine.dispatch_key(now) < request.dispatch_key(now));
+        assert!(routine.dispatch_key() < request.dispatch_key());
         request.priority.promote(LlmPriority::Routine);
-        assert!(request.dispatch_key(now) < routine.dispatch_key(now));
+        assert!(request.dispatch_key() < routine.dispatch_key());
     }
 
     async fn block_slot(
         scheduler: &LlmScheduler,
     ) -> (
         oneshot::Sender<()>,
-        tokio::task::JoinHandle<anyhow::Result<String>>,
+        tokio::task::JoinHandle<Option<anyhow::Result<String>>>,
     ) {
         let (started_tx, started_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
@@ -352,19 +419,94 @@ mod tests {
         (release_tx, blocker)
     }
 
-    #[tokio::test]
-    async fn overdue_routines_run_oldest_first_before_urgent_and_idle_stays_last() {
+    #[tokio::test(start_paused = true)]
+    async fn routine_expires_while_all_slots_remain_busy() {
         let scheduler = LlmScheduler::new(1, Duration::from_secs(120));
-        let (release_tx, blocker) = block_slot(&scheduler).await;
+        let (release, blocker) = block_slot(&scheduler).await;
+        let pending = scheduler.submit_deferred(
+            "expired",
+            RequestPriority::new(LlmPriority::Routine),
+            async { panic!("expired request ran") },
+        );
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        tokio::task::yield_now().await;
+        tokio::time::advance(ROUTINE_TTL - Duration::from_millis(1)).await;
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(tokio::time::timeout(Duration::from_millis(5), pending)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(!blocker.is_finished());
+        release.send(()).unwrap();
+        blocker.await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_promoted_to_routine_expires_even_without_a_free_slot() {
+        let scheduler = LlmScheduler::new(1, Duration::from_secs(120));
+        let (release, blocker) = block_slot(&scheduler).await;
+        let priority = RequestPriority::new(LlmPriority::Idle);
+        let pending = scheduler.submit_deferred("idle", priority.clone(), async {
+            panic!("expired request ran")
+        });
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        tokio::task::yield_now().await;
+        tokio::time::advance(ROUTINE_TTL).await;
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        priority.promote(LlmPriority::Routine);
+        assert!(tokio::time::timeout(Duration::from_millis(5), pending)
+            .await
+            .unwrap()
+            .is_none());
+        release.send(()).unwrap();
+        blocker.await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn urgent_promotion_prevents_scheduled_expiry() {
+        let scheduler = LlmScheduler::new(1, Duration::from_secs(120));
+        let (release, blocker) = block_slot(&scheduler).await;
+        let (request, response) = queued_request(LlmPriority::Routine, Instant::now());
+        let priority = request.priority.clone();
+        scheduler.request_tx.send(request).unwrap();
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(59)).await;
+        priority.promote(LlmPriority::Urgent);
+        tokio::time::advance(Duration::from_secs(2)).await;
+        release.send(()).unwrap();
+        blocker.await.unwrap().unwrap().unwrap();
+        response.await.unwrap().unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dispatch_skips_expired_routine_but_keeps_idle() {
+        let scheduler = LlmScheduler::new(1, Duration::from_secs(120));
+        for priority in [LlmPriority::Routine, LlmPriority::Idle] {
+            let (request, response) = queued_request(priority, Instant::now() - ROUTINE_TTL);
+            scheduler.request_tx.send(request).unwrap();
+            assert_eq!(
+                response.await.unwrap().is_none(),
+                priority == LlmPriority::Routine
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatches_buffered_requests_by_priority_then_submission_time() {
+        let scheduler = LlmScheduler::new(1, Duration::from_secs(120));
 
         let now = Instant::now();
         let (order_tx, mut order_rx) = mpsc::unbounded_channel();
         let mut responses = Vec::new();
         for (label, priority, age) in [
             ("idle", LlmPriority::Idle, 3600),
-            ("urgent", LlmPriority::Urgent, 60),
+            ("urgent_new", LlmPriority::Urgent, 0),
+            ("urgent_old", LlmPriority::Urgent, 60),
             ("routine_newer", LlmPriority::Routine, 11),
-            ("routine_oldest", LlmPriority::Routine, 12),
+            ("routine_oldest", LlmPriority::Routine, 45),
             ("routine_fresh", LlmPriority::Routine, 0),
         ] {
             let (mut request, response) = queued_request(priority, now - Duration::from_secs(age));
@@ -376,13 +518,9 @@ mod tests {
             scheduler.request_tx.send(request).unwrap();
             responses.push(response);
         }
-        tokio::task::yield_now().await;
-        assert!(order_rx.try_recv().is_err());
-        release_tx.send(()).unwrap();
         for response in responses {
-            response.await.unwrap().unwrap();
+            response.await.unwrap().unwrap().unwrap();
         }
-        blocker.await.unwrap().unwrap();
         let mut order = Vec::new();
         while let Ok(label) = order_rx.try_recv() {
             order.push(label);
@@ -390,9 +528,10 @@ mod tests {
         assert_eq!(
             order,
             [
+                "urgent_old",
+                "urgent_new",
                 "routine_oldest",
                 "routine_newer",
-                "urgent",
                 "routine_fresh",
                 "idle"
             ]
@@ -432,9 +571,9 @@ mod tests {
         assert_eq!(priority.get(), LlmPriority::Urgent);
         release_tx.send(()).unwrap();
         let (routine, urgent) = tokio::join!(routine, urgent);
-        routine.unwrap();
-        urgent.unwrap();
-        blocker.await.unwrap().unwrap();
+        routine.unwrap().unwrap();
+        urgent.unwrap().unwrap();
+        blocker.await.unwrap().unwrap().unwrap();
         assert_eq!(*order.lock().unwrap(), ["routine", "urgent"]);
     }
 
@@ -458,9 +597,6 @@ mod tests {
             .unwrap();
     }
 
-    /// A backend that sleeps, then reports the queue wait the scheduler scoped
-    /// into its task — proving the wait is readable exactly where the panel
-    /// wrapper reads it.
     struct Probe {
         hold: Duration,
         seen: Arc<std::sync::Mutex<Vec<Option<Duration>>>>,
@@ -483,8 +619,6 @@ mod tests {
         })
     }
 
-    /// Reports whether its call was cancelled: a hung stdio backend only stops
-    /// spawning-and-leaking children if the future is actually dropped.
     #[derive(Default)]
     struct Hang {
         cancelled: Arc<std::sync::atomic::AtomicBool>,

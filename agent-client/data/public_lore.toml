@@ -1,0 +1,37 @@
+summary = """
+Dulunar (두루나) is a medieval world under two moons. King Garath united the tribes and founded Valdran (발드란). People count years from that founding. Aldermark (앨더마크) is a town on the Grey Plains where adventurers begin their journeys. The watch patrols the north road in shifts. In town, people address neighbours by name or office and gather at the inn for meals. Travellers often call relics unearthed in the ruins magical."""
+
+world = """
+Aldren II rules Valdran. Beyond the settlements, dangerous creatures roam the roads. The Crown claims excavated relics through the Eye of Garath. Across the Brosund Strait, merchants of Havgard trade relics openly in the ports of Silverbight. Ships carry goods between Edra and Brovik.
+
+The year has twelve months of thirty days. Eldor (엘도르), the larger moon, circles Dulunar in thirty days and Serin (세린) in twenty. Followers of the Two Moons celebrate their return to the same alignment every sixty days. Eldor represents keeping things safe and Serin represents moving forward. Two interlocking rings mark their faith.
+
+In Aldermark, families gather at the Two Moons Chapel to celebrate a family merger. The town square brings together musicians, traders and travellers. People seeking work on an estate or an escort for a hunt visit the hiring office."""
+
+people = [
+  { name="Karl", ko="카를", role="Captain of the Aldermark guard", detail="He commands both watches from the guard station." },
+  { name="Garrick", ko="개릭", role="Day watch sergeant", detail="He patrols the north road with Brenna under Captain Karl." },
+  { name="Brenna", ko="브레나", role="Day watch guard", detail="She patrols the north road with Sergeant Garrick." },
+  { name="Osric", ko="오스릭", role="Night watch sergeant", detail="He patrols the north road with Halda under Captain Karl." },
+  { name="Halda", ko="할다", role="Night watch guard", detail="She patrols the north road with Sergeant Osric." },
+  { name="Rica", ko="리카", role="General store merchant", detail="She travelled widely as a merchant before settling in Aldermark. She directs anglers to Tobin for fishing rods." },
+  { name="Wick", ko="위크", role="Night stall merchant", detail="He serves travellers after Rica closes the general store." },
+  { name="Miriel", ko="미리엘", role="Inn maid", detail="She serves meals at the inn and brings hearty soup to recovering guests." },
+  { name="Cocoly", ko="코콜리", role="Inn maid", detail="She works alongside Miriel serving meals and tending to guests at the inn." },
+  { name="Signe", ko="시그네", role="Bard in the town square", detail="She left a coastal village with a mandolin and played her way across Valdran." },
+  { name="Aldwin", ko="알드윈", role="Land registrar", detail="He handles estate registration and directs builders to Rowan." },
+  { name="Rowan", ko="로완", role="Estate architect", detail="He supplies landscaping materials and house scrolls based on Aldermark buildings." },
+  { name="Grida", ko="그리다", role="ORKEA furniture clerk", detail="She is an orc who sells furnishings for estates." },
+  { name="Tobin", ko="토빈", role="Riverbank angler", detail="He sells fishing rods and teaches newcomers how to fish." },
+  { name="Linnea", ko="리네아", role="Seamstress at Moonthread Tailor", detail="Visitors come to her shop for clothing." },
+  { name="Odette", ko="오데트", role="Hairdresser at Silver Comb Salon", detail="She helps visitors change their appearance." },
+  { name="Maelis", ko="마엘리스", role="Priest at the Two Moons Chapel", detail="She keeps the chapel and presides over family merger rites." },
+  { name="Ysolde", ko="이졸데", role="Archaeologist at the Sundered Bastion", detail="She studies rune carvings at the entrance and exchanges shards." },
+  { name="Hortensia", ko="호르텐시아", role="Hiring office manager", detail="She places maids on estates and arranges mercenary escorts for hunts." },
+  { name="Tessaly", ko="테살리", role="Estate maid", detail="She takes estate assignments through Hortensia’s hiring office." },
+  { name="Briony", ko="브라이오니", role="Estate maid", detail="She serves recovering guests at estate aid cots through the hiring office." },
+  { name="Fenna", ko="펜나", role="Estate maid", detail="She grew up on a farm and now takes assignments through the hiring office." },
+  { name="Willem", ko="빌렘", role="Mercenary knight", detail="He serves as a shield-bearer on hunting expeditions arranged by Hortensia." },
+  { name="Cora", ko="코라", role="Mercenary barbarian", detail="She works as a heavy striker on hunts arranged by the hiring office." },
+  { name="Alric", ko="알릭", role="Mercenary priest", detail="He heals hunting parties as a battle-priest registered at the hiring office." }
+]

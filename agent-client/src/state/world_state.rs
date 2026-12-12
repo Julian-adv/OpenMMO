@@ -1,14 +1,5 @@
 use super::*;
-use onlinerpg_shared::ability::{
-    BATTLE_HYMN_CAST_MS, BATTLE_HYMN_DURATION_MS, BATTLE_HYMN_RADIUS, BATTLE_HYMN_SPEED_MULT,
-    GUARDIAN_WARD_COOLDOWN_MS, GUARDIAN_WARD_DURATION_MS, GUARDIAN_WARD_RADIUS,
-    HEALING_PRAYER_COOLDOWN_MS, HEALING_PRAYER_DICE, HEALING_PRAYER_RANGE, PRIMAL_ROAR_CAST_MS,
-    PRIMAL_ROAR_COOLDOWN_MS, PRIMAL_ROAR_DURATION_MS, PRIMAL_ROAR_RADIUS, PRIMAL_ROAR_STAGGER_MS,
-    PRIMAL_ROAR_STOMP_MS, RAGE_COOLDOWN_MS, RAGE_DURATION_MS, RAGE_GUARD_PENALTY,
-    VALHALLA_CHARGE_COOLDOWN_MS, VALHALLA_CHARGE_DASH_MS, VALHALLA_CHARGE_MAX_RANGE,
-    VALHALLA_CHARGE_MIN_RANGE, VALHALLA_CHARGE_SHORT_SLOW_MS, VALHALLA_CHARGE_SLOW_MS,
-    VALHALLA_CHARGE_SLOW_MULT,
-};
+use onlinerpg_shared::ability::BATTLE_HYMN_SPEED_MULT;
 
 pub struct BuffAbility {
     pub tag: &'static str,
@@ -81,7 +72,7 @@ impl SharedState {
         &self,
         player: &Player,
         ability: AbilityId,
-        equipped: bool,
+        missing_gear: Option<&'static str>,
     ) -> std::borrow::Cow<'static, str> {
         use std::borrow::Cow;
         if player.health == 0 {
@@ -90,9 +81,8 @@ impl SharedState {
         if player.is_mounted() {
             return Cow::Borrowed("dismount first");
         }
-        if !equipped {
-            let equipment = buff_ability(ability).map_or("the required gear", |a| a.equipment);
-            return Cow::Owned(format!("equip {equipment} first"));
+        if let Some(reason) = missing_gear {
+            return Cow::Borrowed(reason);
         }
         let wait = self.ability_wait(ability);
         if !wait.is_zero() {
@@ -104,7 +94,7 @@ impl SharedState {
         }
         match self.self_mana {
             Some((mana, _)) if mana >= mana_cost => Cow::Borrowed("ready"),
-            Some(_) => Cow::Owned(format!("not enough MP; requires {mana_cost} MP")),
+            Some(_) => Cow::Borrowed("not enough MP"),
             None => Cow::Borrowed("waiting for MP state"),
         }
     }
@@ -113,13 +103,13 @@ impl SharedState {
         &self,
         player: &Player,
         ability: AbilityId,
-        equipped: bool,
+        missing_gear: Option<&'static str>,
     ) -> (
         std::borrow::Cow<'static, str>,
         std::borrow::Cow<'static, str>,
     ) {
         use std::borrow::Cow;
-        let readiness = self.ability_readiness(player, ability, equipped);
+        let readiness = self.ability_readiness(player, ability, missing_gear);
         let remaining = self
             .buff_expires_at
             .get(&ability)
@@ -290,6 +280,18 @@ impl SharedState {
     }
 
     pub fn format_world_state(&self) -> String {
+        self.render_world_state(true, &mut Default::default())
+    }
+
+    pub fn take_world_state(&mut self, full: bool) -> String {
+        let mut facilities = notice_board::Facilities::default();
+        facilities.floor = self.self_floor_level;
+        let view = self.render_world_state(full, &mut facilities);
+        self.facilities = facilities;
+        view
+    }
+
+    fn render_world_state(&self, full: bool, facilities: &mut notice_board::Facilities) -> String {
         let mut lines = Vec::new();
 
         if let Some(ref p) = self.self_player {
@@ -358,7 +360,14 @@ impl SharedState {
         if let Some(line) = self.format_dungeon_state() {
             lines.push(line);
         }
-        self.push_town_places(&mut lines);
+        if self.self_floor_level >= 0
+            && self
+                .self_player
+                .as_ref()
+                .is_some_and(|p| !p.is_official_npc)
+        {
+            self.push_town_places(&mut lines);
+        }
         if let Some(marker) = self.active_watch_marker() {
             lines.push(format!(
                 "[Marker] {}",
@@ -383,7 +392,7 @@ impl SharedState {
             let readiness = if player.health == 0 {
                 "respawn first".to_string()
             } else if !dagger_equipped {
-                "equip a dagger in your main hand first".to_string()
+                "missing dagger".to_string()
             } else if player.is_mounted() || player.object_type.is_some() {
                 "dismount or leave your current pose first".to_string()
             } else if !wait.is_zero() {
@@ -391,16 +400,7 @@ impl SharedState {
             } else {
                 "ready".to_string()
             };
-            lines.push(format!(
-                r#"Double Slash: {readiness}.
-With a dagger equipped, you can choose Double Slash for the opening strike:
-{{"type": "attack", "target": "m21", "skill": "double_slash"}}
-This attempts the skill once, then continues with ordinary attacks.
-Check readiness above; it shares normal attack recovery and has its own
-cooldown. Moving, changing weapons or mounting can interrupt its two strikes.
-The server reports starts, failures and skipped strikes; a start alone does
-not mean both strikes hit."#
-            ));
+            lines.push(format!("Double Slash: {readiness}."));
         }
         if let Some(player) = self
             .self_player
@@ -412,22 +412,21 @@ not mean both strikes hit."#
                 .self_equipped
                 .get(&onlinerpg_shared::inventory::EquipSlot::OffHand)
                 .and_then(|item| crate::item_defs::get(&item.item_def_id));
-            let equipped = main.is_some_and(|def| {
+            let weapon = main.is_some_and(|def| {
                 matches!(def.weapon_type.as_deref(), Some("sword" | "mace")) && !def.is_two_handed()
-            }) && off.is_some_and(|def| def.armor_type.as_deref() == Some("shield"));
+            });
+            let shield = off.is_some_and(|def| def.armor_type.as_deref() == Some("shield"));
+            let missing = match (weapon, shield) {
+                (true, true) => None,
+                (true, false) => Some("missing shield"),
+                (false, true) => Some("missing sword or mace"),
+                (false, false) => Some("missing weapon and shield"),
+            };
             let (readiness, buff) =
-                self.buff_ability_status(player, AbilityId::GuardianWard, equipped);
+                self.buff_ability_status(player, AbilityId::GuardianWard, missing);
             let mana_cost = AbilityId::GuardianWard.mana_cost();
-            let ward_bonus = onlinerpg_shared::ability::guardian_ward_guard_bonus(player.level);
             lines.push(format!(
-                r#"Guardian Ward: {readiness}. Your ward: {buff}.
-As a Knight, cast with {{"type": "use_ability", "ability": "guardian_ward"}}.
-Requires a one-handed sword or mace, an off-hand shield and {mana_cost} MP.
-Grants Guard +{ward_bonus} (2, +1 per 20 caster levels) to you and living party members within {GUARDIAN_WARD_RADIUS}m on the same floor
-for {}s; cooldown {}s. No target is needed. Recasting refreshes the duration; it does not stack.
-Use the readiness and ward status above. Wait for server success or failure feedback."#,
-                GUARDIAN_WARD_DURATION_MS / 1000,
-                GUARDIAN_WARD_COOLDOWN_MS / 1000,
+                "Guardian Ward: {readiness}. Your ward: {buff}. Cost: {mana_cost} MP."
             ));
         }
         if let Some(player) = self
@@ -441,18 +440,14 @@ Use the readiness and ward status above. Wait for server success or failure feed
                     Some("sword" | "great_sword" | "axe" | "mace" | "club" | "spear" | "dagger")
                 )
             });
-            let (readiness, buff) = self.buff_ability_status(player, AbilityId::Rage, equipped);
+            let (readiness, buff) = self.buff_ability_status(
+                player,
+                AbilityId::Rage,
+                (!equipped).then_some("missing melee weapon"),
+            );
             let mana_cost = AbilityId::Rage.mana_cost();
-            let bonus = onlinerpg_shared::ability::rage_damage_bonus(player.level);
             lines.push(format!(
-                r#"Rage: {readiness}. Your rage: {buff}.
-As a Barbarian, cast with {{"type": "use_ability", "ability": "rage"}}.
-Requires a melee weapon in your main hand and {mana_cost} MP.
-For {}s your melee hits deal +{bonus} damage and your Guard drops by {RAGE_GUARD_PENALTY};
-cooldown {}s. No target is needed. Unequipping your melee weapon ends it.
-Use the readiness and rage status above. Wait for server success or failure feedback."#,
-                RAGE_DURATION_MS / 1000,
-                RAGE_COOLDOWN_MS / 1000,
+                "Rage: {readiness}. Your rage: {buff}. Cost: {mana_cost} MP."
             ));
         }
         if let Some(player) = self
@@ -460,23 +455,11 @@ Use the readiness and rage status above. Wait for server success or failure feed
             .as_ref()
             .filter(|player| player.class == onlinerpg_shared::CharacterClass::Caveman)
         {
-            let readiness = self.ability_readiness(player, AbilityId::PrimalRoar, true);
+            let readiness = self.ability_readiness(player, AbilityId::PrimalRoar, None);
             let mana_cost = AbilityId::PrimalRoar.mana_cost();
-            let shield = onlinerpg_shared::ability::primal_roar_temp_health(player.max_health);
             let temp = self.self_temp_health;
             lines.push(format!(
-                r#"Primal Roar: {readiness}. Your temporary HP: {temp}.
-As a Caveman, cast with {{"type": "use_ability", "ability": "primal_roar"}}.
-Needs {mana_cost} MP and no weapon. You roar for {:.1}s without swinging. At the stomp, {:.1}s in,
-living monsters within {PRIMAL_ROAR_RADIUS}m on your floor, not behind walls, are stunned for {:.1}s
-and turn on you. You gain {shield} temporary HP for {}s at once; it takes damage before your HP
-and does not stack. Cooldown {}s. No target is needed.
-Use the readiness status above. Wait for server success or failure feedback."#,
-                PRIMAL_ROAR_CAST_MS as f32 / 1000.0,
-                PRIMAL_ROAR_STOMP_MS as f32 / 1000.0,
-                PRIMAL_ROAR_STAGGER_MS as f32 / 1000.0,
-                PRIMAL_ROAR_DURATION_MS / 1000,
-                PRIMAL_ROAR_COOLDOWN_MS / 1000,
+                "Primal Roar: {readiness}. Your temporary HP: {temp}. Cost: {mana_cost} MP."
             ));
         }
         if let Some(player) = self
@@ -488,21 +471,14 @@ Use the readiness status above. Wait for server success or failure feedback."#,
                 matches!(def.weapon_type.as_deref(), Some("sword" | "spear"))
                     && !def.is_two_handed()
             });
-            let readiness = self.ability_readiness(player, AbilityId::ValhallaCharge, equipped);
+            let readiness = self.ability_readiness(
+                player,
+                AbilityId::ValhallaCharge,
+                (!equipped).then_some("missing one-handed sword or spear"),
+            );
             let mana_cost = AbilityId::ValhallaCharge.mana_cost();
             lines.push(format!(
-                r#"Valhalla Charge: {readiness}.
-As a Valkyrie, cast with {{"type": "use_ability", "ability": "valhalla_charge", "target": "<monster id>"}}.
-Requires a one-handed sword or spear and {mana_cost} MP, and your basic attack must be ready.
-The monster must be {VALHALLA_CHARGE_MIN_RANGE}-{VALHALLA_CHARGE_MAX_RANGE}m away on your floor with a clear,
-walkable straight line. You dash into melee reach in {:.1}s and swing once on arrival; a hit slows
-its movement to {}% for {}s ({}s for bosses). Cooldown {}s. Keep fighting with "attack" afterwards.
-Use the readiness status above. Wait for server success or failure feedback."#,
-                VALHALLA_CHARGE_DASH_MS as f32 / 1000.0,
-                (VALHALLA_CHARGE_SLOW_MULT * 100.0).round(),
-                VALHALLA_CHARGE_SLOW_MS / 1000,
-                VALHALLA_CHARGE_SHORT_SLOW_MS as f32 / 1000.0,
-                VALHALLA_CHARGE_COOLDOWN_MS / 1000,
+                "Valhalla Charge: {readiness}. Cost: {mana_cost} MP."
             ));
         }
         if let Some(player) = self
@@ -510,34 +486,10 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             .as_ref()
             .filter(|player| player.class == onlinerpg_shared::CharacterClass::Priest)
         {
-            let readiness = self.ability_readiness(player, AbilityId::HealingPrayer, true);
+            let readiness = self.ability_readiness(player, AbilityId::HealingPrayer, None);
             let mana_cost = AbilityId::HealingPrayer.mana_cost();
-            let roll = self
-                .characters
-                .iter()
-                .find(|c| c.name == player.name)
-                .map_or_else(
-                    || format!("{HEALING_PRAYER_DICE} + Level/3 + WIS modifier"),
-                    |c| {
-                        let bonus = onlinerpg_shared::ability::healing_prayer_bonus(
-                            player.level,
-                            c.attributes.wis,
-                        );
-                        format!("{HEALING_PRAYER_DICE}{bonus:+}")
-                    },
-                );
-            let undead = crate::monster_defs::undead_names().join(", ");
             lines.push(format!(
-                r#"Healing Prayer: {readiness}.
-As a Priest, heal yourself with {{"type": "use_ability", "ability": "healing_prayer"}}.
-Add "target": "<player name>" to heal another living player, or "target": "<monster id>" to harm
-an undead monster. Needs {mana_cost} MP and works with any gear. The target must be within {HEALING_PRAYER_RANGE}m
-on your floor with no wall between you. It restores {roll} HP (at least 1), never above max HP;
-a target already at full HP refuses it without cost. It harms only undead monsters ({undead}),
-for the same roll; any other monster refuses it. Cooldown {}s. Other players show only alive or
-dead unless they are in your party or you wear a stethoscope.
-Use the readiness status above. Wait for server success or failure feedback."#,
-                HEALING_PRAYER_COOLDOWN_MS / 1000,
+                "Healing Prayer: {readiness}. Cost: {mana_cost} MP."
             ));
         }
         let speed_percent = ((BATTLE_HYMN_SPEED_MULT - 1.0) * 100.0).round();
@@ -546,8 +498,11 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             .as_ref()
             .filter(|player| player.class == onlinerpg_shared::CharacterClass::Bard)
         {
-            let readiness =
-                self.ability_readiness(player, AbilityId::BattleHymn, self.holds_instrument());
+            let readiness = self.ability_readiness(
+                player,
+                AbilityId::BattleHymn,
+                (!self.holds_instrument()).then_some("missing instrument"),
+            );
             let wait = self.ability_wait(AbilityId::BattleHymn);
             let performing = player.object_type.as_deref() == Some(MUSIC_EMOTE);
             // The cast runs as the cooldown, so a wait while strumming is the hymn.
@@ -560,18 +515,7 @@ Use the readiness status above. Wait for server success or failure feedback."#,
                 readiness
             };
             let mana_cost = AbilityId::BattleHymn.mana_cost();
-            lines.push(format!(
-                r#"Battle Hymn: {status}.
-As a Bard, play it with {{"type": "use_ability", "ability": "battle_hymn"}}.
-Needs an instrument in your bag or hands and {mana_cost} MP, spent when it finishes. You play the hymn's
-own melody for {}s, taking over any tune you are playing. Moving, attacking or being hit before
-the end cancels it at no cost, and you may start again at once. Then you and living party members
-within {BATTLE_HYMN_RADIUS}m on your floor move and attack {speed_percent}% faster for {} minutes, wherever they go.
-Playing again renews it; it does not stack. Best played between fights.
-Use the readiness status above. Wait for server success or failure feedback."#,
-                BATTLE_HYMN_CAST_MS / 1000,
-                BATTLE_HYMN_DURATION_MS / 60_000,
-            ));
+            lines.push(format!("Battle Hymn: {status}. Cost: {mana_cost} MP."));
         }
         if let Some(until) = self.buff_expires_at.get(&AbilityId::BattleHymn) {
             let left = until.saturating_duration_since(tokio::time::Instant::now());
@@ -587,12 +531,8 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             .as_ref()
             .filter(|_| !self.dialogue_only() && self.wears_stethoscope())
         {
-            let readiness = self.ability_readiness(player, AbilityId::Auscultation, true);
-            lines.push(format!(
-                "Auscultation (stethoscope): {readiness}.\n\
-                 Inspect a nearby player or monster's level, HP, Guard, and equipped gear within {}m with {{\"type\": \"inspect\", \"target\": \"<player name or monster id>\"}}.",
-                onlinerpg_shared::ability::AUSCULTATION_RANGE
-            ));
+            let readiness = self.ability_readiness(player, AbilityId::Auscultation, None);
+            lines.push(format!("Auscultation (stethoscope): {readiness}."));
         }
         if let Some((satiation, state)) = self.self_hunger {
             let mut line = format!("Hunger: {state:?} ({satiation}/1000)");
@@ -628,8 +568,8 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             ));
         }
         self.format_stalls(&mut lines);
-        self.format_notice_boards(&mut lines);
-        self.format_mailboxes(&mut lines);
+        self.format_notice_boards(&mut lines, full, facilities);
+        self.format_mailboxes(&mut lines, full, facilities);
         self.format_family_chests(&mut lines);
         if !self.self_bag.is_empty() {
             let items: Vec<String> = self
@@ -934,13 +874,41 @@ Use the readiness status above. Wait for server success or failure feedback."#,
         }
     }
 
+    pub fn game_info(&self, topic: Option<&str>) -> String {
+        const TOPICS: &str = "Topics: world (history and customs), people (public directory), a name such as Rica or 리카, dungeons (all entrances and depths), places (town shops, staff and hours), time (game clock), skills (your skills), or a skill ID for details.";
+        match topic
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "dungeons" | "dungeon" => self
+                .dungeon_entrances(None)
+                .unwrap_or_else(|| "Dungeon locations unavailable.".into()),
+            "places" | "shops" => {
+                let mut lines = Vec::new();
+                self.push_town_places(&mut lines);
+                if lines.is_empty() {
+                    "Town locations unavailable.".into()
+                } else {
+                    lines.join("\n")
+                }
+            }
+            "time" => match (self.game_hour, self.game_minute) {
+                (Some(h), Some(m)) => format!("Game time: {h:02}:{m:02}"),
+                _ => "Game time unavailable.".into(),
+            },
+            "" | "help" => TOPICS.into(),
+            key => crate::lore::info(key)
+                .or_else(|| self.skill_info(key))
+                .unwrap_or_else(|| format!("Unknown topic. {TOPICS}")),
+        }
+    }
+
     fn push_town_places(&self, lines: &mut Vec<String>) {
         let Some(p) = self.self_player.as_ref() else {
             return;
         };
-        if p.is_official_npc || self.self_floor_level < 0 {
-            return;
-        }
         let mut ordered: Vec<(f32, &crate::town_places::TownPlace)> = crate::town_places::all()
             .iter()
             .map(|place| {

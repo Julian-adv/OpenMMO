@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex, Notify};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
-use crate::driver::{LlmBackend, RunDir};
+use crate::driver::{LlmBackend, LlmPrompt, RunDir};
 use crate::process_group::GroupKill;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -33,6 +33,17 @@ pub struct CodexConfig {
     /// After the fallback answers, every turn leads with it for this long.
     #[serde(default = "default_fallback_cooldown_secs")]
     pub fallback_cooldown_secs: u64,
+    #[serde(default = "default_context_turns")]
+    pub context_turns: u32,
+    #[serde(default = "default_context_tokens")]
+    pub context_tokens: u64,
+}
+
+fn default_context_turns() -> u32 {
+    crate::view_delta::SNAPSHOT_TURNS
+}
+fn default_context_tokens() -> u64 {
+    32_000
 }
 
 fn default_model() -> String {
@@ -68,6 +79,8 @@ impl Default for CodexConfig {
             fallback_model: default_fallback_model(),
             fallback_after_secs: default_fallback_after_secs(),
             fallback_cooldown_secs: default_fallback_cooldown_secs(),
+            context_turns: default_context_turns(),
+            context_tokens: default_context_tokens(),
         }
     }
 }
@@ -198,31 +211,71 @@ impl<'a> TurnSpec<'a> {
         Self { model, ..self }
     }
 
-    /// Matches what thread/start captured: the invoker's run dir stands for
-    /// its instructions.
     fn thread_key(&self) -> ThreadKey {
-        (self.cwd.to_path_buf(), self.model.to_string())
+        self.cwd.to_path_buf()
     }
 }
 
-type ThreadKey = (std::path::PathBuf, String);
+type ThreadKey = std::path::PathBuf;
 
 const CLIENT_NAME: &str = "openmmo-agent-client";
 
-/// Prompt caching follows the thread, so each NPC keeps one thread per model
-/// and reverts every turn. Each revert leaves a history file until the delete.
-const THREAD_REUSE_TURNS: u32 = 20;
-
 struct IdleThread {
     id: String,
+    model: String,
     turns: u32,
+    world: String,
+    memory: String,
+    context: String,
+}
+
+impl IdleThread {
+    fn next_input(&self, prompt: &LlmPrompt) -> String {
+        let crate::driver::PromptSections {
+            world_end,
+            memory_end,
+            ref suppressed_facilities,
+            context_end,
+            fresh_start,
+        } = *prompt.sections.as_ref().expect("game turn");
+        let mut text = crate::view_delta::world_changes(&self.world, &prompt[..world_end]);
+        if !text.is_empty() {
+            text.insert_str(0, "=== STATE CHANGES (- remove, + add) ===\n");
+        }
+        if text.len() > world_end + suppressed_facilities.len() {
+            text.clear();
+            text.push_str(&prompt[..world_end]);
+            text.push_str(suppressed_facilities);
+        }
+        let memory =
+            crate::view_delta::memory_changes(&self.memory, &prompt[world_end..memory_end]);
+        if !memory.is_empty() {
+            text.push_str("=== MEMORY CHANGES (- remove, + add) ===\n");
+            text.push_str(&memory);
+        }
+        let context = &prompt[memory_end..context_end];
+        if context != self.context {
+            text.push_str("=== REPLACE PREVIOUS ROUTINE CONTEXT ===\n");
+            text.push_str(if context.trim().is_empty() {
+                "(none)"
+            } else {
+                context
+            });
+            text.push('\n');
+        }
+        if text.is_empty() && prompt[fresh_start..].trim() == "What do you do?" {
+            text.push_str("No changes.");
+        }
+        text.push_str(&prompt[fresh_start..]);
+        text
+    }
 }
 
 /// What the guard does with its thread once the turn is over.
 enum Release {
     Interrupt,
     Delete,
-    Park(ThreadKey, u32),
+    Kept,
 }
 
 /// A turn that finished unsuccessfully, with the app-server's error class.
@@ -270,7 +323,7 @@ async fn send_with_fallback(
     session: &Arc<AppServerSession>,
     window: &FallbackWindow,
     spec: TurnSpec<'_>,
-    prompt: &str,
+    prompt: &LlmPrompt,
 ) -> anyhow::Result<String> {
     let config = spec.config;
     let primary_model = config.model.as_str();
@@ -360,7 +413,7 @@ async fn send_pinned(
     session: &Arc<AppServerSession>,
     window: &FallbackWindow,
     spec: TurnSpec<'_>,
-    prompt: &str,
+    prompt: &LlmPrompt,
     fallback_model: &str,
     after: Duration,
 ) -> anyhow::Result<String> {
@@ -440,7 +493,7 @@ impl CodexAppServer {
         cwd: &std::path::Path,
         label: &str,
         instructions: &str,
-        prompt: &str,
+        prompt: &LlmPrompt,
     ) -> anyhow::Result<String> {
         let session = self.session().await?;
         let spec = TurnSpec {
@@ -663,34 +716,6 @@ impl AppServerSession {
         }
     }
 
-    /// Revert the finished turn and park the thread for the NPC's next turn,
-    /// unless another thread already waits there.
-    async fn park(
-        self: &Arc<Self>,
-        key: ThreadKey,
-        thread_id: &str,
-        turn_id: &str,
-        turns: u32,
-    ) -> bool {
-        let params = json!({ "threadId": thread_id, "beforeTurnId": turn_id });
-        if let Err(error) = self.request("thread/revert", params).await {
-            warn!("Codex app-server could not revert thread {thread_id}: {error}");
-            return false;
-        }
-        let mut idle = lock(&self.idle);
-        if idle.contains_key(&key) {
-            return false;
-        }
-        idle.insert(
-            key,
-            IdleThread {
-                id: thread_id.to_string(),
-                turns,
-            },
-        );
-        true
-    }
-
     fn remove_route(&self, thread_id: &str) {
         lock(&self.turns).remove(thread_id);
     }
@@ -821,14 +846,31 @@ impl AppServerSession {
     async fn run_turn(
         self: &Arc<Self>,
         spec: TurnSpec<'_>,
-        prompt: &str,
+        prompt: &LlmPrompt,
         overloads: Option<mpsc::UnboundedSender<String>>,
     ) -> anyhow::Result<String> {
         let key = spec.thread_key();
         let parked = lock(&self.idle).remove(&key);
+        let mut input = std::borrow::Cow::Borrowed(prompt.text.as_str());
         let (thread_id, turns) = match parked {
-            Some(thread) => (thread.id, thread.turns),
-            None => {
+            Some(thread) if thread.model == spec.model && prompt.sections.is_some() => {
+                input = std::borrow::Cow::Owned(thread.next_input(prompt));
+                (thread.id, thread.turns)
+            }
+            other => {
+                if let Some(previous) = other {
+                    let session = Arc::clone(self);
+                    tokio::spawn(async move {
+                        session.delete_thread(&previous.id).await;
+                    });
+                }
+                if let Some(parts) = &prompt.sections {
+                    if !parts.suppressed_facilities.is_empty() {
+                        input
+                            .to_mut()
+                            .insert_str(parts.world_end, &parts.suppressed_facilities);
+                    }
+                }
                 let thread_result = self
                     .request("thread/start", thread_start_params(spec))
                     .await?;
@@ -836,6 +878,14 @@ impl AppServerSession {
                 (id, 0)
             }
         };
+        info!(
+            "[{}] Codex model={} context_turn={} input={}B snapshot={}B",
+            spec.label,
+            spec.model,
+            turns + 1,
+            input.len(),
+            prompt.len()
+        );
 
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let route = Arc::new(TurnRoute {
@@ -853,7 +903,7 @@ impl AppServerSession {
 
         let started = Instant::now();
         let turn_result = match self
-            .request("turn/start", turn_start_params(spec, &thread_id, prompt))
+            .request("turn/start", turn_start_params(spec, &thread_id, &input))
             .await
         {
             Ok(result) => result,
@@ -868,11 +918,18 @@ impl AppServerSession {
 
         let mut last_text = String::new();
         let mut usage = None;
+        let mut tokens = 0;
         capture_turn_messages(&turn_result, &mut last_text);
         while let Some(event) = receiver.recv().await {
             match event {
                 TurnEvent::Usage(params) => {
-                    usage = params.pointer("/tokenUsage/last").map(usage_summary)
+                    if let Some(last) = params.pointer("/tokenUsage/last") {
+                        usage = Some(usage_summary(last));
+                        tokens = last["totalTokens"].as_u64().unwrap_or_else(|| {
+                            last["inputTokens"].as_u64().unwrap_or(0)
+                                + last["outputTokens"].as_u64().unwrap_or(0)
+                        });
+                    }
                 }
                 TurnEvent::Item(params) => {
                     if let Some(item) = params.get("item") {
@@ -925,12 +982,29 @@ impl AppServerSession {
                     if let Some(usage) = &usage {
                         info!("[{}] Codex usage model={} {usage}", spec.label, spec.model);
                     }
-                    guard.release = if status == "completed" && turns + 1 < THREAD_REUSE_TURNS {
-                        Release::Park(key, turns + 1)
-                    } else {
-                        Release::Delete
-                    };
-                    return completed_turn(status, last_text, error, kind);
+                    guard.release = Release::Delete;
+                    let reply = completed_turn(status, last_text, error, kind)?;
+                    if let Some(parts) = &prompt.sections {
+                        if turns + 1 < spec.config.context_turns
+                            && tokens < spec.config.context_tokens
+                            && crate::driver::valid_turn(&reply)
+                        {
+                            self.remove_route(&thread_id);
+                            lock(&self.idle).insert(
+                                key,
+                                IdleThread {
+                                    id: thread_id,
+                                    model: spec.model.to_owned(),
+                                    turns: turns + 1,
+                                    world: prompt[..parts.world_end].into(),
+                                    memory: prompt[parts.world_end..parts.memory_end].into(),
+                                    context: prompt[parts.memory_end..parts.context_end].into(),
+                                },
+                            );
+                            guard.release = Release::Kept;
+                        }
+                    }
+                    return Ok(reply);
                 }
                 TurnEvent::Disconnected(reason) => return Err(anyhow::anyhow!(reason)),
             }
@@ -998,6 +1072,9 @@ struct TurnGuard {
 
 impl Drop for TurnGuard {
     fn drop(&mut self) {
+        if matches!(self.release, Release::Kept) {
+            return;
+        }
         let thread_id = self.thread_id.clone();
         let route = Arc::clone(&self.route);
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -1030,15 +1107,7 @@ impl Drop for TurnGuard {
                         .await;
                 }
                 session.remove_route(&thread_id);
-                let parked = match (release, route.turn_id()) {
-                    (Release::Park(key, turns), Some(turn_id)) => {
-                        session.park(key, &thread_id, &turn_id, turns).await
-                    }
-                    _ => false,
-                };
-                if !parked {
-                    session.delete_thread(&thread_id).await;
-                }
+                session.delete_thread(&thread_id).await;
             }
         });
     }
@@ -1084,8 +1153,7 @@ fn thread_start_params(spec: TurnSpec<'_>) -> Value {
         "cwd": spec.cwd.to_string_lossy(),
         "approvalPolicy": "never",
         "sandbox": "read-only",
-        // Ephemeral threads can't be deleted and the app-server keeps ~12 MB each
-        // (OOM every 4h); persisted ones are deleted after the turn instead.
+        // Persisted threads can be deleted when the context resets.
         "ephemeral": false,
         "serviceName": CLIENT_NAME,
         // Replaces Codex's coding-agent instructions; the NPC never codes.
@@ -1292,6 +1360,11 @@ fn codex_command() -> Command {
 #[async_trait]
 impl LlmBackend for CodexInvoker {
     async fn send_message(&self, content: &str) -> anyhow::Result<String> {
+        self.send_prompt(&crate::driver::LlmPrompt::plain(content))
+            .await
+    }
+
+    async fn send_prompt(&self, content: &crate::driver::LlmPrompt) -> anyhow::Result<String> {
         debug!(">>> TO CODEX ({} bytes):\n{}", content.len(), content);
         let response = self
             .app_server
@@ -1395,8 +1468,39 @@ mod tests {
         assert!(summary.ends_with('…'));
     }
 
+    fn game_prompt(state: &str, recent: &str, fresh: &str) -> LlmPrompt {
+        LlmPrompt {
+            text: format!("{state}{recent}{fresh}"),
+            sections: Some(crate::driver::PromptSections {
+                world_end: state.len(),
+                memory_end: state.len(),
+                context_end: state.len(),
+                fresh_start: state.len() + recent.len(),
+                suppressed_facilities: String::new(),
+            }),
+        }
+    }
+
+    #[test]
+    fn large_world_changes_refresh_only_the_world() {
+        let thread = IdleThread {
+            id: "npc".into(),
+            model: "model".into(),
+            turns: 1,
+            world: "old location and many departed players".into(),
+            memory: "kept note\nold note\n".into(),
+            context: "routine".into(),
+        };
+        let mut prompt = game_prompt("town\n", "kept note\nnew note\nroutineold chat", "new chat");
+        let parts = prompt.sections.as_mut().unwrap();
+        parts.memory_end = parts.world_end + "kept note\nnew note\n".len();
+        parts.context_end = parts.memory_end + "routine".len();
+        parts.suppressed_facilities = "Mailbox at home\n".into();
+        assert_eq!(thread.next_input(&prompt), "town\nMailbox at home\n=== MEMORY CHANGES (- remove, + add) ===\n- old note\n+ new note\nnew chat");
+    }
+
     #[tokio::test]
-    async fn reverts_each_turn_and_reuses_the_thread_for_the_next() {
+    async fn retains_successful_turns_and_sends_only_changes() {
         let (client, server) = duplex(64 * 1024);
         let session = test_session(client);
         let (server_input, mut server_output) = split(server);
@@ -1451,7 +1555,7 @@ mod tests {
                     "params": {
                         "threadId": "thread-1",
                         "turnId": "turn-1",
-                        "item": { "id": "item-1", "type": "agentMessage", "text": " answer " }
+                        "item": { "id": "item-1", "type": "agentMessage", "text": r#"{"actions":[]}"# }
                     }
                 }),
             )
@@ -1468,38 +1572,53 @@ mod tests {
             )
             .await;
 
-            let revert = read_request(&mut requests).await;
-            assert_eq!(revert["method"], "thread/revert");
-            assert_eq!(revert["params"]["threadId"], "thread-1");
-            assert_eq!(revert["params"]["beforeTurnId"], "turn-1");
+            let next = read_request(&mut requests).await;
+            assert_eq!(next["method"], "turn/start");
+            assert_eq!(next["params"]["threadId"], "thread-1");
+            assert_eq!(next["params"]["input"][0]["text"], "new chat");
             write_message(
                 &mut server_output,
-                json!({ "id": revert["id"].clone(), "result": {} }),
+                json!({"id":next["id"],"result":{"turn":{"id":"turn-2"}}}),
             )
             .await;
-            requests
+            answer(
+                &mut server_output,
+                "thread-1",
+                "turn-2",
+                r#"{"actions":[]}"#,
+            )
+            .await;
         });
 
         let config = CodexConfig::default();
-        let response = session
-            .run_turn(spec(&config), "event", None)
+        session
+            .run_turn(spec(&config), &game_prompt("event", "", ""), None)
             .await
             .unwrap();
-        assert_eq!(response, "answer");
-        let _requests = fake_server.await.unwrap();
-        for _ in 0..100 {
-            if !lock(&session.idle).is_empty() {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        session
+            .run_turn(
+                spec(&config),
+                &game_prompt("event", "old chat", "new chat"),
+                None,
+            )
+            .await
+            .unwrap();
+        fake_server.await.unwrap();
         let idle = lock(&session.idle);
         let parked = &idle[&spec(&config).thread_key()];
-        assert_eq!((parked.id.as_str(), parked.turns), ("thread-1", 1));
+        assert_eq!((parked.id.as_str(), parked.turns), ("thread-1", 2));
     }
 
     #[tokio::test]
-    async fn a_worn_thread_is_deleted_instead_of_reverted() {
+    async fn context_limits_and_invalid_replies_delete_the_thread() {
+        let config = CodexConfig::default();
+        let valid = r#"{"actions":[]}"#;
+        check_reset(config.context_turns - 1, 100, valid).await;
+        check_reset(1, config.context_tokens, valid).await;
+        check_reset(1, 100, "malformed").await;
+    }
+
+    async fn check_reset(turns: u32, tokens: u64, reply: &'static str) {
         let (client, server) = duplex(16 * 1024);
         let session = test_session(client);
         let (server_input, mut server_output) = split(server);
@@ -1509,7 +1628,11 @@ mod tests {
             spec(&config).thread_key(),
             IdleThread {
                 id: "thread-old".to_string(),
-                turns: THREAD_REUSE_TURNS - 1,
+                turns,
+                model: config.model.clone(),
+                world: String::new(),
+                memory: String::new(),
+                context: String::new(),
             },
         );
 
@@ -1522,12 +1645,18 @@ mod tests {
                 json!({ "id": turn["id"].clone(), "result": { "turn": { "id": "turn-7" } } }),
             )
             .await;
-            answer(&mut server_output, "thread-old", "turn-7", "last").await;
+            write_message(&mut server_output, json!({
+                "method": "thread/tokenUsage/updated",
+                "params": {"threadId": "thread-old", "turnId": "turn-7", "tokenUsage":{"last":{"totalTokens": tokens}}}
+            })).await;
+            answer(&mut server_output, "thread-old", "turn-7", reply).await;
             expect_delete(&mut requests, &mut server_output, "thread-old").await;
         });
 
-        let response = session.run_turn(spec(&config), "event", None).await;
-        assert_eq!(response.unwrap(), "last");
+        let response = session
+            .run_turn(spec(&config), &game_prompt("event", "", ""), None)
+            .await;
+        assert_eq!(response.unwrap(), reply);
         fake_server.await.unwrap();
         assert!(lock(&session.idle).is_empty());
     }
@@ -1585,7 +1714,7 @@ mod tests {
 
         let config = CodexConfig::default();
         let error = session
-            .run_turn(spec(&config), "event", None)
+            .run_turn(spec(&config), &game_prompt("event", "", ""), None)
             .await
             .unwrap_err();
 
@@ -1795,7 +1924,7 @@ mod tests {
         window: &FallbackWindow,
         config: &CodexConfig,
     ) -> anyhow::Result<String> {
-        send_with_fallback(session, window, spec(config), "event").await
+        send_with_fallback(session, window, spec(config), &LlmPrompt::plain("event")).await
     }
 
     #[tokio::test(start_paused = true)]

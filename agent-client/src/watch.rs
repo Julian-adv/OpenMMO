@@ -156,6 +156,11 @@ impl WatchedBackend {
 #[async_trait::async_trait]
 impl crate::driver::LlmBackend for WatchedBackend {
     async fn send_message(&self, content: &str) -> anyhow::Result<String> {
+        self.send_prompt(&crate::driver::LlmPrompt::plain(content))
+            .await
+    }
+
+    async fn send_prompt(&self, content: &crate::driver::LlmPrompt) -> anyhow::Result<String> {
         // We run inside the task the scheduler dispatched, so the prompt lands
         // on the feed when the model actually starts, and the queue wait it
         // scoped in is readable here.
@@ -164,7 +169,7 @@ impl crate::driver::LlmBackend for WatchedBackend {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
         let started = std::time::Instant::now();
-        let result = self.inner.send_message(content).await;
+        let result = self.inner.send_prompt(content).await;
         let ms = started.elapsed().as_millis() as u64;
         match &result {
             Ok(text) => self

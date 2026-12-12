@@ -95,9 +95,14 @@ impl TranscriptBackend {
 #[async_trait]
 impl LlmBackend for TranscriptBackend {
     async fn send_message(&self, content: &str) -> anyhow::Result<String> {
+        self.send_prompt(&crate::driver::LlmPrompt::plain(content))
+            .await
+    }
+
+    async fn send_prompt(&self, content: &crate::driver::LlmPrompt) -> anyhow::Result<String> {
         let wait = crate::llm_scheduler::queue_wait().unwrap_or_default();
         let started = std::time::Instant::now();
-        let result = self.inner.send_message(content).await;
+        let result = self.inner.send_prompt(content).await;
         let (status, body) = match &result {
             Ok(r) => (format!("reply={}B", r.len()), r.clone()),
             Err(e) => ("error".to_string(), format!("{e:#}")),

@@ -106,6 +106,7 @@ impl AgentAction {
             | Self::FriendAccept { .. }
             | Self::FriendDecline { .. }
             | Self::FriendRemove { .. }
+            | Self::Info { .. }
             | Self::FriendsOnline
             | Self::FamilyInvite { .. }
             | Self::FamilyAccept { .. }
@@ -338,6 +339,7 @@ impl AgentAction {
             | Self::FriendAccept { .. }
             | Self::FriendDecline { .. }
             | Self::FriendRemove { .. }
+            | Self::Info { .. }
             | Self::FriendsOnline
             | Self::FamilyInvite { .. }
             | Self::FamilyAccept { .. }
@@ -440,6 +442,7 @@ impl AgentAction {
             Self::FriendAccept { .. } => "friend_accept",
             Self::FriendDecline { .. } => "friend_decline",
             Self::FriendRemove { .. } => "friend_remove",
+            Self::Info { .. } => "info",
             Self::FriendsOnline => "friends_online",
             Self::FamilyInvite { .. } => "family_invite",
             Self::FamilyAccept { .. } => "family_accept",

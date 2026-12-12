@@ -11,6 +11,37 @@ use crate::state::EVENT_DELIVERY_RADIUS;
 use onlinerpg_shared::inventory::GroundItem;
 use onlinerpg_shared::notice_board::NoticeBoardRef;
 
+#[tokio::test]
+async fn info_returns_a_local_answer_without_a_server_command() {
+    let (mut s, mut rx) = test_state();
+    s.self_player = Some(test_player(-1450.0, 4720.0));
+    s.world_cache.write().unwrap().register_dungeons();
+    s.game_hour = Some(9);
+    s.game_minute = Some(5);
+    assert!(s.game_info(None).contains("dungeons"));
+    assert!(s.game_info(Some("world")).contains("Dulunar"));
+    assert!(s.game_info(Some("people")).contains("Rica (리카)"));
+    let rica = s.game_info(Some("  RiCA "));
+    assert_eq!(rica, s.game_info(Some("리카")));
+    assert!(rica.contains("General store merchant"));
+    assert!(!rica.contains("Relationships"));
+    assert!(s.game_info(Some("places")).contains("Moonthread Tailor"));
+    assert!(s.game_info(Some("unknown")).contains("Unknown topic"));
+    let state = Arc::new(Mutex::new(s));
+    let call = r#"{"name":"info","arguments":{"topic":"Rica"}}"#;
+    handle_response(&state, call, &None, &None, false).await;
+    assert_eq!(
+        state.lock().await.drain_agent_events(),
+        [format!("[Info] {rica}")]
+    );
+    let request = r#"{"actions":[{"name":"info","arguments":{"topic":"dungeons"}},{"type":"info","topic":"time"}]}"#;
+    handle_response(&state, request, &None, &None, false).await;
+    let output = state.lock().await.drain_agent_events().join("\n");
+    assert!(output.contains("Garden of Stone"), "{output}");
+    assert!(output.contains("[Info] Game time: 09:05"), "{output}");
+    assert!(rx.try_recv().is_err());
+}
+
 #[tokio::test(start_paused = true)]
 async fn bookmark_actions_accept_numbers_and_list_bookmarks_on_miss() {
     use crate::state::tests::{p, teleport_state};

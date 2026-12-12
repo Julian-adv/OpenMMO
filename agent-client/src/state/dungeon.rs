@@ -108,9 +108,6 @@ impl SharedState {
         format!("\n{door} is locked: it takes a {name} and the great chest takes it too; {have}")
     }
 
-    /// Where we stand relative to the dungeons: the floor we are on when
-    /// underground, or the nearest entrance when we are not. Monsters get
-    /// stronger with depth, so the LLM needs both to decide whether to dive.
     pub(super) fn format_dungeon_state(&self) -> Option<String> {
         let p = self.self_player.as_ref()?;
         if self.self_floor_level < 0 {
@@ -197,15 +194,21 @@ impl SharedState {
             }
             return Some(line);
         }
-        // Every entrance, nearest first, whatever the distance: a dungeon the
-        // agent never sees named is one it can never ask to move to.
+        self.dungeon_entrances(Some(EVENT_DELIVERY_RADIUS))
+    }
+
+    pub(super) fn dungeon_entrances(&self, radius: Option<f32>) -> Option<String> {
+        let p = self.self_player.as_ref()?;
         let world = self.world_cache.read().unwrap();
         let mut named: Vec<(f32, String)> = world
             .all_dungeons()
             .iter()
-            .map(|d| {
+            .filter_map(|d| {
                 let dist = crate::geom::PlanarDelta::between(&p.position, &d.entrance).dist;
-                (
+                if radius.is_some_and(|limit| dist > limit) {
+                    return None;
+                }
+                Some((
                     dist,
                     format!(
                         "Dungeon: {} entrance at ({:.0}, {:.0}), {dist:.0}m away, {} floors deep",
@@ -214,7 +217,7 @@ impl SharedState {
                         d.entrance.z,
                         d.max_depth()
                     ),
-                )
+                ))
             })
             .collect();
         if named.is_empty() {

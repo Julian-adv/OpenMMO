@@ -530,19 +530,24 @@ fn terrain_summary_is_absent_underground() {
     assert!(s.terrain_summary_job().is_none());
 }
 
-/// Agents can discover every dungeon entrance from above ground.
 #[test]
-fn world_state_names_the_dungeon_entrances() {
+fn only_nearby_dungeons_appear_unless_requested() {
     let (mut s, _rx) = test_state();
     s.self_player = Some(test_player(-1450.0, 4720.0));
     s.world_cache.write().unwrap().register_dungeons();
 
-    let lines: Vec<String> = s
-        .format_world_state()
-        .lines()
-        .filter(|l| l.starts_with("Dungeon:"))
-        .map(str::to_string)
-        .collect();
+    for official in [true, false] {
+        s.self_player.as_mut().unwrap().is_official_npc = official;
+        s.self_player.as_mut().unwrap().position.x = -1450.0 + 32.0;
+        let view = s.format_world_state();
+        assert!(view.contains("Dungeon: Old Crypt"));
+        assert_eq!(view.matches("Dungeon:").count(), 1);
+        s.self_player.as_mut().unwrap().position.x += 0.1;
+        assert!(!s.format_world_state().contains("Dungeon:"));
+    }
+    s.self_player.as_mut().unwrap().position.x = -1450.0;
+    let info = s.game_info(Some("dungeons"));
+    let lines: Vec<_> = info.lines().collect();
 
     // Include distant entrances, ordered nearest first.
     assert_eq!(lines.len(), 10, "{lines:?}");

@@ -144,3 +144,33 @@ fn notices_and_refusals_become_events() {
         .iter()
         .any(|e| e.starts_with("[MailFailed] you have no Letter Paper")));
 }
+
+#[test]
+fn mailbox_hint_reappears_on_delivery_and_reentry() {
+    let mut state = mailbox_state();
+    let hint = "Mailbox at";
+    assert!(state.take_world_state(false).contains(hint));
+    state.self_player.as_mut().unwrap().position.x = 1.0;
+    assert!(!state.take_world_state(false).contains(hint));
+    assert!(state.take_world_state(true).contains(hint));
+    state.push_event(ServerMessage::MailNotice { unread: 1 });
+    assert!(state.take_world_state(false).contains(hint));
+    state.push_event(ServerMessage::Mailbox {
+        mailbox: VILLAGE,
+        letters: vec![summary(1, false)],
+    });
+    let view = state.take_world_state(false);
+    assert!(!view.contains(hint));
+    assert!(view.contains("Letter [letter_id 1]"));
+    state.self_player.as_mut().unwrap().position.x = 36.0;
+    state.push_event(ServerMessage::MailNotice { unread: 2 });
+    assert!(!state.take_world_state(false).contains(hint));
+    assert!(state
+        .drain_agent_events()
+        .iter()
+        .any(|e| e.contains("2 unread")));
+    state.self_player.as_mut().unwrap().position.x = 35.0;
+    assert!(state.take_world_state(false).contains(hint));
+    state.self_floor_level = -1;
+    assert!(!state.take_world_state(true).contains(hint));
+}

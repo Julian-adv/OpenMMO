@@ -222,7 +222,7 @@ async fn double_slash_readiness_and_feedback_follow_server_events() {
     player.class = CharacterClass::Rogue;
     state.self_player_id = Some(player.id);
     state.self_player = Some(player.clone());
-    assert!(state.format_world_state().contains("equip a dagger"));
+    assert!(state.format_world_state().contains("missing dagger"));
     state
         .self_equipped
         .insert(EquipSlot::MainHand, bag_item(1, "dagger", 1));

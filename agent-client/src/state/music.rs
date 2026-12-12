@@ -124,14 +124,17 @@ impl SharedState {
         // An empty query is the server's random pick, and always resolves.
         let query = query.trim();
         if !query.is_empty() && !crate::bgm_defs::knows(query) {
-            self.push_agent_event(format!(
+            let event = format!(
                 "[PlayMusic] Ignored — there is no song called \"{query}\" in your songbook. \
                  Use a title exactly as the songbook writes it. If you already announced this \
                  one, tell them you had the name wrong and offer a song you do know."
-            ));
-            if !self.bad_song_title_refused {
+            );
+            if self.bad_song_title_refused {
+                self.push_agent_event(event);
+            } else {
                 self.bad_song_title_refused = true;
-                self.wake(EventUrgency::Urgent, false);
+                self.action_events_pushed += 1;
+                self.push_urgent_event(event, false);
             }
             return true;
         }

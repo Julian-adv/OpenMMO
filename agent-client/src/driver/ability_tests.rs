@@ -25,14 +25,50 @@ fn knight_state() -> (SharedState, mpsc::Receiver<ClientMessage>) {
     (state, rx)
 }
 
+#[test]
+fn skill_details_are_only_sent_on_request() {
+    let (mut s, _rx) = knight_state();
+    for (class, id, name) in [
+        (CharacterClass::Knight, "guardian_ward", "Guardian Ward"),
+        (CharacterClass::Rogue, "double_slash", "Double Slash"),
+        (CharacterClass::Barbarian, "rage", "Rage"),
+        (CharacterClass::Caveman, "primal_roar", "Primal Roar"),
+        (
+            CharacterClass::Valkyrie,
+            "valhalla_charge",
+            "Valhalla Charge",
+        ),
+        (CharacterClass::Priest, "healing_prayer", "Healing Prayer"),
+        (CharacterClass::Bard, "battle_hymn", "Battle Hymn"),
+    ] {
+        s.self_player.as_mut().unwrap().class = class;
+        let view = s.format_world_state();
+        assert!(view.contains(&format!("{name}:")), "{view}");
+        assert!(!view.contains(r#""type":"#), "{view}");
+        let skills = s.game_info(Some("skills"));
+        assert!(skills.starts_with(id), "{skills}");
+        let details = s.game_info(Some(id));
+        assert!(details.contains(&format!(r#""{id}""#)), "{details}");
+        assert_eq!(s.game_info(Some(name)), details);
+        assert_eq!(s.format_world_state(), view);
+    }
+    s.self_player.as_mut().unwrap().class = CharacterClass::Merchant;
+    assert!(s.game_info(Some("skills")).contains("No class"));
+    equip(&mut s, EquipSlot::Neck, "stethoscope");
+    assert!(s.game_info(Some("skills")).contains("auscultation"));
+    assert!(s.game_info(Some("auscultation")).contains(r#""inspect""#));
+    assert!(!s.format_world_state().contains(r#""inspect""#));
+}
+
 #[tokio::test(start_paused = true)]
 async fn guardian_ward_prompt_matches_class_equipment_and_mana() {
     let (mut state, _rx) = knight_state();
     let prompt = state.format_world_state();
     assert!(prompt.contains("Guardian Ward: ready."));
-    assert!(prompt.contains(r#"{"type": "use_ability", "ability": "guardian_ward"}"#));
-    assert!(prompt.contains("20m on the same floor"));
-    assert!(prompt.contains("60s; cooldown 45s"));
+    let details = state.game_info(Some("guardian_ward"));
+    assert!(details.contains(r#"{"type": "use_ability", "ability": "guardian_ward"}"#));
+    assert!(details.contains("20m on the same floor"));
+    assert!(details.contains("60s; cooldown 45s"));
     assert!(!prompt.contains("Double Slash:"));
 
     for (main, off, ready) in [
@@ -51,7 +87,9 @@ async fn guardian_ward_prompt_matches_class_equipment_and_mana() {
         );
     }
     state.self_equipped.clear();
-    assert!(state.format_world_state().contains("equip a one-handed"));
+    assert!(state
+        .format_world_state()
+        .contains("missing weapon and shield"));
     equip(&mut state, EquipSlot::MainHand, "iron_sword");
     equip(&mut state, EquipSlot::OffHand, "wooden_shield");
     state.push_event(ServerMessage::ManaUpdate {
@@ -60,7 +98,7 @@ async fn guardian_ward_prompt_matches_class_equipment_and_mana() {
     });
     assert!(state
         .format_world_state()
-        .contains("not enough MP; requires 2 MP"));
+        .contains("not enough MP. Your ward: not active. Cost: 2 MP."));
     for class in [
         CharacterClass::Rogue,
         CharacterClass::Wizard,
@@ -269,8 +307,9 @@ async fn rage_prompt_matches_class_melee_weapon_and_mana() {
     let (mut state, _rx) = barbarian_state();
     let prompt = state.format_world_state();
     assert!(prompt.contains("Rage: ready. Your rage: not active."));
-    assert!(prompt.contains(r#"{"type": "use_ability", "ability": "rage"}"#));
-    assert!(prompt.contains("deal +3 damage and your Guard drops by 2"));
+    let details = state.game_info(Some("rage"));
+    assert!(details.contains(r#"{"type": "use_ability", "ability": "rage"}"#));
+    assert!(details.contains("deal +3 damage and your Guard drops by 2"));
     assert!(!prompt.contains("Guardian Ward:"));
     for (main, ready) in [
         ("great_sword", true),
@@ -288,7 +327,7 @@ async fn rage_prompt_matches_class_melee_weapon_and_mana() {
     state.self_equipped.clear();
     assert!(state
         .format_world_state()
-        .contains("Rage: equip a melee weapon in your main hand first."));
+        .contains("Rage: missing melee weapon."));
     equip(&mut state, EquipSlot::MainHand, "worn_iron_sword");
     state.push_event(ServerMessage::ManaUpdate {
         mana: 0,
@@ -296,7 +335,7 @@ async fn rage_prompt_matches_class_melee_weapon_and_mana() {
     });
     assert!(state
         .format_world_state()
-        .contains("not enough MP; requires 1 MP"));
+        .contains("not enough MP. Your rage: not active. Cost: 1 MP."));
     state.self_player.as_mut().unwrap().class = CharacterClass::Knight;
     assert!(!state.format_world_state().contains("Rage:"));
 }
@@ -341,8 +380,9 @@ async fn primal_roar_prompt_needs_no_weapon_and_shows_temporary_hp() {
     state.self_equipped.clear();
     let prompt = state.format_world_state();
     assert!(prompt.contains("Primal Roar: ready. Your temporary HP: 0."));
-    assert!(prompt.contains(r#"{"type": "use_ability", "ability": "primal_roar"}"#));
-    assert!(prompt.contains("You gain 30 temporary HP for 10s"));
+    let details = state.game_info(Some("primal_roar"));
+    assert!(details.contains(r#"{"type": "use_ability", "ability": "primal_roar"}"#));
+    assert!(details.contains("You gain 30 temporary HP for 10s"));
     assert!(!prompt.contains("Guardian Ward:"));
     state.push_event(ServerMessage::TempHealthUpdate { amount: 12 });
     assert!(state
@@ -397,11 +437,12 @@ async fn valhalla_charge_prompt_matches_class_one_handed_weapon_and_range() {
     let (mut state, _rx) = valkyrie_state();
     let prompt = state.format_world_state();
     assert!(prompt.contains("Valhalla Charge: ready."));
-    assert!(prompt.contains(
+    let details = state.game_info(Some("valhalla_charge"));
+    assert!(details.contains(
         r#"{"type": "use_ability", "ability": "valhalla_charge", "target": "<monster id>"}"#
     ));
-    assert!(prompt.contains("4-10m away"));
-    assert!(prompt.contains("to 60% for 3s (1.5s for bosses). Cooldown 10s."));
+    assert!(details.contains("4-10m away"));
+    assert!(details.contains("to 60% for 3s (1.5s for bosses). Cooldown 10s."));
     for (main, ready) in [
         ("spear", true),
         ("steel_longsword", true),
@@ -508,15 +549,16 @@ async fn healing_prayer_prompt_shows_targets_range_roll_and_undead() {
         .insert("m22".into(), typed_monster("m22", "gnoll"));
     let prompt = state.format_world_state();
     assert!(prompt.contains("Healing Prayer: ready."), "{prompt}");
-    assert!(prompt.contains(r#"{"type": "use_ability", "ability": "healing_prayer"}"#));
-    assert!(prompt.contains(r#""target": "<player name>" to heal another living player"#));
-    assert!(prompt.contains(r#""target": "<monster id>" to harm"#));
-    assert!(prompt.contains("Needs 6 MP and works with any gear. The target must be within 10m"));
-    assert!(prompt.contains("restores 2d6 + Level/3 + WIS modifier HP"));
-    assert!(prompt.contains(
+    let details = state.game_info(Some("healing_prayer"));
+    assert!(details.contains(r#"{"type": "use_ability", "ability": "healing_prayer"}"#));
+    assert!(details.contains(r#""target": "<player name>" to heal another living player"#));
+    assert!(details.contains(r#""target": "<monster id>" to harm"#));
+    assert!(details.contains("Needs 6 MP and works with any gear. The target must be within 10m"));
+    assert!(details.contains("restores 2d6 + Level/3 + WIS modifier HP"));
+    assert!(details.contains(
         "harms only undead monsters (Buried Digger, Forgotten Dead, Skeleton, Skeleton Knight, Skeleton Warrior)"
     ));
-    assert!(prompt.contains("Cooldown 8s."));
+    assert!(details.contains("Cooldown 8s."));
     assert!(prompt.contains("Monster: Skeleton [m21] (undead) HP"));
     assert!(prompt.contains("Monster: Gnoll [m22] HP"));
 
@@ -549,14 +591,16 @@ async fn healing_prayer_prompt_shows_targets_range_roll_and_undead() {
             family_rank: None,
             appearance: Default::default(),
         });
-    assert!(state.format_world_state().contains("restores 2d6+6 HP"));
+    assert!(state
+        .game_info(Some("healing_prayer"))
+        .contains("restores 2d6+6 HP"));
     state.push_event(ServerMessage::ManaUpdate {
         mana: 5,
         max_mana: 20,
     });
     assert!(state
         .format_world_state()
-        .contains("Healing Prayer: not enough MP; requires 6 MP."));
+        .contains("Healing Prayer: not enough MP. Cost: 6 MP."));
     state.self_player.as_mut().unwrap().class = CharacterClass::Knight;
     let prompt = state.format_world_state();
     assert!(!prompt.contains("Healing Prayer:"));
@@ -742,9 +786,10 @@ async fn battle_hymn_prompt_needs_an_instrument_and_shows_playing_and_the_buff()
     state.self_player.as_mut().unwrap().class = CharacterClass::Bard;
     state.self_mana = Some((5, 10));
     let prompt = state.format_world_state();
-    assert!(prompt.contains("Battle Hymn: equip an instrument in your bag or hands first."));
-    assert!(prompt.contains(r#"{"type": "use_ability", "ability": "battle_hymn"}"#));
-    assert!(prompt.contains("within 20m on your floor move and attack 8% faster for 10 minutes"));
+    assert!(prompt.contains("Battle Hymn: missing instrument."));
+    let details = state.game_info(Some("battle_hymn"));
+    assert!(details.contains(r#"{"type": "use_ability", "ability": "battle_hymn"}"#));
+    assert!(details.contains("within 20m on your floor move and attack 8% faster for 10 minutes"));
     state.self_bag.push(bag_item(5, "worn_mandolin", 1));
     assert!(state.format_world_state().contains("Battle Hymn: ready."));
     state.self_player.as_mut().unwrap().object_type = Some(crate::state::MUSIC_EMOTE.into());

@@ -345,6 +345,11 @@ pub(in crate::driver) async fn run_turn(
         }
 
         let mut s = state.lock().await;
+        if let AgentAction::Info { topic } = action {
+            let result = s.game_info(topic.as_deref());
+            s.push_agent_event(format!("[Info] {result}"));
+            continue;
+        }
         if let AgentAction::Say { message } = action {
             if s.refuses_play_command(message) {
                 continue;

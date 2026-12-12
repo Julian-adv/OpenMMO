@@ -784,12 +784,16 @@ fn build_system_prompt(npc: &NpcConfig) -> anyhow::Result<String> {
         .map(|path| driver::load_system_prompt(path, &roles))
         .collect::<anyhow::Result<Vec<_>>>()?;
 
+    parts.push(crate::lore::summary().to_owned());
     if npc
         .character_name
         .as_deref()
         .is_some_and(crate::shop_info::is_townsperson)
     {
-        parts.push(driver::load_system_prompt(TOWNSFOLK_FILE, &roles)?);
+        parts.push(
+            driver::load_system_prompt(TOWNSFOLK_FILE, &roles)?
+                .replace("{{PEOPLE}}", crate::lore::people()),
+        );
     }
 
     // Resident wishlists are added per turn.
@@ -984,6 +988,8 @@ pub(crate) mod tests {
                 "character_name = '{name}'\ninstance_prompt = 'data/npcs/{}/instance.txt'",
                 name.to_lowercase()
             ));
+            assert!(prompt.contains(crate::lore::summary()));
+            assert!(prompt.contains(crate::lore::people()));
             assert!(prompt.contains("## The People of Aldermark"), "{name}");
         }
         let prompt = prompt_of("character_name = 'Jake'");

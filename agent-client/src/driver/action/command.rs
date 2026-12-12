@@ -289,6 +289,7 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::Pickup { .. }
         | AgentAction::PlaceFence(_)
         | AgentAction::RemoveFence(_)
+        | AgentAction::Info { .. }
         | AgentAction::LandscapingInfo
         | AgentAction::PaintLandscape(_)
         | AgentAction::LandAccount

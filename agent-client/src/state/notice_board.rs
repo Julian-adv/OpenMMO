@@ -6,7 +6,118 @@ use onlinerpg_shared::notice_board::{
 };
 
 /// Boards listed in the world state.
-pub(crate) const BOARD_SIGHT_M: f32 = 30.0;
+pub(crate) const BOARD_SIGHT_M: f32 = EVENT_DELIVERY_RADIUS;
+
+#[derive(Default)]
+pub(super) struct Facilities {
+    pub(super) floor: i8,
+    suppressed: String,
+    boards: HashMap<NoticeBoardRef, BoardWatch>,
+    pub(super) mailbox: Option<(onlinerpg_shared::mail::MailboxRef, Position)>,
+}
+
+#[derive(Clone, Copy)]
+struct BoardWatch {
+    position: Position,
+    next_check: tokio::time::Instant,
+    newest: Option<i64>,
+    changed: bool,
+}
+
+impl Facilities {
+    pub(super) fn hint(&mut self, lines: &mut Vec<String>, show: bool, line: String) {
+        if show {
+            lines.push(line);
+        } else {
+            self.suppressed.push_str(&line);
+            self.suppressed.push('\n');
+        }
+    }
+}
+
+impl SharedState {
+    pub(crate) fn take_suppressed_facilities(&mut self) -> String {
+        std::mem::take(&mut self.facilities.suppressed)
+    }
+
+    pub(crate) fn check_facilities(&mut self) {
+        let Some(me) = &self.self_player else { return };
+        if self.facilities.floor != self.self_floor_level {
+            self.facilities = Facilities::default();
+            return;
+        }
+        let visible =
+            |position: &Position| me.position.dist_xz_sq(position) <= EVENT_DELIVERY_RADIUS.powi(2);
+        if self
+            .facilities
+            .mailbox
+            .is_some_and(|(_, pos)| !visible(&pos))
+        {
+            self.facilities.mailbox = None;
+        }
+        let now = tokio::time::Instant::now();
+        self.facilities.boards.retain(|&board, watch| {
+            if !visible(&watch.position) {
+                return false;
+            }
+            if now >= watch.next_check {
+                self.pending_commands
+                    .push(ClientMessage::PeekNoticeBoard { board });
+                watch.next_check = now + std::time::Duration::from_secs(60);
+            }
+            true
+        });
+    }
+
+    pub(super) fn on_board_papers(
+        &mut self,
+        board: NoticeBoardRef,
+        papers: &[onlinerpg_shared::notice_board::NoticePaper],
+    ) {
+        let Some(watch) = self.facilities.boards.get_mut(&board) else {
+            return;
+        };
+        let newest = papers
+            .iter()
+            .filter(|p| !p.expired)
+            .map(|p| p.id)
+            .max()
+            .unwrap_or(0);
+        let previous = watch.newest;
+        watch.newest = Some(previous.unwrap_or(0).max(newest));
+        if previous.is_some_and(|old| newest > old) {
+            watch.changed = true;
+            self.push_ambient_event(format!(
+                "[Board] New post on {}. Use open_board to refresh.",
+                board_label(board)
+            ));
+        }
+    }
+
+    fn show_board(
+        &self,
+        facilities: &mut Facilities,
+        board: NoticeBoardRef,
+        position: Position,
+        full: bool,
+    ) -> bool {
+        let old =
+            self.facilities.boards.get(&board).filter(|w| {
+                w.position == position && self.facilities.floor == self.self_floor_level
+            });
+        let show = full || old.is_none_or(|w| w.changed);
+        let mut watch = old.copied().unwrap_or_else(|| BoardWatch {
+            position,
+            newest: None,
+            next_check: tokio::time::Instant::now(),
+            changed: false,
+        });
+        watch.changed = false;
+        facilities.boards.insert(board, watch);
+        show
+    }
+}
+
 /// An open board stays in the prompt only while the agent stands at it.
 const BOARD_PANEL_M: f32 = 6.0;
 const LISTED_POSTS: usize = 10;
@@ -98,6 +209,11 @@ impl SharedState {
     }
 
     pub(super) fn on_notice_board(&mut self, board: NoticeBoardRef, posts: &[NoticePostSummary]) {
+        if let Some(watch) = self.facilities.boards.get_mut(&board) {
+            let latest = posts.iter().map(|p| p.id).max().unwrap_or(0);
+            watch.newest = Some(watch.newest.unwrap_or(0).max(latest));
+            watch.changed = false;
+        }
         let open_post = self
             .open_notice_board
             .take()
@@ -174,24 +290,52 @@ impl SharedState {
         ));
     }
 
-    pub(super) fn format_notice_boards(&self, lines: &mut Vec<String>) {
+    pub(super) fn format_notice_boards(
+        &self,
+        lines: &mut Vec<String>,
+        full: bool,
+        facilities: &mut Facilities,
+    ) {
         let Some(player) = &self.self_player else {
             return;
         };
-        let boards = self
+        let mut boards = self
             .world_cache
             .read()
             .unwrap()
             .notice_boards_near(&player.position, BOARD_SIGHT_M);
+        boards.retain(|(_, b)| b.floor_level as i8 == self.self_floor_level);
         for (dist, board) in &boards {
-            lines.push(format!(
+            let position = Position {
+                x: board.x,
+                y: board.y,
+                z: board.z,
+            };
+            let show = self.show_board(
+                facilities,
+                NoticeBoardRef::Village {
+                    object_id: board.id,
+                },
+                position,
+                full,
+            );
+            facilities.hint(lines, show, format!(
                 "Notice board [board_id {}] at ({:.1}, {:.1}), {dist:.1}m away — open_board to read it",
                 board.id, board.x, board.z
             ));
         }
-        let family_boards = self.family_boards_near(BOARD_SIGHT_M);
+        let mut family_boards = self.family_boards_near(BOARD_SIGHT_M);
+        family_boards.retain(|(_, b)| b.floor_level == self.self_floor_level);
         for (dist, board) in &family_boards {
-            lines.push(format!(
+            let show = self.show_board(
+                facilities,
+                NoticeBoardRef::Estate {
+                    furniture_id: board.id,
+                },
+                board.position,
+                full,
+            );
+            facilities.hint(lines, show, format!(
                 "Family notice board [family_board_id {}] at ({:.1}, {:.1}), {dist:.1}m away — open_board with this family_board_id to read it",
                 board.id, board.position.x, board.position.z
             ));

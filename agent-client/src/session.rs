@@ -272,6 +272,7 @@ impl Session {
                     continue;
                 }
                 state.check_music_finished();
+                state.check_facilities();
                 for command in state.drain_pending_commands() {
                     if let Err(error) = state.send_background_command(command).await {
                         tracing::warn!("Pending command failed: {error}");

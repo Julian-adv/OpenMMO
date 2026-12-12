@@ -4,8 +4,6 @@ use onlinerpg_shared::mail::{
     MAIL_SEND_COOLDOWN_SECS,
 };
 
-/// Mailboxes listed in the world state.
-const MAILBOX_SIGHT_M: f32 = 30.0;
 /// An open mailbox stays in the prompt only while the agent stands at it.
 const MAILBOX_PANEL_M: f32 = 6.0;
 const LISTED_LETTERS: usize = 10;
@@ -86,22 +84,36 @@ impl SharedState {
         ));
     }
 
-    pub(super) fn format_mailboxes(&self, lines: &mut Vec<String>) {
+    pub(super) fn format_mailboxes(
+        &self,
+        lines: &mut Vec<String>,
+        full: bool,
+        facilities: &mut notice_board::Facilities,
+    ) {
         let Some(player) = &self.self_player else {
             return;
         };
-        let mailboxes = self
+        let mut mailboxes = self
             .world_cache
             .read()
             .unwrap()
-            .mailboxes_near(&player.position, MAILBOX_SIGHT_M);
+            .mailboxes_near(&player.position, EVENT_DELIVERY_RADIUS);
+        mailboxes.retain(|(_, m)| m.floor_level == self.self_floor_level);
         let Some((dist, nearest)) = mailboxes.first() else {
             return;
         };
-        lines.push(format!(
-            "Mailbox at ({:.1}, {:.1}), {dist:.1}m away — open_mailbox to collect your letters",
-            nearest.position.x, nearest.position.z
-        ));
+        facilities.mailbox = Some((nearest.mailbox, nearest.position));
+        let show = full
+            || self.facilities.floor != self.self_floor_level
+            || self.facilities.mailbox != facilities.mailbox;
+        facilities.hint(
+            lines,
+            show,
+            format!(
+                "Mailbox at ({:.1}, {:.1}), {dist:.1}m away — open_mailbox to collect your letters",
+                nearest.position.x, nearest.position.z
+            ),
+        );
         let Some(panel) = &self.open_mailbox else {
             return;
         };

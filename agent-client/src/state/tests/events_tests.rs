@@ -365,10 +365,11 @@ fn quiet_grazers_get_no_sighting_event_but_hunters_do() {
 
     s.check_sightings();
 
-    let sighted: Vec<&String> = s
+    let sighted: Vec<&str> = s
         .agent_events
         .iter()
         .filter(|e| e.starts_with("[Sighted]"))
+        .map(|line| line.text.as_str())
         .collect();
     assert_eq!(sighted.len(), 1, "only the aggressive monster: {sighted:?}");
     assert!(sighted[0].contains("m_wolf"));
@@ -621,6 +622,33 @@ fn chat(message: &str) -> ServerMessage {
         player_id: PlayerId::from(2),
         message: message.into(),
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_stale_routine_events_retire_at_sixty_seconds() {
+    let mut s = chat_state();
+    s.push_event(chat("old conversation"));
+    s.push_ambient_event("[PlayerNearby] old".into());
+    s.push_agent_event("old result".into());
+    s.push_event(chat("Miriel!"));
+    s.push_urgent_event_quiet("trade".into());
+    tokio::time::advance(std::time::Duration::from_secs(59)).await;
+    s.push_event(chat("new conversation"));
+    s.push_ambient_event("[PlayerNearby] new".into());
+    s.expire_routine_events();
+    assert_eq!(s.pending_chat().len(), 3);
+    assert!(s.action_result_pending());
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    s.expire_routine_events();
+    assert!(!s.action_result_pending());
+    assert_eq!(s.pending_event_urgency(), Some(EventUrgency::Urgent));
+    assert_eq!(s.drain_events().len(), 2);
+    assert_eq!(s.drain_agent_events(), ["trade", "[PlayerNearby] new"]);
+    assert!(s.chat_history()[0].contains("old conversation"));
+    assert_eq!(s.pending_chat().len(), 2);
+    assert!(s.pending_chat()[0].contains("Miriel!"));
+    assert!(s.pending_chat()[1].contains("new conversation"));
+    assert_eq!(s.pending_event_urgency(), None);
 }
 
 #[test]

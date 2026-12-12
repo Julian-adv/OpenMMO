@@ -202,3 +202,58 @@ fn a_family_board_is_listed_for_its_family_and_opens_under_its_own_id() {
         .iter()
         .any(|e| e == "[BoardFailed] your family rank does not allow that."));
 }
+
+#[tokio::test(start_paused = true)]
+async fn nearby_boards_announce_entry_and_new_posts_once() {
+    use onlinerpg_shared::notice_board::NoticePaper;
+    let mut state = board_state();
+    let board = NoticeBoardRef::Village { object_id: 7 };
+    let papers = |ids: &[i64]| ServerMessage::NoticeBoardPapers {
+        board,
+        papers: ids
+            .iter()
+            .map(|&id| NoticePaper {
+                id,
+                x: 0,
+                y: 0,
+                poster: false,
+                expired: false,
+            })
+            .collect(),
+    };
+    let hint = "Notice board [board_id 7]";
+    assert!(state.take_world_state(false).contains(hint));
+    state.check_facilities();
+    assert!(
+        matches!(state.drain_pending_commands().as_slice(), [ClientMessage::PeekNoticeBoard {board: b}] if *b==board)
+    );
+    state.push_event(papers(&[3, 1]));
+    assert!(state.drain_agent_events().is_empty());
+    state.self_player.as_mut().unwrap().position.x = 1.0;
+    assert!(!state.take_world_state(false).contains(hint));
+    tokio::time::advance(std::time::Duration::from_secs(59)).await;
+    state.check_facilities();
+    assert!(state.drain_pending_commands().is_empty());
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    state.check_facilities();
+    assert_eq!(state.drain_pending_commands().len(), 1);
+    state.push_event(papers(&[1, 4, 3]));
+    state.push_event(papers(&[4, 3]));
+    let events = state.drain_agent_events();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("New post"));
+    assert!(state.take_world_state(false).contains(hint));
+    assert!(!state.take_world_state(false).contains(hint));
+    state.push_event(papers(&[3]));
+    assert!(state.drain_agent_events().is_empty());
+    state.self_player.as_mut().unwrap().position.x = 35.0;
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    state.check_facilities();
+    assert!(state.drain_pending_commands().is_empty());
+    state.push_event(papers(&[5]));
+    assert!(state.drain_agent_events().is_empty());
+    state.self_player.as_mut().unwrap().position.x = 34.0;
+    assert!(state.take_world_state(false).contains(hint));
+    state.self_floor_level = -1;
+    assert!(!state.take_world_state(true).contains(hint));
+}

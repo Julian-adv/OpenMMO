@@ -149,11 +149,15 @@ impl SharedState {
         &self.chat_history
     }
 
-    pub fn pending_chat(&self) -> &VecDeque<String> {
+    pub fn pending_chat(&self) -> &VecDeque<PendingLine> {
         &self.pending_chat
     }
 
-    pub(super) fn remember_conversation(&mut self, msg: &ServerMessage) {
+    pub(super) fn remember_conversation(
+        &mut self,
+        msg: &ServerMessage,
+        deadline: Option<tokio::time::Instant>,
+    ) {
         if !matches!(
             msg,
             ServerMessage::ChatMessage { .. }
@@ -170,13 +174,34 @@ impl SharedState {
                 (Some(h), Some(m)) => format!("[{h:02}:{m:02}] {line}"),
                 _ => line,
             };
-            push_capped(&mut self.pending_chat, stamped, MAX_CHAT_HISTORY);
+            push_capped(
+                &mut self.pending_chat,
+                PendingLine {
+                    text: stamped,
+                    deadline,
+                },
+                MAX_CHAT_HISTORY,
+            );
         }
+    }
+
+    pub(super) fn retire_old_chat(&mut self, now: tokio::time::Instant) {
+        self.pending_chat.retain_mut(|line| {
+            if line.deadline.is_some_and(|at| at <= now) {
+                push_capped(
+                    &mut self.chat_history,
+                    std::mem::take(&mut line.text),
+                    MAX_CHAT_HISTORY,
+                );
+                return false;
+            }
+            true
+        });
     }
 
     pub fn finish_conversation(&mut self) {
         for line in self.pending_chat.drain(..) {
-            push_capped(&mut self.chat_history, line, MAX_CHAT_HISTORY);
+            push_capped(&mut self.chat_history, line.text, MAX_CHAT_HISTORY);
         }
     }
 

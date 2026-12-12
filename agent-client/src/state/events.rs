@@ -1,4 +1,6 @@
 use super::*;
+use crate::llm_scheduler::ROUTINE_TTL;
+use tokio::time::Instant;
 
 /// How urgently an event needs LLM attention. Ordered most urgent first, so
 /// `min` picks the one that decides a batch.
@@ -1821,15 +1823,16 @@ impl SharedState {
                     super::notice_board_refusal_text(*reason)
                 ));
             }
-            ServerMessage::NoticeBoardPapers {
-                board: NoticeBoardRef::Village { object_id },
-                papers,
-            } => {
-                if papers.iter().any(|p| p.expired) {
-                    self.boards_with_expired_notices.insert(*object_id);
-                } else {
-                    self.boards_with_expired_notices.remove(object_id);
+            ServerMessage::NoticeBoardPapers { board, papers } => {
+                if let NoticeBoardRef::Village { object_id } = board {
+                    if papers.iter().any(|p| p.expired) {
+                        self.boards_with_expired_notices.insert(*object_id);
+                    } else {
+                        self.boards_with_expired_notices.remove(object_id);
+                    }
                 }
+                self.on_board_papers(*board, papers);
+                return EventUrgency::Noise;
             }
             ServerMessage::Mailbox { mailbox, letters } => {
                 self.mail_replies += 1;
@@ -1851,6 +1854,7 @@ impl SharedState {
                 ));
             }
             ServerMessage::MailNotice { unread } => {
+                self.facilities.mailbox = None;
                 self.push_ambient_event(format!(
                     "[Mail] {unread} unread letters wait for you; open_mailbox at any mailbox to read them."
                 ));
@@ -2382,7 +2386,8 @@ impl SharedState {
         }
 
         let urgency = self.classify_event(&msg);
-        self.remember_conversation(&msg);
+        let deadline = (urgency == EventUrgency::Routine).then(|| Instant::now() + ROUTINE_TTL);
+        self.remember_conversation(&msg, deadline);
         if matches!(
             msg,
             ServerMessage::ChatMessage { .. } | ServerMessage::ShoutMessage { .. }
@@ -2523,7 +2528,7 @@ impl SharedState {
         } else if live {
             self.live_wake = true;
         }
-        self.events.push(msg);
+        self.events.push((deadline, msg));
 
         // Cap buffer size: drop oldest events
         if self.events.len() > MAX_EVENTS {
@@ -2534,8 +2539,21 @@ impl SharedState {
         urgency
     }
 
+    pub(crate) fn expire_routine_events(&mut self) {
+        let now = Instant::now();
+        self.events
+            .retain(|(deadline, _)| deadline.is_none_or(|at| at > now));
+        self.retire_old_chat(now);
+        self.agent_events
+            .retain(|line| line.deadline.is_none_or(|at| at > now));
+        self.action_result_deadline = self.action_result_deadline.filter(|&at| at > now);
+    }
+
     pub fn drain_events(&mut self) -> Vec<ServerMessage> {
-        let mut events = std::mem::take(&mut self.events);
+        let mut events: Vec<_> = std::mem::take(&mut self.events)
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect();
 
         // Append latest snapshots
         if let Some(time) = self.latest_time.take() {
@@ -2550,23 +2568,29 @@ impl SharedState {
     pub fn pending_event_urgency(&self) -> Option<EventUrgency> {
         self.events
             .iter()
-            .map(|event| self.classify_event(event))
-            .chain((!self.agent_events.is_empty()).then_some(EventUrgency::Routine))
+            .map(|(_, event)| self.classify_event(event))
+            .chain(self.agent_events.iter().map(|line| {
+                if line.deadline.is_none() {
+                    EventUrgency::Urgent
+                } else {
+                    EventUrgency::Routine
+                }
+            }))
             .min()
     }
 
     /// Drain synthetic agent-side events (e.g. player proximity alerts).
     pub fn drain_agent_events(&mut self) -> Vec<String> {
-        self.action_result_waiting = false;
+        self.action_result_deadline = None;
         let events = std::mem::take(&mut self.agent_events);
         events
             .into_iter()
-            .map(|line| self.refresh_sighting_line(line))
+            .map(|line| self.refresh_sighting_line(line.text))
             .collect()
     }
 
     pub fn action_result_pending(&self) -> bool {
-        self.action_result_waiting
+        self.action_result_deadline.is_some()
     }
 
     /// A live exchange: someone talking or trading with us, a hit on us, or
@@ -2606,7 +2630,7 @@ impl SharedState {
     }
 
     /// Agent events pushed since a mark taken from [`Self::action_progress`].
-    pub fn agent_events_from(&self, from: usize) -> &[String] {
+    pub fn agent_events_from(&self, from: usize) -> &[PendingLine] {
         self.agent_events.get(from..).unwrap_or(&[])
     }
 
@@ -2639,14 +2663,34 @@ impl SharedState {
         self.push_agent_event_inner(event, false, true);
     }
 
-    fn push_agent_event_inner(&mut self, event: String, wake: bool, ambient: bool) {
+    pub(super) fn push_urgent_event(&mut self, event: String, live: bool) {
+        self.buffer_agent_event(event, None);
+        self.wake(EventUrgency::Urgent, live);
+    }
+
+    pub(crate) fn push_urgent_event_quiet(&mut self, event: String) {
+        self.buffer_agent_event(event, None);
+        if let Some(priority) = &self.queued_llm_priority {
+            priority.promote(EventUrgency::Urgent.into());
+        }
+    }
+
+    fn buffer_agent_event(&mut self, event: String, deadline: Option<Instant>) {
         if let Some(watch) = &self.watch {
             watch.push("agent", event.clone());
         }
-        self.agent_events.push(event);
+        self.agent_events.push(PendingLine {
+            text: event,
+            deadline,
+        });
+    }
+
+    fn push_agent_event_inner(&mut self, event: String, wake: bool, ambient: bool) {
+        let deadline = Instant::now() + ROUTINE_TTL;
+        self.buffer_agent_event(event, Some(deadline));
         if !ambient {
             self.action_events_pushed += 1;
-            self.action_result_waiting = true;
+            self.action_result_deadline = Some(deadline);
         }
         if wake {
             self.wake(EventUrgency::Routine, false);

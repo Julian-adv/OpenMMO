@@ -91,6 +91,16 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   Wait for the open trade to close before issuing new terms."#,
     },
     ActionSpec {
+        names: &["info"],
+        aliases: &[],
+        doc: r#"- Read game information without moving. Choose world (history and customs),
+  people (public directory), a name such as Rica, dungeons (all entrances and depths),
+  places (shops, staff and hours), time (game clock), skills (your skill IDs and
+  effects), or a skill ID for usage and requirements. Omit topic to list topics.
+  Send this tool call alone or in the actions array.
+  {"name":"info","arguments":{"topic":"dungeons"}}"#,
+    },
+    ActionSpec {
         names: &["say"],
         aliases: &["chat"],
         doc: r#"- Say in chat:
@@ -144,21 +154,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         names: &["use_ability"],
         aliases: &[],
-        doc: r#"- Cast a class ability (Knights: Guardian Ward, Barbarians: Rage,
-  Cavemen: Primal Roar, Valkyries: Valhalla Charge, Priests: Healing Prayer,
-  Bards: Battle Hymn):
-  {"type": "use_ability", "ability": "guardian_ward"}
-  {"type": "use_ability", "ability": "rage"}
-  {"type": "use_ability", "ability": "primal_roar"}
-  {"type": "use_ability", "ability": "valhalla_charge", "target": "m21"}
-  {"type": "use_ability", "ability": "healing_prayer"}
-  {"type": "use_ability", "ability": "healing_prayer", "target": "darkcocoa"}
-  {"type": "use_ability", "ability": "battle_hymn"}
-  Check your class-specific world-state guidance for equipment, MP,
-  cooldown and active buff status. Valhalla Charge takes a monster target.
-  Healing Prayer heals you without a target, or the player name or undead
-  monster id you give as target. Battle Hymn takes 10s of playing in place.
-  The server reports success or failure."#,
+        doc: r#"- Cast a class ability. Check readiness in your current state. Use info with
+  topic "skills", then the skill ID, for costs, targets and casting instructions.
+  {"type": "use_ability", "ability": "guardian_ward"}"#,
     },
     ActionSpec {
         names: &["follow"],
@@ -182,7 +180,7 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "move", "target": "m21"}
   To an item lying on the ground, so you can pick it up:
   {"type": "move", "target": 6043}
-  To a named town shop, landmark, or dungeon listed in `look` with `full=true`:
+  To a named town shop, landmark, or dungeon listed by info (places or dungeons):
   {"type": "move", "target": "Moonthread Tailor"}
   To a place, using exact coordinates from the world state:
   {"type": "move", "x": 10.0, "z": -5.0}
@@ -215,8 +213,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   break_prop, sell, buy) takes the same "sprint": false:
   {"type": "move", "x": 10.0, "z": -5.0, "sprint": false}
 
-- Go into a dungeon. The world state names each entrance and how far away it
-  is. Name the dungeon and the floor you want with "depth" — 1 is the first
+- Go into a dungeon. The world state shows nearby entrances. Use info with topic
+  "dungeons" for the full list. Name the dungeon and the floor you want with "depth" — 1 is the first
   floor below ground — and you walk to the entrance and down the stairs on
   your own, opening any doors in the way:
   {"type": "move", "target": "Old Crypt", "depth": 1}

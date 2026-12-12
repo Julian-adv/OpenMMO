@@ -280,8 +280,7 @@ impl SharedState {
                 {
                     trade.in_flight = None;
                 } else {
-                    self.push_ambient_event(format!("[PlayerTradeRequested] {requester_name} wants to trade. Choose buy_from_player or sell_to_player with explicit terms, or cancel_player_trade to decline."));
-                    self.wake(EventUrgency::Urgent, true);
+                    self.push_urgent_event(format!("[PlayerTradeRequested] {requester_name} wants to trade. Choose buy_from_player or sell_to_player with explicit terms, or cancel_player_trade to decline."), true);
                 }
             }
             ServerMessage::PlayerTradeRequestResult {
@@ -343,14 +342,12 @@ impl SharedState {
                 } else {
                     "PlayerTradeEnded"
                 };
-                self.push_ambient_event(format!("[{result}] {message}"));
-                self.wake(EventUrgency::Urgent, true);
+                self.push_urgent_event(format!("[{result}] {message}"), true);
             }
             ServerMessage::PlayerTradeError { message } => {
                 self.player_trade.intent = None;
                 self.player_trade.in_flight = None;
-                self.push_ambient_event(format!("[PlayerTradeFailed] {message} The intent has stopped; the client will close any open exchange."));
-                self.wake(EventUrgency::Urgent, true);
+                self.push_urgent_event(format!("[PlayerTradeFailed] {message} The intent has stopped; the client will close any open exchange."), true);
             }
             _ => return false,
         }

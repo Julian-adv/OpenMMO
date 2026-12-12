@@ -11,6 +11,27 @@ fn parse_single_action(json: &str) -> AgentAction {
 }
 
 #[test]
+fn info_tool_accepts_standalone_batched_and_legacy_calls() {
+    for reply in [
+        r#"{"name":"info","arguments":{"topic":"Rica"}}"#,
+        r#"{"actions":[{"name":"info","arguments":{"topic":"Rica"}}]}"#,
+        r#"{"actions":[{"type":"info","topic":"Rica"}]}"#,
+    ] {
+        assert!(
+            matches!(parse_single_action(reply), AgentAction::Info { topic: Some(t) } if t == "Rica")
+        );
+    }
+    assert!(matches!(
+        parse_single_action(r#"{"name":"info","arguments":{}}"#),
+        AgentAction::Info { topic: None }
+    ));
+    let turn = parse_turn_tolerant(r#"{"actions":[{"name":"info","arguments":{"topic":1}},{"type":"wait"}],"memory_update":"note"}"#).unwrap();
+    assert_eq!(turn.errors.len(), 1);
+    assert_eq!(turn.actions.len(), 1);
+    assert_eq!(turn.memory_update.as_deref(), Some("note"));
+}
+
+#[test]
 fn a_move_names_a_building_floor_apart_from_a_dungeon_depth() {
     let AgentAction::Move { floor, depth, .. } =
         parse_single_action(r#"{"actions": [{"type": "move", "x": 1.0, "z": 2.0, "floor": 0}]}"#)
@@ -1358,7 +1379,7 @@ fn every_documented_example_parses() {
             .doc
             .lines()
             .map(str::trim)
-            .filter(|l| l.starts_with(r#"{"type""#))
+            .filter(|l| l.starts_with(r#"{"type""#) || l.starts_with(r#"{"name":"info""#))
             .collect();
         assert!(
             !examples.is_empty(),
@@ -1368,7 +1389,10 @@ fn every_documented_example_parses() {
         for line in examples {
             let value: serde_json::Value = serde_json::from_str(line)
                 .unwrap_or_else(|e| panic!("doc example is not JSON: {line}\n{e}"));
-            let tag = value["type"].as_str().unwrap();
+            let tag = value["type"]
+                .as_str()
+                .or_else(|| value["name"].as_str())
+                .unwrap();
             assert!(
                 spec.names.contains(&tag),
                 "example sits under the wrong doc block: {line}"
