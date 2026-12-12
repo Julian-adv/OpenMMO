@@ -332,8 +332,7 @@ const addMessageTo = (
 export const isFocalPlayer = (
   playerId: number,
   state: GameState = get(gameStore)
-) =>
-  state.currentPlayer?.id === playerId || playerId === cachedWatchedPlayerId
+) => state.currentPlayer?.id === playerId || playerId === cachedWatchedPlayerId
 
 export const addChatMessage = (entry: ChatEntry) =>
   addMessageTo('chatMessages', entry)

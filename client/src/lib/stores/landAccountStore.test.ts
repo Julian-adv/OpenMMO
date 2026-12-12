@@ -51,7 +51,11 @@ describe('landAccountStore', () => {
     expect(get(landAccountError)).toBe('Insufficient gold')
     expect(get(landTransferPending)).toBe(true)
 
-    shopSession.set({ ...ALDWIN_SESSION, merchantPlayerId: 20, merchantName: 'Rica' })
+    shopSession.set({
+      ...ALDWIN_SESSION,
+      merchantPlayerId: 20,
+      merchantName: 'Rica',
+    })
     expect(get(landAccount)).toBeNull()
     expect(get(landAccountError)).toBeNull()
     expect(get(landTransferPending)).toBe(false)
