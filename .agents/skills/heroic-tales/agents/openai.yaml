@@ -1,0 +1,4 @@
+interface:
+  display_name: "영웅담 조사"
+  short_description: "운영 기록과 기존 원장을 대조해 시그네가 부를 사건을 찾습니다"
+  default_prompt: "$heroic-tales 스킬로 영웅담에 적을 사건을 조사해 줘."
