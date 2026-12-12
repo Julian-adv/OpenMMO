@@ -20,11 +20,17 @@ Gitignored operator data does not ride the deploy. Prepare and validate scoped
 patches before launching. Coordinate their application with runtime caches and
 the planned restart; the script does not discover or transfer village data.
 
-- **Push first.** The script pulls `master` on prod, so anything not on
-  `origin/master` will not deploy. Run `git status` and `git log origin/master..HEAD`;
-  if HEAD is ahead of origin or the tree is dirty, stop and get it committed and
-  pushed (this repo commits straight to master — no feature branch). Confirm the
-  commit you intend to ship is the one at `origin/master`.
+- **Push first.** Immediately after reading the deployment notes, run
+  `git status -sb`, `git fetch origin master` and `git log --oneline origin/master..master`.
+  If any commits are listed, run `git push origin master` before other preparation
+  or announcement drafting. Let the pre-push hook run `tools/pre-push-check.sh`.
+  If the hook is absent, run the checks manually before pushing. Redirect
+  background checks to a file and run only one check at a time.
+  Resolve any failed checks or rejected push before continuing. Verify that
+  `git rev-parse master` matches the hash from `git ls-remote origin refs/heads/master`.
+  Commit and push any further deployment changes and verify the final hash again.
+  Use the commit currently deployed on prod as the baseline for the announcement
+  so it includes changes from the initial push.
 - **Player-facing change? Write an announcement first.** Announcements show on the
   login screen. They live in `data/announcements/` but are **gitignored**
   (operator content — `.gitignore` excludes `*.md` except `_README.md`), so they

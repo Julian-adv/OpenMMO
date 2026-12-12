@@ -10,6 +10,11 @@ Read `~/work/notes/DEPLOY_NOTES.md` before preparing a deployment and retain its
 production-data preservation rules. Follow the user's requested scope; preparing
 or editing deployment instructions does not authorize a production deployment.
 
+For a production deployment, immediately after reading the notes, run
+`git fetch origin master` and `git log --oneline origin/master..master`.
+If any commits are listed, run `git push origin master` and verify that local
+and remote `master` match before preparing the deployment or drafting the announcement.
+
 ## Public village transfers
 
 공용 시설이나 구역 하나를 이관 단위로 삼는다. 배포마다 요청된 마을 편집, 배포 메모,

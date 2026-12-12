@@ -16,11 +16,12 @@ and the public village transfer procedure in [deploy-prod/SKILL.md](../../../.co
 
 1. **Preflight**
    - Read `~/work/notes/DEPLOY_NOTES.md` first and honor all pending transfers and production data preservation rules.
+   - Before any other preparation or announcement draft, run `git fetch origin master` and `git log --oneline origin/master..master`. If any commits are listed, run `git push origin master` and verify that local and remote `master` match before continuing.
    - Run `bash tools/check-assets.sh`; if any assets in `client/public/` or `assets/` are unpinned or modified, run `bash tools/push-assets.sh` and commit `assets.lock`.
    - Diff `data/banned_names.txt` against `prod`; merge any prod-only edits locally before copying up, or skip if identical.
    - Inventory public village changes (buildings, `objects/`, terrain `height`/`grass`/`trees`/`landscaping`/`splat`, NPC `config.toml`) against prod's actual baseline, stage patches against prod originals, and numerically verify floor clearance, grass/tree removal, placement bounds, and outside-scope preservation.
    - Draft bilingual announcement (`data/announcements/YYYY-MM-DD-*.md`) for player-facing changes and get explicit user approval before launching the deploy.
-   - Run `tools/pre-push-check.sh` (redirected to a file if backgrounded so `lockscan.py` does not hit `BlockingIOError`), commit, and push `master` to `origin/master`.
+   - Commit and push any further deployment changes. Verify the final commit on `origin/master`. Follow the shared runbook's pre-push checks for each push.
 2. **Deploy**
    - Prepare a versioned record directory under `~/work/notes/openmmo-YYYYMMDD-vNNN/` and on `prod` under `/home/ubuntu/deploy-YYYYMMDD-vNNN/`.
    - Back up prod binaries, webroot, dashboard, and patched files before changes; hook service stop, SQLite DB backup + integrity check, and atomic village patch + targeted `terrain-manifests` refresh right before `# Publish only after every required build succeeds.`.
