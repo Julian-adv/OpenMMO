@@ -634,6 +634,7 @@ pub struct SharedState {
     pub(crate) bless_replies: u64,
     pub(crate) stall_replies: u64,
     pub(crate) social_replies: u64,
+    chat_reply: Option<social::ChatReply>,
     pub(crate) door_opened_seq: u64,
     /// Commands an agent action put on the wire, ever. Read only as a
     /// difference, so background traffic must stay out of it — see
@@ -897,6 +898,7 @@ impl SharedState {
             bless_replies: 0,
             stall_replies: 0,
             social_replies: 0,
+            chat_reply: None,
             door_opened_seq: 0,
             action_commands_sent: 0,
             action_events_pushed: 0,

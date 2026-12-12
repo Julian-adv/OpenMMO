@@ -158,7 +158,7 @@ async fn who_command_reports_online_counts_only_to_the_requester() {
 
 #[test]
 fn whisper_command_parses_name_and_message() {
-    use super::chat::parse_whisper_command;
+    use onlinerpg_shared::messages::parse_whisper_command;
 
     assert_eq!(
         parse_whisper_command("/w Rica hello there"),

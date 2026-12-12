@@ -106,8 +106,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         doc: r#"- Say in chat:
   {"type": "say", "message": "hello"}
   Nearby characters hear it. To whisper privately to one player at any
-  distance, prefix "/w " and their name (a [Whisper] event means someone
-  whispered to you; answer the same way):
+  distance, prefix "/w " and their name. Outgoing whispers show
+  [Whisper] sender → recipient. Server confirmation does not prove delivery:
   {"type": "say", "message": "/w PlayerName hello"}
   A message starting with "!" is shouted: it carries about three times as
   far, through walls, and costs you a little hunger. Shout only when the
@@ -794,8 +794,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         names: &["family_say"],
         aliases: &["family_chat"],
-        doc: r#"- Say something to every online member of your family (arrives as
-  [Family] lines), wherever they are:
+        doc: r#"- Say something to every online member of your family, wherever they
+  are. Your own [Family] line confirms the server accepted the message:
   {"type": "family_say", "message": "Anyone free to hunt?"}"#,
     },
     ActionSpec {

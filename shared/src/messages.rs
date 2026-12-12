@@ -643,6 +643,24 @@ pub fn strip_command<'a>(message: &'a str, prefix: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim())
 }
 
+/// `/w <name> <message>` (or `/whisper`). Returns the parts unvalidated so a
+/// malformed whisper draws a usage reply instead of leaking into local chat.
+pub fn parse_whisper_command(message: &str) -> Option<(&str, &str)> {
+    let rest = ["/whisper", "/w"]
+        .iter()
+        .find_map(|prefix| strip_command(message, prefix))?;
+    Some(match rest.split_once(' ') {
+        Some((name, message)) => (name, message.trim()),
+        None => (rest, ""),
+    })
+}
+
+/// `!text` is a shout of `text`; bare punctuation ("!", "!?") stays speech.
+pub fn parse_shout(message: &str) -> Option<&str> {
+    let rest = message.trim_start().strip_prefix('!')?.trim();
+    rest.chars().any(char::is_alphanumeric).then_some(rest)
+}
+
 /// The title a `/play_music` argument names: a whole title first, then a
 /// fragment of one, ignoring case. Shared for the same reason as
 /// `strip_command` — the server resolves the query and the agent-client

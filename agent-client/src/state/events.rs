@@ -2398,6 +2398,9 @@ impl SharedState {
         let urgency = self.classify_event(&msg);
         let deadline = (urgency == EventUrgency::Routine).then(|| Instant::now() + ROUTINE_TTL);
         self.remember_conversation(&msg, deadline);
+        if self.confirm_chat(&msg) {
+            return urgency;
+        }
         if matches!(
             msg,
             ServerMessage::ChatMessage { .. } | ServerMessage::ShoutMessage { .. }

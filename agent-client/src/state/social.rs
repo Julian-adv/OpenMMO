@@ -1,4 +1,115 @@
 use super::*;
+use tokio::sync::{oneshot, Mutex};
+
+enum Channel {
+    Local,
+    Shout,
+    Whisper(String),
+    Party,
+    Family,
+}
+
+pub(super) struct ChatReply {
+    channel: Channel,
+    text: String,
+    tx: oneshot::Sender<String>,
+}
+
+impl SharedState {
+    pub async fn send_chat(
+        state: &Mutex<Self>,
+        cmd: ClientMessage,
+    ) -> anyhow::Result<Option<String>> {
+        use onlinerpg_shared::messages::{parse_shout, parse_whisper_command};
+        let mut s = state.lock().await;
+        let (channel, text) = match &cmd {
+            ClientMessage::ChatMessage { message } => {
+                if let Some((to, body)) = parse_whisper_command(message) {
+                    (Channel::Whisper(to.to_owned()), body)
+                } else if let Some(body) = parse_shout(message) {
+                    (Channel::Shout, body)
+                } else if message.trim_start().starts_with('/') {
+                    s.send_command(cmd).await?;
+                    return Ok(None);
+                } else {
+                    (Channel::Local, message.as_str())
+                }
+            }
+            ClientMessage::PartyChat { message } => (Channel::Party, message.as_str()),
+            ClientMessage::FamilyChat { message } => (Channel::Family, message.as_str()),
+            _ => anyhow::bail!("Expected a chat message."),
+        };
+        anyhow::ensure!(
+            matches!(channel, Channel::Whisper(_)) || !text.trim().is_empty(),
+            "Empty chat message."
+        );
+        anyhow::ensure!(
+            s.chat_reply.as_ref().is_none_or(|r| r.tx.is_closed()),
+            "Another chat message is awaiting confirmation."
+        );
+        let (tx, rx) = oneshot::channel();
+        let reply = ChatReply {
+            channel,
+            text: text.to_owned(),
+            tx,
+        };
+        s.send_command(cmd).await?;
+        s.chat_reply = Some(reply);
+        drop(s);
+        let line = tokio::time::timeout(std::time::Duration::from_secs(3), rx)
+            .await
+            .map_err(|_| anyhow::anyhow!("No server confirmation. Delivery is unknown."))??;
+        Ok(Some(line))
+    }
+
+    pub(super) fn confirm_chat(&mut self, msg: &ServerMessage) -> bool {
+        let Some(reply) = &self.chat_reply else {
+            return false;
+        };
+        if reply.tx.is_closed() {
+            self.chat_reply = None;
+            return false;
+        }
+        let mine = |from: &str| self.self_player.as_ref().is_some_and(|me| me.name == from);
+        let matches = match (&reply.channel, msg) {
+            (Channel::Local, ServerMessage::ChatMessage { player_id, message })
+            | (
+                Channel::Shout,
+                ServerMessage::ShoutMessage {
+                    player_id, message, ..
+                },
+            ) => Some(*player_id) == self.self_player_id && *message == reply.text,
+            (
+                Channel::Whisper(target),
+                ServerMessage::WhisperMessage {
+                    from, to, message, ..
+                },
+            ) => mine(from) && target.eq_ignore_ascii_case(to) && *message == reply.text,
+            (Channel::Party, ServerMessage::PartyChatMessage { from, message, .. })
+            | (Channel::Family, ServerMessage::FamilyChatMessage { from, message }) => {
+                mine(from) && *message == reply.text
+            }
+            (channel, ServerMessage::SystemMessage { message, .. }) => {
+                message.starts_with("Muted: you cannot ")
+                    || match channel {
+                        Channel::Local => false,
+                        Channel::Shout => message.starts_with("Shout: "),
+                        Channel::Whisper(_) => message.starts_with("Whisper: "),
+                        Channel::Party => message == "Party: you are not in a party.",
+                        Channel::Family => message == "Family: you do not belong to a family.",
+                    }
+            }
+            _ => false,
+        };
+        if !matches {
+            return false;
+        }
+        let Some(line) = crate::driver::format_event(self, msg) else {
+            return false;
+        };
+        self.chat_reply.take().unwrap().tx.send(line).is_ok()
+    }
+}
 
 /// A party invite the agent hasn't answered yet.
 pub struct PendingPartyInvite {

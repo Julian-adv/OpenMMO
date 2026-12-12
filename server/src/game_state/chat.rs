@@ -3,7 +3,9 @@ use crate::auth::{ban_message, unix_now, AuthService, DEFAULT_BAN_REASON};
 use crate::types::{ClientKind, Player, PlayerId, ServerMessage};
 use onlinerpg_shared::fnv::{fnv1a64, FNV_OFFSET};
 use onlinerpg_shared::housing::HOUSE_STYLE_COUNT;
-use onlinerpg_shared::messages::{strip_command, ANNOUNCEMENT_MAX_CHARS};
+use onlinerpg_shared::messages::{
+    parse_shout, parse_whisper_command, strip_command, ANNOUNCEMENT_MAX_CHARS,
+};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -94,18 +96,6 @@ where
         Ok(n) if range.contains(&n) => Ok(n),
         _ => Err(format!("{what} must be {}–{}.", range.start(), range.end())),
     }
-}
-
-/// `/w <name> <message>` (or `/whisper`). Returns the parts unvalidated so a
-/// malformed whisper draws a usage reply instead of leaking into local chat.
-pub(crate) fn parse_whisper_command(message: &str) -> Option<(&str, &str)> {
-    let rest = ["/whisper", "/w"]
-        .iter()
-        .find_map(|prefix| strip_command(message, prefix))?;
-    Some(match rest.split_once(' ') {
-        Some((name, message)) => (name, message.trim()),
-        None => (rest, ""),
-    })
 }
 
 /// `/r <message>` (or `/reply`) whispers back to the last whisper partner.
@@ -229,12 +219,6 @@ pub(crate) fn parse_party_chat_command(message: &str) -> Option<&str> {
 /// "back to say" prefix, honoured here so other clients can type it too.
 pub(crate) fn parse_say_command(message: &str) -> Option<&str> {
     strip_command(message, "/s")
-}
-
-/// `!text` is a shout of `text`; bare punctuation ("!", "!?") stays speech.
-pub(crate) fn parse_shout(message: &str) -> Option<&str> {
-    let rest = message.trim_start().strip_prefix('!')?.trim();
-    rest.chars().any(char::is_alphanumeric).then_some(rest)
 }
 
 /// Shared by dispatch and the admin gate; malformed arguments still require admin.

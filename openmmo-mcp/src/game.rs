@@ -1563,12 +1563,11 @@ impl Game {
             "that chat command is not available to you"
         );
         let state = self.state().await?;
-        state
-            .lock()
-            .await
-            .send_command(ClientMessage::ChatMessage { message })
-            .await?;
-        Ok("Sent.".to_string())
+        Ok(
+            SharedState::send_chat(&state, ClientMessage::ChatMessage { message })
+                .await?
+                .unwrap_or_else(|| "Sent.".to_string()),
+        )
     }
 
     pub async fn leave(&self) -> String {
@@ -2747,6 +2746,130 @@ mod tests {
                 .any(|c| matches!(c, ClientMessage::PlayerMoveGoal { .. })),
             "unexpected move toward dead monster: {cmds:?}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn chat_actions_report_each_server_echo_once() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use serde_json::json;
+
+        let (state, mut rx) = fight_test_state();
+        state.lock().await.quote_player_text = true;
+        let actions = [
+            json!({"type":"say","message":"hello"}),
+            json!({"type":"say","message":"/w arya ready?"}),
+            json!({"type":"party_say","message":"go"}),
+            json!({"type":"say","message":"!wait"}),
+        ];
+        let server = async {
+            for _ in &actions {
+                let echo = match rx.recv().await.unwrap() {
+                    ClientMessage::ChatMessage { message } if message == "/w arya ready?" => {
+                        ServerMessage::WhisperMessage {
+                            from: "Hero".into(),
+                            to: "Arya".into(),
+                            message: "ready?".into(),
+                            from_family: None,
+                            to_family: None,
+                        }
+                    }
+                    ClientMessage::ChatMessage { message } if message == "!wait" => {
+                        ServerMessage::ShoutMessage {
+                            player_id: 1.into(),
+                            from: "Hero".into(),
+                            from_family: None,
+                            message: "wait".into(),
+                        }
+                    }
+                    ClientMessage::ChatMessage { message } => ServerMessage::ChatMessage {
+                        player_id: 1.into(),
+                        message,
+                    },
+                    ClientMessage::PartyChat { message } => ServerMessage::PartyChatMessage {
+                        from: "Hero".into(),
+                        from_family: None,
+                        message,
+                    },
+                    other => panic!("unexpected command {other:?}"),
+                };
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                state.lock().await.push_event(echo);
+            }
+        };
+        let act = async {
+            let outcome = Game::run_act_sequence(&state, &actions).await;
+            Game::report(&state, &outcome).await
+        };
+        let (report, ()) = tokio::join!(act, server);
+        let next = Game::report(&state, "").await;
+        for line in [
+            r#"[Chat] Hero: "hello""#,
+            r#"[Whisper] Hero → Arya: "ready?""#,
+            r#"[Party] Hero: "go""#,
+            r#"[Shout] Hero: "wait""#,
+        ] {
+            assert_eq!(report.matches(line).count(), 1, "{report}");
+            assert!(!next.contains(line), "{next}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn family_say_reports_only_confirmed_messages_once() {
+        use super::Game;
+        use onlinerpg_shared::{ClientMessage, ServerMessage};
+        use std::time::Duration;
+
+        let (state, mut rx) = fight_test_state();
+        state.lock().await.quote_player_text = true;
+        let actions = [serde_json::json!({"type":"family_say", "message":"hunt?"})];
+        let act = || async {
+            let outcome = Game::run_act_sequence(&state, &actions).await;
+            Game::report(&state, &outcome).await
+        };
+        let server = async {
+            let Some(ClientMessage::FamilyChat { message }) = rx.recv().await else {
+                panic!("expected family chat");
+            };
+            assert_eq!(message, "hunt?");
+            state.lock().await.push_event(ServerMessage::SystemMessage {
+                message: "Family: the family is now called Ironwood.".into(),
+                localization: None,
+            });
+            for from in ["Arya", "Hero"] {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                state
+                    .lock()
+                    .await
+                    .push_event(ServerMessage::FamilyChatMessage {
+                        from: from.into(),
+                        message: message.clone(),
+                    });
+            }
+        };
+        let (report, ()) = tokio::join!(act(), server);
+        assert!(report.contains(r#"[Family] Arya: "hunt?""#), "{report}");
+        assert_eq!(
+            report.matches(r#"[Family] Hero: "hunt?""#).count(),
+            1,
+            "{report}"
+        );
+        assert!(!Game::report(&state, "").await.contains("[Family]"));
+
+        let refusal = async {
+            assert!(matches!(
+                rx.recv().await,
+                Some(ClientMessage::FamilyChat { .. })
+            ));
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            state.lock().await.push_event(ServerMessage::SystemMessage {
+                message: "Family: you do not belong to a family.".into(),
+                localization: None,
+            });
+        };
+        let (report, ()) = tokio::join!(act(), refusal);
+        assert!(report.contains("[System] Family:"), "{report}");
+        assert!(!report.contains("[Family]"), "{report}");
     }
 
     #[tokio::test(start_paused = true)]

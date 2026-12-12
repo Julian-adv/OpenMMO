@@ -470,7 +470,7 @@ fn a_merge_offer_spells_out_the_outcome_and_waits_for_the_head() {
 }
 
 #[test]
-fn family_chat_from_others_wakes_but_our_echo_is_dropped() {
+fn family_chat_shows_our_echo_but_only_others_wake_us() {
     let (mut s, _rx) = test_state();
     s.self_player = Some(test_player(0.0, 0.0));
     let line = |from: &str| ServerMessage::FamilyChatMessage {
@@ -483,7 +483,10 @@ fn family_chat_from_others_wakes_but_our_echo_is_dropped() {
         Some("[Family] Arya: hunt?")
     );
     assert_eq!(s.classify_event(&line("Me")), EventUrgency::Noise);
-    assert_eq!(crate::driver::format_event(&s, &line("Me")), None);
+    assert_eq!(
+        crate::driver::format_event(&s, &line("Me")).as_deref(),
+        Some("[Family] Me: hunt?")
+    );
 }
 
 #[test]
@@ -532,4 +535,26 @@ fn only_a_fellow_npc_sees_an_npc_as_a_townsperson() {
         world.contains("Player: Rica (NPC) [townsperson] Lv."),
         "{world}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_chat_wait_leaves_late_replies_in_the_event_queue() {
+    let (s, _rx) = test_state();
+    let state = tokio::sync::Mutex::new(s);
+    let cmd = ClientMessage::PartyChat {
+        message: "ready?".into(),
+    };
+    let error = SharedState::send_chat(&state, cmd).await.unwrap_err();
+    assert!(error.to_string().contains("No server confirmation"));
+
+    let mut s = state.lock().await;
+    s.push_event(ServerMessage::SystemMessage {
+        message: "Party: you are not in a party.".into(),
+        localization: None,
+    });
+    assert!(s.chat_reply.is_none());
+    assert!(matches!(
+        s.drain_events().as_slice(),
+        [ServerMessage::SystemMessage { .. }]
+    ));
 }

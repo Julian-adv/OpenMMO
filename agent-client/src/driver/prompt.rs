@@ -381,30 +381,21 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                 state.player_words(message)
             ))
         }
-        ServerMessage::WhisperMessage { from, message, .. } => {
-            // Skip the echo of our own outgoing whisper.
-            let self_name = state.self_player.as_ref().map(|p| p.name.as_str());
-            if Some(from.as_str()) == self_name {
-                return None;
+        ServerMessage::WhisperMessage { from, to, message, .. } => {
+            let words = state.player_words(message);
+            if state.self_player.as_ref().is_some_and(|me| me.name == *from) {
+                Some(format!("[Whisper] {from} → {to}: {words}"))
+            } else {
+                Some(format!("[Whisper] {from}: {words}"))
             }
-            Some(format!("[Whisper] {from}: {}", state.player_words(message)))
         }
         ServerMessage::ShoutMessage { from, message, .. } => {
             Some(format!("[Shout] {from}: {}", state.player_words(message)))
         }
         ServerMessage::PartyChatMessage { from, message, .. } => {
-            // Skip the echo of our own outgoing party line.
-            let self_name = state.self_player.as_ref().map(|p| p.name.as_str());
-            if Some(from.as_str()) == self_name {
-                return None;
-            }
             Some(format!("[Party] {from}: {}", state.player_words(message)))
         }
         ServerMessage::FamilyChatMessage { from, message } => {
-            let self_name = state.self_player.as_ref().map(|p| p.name.as_str());
-            if Some(from.as_str()) == self_name {
-                return None;
-            }
             Some(format!("[Family] {from}: {}", state.player_words(message)))
         }
         ServerMessage::SystemMessage { message, .. } => Some(format!("[System] {message}")),

@@ -370,7 +370,23 @@ pub(in crate::driver) async fn run_turn(
         }
         let player_pos = s.self_player.as_ref().map(|p| p.position);
         if let Some(cmd) = action_to_command(action, player_pos.as_ref()) {
-            if matches!(action, AgentAction::UseAbility { .. }) {
+            if matches!(
+                action,
+                AgentAction::Say { .. }
+                    | AgentAction::PartySay { .. }
+                    | AgentAction::FamilySay { .. }
+            ) && !s.self_player.as_ref().is_some_and(|p| p.is_official_npc)
+            {
+                drop(s);
+                match SharedState::send_chat(state, cmd).await {
+                    Ok(Some(line)) => state.lock().await.push_agent_event_quiet(line),
+                    Ok(None) => {}
+                    Err(error) => state
+                        .lock()
+                        .await
+                        .push_agent_event_quiet(format!("[ChatFailed] {error}")),
+                }
+            } else if matches!(action, AgentAction::UseAbility { .. }) {
                 combat::send_ability_and_wait(state, s, cmd, "agent command").await;
             } else if let Some(answered) = stateless_reply_counter(action, &s) {
                 let seen = answered(&s);

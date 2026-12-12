@@ -200,7 +200,9 @@ impl Server {
         reply(Ok(Game::actions(p.about.as_deref())))
     }
 
-    #[tool(description = "Say something in local chat.")]
+    #[tool(
+        description = "Speak locally or whisper with /w Name message. Returns the server echo or refusal."
+    )]
     async fn say(&self, Parameters(p): Parameters<SayParams>) -> CallToolResult {
         reply(self.game.say(p.message).await)
     }
