@@ -300,6 +300,8 @@ impl AuthService {
             ("recover_buff_minutes", "INTEGER NOT NULL DEFAULT 0".into()),
             ("recover_eat_by_ms", "INTEGER NOT NULL DEFAULT 0".into()),
             ("recover_buff_cap", "INTEGER NOT NULL DEFAULT 0".into()),
+            ("lasting_buff", "TEXT".into()),
+            ("lasting_buff_secs", "INTEGER NOT NULL DEFAULT 0".into()),
             (
                 "satiation",
                 format!(

@@ -1109,6 +1109,26 @@ async fn auscultation_reports_live_player_stats_and_only_equipped_items_privatel
 }
 
 #[tokio::test]
+async fn auscultation_counts_the_guard_dish() {
+    let gs = make_test_game_state("auscultation_meal_guard");
+    let mut rx = add_examiner(&gs).await;
+    let _target_rx = add_ward_player(&gs, "target", 2.0).await;
+    let target_id = pid("target");
+    let base = gs.effective_guard(&target_id).await;
+    gs.inventories
+        .write()
+        .await
+        .get_mut(&target_id)
+        .unwrap()
+        .bag
+        .push(bag_item(98, "ironpot_stew", 1));
+    gs.use_item(&target_id, 98).await;
+    drain(&mut rx);
+    examine(&gs, None, Some(target_id)).await;
+    assert_eq!(inspection(&mut rx).guard, base + 2);
+}
+
+#[tokio::test]
 async fn auscultation_can_examine_signe_without_interrupting_her_performance() {
     let gs = make_test_game_state("auscultation_signe_performance");
     let mut rx = add_examiner(&gs).await;

@@ -7,6 +7,8 @@ export interface DebuffPresentation {
   note: string
   applied: string
   expired: string
+  /** A beneficial effect (buff dish), shown with the buffs. */
+  buff: boolean
 }
 
 export interface PresentedDebuff extends DebuffPresentation {
@@ -22,6 +24,7 @@ const DEFS: Record<
     durationSecs?: number
     armorWeightMult?: number
     staggerM?: number
+    buff?: boolean
   }
 > = debuffsJson
 
@@ -119,6 +122,59 @@ const PRESENTATION: Record<
     applied: 'Crystal creeps over you and you turn to stone!',
     expired: 'The stone cracks away and you can move again.',
   },
+  meal_might: {
+    labelKey: 'debuff.meal_might.name',
+    noteKey: 'debuff.meal_might.note',
+    icon: '🍖',
+    applied: 'The meal settles well — hits land harder for the next hour.',
+    expired: 'The meal wears off.',
+  },
+  meal_guard: {
+    labelKey: 'debuff.meal_guard.name',
+    noteKey: 'debuff.meal_guard.note',
+    icon: '🍲',
+    applied:
+      'The meal settles well — blows find you less often for the next hour.',
+    expired: 'The meal wears off.',
+  },
+  meal_swift: {
+    labelKey: 'debuff.meal_swift.name',
+    noteKey: 'debuff.meal_swift.note',
+    icon: '🍛',
+    applied: 'The meal settles well — your feet feel light for the next hour.',
+    expired: 'The meal wears off.',
+  },
+  meal_fervor: {
+    labelKey: 'debuff.meal_fervor.name',
+    noteKey: 'debuff.meal_fervor.note',
+    icon: '🍢',
+    applied:
+      'The meal settles well — your strikes come quicker for the next hour.',
+    expired: 'The meal wears off.',
+  },
+  meal_depth: {
+    labelKey: 'debuff.meal_depth.name',
+    noteKey: 'debuff.meal_depth.note',
+    icon: '🥧',
+    applied: 'The meal settles well — your mana runs deeper for the next hour.',
+    expired: 'The meal wears off.',
+  },
+  meal_flow: {
+    labelKey: 'debuff.meal_flow.name',
+    noteKey: 'debuff.meal_flow.note',
+    icon: '🍯',
+    applied:
+      'The meal settles well — your mana returns faster for the next hour.',
+    expired: 'The meal wears off.',
+  },
+  meal_insight: {
+    labelKey: 'debuff.meal_insight.name',
+    noteKey: 'debuff.meal_insight.note',
+    icon: '📖',
+    applied:
+      'The meal settles well — every kill teaches you more for the next hour.',
+    expired: 'The meal wears off.',
+  },
 }
 
 export function debuffPresentation(
@@ -135,6 +191,7 @@ export function debuffPresentation(
     note: presentation ? translate(presentation.noteKey, {}, language) : '',
     applied: presentation?.applied ?? `You are afflicted: ${label}.`,
     expired: presentation?.expired ?? `${label} wears off.`,
+    buff: DEFS[id]?.buff === true,
   }
 }
 

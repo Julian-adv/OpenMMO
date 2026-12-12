@@ -602,5 +602,19 @@
   "defense_purse_3.name": "上级守护钱袋",
   "defense_purse_3.description": "守住领地防卫战所得的钱币。使用后存入钱包。",
   "defense_purse_4.name": "顶级守护钱袋",
-  "defense_purse_4.description": "守住领地防卫战所得的钱币。使用后存入钱包。"
+  "defense_purse_4.description": "守住领地防卫战所得的钱币。使用后存入钱包。",
+  "hunters_roast.name": "猎人烤肉",
+  "hunters_roast.description": "用橡木炭火烤制的野猪肉。一小时内攻击更有力。",
+  "ironpot_stew.name": "铁锅炖菜",
+  "ironpot_stew.description": "骨髓和根菜在铁锅里炖了一整天的浓汤。一小时内更不容易被击中。",
+  "swiftfoot_curry.name": "疾足咖喱",
+  "swiftfoot_curry.description": "姜和胡椒味十足的咖喱。一小时内脚步更快。",
+  "firepepper_skewers.name": "火椒烤串",
+  "firepepper_skewers.description": "抹了火椒烤制的肉串。一小时内攻击更频繁。",
+  "moonberry_tart.name": "月莓挞",
+  "moonberry_tart.description": "用双月之夜采摘的淡色浆果做成的挞。一小时内法力上限提高。",
+  "honey_herb_porridge.name": "蜂蜜药草粥",
+  "honey_herb_porridge.description": "加了蜂蜜和药草的温热燕麦粥。一小时内法力恢复更快。",
+  "sages_banquet.name": "贤者套餐",
+  "sages_banquet.description": "据说是老学者们钟爱的一大盘。一小时内每次击杀获得更多经验。"
 }

@@ -381,6 +381,9 @@ pub(super) async fn enter_game(
         )
         .await;
     if !state.is_official_npc {
+        if let Some((buff, secs)) = &selected_character.lasting_buff {
+            game_state.restore_lasting_buff(&id, buff, *secs).await;
+        }
         game_state
             .register_xp_recovery(&id, selected_character.xp_recovery)
             .await;

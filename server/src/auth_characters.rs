@@ -65,11 +65,12 @@ pub struct CharacterRecord {
     /// Nonzero unlocks admin for ADMIN_EMAILS-allowlisted accounts (tiers reserved).
     pub admin_role: i64,
     pub satiation: u32,
+    pub lasting_buff: Option<(String, u32)>,
     pub xp_recovery: super::XpRecoverySave,
 }
 
 /// Column list shared between queries that return full CharacterRecord rows.
-const CHARACTER_COLUMNS: &str = "id, character_name, created_at, level, xp, max_hp, attr_str, attr_dex, attr_con, attr_int, attr_wis, attr_cha, attr_guard, class, last_x, last_y, last_z, last_rotation, health, floor_level, gender, gold, admin_role, satiation, mana, dungeon_epoch, deletion_due_at, appearance, recover_banked_xp, recover_buff_base_xp, recover_buff_minutes, recover_eat_by_ms, recover_buff_cap";
+const CHARACTER_COLUMNS: &str = "id, character_name, created_at, level, xp, max_hp, attr_str, attr_dex, attr_con, attr_int, attr_wis, attr_cha, attr_guard, class, last_x, last_y, last_z, last_rotation, health, floor_level, gender, gold, admin_role, satiation, mana, dungeon_epoch, deletion_due_at, appearance, recover_banked_xp, recover_buff_base_xp, recover_buff_minutes, recover_eat_by_ms, recover_buff_cap, lasting_buff, lasting_buff_secs";
 
 pub(super) fn class_from_row(
     row: &rusqlite::Row<'_>,
@@ -149,6 +150,10 @@ fn character_record_from_row(row: &rusqlite::Row) -> rusqlite::Result<CharacterR
             eat_by_ms: row.get::<_, i64>(31)?.max(0) as u64,
             buff_cap: row.get::<_, i64>(32)?.clamp(0, 100) as u32,
         },
+        lasting_buff: row.get::<_, Option<String>>(33)?.map(|id| {
+            let secs = row.get::<_, i64>(34).unwrap_or(0);
+            (id, secs.clamp(0, i64::from(u32::MAX)) as u32)
+        }),
     };
     Ok(CharacterRecord {
         appearance: record
@@ -580,6 +585,7 @@ impl AuthService {
             gold: 0,
             admin_role: 0,
             satiation: onlinerpg_shared::hunger::SATIATION_START,
+            lasting_buff: None,
             xp_recovery: Default::default(),
         })
     }

@@ -1661,8 +1661,12 @@ impl super::GameState {
 
         let (outcome, gained) = self.apply_eat(player_id, nutrition).await;
         // A meal that adds no satiation (already full) is refused outright —
-        // nothing has been consumed yet.
-        if gained == 0 {
+        // nothing has been consumed yet. A buff dish is eaten for its buff.
+        let buff_dish = debuff
+            .as_deref()
+            .and_then(crate::debuff_defs::debuff_def)
+            .is_some_and(|def| def.lasting);
+        if gained == 0 && !buff_dish {
             self.send_system_message(
                 player_id,
                 localized("server.tooFull", "You are too full to eat another bite"),
