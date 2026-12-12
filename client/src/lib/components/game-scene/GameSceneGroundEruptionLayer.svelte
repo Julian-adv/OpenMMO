@@ -4,8 +4,7 @@
   import * as THREE from 'three'
   import type { WebGPURenderer } from 'three/webgpu'
   import type { LocalPlayer } from '../../stores/gameStore'
-  import { currentDungeonDepth } from '../../stores/dungeonStore'
-  import { playerVisualFloorLevel } from '../../stores/housingStore'
+  import { sceneFloorLevel } from '../../stores/dungeonStore'
   import {
     takeGroundEruptions,
     type GroundEruption,
@@ -75,10 +74,7 @@
         event.crystal
       )
     }
-    const floor =
-      $currentDungeonDepth > 0
-        ? -$currentDungeonDepth
-        : Math.max(0, $playerVisualFloorLevel)
+    const floor = $sceneFloorLevel
     // An earthquake's marks split open together; they erupt as one sound.
     const sounds: string[] = []
     for (const slot of slots) {

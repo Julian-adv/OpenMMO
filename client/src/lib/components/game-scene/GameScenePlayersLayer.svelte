@@ -794,7 +794,6 @@
 />
 <GameSceneAbilitiesLayer
   {currentPlayer}
-  floorLevel={localFloorLevel}
   getAnchor={getAbilityAnchor}
   getRotation={(id) =>
     id === currentPlayer?.id

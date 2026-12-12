@@ -1,14 +1,16 @@
 import { derived, writable } from 'svelte/store'
 import type { Vector3 } from 'three'
 import type { RemotePlayer } from './gameStore'
+import { playerVisualFloorLevel } from './housingStore'
 
-/**
- * Dungeon depth the local player is on. 0 = surface, 1..N = floors below
- * the entrance. Kept separate from housing's playerVisualFloorLevel (0 =
- * ground level); the wire format `floor_level = -depth` is produced only at
- * the network boundary.
- */
+/** Zero on the surface, positive below ground. */
 export const currentDungeonDepth = writable(0)
+
+/** Match server floor_level for effects on the visible floor. */
+export const sceneFloorLevel = derived(
+  [currentDungeonDepth, playerVisualFloorLevel],
+  ([depth, storey]) => (depth > 0 ? -depth : Math.max(0, storey))
+)
 
 /** Entrance id of the dungeon the player is in (null = none). */
 export const currentDungeonId = writable<string | null>(null)

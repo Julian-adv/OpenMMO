@@ -13,6 +13,7 @@
     takePrayerPoses,
     type AbilityEffectEvent,
   } from '../../stores/abilityStore'
+  import { sceneFloorLevel } from '../../stores/dungeonStore'
   import { teleportLoading } from '../../stores/debugStore'
   import {
     shortestWrappedDeltaX,
@@ -26,14 +27,12 @@
 
   let {
     currentPlayer,
-    floorLevel,
     getAnchor,
     getRotation,
     roar,
     pray,
   }: {
     currentPlayer: LocalPlayer | null
-    floorLevel: number
     getAnchor: (id: number, shield: boolean, target: THREE.Vector3) => boolean
     getRotation: (id: number) => number
     roar: (id: number, audible: boolean) => void
@@ -84,7 +83,7 @@
   }
 
   $effect(() => {
-    void floorLevel
+    void $sceneFloorLevel
     void $teleportLoading
     clear()
   })
@@ -126,6 +125,7 @@
       return
     }
     const now = Date.now()
+    const floor = $sceneFloorLevel
     for (const { playerId, startedAt } of takePrayerPoses()) {
       if (now - startedAt > 1000) continue
       pray(playerId)
@@ -136,8 +136,7 @@
         playAbilitySound('healing_prayer')
     }
     for (const event of takeAbilityEffects()) {
-      if (event.floor_level !== floorLevel || now - event.startedAt > 1000)
-        continue
+      if (event.floor_level !== floor || now - event.startedAt > 1000) continue
       const audible = inEarshot(currentPlayer, event.position)
       if (event.ability === 'primal_roar') {
         roar(event.player_id, audible)
@@ -171,7 +170,7 @@
       if (
         elapsed >=
           (slot.ability === 'radiance' ? LIGHT_WAKE : GUARD_EFFECT_DURATION) ||
-        event.floor_level !== floorLevel
+        event.floor_level !== floor
       ) {
         slot.event = null
         slot.effect.group.visible = false

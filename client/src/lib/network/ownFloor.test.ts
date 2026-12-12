@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { get } from 'svelte/store'
-import { currentDungeonDepth } from '../stores/dungeonStore'
+import { currentDungeonDepth, sceneFloorLevel } from '../stores/dungeonStore'
 import { playerVisualFloorLevel } from '../stores/housingStore'
 import { syncOwnFloor } from './ownFloor'
 
@@ -15,26 +14,20 @@ function reportedFloors(startFloor: number, destinationFloor?: number) {
   currentDungeonDepth.set(Math.max(0, -startFloor))
   playerVisualFloorLevel.set(Math.max(0, startFloor))
   const reported: number[] = []
-  let lastFloor = startFloor
-  const sync = () => {
-    const depth = get(currentDungeonDepth)
-    const floor = depth > 0 ? -depth : get(playerVisualFloorLevel)
-    if (floor === lastFloor) return
-    lastFloor = floor
-    reported.push(floor)
-  }
-  const unsubscribeDepth = currentDungeonDepth.subscribe(sync)
-  const unsubscribeFloor = playerVisualFloorLevel.subscribe(sync)
+  const unsubscribe = sceneFloorLevel.subscribe((floor) => reported.push(floor))
   try {
     syncOwnFloor(destinationFloor, -1451.5, 4754.05)
-    return reported
+    return reported.slice(1)
   } finally {
-    unsubscribeDepth()
-    unsubscribeFloor()
+    unsubscribe()
   }
 }
 
 describe('server floor synchronization', () => {
+  it('matches ability effect floors when descending between dungeon levels', () => {
+    expect(reportedFloors(-20, -24)).toEqual([-24])
+  })
+
   it('respawns from a dungeon directly onto the inn storey', () => {
     expect(reportedFloors(-18, 1)).toEqual([1])
   })

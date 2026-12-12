@@ -4,8 +4,7 @@
   import * as THREE from 'three'
   import type { WebGPURenderer } from 'three/webgpu'
   import type { LocalPlayer } from '../../stores/gameStore'
-  import { currentDungeonDepth } from '../../stores/dungeonStore'
-  import { playerVisualFloorLevel } from '../../stores/housingStore'
+  import { sceneFloorLevel } from '../../stores/dungeonStore'
   import {
     takeTeleportEffects,
     type TeleportEffect,
@@ -59,10 +58,7 @@
       }
       freeOrOldest(slots).event = event
     }
-    const floor =
-      $currentDungeonDepth > 0
-        ? -$currentDungeonDepth
-        : Math.max(0, $playerVisualFloorLevel)
+    const floor = $sceneFloorLevel
     for (const slot of slots) {
       const event = slot.event
       if (!event) continue

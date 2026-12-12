@@ -32,8 +32,7 @@ import {
 import { closeSeasonalEvents } from '../stores/seasonalEventStore'
 import type { SeasonSchedule } from '../utils/seasonDates'
 import { claimPotionCooldown } from '../stores/potionCooldownStore'
-import { currentDungeonDepth } from '../stores/dungeonStore'
-import { playerVisualFloorLevel } from '../stores/housingStore'
+import { sceneFloorLevel } from '../stores/dungeonStore'
 import {
   beginLocalTeleport,
   localTeleportActive,
@@ -1002,9 +1001,7 @@ class NetworkManager {
       y: player.position.y,
       z: player.position.z,
     }
-    const depth = get(currentDungeonDepth)
-    const floorLevel =
-      depth > 0 ? -depth : Math.max(0, get(playerVisualFloorLevel))
+    const floorLevel = get(sceneFloorLevel)
     this.sendMoveStop(this.nextMoveRequestId())
     beginLocalTeleport({ playerId: player.id, position, floorLevel }, () =>
       this.sendAndSerialize(message)
