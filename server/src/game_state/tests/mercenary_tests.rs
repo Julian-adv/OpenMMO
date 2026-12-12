@@ -56,19 +56,21 @@ async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
     let willem_acc = auth.login_google("merc-willem-1").unwrap();
 
     let (mgr, _mgr_rx) = spawn_actor(&game, &auth, &db, &mgr_acc, "Hortensia", 1, 0, true).await;
-    let (emp, mut emp_rx) =
-        spawn_actor(&game, &auth, &db, &emp_acc, "Hero", 5, 100_000, false).await;
+    let (emp, mut emp_rx) = spawn_actor(&game, &auth, &db, &emp_acc, "Hero", 1, 0, false).await;
     let (willem, mut willem_rx) =
-        spawn_actor(&game, &auth, &db, &willem_acc, "Willem", 8, 0, true).await;
+        spawn_actor(&game, &auth, &db, &willem_acc, "Willem", 15, 0, true).await;
+
+    let cora_acc = auth.login_google("merc-cora-1").unwrap();
+    let (cora, _) = spawn_actor(&game, &auth, &db, &cora_acc, "Cora", 25, 0, true).await;
+    game.mercenary_offer(&emp, &mgr, cora.character_id(), &auth)
+        .await;
+    assert!(auth.first_official_hire(emp.character_id()).unwrap());
 
     game.mercenary_offer(&emp, &mgr, willem.character_id(), &auth)
         .await;
 
-    let cost = base_hourly_rate(8);
-    assert_eq!(
-        game.player_gold.read().await.get(&emp).copied(),
-        Some(100_000 - cost)
-    );
+    assert_eq!(auth.active_mercenary_contracts().unwrap()[0].escrow, 0);
+    assert_eq!(game.player_gold.read().await.get(&emp).copied(), Some(0));
     assert_eq!(game.mercenary_employer_of(&willem), Some(emp));
     assert_eq!(game.other_party_member_ids(&emp).await, vec![willem]);
 
@@ -109,11 +111,14 @@ async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
     game.mark_official_mercenary_died(&willem);
     game.tick_mercenaries(&auth).await;
     assert_eq!(game.mercenary_employer_of(&willem), None);
-    assert_eq!(
-        game.player_gold.read().await.get(&emp).copied(),
-        Some(100_000)
-    );
+    assert_eq!(game.player_gold.read().await.get(&emp).copied(), Some(0));
     assert!(game.other_party_member_ids(&emp).await.is_empty());
+    let other = create_test_character(&auth, &emp_acc, "Other");
+    assert!(!auth.first_official_hire(other.id).unwrap());
+    let roster = auth
+        .mercenary_roster_data(&["Willem".into()], other.id)
+        .unwrap();
+    assert_eq!(roster.officials[0].hourly_rate, 5_000);
 }
 
 #[tokio::test]
@@ -162,6 +167,7 @@ async fn level_cap_and_player_mercenary_escrow_settlement() {
     let oid = offer_id.expect("applicant should receive MercenaryOfferReceived");
     game.mercenary_offer_respond(&merc, oid, true, &auth).await;
 
+    assert!(auth.first_official_hire(emp.character_id()).unwrap());
     let fee = office_fee(max_r);
     assert_eq!(
         game.player_gold.read().await.get(&emp).copied(),
@@ -180,4 +186,90 @@ async fn level_cap_and_player_mercenary_escrow_settlement() {
         game.player_gold.read().await.get(&emp).copied(),
         Some(200_000 - fee)
     );
+}
+
+#[tokio::test]
+async fn mercenary_earns_full_wage_at_expiry_on_eight_second_ticks() {
+    let game = make_test_game_state("merc_expiry");
+    let (auth, path) = make_test_auth_with_path("merc_expiry");
+    let db = rusqlite::Connection::open(path).unwrap();
+    let mgr_acc = auth.login_google("merc-mgr-expiry").unwrap();
+    let emp_acc = auth.login_google("merc-emp-expiry").unwrap();
+    let merc_acc = auth.login_google("merc-app-expiry").unwrap();
+    let (mgr, _) = spawn_actor(&game, &auth, &db, &mgr_acc, "Hortensia", 1, 0, true).await;
+    let (emp, _) = spawn_actor(&game, &auth, &db, &emp_acc, "Hero", 10, 100_000, false).await;
+    let (merc, _) = spawn_actor(&game, &auth, &db, &merc_acc, "Blade", 10, 0, false).await;
+    let wage = base_hourly_rate(10);
+    game.mercenary_apply(&merc, &mgr, wage, "", &auth).await;
+    game.mercenary_offer(&emp, &mgr, merc.character_id(), &auth)
+        .await;
+    let offer = auth
+        .mercenary_offers_for(merc.character_id())
+        .unwrap()
+        .remove(0);
+    game.mercenary_offer_respond(&merc, offer.id, true, &auth)
+        .await;
+
+    let row = auth.active_mercenary_contracts().unwrap().remove(0);
+    assert_eq!(row.total_ticks, 50);
+    for i in 0..450 {
+        let jitter = if i % 2 == 0 { 100 } else { -100 };
+        game.tick_mercenaries_at(&auth, row.started_ms + 3500 + i * 8000 + jitter)
+            .await;
+    }
+    assert_eq!(
+        auth.active_mercenary_contracts().unwrap()[0].escorted_ticks,
+        49
+    );
+    game.tick_mercenaries_at(&auth, row.ends_ms + 3500).await;
+    assert!(auth.active_mercenary_contracts().unwrap().is_empty());
+    assert_eq!(game.get_player_gold(&merc).await, wage);
+    assert_eq!(
+        game.get_player_gold(&emp).await,
+        100_000 - wage - office_fee(wage)
+    );
+}
+
+#[tokio::test]
+async fn official_mercenary_roster_uses_issued_gear_and_fixed_rates() {
+    let game = make_test_game_state("merc_rates");
+    let (auth, path) = make_test_auth_with_path("merc_rates");
+    let db = rusqlite::Connection::open(path).unwrap();
+    let mgr_acc = auth.login_google("merc-rates-mgr").unwrap();
+    let emp_acc = auth.login_google("merc-rates-emp").unwrap();
+    let (mgr, _) = spawn_actor(&game, &auth, &db, &mgr_acc, "Hortensia", 1, 0, true).await;
+    let (emp, mut rx) = spawn_actor(&game, &auth, &db, &emp_acc, "Hero", 20, 100_000, false).await;
+    for (name, level, rate, weapon, guard) in [
+        ("Willem", 15, 5_000, "steel_longsword", 18),
+        ("Cora", 25, 15_000, "great_sword", 17),
+        ("Alric", 35, 30_000, "morningstar", 22),
+    ] {
+        let def = crate::npc_defs::npc_defs().get_by_npc_name(name).unwrap();
+        assert_eq!((def.min_level, def.min_guard), (level, 0));
+        let account = auth.login_google(&format!("merc-rates-{name}")).unwrap();
+        let (merc, _) = spawn_actor(&game, &auth, &db, &account, name, level, 0, true).await;
+        game.seed_npc_loadout(&merc, name).await;
+        game.mercenary_desk_visit(&emp, &mgr, &auth).await;
+        let entry = drain(&mut rx)
+            .into_iter()
+            .find_map(|msg| match msg {
+                ServerMessage::MercenaryRoster { entries, .. } => {
+                    entries.into_iter().find(|e| e.name == name)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(def.mercenary_rate, Some(rate));
+        let rate = if name == "Willem" { 0 } else { rate };
+        assert_eq!(entry.hourly_rate, rate);
+        assert_eq!(entry.weapon_def_id.as_deref(), Some(weapon));
+        assert_eq!(entry.guard, attrs_with_cha(12).guard + guard);
+        game.mercenary_offer(&emp, &mgr, merc.character_id(), &auth)
+            .await;
+        let row = auth.active_mercenary_contracts().unwrap().remove(0);
+        assert_eq!((row.escrow, row.fee), (rate, 0));
+        assert_eq!(game.get_player_gold(&emp).await, 100_000 - rate);
+        game.mercenary_end_contract(&emp, row.id, &auth).await;
+        assert_eq!(game.get_player_gold(&emp).await, 100_000);
+    }
 }

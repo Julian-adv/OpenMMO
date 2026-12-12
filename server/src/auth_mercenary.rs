@@ -1,9 +1,10 @@
 use super::{AuthError, AuthService, CharacterSaveData, ItemRow};
 use crate::metrics::{GoldSink, GoldSinkRecord, MercenaryContractSummary, MercenaryHireMetrics};
+use crate::npc_defs::npc_defs;
 use onlinerpg_shared::character::CharacterClass;
 use onlinerpg_shared::mercenary::{
-    base_hourly_rate, clamp_rate, contract_wage, level_allowed, office_fee, MercenaryEndReason,
-    MercenaryRecord, CONTRACT_DURATION_MS, OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, TOTAL_TICKS,
+    clamp_rate, contract_wage, level_allowed, office_fee, MercenaryEndReason, MercenaryRecord,
+    CONTRACT_DURATION_MS, LEVEL_TOO_HIGH, OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, TOTAL_TICKS,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::cmp::Reverse;
@@ -192,6 +193,8 @@ impl AuthService {
                 ON mercenary_contracts(employer_character_id) WHERE ended_ms IS NULL;
             CREATE UNIQUE INDEX IF NOT EXISTS idx_mercenary_active_merc
                 ON mercenary_contracts(mercenary_character_id) WHERE ended_ms IS NULL;
+            CREATE INDEX IF NOT EXISTS idx_mercenary_official_employer
+                ON mercenary_contracts(employer_account) WHERE official = 1;
             CREATE INDEX IF NOT EXISTS idx_mercenary_contracts_merc_all
                 ON mercenary_contracts(mercenary_character_id);
             CREATE INDEX IF NOT EXISTS idx_mercenary_contracts_rehire
@@ -313,6 +316,22 @@ impl AuthService {
         Ok(())
     }
 
+    fn first_official_hire_on(conn: &Connection, character_id: i64) -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT NOT EXISTS(
+                SELECT 1 FROM mercenary_contracts
+                WHERE employer_account = c.account_name AND official = 1
+             ) FROM characters c WHERE c.id = ?1",
+            [character_id],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn first_official_hire(&self, character_id: i64) -> Result<bool, AuthError> {
+        let conn = self.open_connection()?;
+        Ok(Self::first_official_hire_on(&conn, character_id)?)
+    }
+
     pub fn mercenary_roster_data(
         &self,
         official_names: &[String],
@@ -320,6 +339,11 @@ impl AuthService {
     ) -> Result<MercenaryRosterData, AuthError> {
         let conn = self.open_connection()?;
         let mut officials = Self::official_mercenary_profiles_on(&conn, official_names)?;
+        if Self::first_official_hire_on(&conn, viewer_cid)? {
+            for entry in &mut officials {
+                entry.hourly_rate = 0;
+            }
+        }
         let mut applicants = Self::mercenary_applicants_on(&conn)?;
         Self::attach_main_hand_weapons(&conn, &mut officials, &mut applicants)?;
         let mut ids: Vec<i64> = officials
@@ -393,16 +417,20 @@ impl AuthService {
             let class_str: String = row.get(2)?;
             let gender: String = row.get(3)?;
             let level = row.get::<_, u32>(4)?.max(1);
+            let name: String = row.get(1)?;
+            let hourly_rate = npc_defs()
+                .mercenary_rate(&name)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
             Ok(MercenaryApplicant {
                 character_id: row.get(0)?,
-                name: row.get(1)?,
+                name,
                 class: parse_class(&class_str),
                 female: gender == "female",
                 level,
                 guard: row.get::<_, i64>(5)?.clamp(0, 255) as u8,
                 weapon_def_id: None,
                 weapon_enchant: 0,
-                hourly_rate: base_hourly_rate(level),
+                hourly_rate,
                 intro: String::new(),
             })
         })?;
@@ -496,7 +524,7 @@ impl AuthService {
             return Ok(Err("You cannot hire a character of your own account."));
         }
         if !level_allowed(employer_level, merc_level) {
-            return Ok(Err("That mercenary is more than 10 levels above you."));
+            return Ok(Err(LEVEL_TOO_HIGH));
         }
         if has_active_contract(&tx, employer_character_id, mercenary_character_id)? {
             return Ok(Err(
@@ -617,14 +645,14 @@ impl AuthService {
             return Ok(Err("Employer character not found."));
         };
 
-        let merc: Option<(String, u32)> = tx
+        let merc: Option<(String, u32, String)> = tx
             .query_row(
-                "SELECT account_name, level FROM characters WHERE id=?1",
+                "SELECT account_name, level, character_name FROM characters WHERE id=?1",
                 [mercenary_character_id],
-                |row| Ok((row.get(0)?, row.get::<_, u32>(1)?.max(1))),
+                |row| Ok((row.get(0)?, row.get::<_, u32>(1)?.max(1), row.get(2)?)),
             )
             .optional()?;
-        let Some((merc_account, merc_level)) = merc else {
+        let Some((merc_account, merc_level, merc_name)) = merc else {
             return Ok(Err("That mercenary is no longer on the roster."));
         };
 
@@ -632,7 +660,7 @@ impl AuthService {
             return Ok(Err("You cannot hire a character of your own account."));
         }
         if !level_allowed(employer_level, merc_level) {
-            return Ok(Err("That mercenary is more than 10 levels above you."));
+            return Ok(Err(LEVEL_TOO_HIGH));
         }
 
         if let Some(oid) = offer_id {
@@ -674,7 +702,18 @@ impl AuthService {
         }
 
         let escrow = if official {
-            base_hourly_rate(merc_level)
+            let Some(rate) = npc_defs().mercenary_rate(&merc_name) else {
+                return Ok(Err("That mercenary is no longer on the roster."));
+            };
+            let price = if Self::first_official_hire_on(&tx, employer_character_id)? {
+                0
+            } else {
+                rate
+            };
+            if price != hourly_rate {
+                return Ok(Err("That offer has expired."));
+            }
+            price
         } else {
             clamp_rate(merc_level, hourly_rate)
         };

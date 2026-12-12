@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { get } from 'svelte/store'
 import { gameStore, isFocalPlayer, type GameState } from '../stores/gameStore'
 import { inventoryStore } from '../stores/inventoryStore'
+import { partyRoster } from '../stores/partyStore'
 import { remotePlayerManager } from './remotePlayerManager'
 import type { MonsterData } from '../types/Monster'
 import type { ServerMonster } from '../network/networkTypes'
@@ -379,19 +380,22 @@ class MonsterManager {
       ? get(inventoryStore).equipped.main_hand?.item_def_id
       : (state.otherPlayers.get(playerId)?.gear.main_hand ?? undefined)
     const ranged = isRangedWeapon(weaponItemDefId)
+    const audibleHit =
+      hit &&
+      (daggerSkill || !ranged) &&
+      (isFocalPlayerAttack ||
+        get(partyRoster)?.members.some((member) => member.id === playerId))
 
     if (daggerSkill) {
       monster.targetPlayerId = playerId
       monster.isLastHitSuccess = hit
       if (isFocalPlayerAttack) {
         this.emitDamageText(monster, damage, hit, critical, effective)
-        if (hit)
-          playSwordHitSound(
-            getMaterialHitSoundUrl(
-              'metal',
-              getMonsterDef(monster.type)?.material
-            )
-          )
+      }
+      if (audibleHit) {
+        playSwordHitSound(
+          getMaterialHitSoundUrl('metal', getMonsterDef(monster.type)?.material)
+        )
       }
       if (!hit) playSwordMissSound(getMaterialMissSoundUrl('metal'), 0)
       if (hit) {
@@ -429,7 +433,7 @@ class MonsterManager {
       ? getItemDef(weaponItemDefId)?.material
       : undefined
     // Bow material describes the stave, so skip melee impact sounds for arrows.
-    if (hit && isFocalPlayerAttack && !ranged) {
+    if (audibleHit) {
       const monsterMaterial = getMonsterDef(monster.type)?.material
       monster.pendingSwordHitSoundUrl = getMaterialHitSoundUrl(
         weaponMaterial,

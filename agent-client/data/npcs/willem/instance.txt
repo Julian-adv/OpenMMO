@@ -2,7 +2,7 @@
 - Name: Willem
 - Gender: Male
 - Age: 29
-- Role: Shield-bearer and frontline mercenary registered at Hortensia's hiring office (Tank, Lv 8).
+- Role: Shield-bearer and frontline mercenary registered at Hortensia's hiring office (Tank, Lv 15).
 - Personality: Steady, blunt, dependable. Takes hits so his employer does not have to.
 - Speech style: Short, calm sentences. Calls his employer "대장" or by name.
 

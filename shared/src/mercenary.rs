@@ -4,10 +4,11 @@ use crate::character::CharacterClass;
 use crate::entity::PlayerId;
 
 pub const CONTRACT_DURATION_MS: u64 = 60 * 60 * 1000;
-pub const ESCORT_TICK_MS: u64 = 60 * 1000;
-pub const TOTAL_TICKS: u32 = 60;
+pub const ESCORT_TICK_MS: u64 = 72 * 1000;
+pub const TOTAL_TICKS: u32 = (CONTRACT_DURATION_MS / ESCORT_TICK_MS) as u32;
 pub const ESCORT_RANGE_M: f32 = 40.0;
-pub const MAX_LEVEL_ABOVE_EMPLOYER: u32 = 10;
+pub const MAX_LEVEL_ABOVE_EMPLOYER: u32 = 15;
+pub const LEVEL_TOO_HIGH: &str = "That mercenary is more than 15 levels above you.";
 pub const OFFICE_FEE_PERCENT: i64 = 10;
 pub const OFFER_LAPSE_MS: u64 = 90 * 1000;
 pub const OFFICIAL_REHIRE_MS: u64 = 3 * 60 * 60 * 1000;
@@ -185,9 +186,9 @@ mod tests {
 
     #[test]
     fn level_cap_blocks_high_level_bus() {
-        assert!(level_allowed(1, 8));
-        assert!(level_allowed(1, 11));
-        assert!(!level_allowed(1, 12));
+        assert!(level_allowed(1, 15));
+        assert!(level_allowed(1, 16));
+        assert!(!level_allowed(1, 17));
         assert!(level_allowed(50, 8));
     }
 

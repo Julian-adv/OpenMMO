@@ -82,6 +82,8 @@ pub struct NpcDefinition {
     /// manager (doc/MAID_HIRE.md).
     #[serde(rename = "maidOffice", default)]
     pub maid_office: Option<String>,
+    #[serde(rename = "mercenaryRate")]
+    pub mercenary_rate: Option<i64>,
 }
 
 impl NpcDefinition {
@@ -149,6 +151,14 @@ impl NpcDefs {
             serde_json::from_str(data).expect("Failed to parse npcs.json");
 
         for def in by_id.values() {
+            assert!(
+                match def.mercenary_rate {
+                    Some(rate) => rate > 0 && def.maid_office.as_deref() == Some("mercenary"),
+                    None => def.maid_office.as_deref() != Some("mercenary"),
+                },
+                "NPC {} has an invalid mercenary rate",
+                def.npc_name
+            );
             assert!(
                 def.walk_speed
                     .is_none_or(|speed| speed.is_finite() && speed > 0.0),
@@ -218,6 +228,10 @@ impl NpcDefs {
 
     pub fn get_by_npc_name(&self, npc_name: &str) -> Option<&NpcDefinition> {
         self.by_npc_name.get(npc_name)
+    }
+
+    pub fn mercenary_rate(&self, name: &str) -> Option<i64> {
+        self.get_by_npc_name(name)?.mercenary_rate
     }
 
     /// Every registry NPC by character name.

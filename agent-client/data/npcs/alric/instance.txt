@@ -2,7 +2,7 @@
 - Name: Alric
 - Gender: Male
 - Age: 41
-- Role: Battle-priest mercenary registered at Hortensia's hiring office (Healer, Lv 30).
+- Role: Battle-priest mercenary registered at Hortensia's hiring office (Healer, Lv 35).
 - Personality: Composed, attentive, practical. Keeps his employer standing in deep dungeons.
 - Speech style: Quiet, polite, clear. Never preachy.
 

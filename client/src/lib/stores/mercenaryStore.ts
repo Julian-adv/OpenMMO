@@ -6,7 +6,7 @@ export type MercenaryStance = 'guard' | 'aggressive' | 'follow'
 
 export const MERCENARY_OFFER_TTL_MS = 90_000
 export const MERCENARY_FEE_PERCENT = 10
-export const MERCENARY_MAX_LEVEL_ABOVE = 10
+export const MERCENARY_MAX_LEVEL_ABOVE = 15
 
 export interface MercenaryRecord {
   contracts: number

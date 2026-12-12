@@ -21,7 +21,7 @@
           <th scope="col">고용주</th>
           <th scope="col">용병</th>
           {#if ended}<th scope="col">종료 사유</th>{/if}
-          <th scope="col" class="num">동행</th>
+          <th scope="col" class="num">동행 판정</th>
           <th scope="col" class="num">{ended ? '정산 보수' : '예치금 · 수수료'}</th>
           <th scope="col">{ended ? '종료 시각' : '시작 · 종료 예정'}</th>
         </tr>
@@ -41,12 +41,16 @@
             </td>
             {#if ended}<td class="nowrap">{endReasonLabel(contract.end_reason)}</td>{/if}
             <td class="num">
-              <span class:strong={!ended}>{formatCount(contract.escorted_ticks)}/{formatCount(contract.total_ticks)}분</span>
+              <span class:strong={!ended}>{formatCount(contract.escorted_ticks)}/{formatCount(contract.total_ticks)}회</span>
               <span class="sub">{escortPercent(contract)}%</span>
             </td>
             <td class="num">
-              <span class="strong"><GoldAmount copper={ended ? contract.paid_total : contract.escrow} /></span>
-              {#if ended}
+              {#if contract.official && contract.escrow === 0}
+                <span class="strong">첫 고용 무료</span>
+              {:else}
+                <span class="strong"><GoldAmount copper={ended ? contract.paid_total : contract.escrow} /></span>
+              {/if}
+              {#if ended && contract.escrow > 0}
                 <span class="sub">계약금 <GoldAmount copper={contract.escrow} />{#if contract.fee > 0} · 수수료 <GoldAmount copper={contract.fee} />{/if}</span>
               {:else if contract.fee > 0}
                 <span class="sub">수수료 <GoldAmount copper={contract.fee} /></span>

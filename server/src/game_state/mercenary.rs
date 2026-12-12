@@ -5,8 +5,8 @@ use onlinerpg_shared::inventory::EquipSlot;
 use onlinerpg_shared::mercenary::{
     base_hourly_rate, clamp_rate, contract_wage, level_allowed, office_fee, rate_band,
     MercenaryContractView, MercenaryDutyView, MercenaryEndReason, MercenaryOfferView,
-    MercenaryPosting, MercenaryRosterEntry, MercenaryStance, ESCORT_RANGE_M, ESCORT_TICK_MS,
-    INTRO_MAX_CHARS,
+    MercenaryPosting, MercenaryRosterEntry, MercenaryStance, ESCORT_RANGE_M, INTRO_MAX_CHARS,
+    LEVEL_TOO_HIGH,
 };
 use tracing::{info, warn};
 
@@ -28,10 +28,31 @@ type DutyKey = (bool, u32, MercenaryStance);
 struct ActiveMercenary {
     row: MercenaryContractRow,
     stance: MercenaryStance,
-    last_escort_ms: i64,
+    checked_ticks: u32,
     official_died: bool,
     far_since_ms: Option<i64>,
     last_sent_duty: Option<DutyKey>,
+}
+
+fn elapsed_ticks(row: &MercenaryContractRow, now: i64) -> u32 {
+    let duration = row.ends_ms - row.started_ms;
+    let elapsed = (now - row.started_ms).clamp(0, duration);
+    (elapsed * i64::from(row.total_ticks) / duration) as u32
+}
+
+impl ActiveMercenary {
+    fn check_escort(&mut self, now: i64, in_range: bool) -> bool {
+        let elapsed = elapsed_ticks(&self.row, now);
+        if elapsed <= self.checked_ticks {
+            return false;
+        }
+        // Only the latest interval has a position observation.
+        self.checked_ticks = elapsed;
+        if in_range {
+            self.row.escorted_ticks = (self.row.escorted_ticks + 1).min(self.row.total_ticks);
+        }
+        true
+    }
 }
 
 /// Leaf lock (`mercenary_office`): never hold across `.await` or acquire other locks while held.
@@ -79,15 +100,9 @@ impl MercenaryOfficeState {
 fn official_mercenary_names() -> Vec<String> {
     npc_defs()
         .npcs()
-        .filter(|(_, def)| def.maid_office.as_deref() == Some("mercenary"))
+        .filter(|(_, def)| def.mercenary_rate.is_some())
         .map(|(name, _)| name.to_string())
         .collect()
-}
-
-fn is_official_mercenary_name(name: &str) -> bool {
-    npc_defs()
-        .get_by_npc_name(name)
-        .is_some_and(|def| def.maid_office.as_deref() == Some("mercenary"))
 }
 
 fn mercenary_refusal(reason: &'static str) -> PlayerMessage {
@@ -96,9 +111,7 @@ fn mercenary_refusal(reason: &'static str) -> PlayerMessage {
         "You cannot hire a character of your own account." => {
             ("server.mercenaryOwnAccount", reason)
         }
-        "That mercenary is more than 10 levels above you." => {
-            ("server.mercenaryLevelTooHigh", reason)
-        }
+        LEVEL_TOO_HIGH => ("server.mercenaryLevelTooHigh", reason),
         "Either you or that mercenary is already under contract." => {
             ("server.mercenaryBusy", reason)
         }
@@ -218,9 +231,9 @@ impl GameState {
         let now = now_ms();
         for row in rows {
             office.insert(ActiveMercenary {
+                checked_ticks: elapsed_ticks(&row, now),
                 row,
                 stance: MercenaryStance::Guard,
-                last_escort_ms: now,
                 official_died: false,
                 far_since_ms: None,
                 last_sent_duty: None,
@@ -520,11 +533,9 @@ impl GameState {
                     entry.online = true;
                     entry.level = p.level.max(1);
                 }
-                entry.hourly_rate = if entry.official {
-                    base_hourly_rate(entry.level)
-                } else {
-                    clamp_rate(entry.level, entry.hourly_rate)
-                };
+                if !entry.official {
+                    entry.hourly_rate = clamp_rate(entry.level, entry.hourly_rate);
+                }
             }
         }
         let mut live_guards: Vec<Option<i32>> = vec![None; entries.len()];
@@ -682,7 +693,11 @@ impl GameState {
                 .map(|p| (p.is_official_npc, p.level.max(1), p.name.clone()));
             let merc = players.get(&merc_pid).map(|p| {
                 (
-                    p.is_official_npc && is_official_mercenary_name(&p.name),
+                    if p.is_official_npc {
+                        npc_defs().mercenary_rate(&p.name)
+                    } else {
+                        None
+                    },
                     p.level.max(1),
                     p.name.clone(),
                 )
@@ -692,7 +707,7 @@ impl GameState {
         let Some((false, employer_level, employer_name)) = employer_info else {
             return;
         };
-        let Some((is_official, merc_level, merc_name)) = merc_online_info else {
+        let Some((official_rate, merc_level, merc_name)) = merc_online_info else {
             self.send_system_message(
                 player_id,
                 localized(
@@ -705,11 +720,8 @@ impl GameState {
         };
 
         if !level_allowed(employer_level, merc_level) {
-            self.send_system_message(
-                player_id,
-                mercenary_refusal("That mercenary is more than 10 levels above you."),
-            )
-            .await;
+            self.send_system_message(player_id, mercenary_refusal(LEVEL_TOO_HIGH))
+                .await;
             return;
         }
 
@@ -719,10 +731,18 @@ impl GameState {
             return;
         }
 
-        if is_official {
-            let escrow = base_hourly_rate(merc_level);
-            let auth_copy = auth.clone();
+        if let Some(rate) = official_rate {
             let employer_cid = player_id.character_id();
+            let auth_copy = auth.clone();
+            let escrow = match auth_db(move || auth_copy.first_official_hire(employer_cid)).await {
+                Ok(true) => 0,
+                Ok(false) => rate,
+                Err(error) => {
+                    warn!(%error, "Failed to check official mercenary hire history");
+                    return;
+                }
+            };
+            let auth_copy = auth.clone();
             let signed = self
                 .estate_gold_write(player_id, escrow, 0, move |mut character, rows| {
                     character.gold -= escrow;
@@ -876,11 +896,8 @@ impl GameState {
             return;
         };
         if !level_allowed(employer_level, merc_level) {
-            self.send_system_message(
-                player_id,
-                mercenary_refusal("That mercenary is more than 10 levels above you."),
-            )
-            .await;
+            self.send_system_message(player_id, mercenary_refusal(LEVEL_TOO_HIGH))
+                .await;
             return;
         }
 
@@ -930,7 +947,7 @@ impl GameState {
         let contract = ActiveMercenary {
             row: row.clone(),
             stance: MercenaryStance::Guard,
-            last_escort_ms: now_ms(),
+            checked_ticks: 0,
             official_died: false,
             far_since_ms: None,
             last_sent_duty: None,
@@ -1030,7 +1047,7 @@ impl GameState {
                 return;
             }
         };
-        self.settle_and_end_mercenary(contract_id, reason, auth)
+        self.settle_and_end_mercenary(contract_id, reason, now_ms(), auth)
             .await;
     }
 
@@ -1069,9 +1086,10 @@ impl GameState {
         &self,
         contract_id: i64,
         reason: MercenaryEndReason,
+        now: i64,
         auth: &AuthService,
     ) {
-        let Some(contract) = self
+        let Some(mut contract) = self
             .mercenary_office
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -1079,9 +1097,16 @@ impl GameState {
         else {
             return;
         };
+        let emp_pid = PlayerId::of_character(contract.row.employer_character_id);
+        let merc_pid = PlayerId::of_character(contract.row.mercenary_character_id);
+        if matches!(
+            reason,
+            MercenaryEndReason::Completed | MercenaryEndReason::EmployerEnded
+        ) {
+            let in_range = self.players_in_escort_range(emp_pid, merc_pid).await;
+            contract.check_escort(now, in_range);
+        }
         let row = contract.row;
-        let emp_pid = PlayerId::of_character(row.employer_character_id);
-        let merc_pid = PlayerId::of_character(row.mercenary_character_id);
         let clamped_ticks = row.escorted_ticks.min(row.total_ticks);
         let wage = if reason == MercenaryEndReason::MercenaryQuit {
             0
@@ -1230,7 +1255,10 @@ impl GameState {
         if !self.load_mercenary_office(auth).await {
             return;
         }
-        let now = now_ms();
+        self.tick_mercenaries_at(auth, now_ms()).await;
+    }
+
+    pub(super) async fn tick_mercenaries_at(&self, auth: &AuthService, now: i64) {
         let (to_end, active) = {
             let office = self
                 .mercenary_office
@@ -1259,7 +1287,7 @@ impl GameState {
         };
 
         for (cid, reason) in to_end {
-            self.settle_and_end_mercenary(cid, reason, auth).await;
+            self.settle_and_end_mercenary(cid, reason, now, auth).await;
         }
         if active.is_empty() {
             return;
@@ -1320,14 +1348,9 @@ impl GameState {
                     }
                 }
 
-                let mut ticked = false;
-                if now - live.last_escort_ms >= ESCORT_TICK_MS as i64 {
-                    ticked = true;
-                    live.last_escort_ms = now;
-                    if in_range && live.row.escorted_ticks < live.row.total_ticks {
-                        live.row.escorted_ticks += 1;
-                        dirty_ticks.push((cid, live.row.escorted_ticks));
-                    }
+                let ticked = live.check_escort(now, in_range);
+                if ticked && in_range {
+                    dirty_ticks.push((cid, live.row.escorted_ticks));
                 }
 
                 let key = (in_range, live.row.escorted_ticks, live.stance);

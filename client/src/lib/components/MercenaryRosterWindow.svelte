@@ -158,7 +158,11 @@
                   <span class="meta">
                     {$t('maid.level', { level: entry.level })} · Guard {entry.guard}
                   </span>
-                  <span class="rate">{formatGold(entry.hourly_rate)}</span>
+                  <span class="rate">
+                    {entry.official && entry.hourly_rate === 0
+                      ? $t('mercenary.firstFree')
+                      : formatGold(entry.hourly_rate)}
+                  </span>
                 </div>
                 {#if entry.weapon_def_id}
                   <p class="meta">
@@ -206,7 +210,9 @@
         {#if pickedEntry && cost}
           <div class="terms">
             <p class="meta">
-              {#if cost.fee > 0}
+              {#if pickedEntry.official && cost.escrow === 0}
+                {$t('mercenary.firstFreeTerms')}
+              {:else if cost.fee > 0}
                 {$t('mercenary.costWithFee', {
                   escrow: formatGold(cost.escrow),
                   fee: formatGold(cost.fee),

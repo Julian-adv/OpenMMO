@@ -83,3 +83,40 @@ describe('watch mode damage numbers', () => {
     }
   })
 })
+
+describe('party melee sounds', () => {
+  it('plays party hits in watch mode without adding damage numbers', async () => {
+    const { watchedPlayerId } = await import('../stores/watchStore')
+    const { partyRoster } = await import('../stores/partyStore')
+    const { playSwordHitSound } = await import('./sfxManager')
+    watchedPlayerId.set(77)
+    partyRoster.set({
+      leaderId: 77,
+      members: [
+        { id: 77, name: 'Hero', hp: 71, max_hp: 71, class: 'priest' },
+        { id: 88, name: 'Willem', hp: 150, max_hp: 150, class: 'knight' },
+      ],
+      lootShared: false,
+    })
+    try {
+      vi.mocked(playSwordHitSound).mockClear()
+      spawn('party_hit', 'kobold')
+      monsterManager.handleMonsterAttacked('party_hit', 88, true, 8)
+      expect(playSwordHitSound).not.toHaveBeenCalled()
+      landHit('party_hit')
+      expect(playSwordHitSound).toHaveBeenCalledTimes(1)
+      expect(
+        monsterManager.monsters.get('party_hit')!.pendingDamageText
+      ).toBeUndefined()
+
+      partyRoster.set(null)
+      spawn('other_hit', 'kobold')
+      monsterManager.handleMonsterAttacked('other_hit', 88, true, 8)
+      landHit('other_hit')
+      expect(playSwordHitSound).toHaveBeenCalledTimes(1)
+    } finally {
+      partyRoster.set(null)
+      watchedPlayerId.set(null)
+    }
+  })
+})
