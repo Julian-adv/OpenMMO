@@ -221,6 +221,32 @@ async fn landscaping_rechecks_toolbox_life_location_palette_and_tax_permissions(
 }
 
 #[tokio::test]
+async fn landscaping_toolbox_opens_upstairs_without_allowing_terrain_edits() {
+    let game = make_flat_world_game_state("landscaping_upstairs");
+    let auth = make_test_auth("landscaping_upstairs");
+    let (_, mut rx) = gardener(&game, &auth, "Gardener").await;
+    claim(&game, &auth).await;
+    let id = pid("Gardener");
+    drain(&mut rx);
+    for (floor, health, opens) in [(1, 100, true), (1, 0, false), (-1, 100, false)] {
+        {
+            let mut players = game.players.write().await;
+            let player = players.get_mut(&id).unwrap();
+            player.floor_level = floor;
+            player.health = health;
+        }
+        assert!(game.try_use_landscaping_item(&id, 2, &auth, false).await);
+        assert_eq!(
+            drain(&mut rx)
+                .iter()
+                .any(|msg| matches!(msg, ServerMessage::LandscapingMode { .. })),
+            opens
+        );
+        paint(&game, &auth, &mut rx, road(), false).await;
+    }
+}
+
+#[tokio::test]
 async fn landscaping_toolbox_is_reusable_and_palette_consumption_is_atomic_and_character_bound() {
     let game = make_flat_world_game_state("landscaping_palette");
     let (auth, path) = make_test_auth_with_path("landscaping_palette");

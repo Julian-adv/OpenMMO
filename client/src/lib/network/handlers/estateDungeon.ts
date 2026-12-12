@@ -16,6 +16,7 @@ import { playDungeonSound, playPropSound } from '../../managers/sfxManager'
 import { PROP_SWING_IMPACT_MS } from '../../data/combatTiming'
 import { monsterManager } from '../../managers/monsterManager'
 import { housingManager } from '../../managers/housingManager'
+import { playerVisualFloorLevel } from '../../stores/housingStore'
 import { cartRollSpeed, dungeonManager } from '../../managers/dungeonManager'
 import { setDoorState } from '../../stores/objectDoorStore'
 import { parseDoorId } from '../doorId'
@@ -78,6 +79,7 @@ import type {
 } from '../networkTypes'
 import {
   selectedEstateFurniture,
+  showEstateFurnitureCatalog,
   startEstateFurniturePlacement,
   applyEstateFurnitureEditResult,
 } from '../../stores/estateFurniturePlacementStore'
@@ -139,11 +141,16 @@ export const estateDungeonHandlers: HandlerMap = {
     applyLandClaimPreview(data)
   },
   LandscapingMode(data) {
-    stopEstateChestMode()
     resetHousePlacement()
-    openLandscapingMode(data)
+    if (get(playerVisualFloorLevel) > 0) {
+      stopFenceMode()
+      showEstateFurnitureCatalog()
+    } else {
+      stopEstateChestMode()
+      openLandscapingMode(data)
+      fenceError.set(null)
+    }
     inventoryVisible.set(false)
-    fenceError.set(null)
   },
   LandscapingPaletteUnlocked(data) {
     landscapingMode.update((mode) =>

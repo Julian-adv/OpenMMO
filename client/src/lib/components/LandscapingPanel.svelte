@@ -83,6 +83,15 @@
   })
 
   const tabs: EditorTab[] = ['Ground', 'Road', 'Objects', 'House']
+  const upstairs = $derived($playerVisualFloorLevel > 0)
+  const groundOnlyHint = 'Return to ground level to use this tool'
+  const groundToolHint = $derived(
+    upstairs
+      ? groundOnlyHint
+      : $hasLandscapingToolbox
+        ? null
+        : "Carry a Landscaper's Toolbox to use this tool"
+  )
   const editorOpen = $derived(
     $landscapingMode !== null ||
       $estateFurnitureEditorActive ||
@@ -250,15 +259,13 @@
     </div>
     <div class="tabs" role="tablist" aria-label="Estate editing tools">
       {#each tabs as tab (tab)}
+        {@const hint = tab === 'Objects' ? null : groundToolHint}
         <button
           role="tab"
           aria-selected={activeTab === tab}
           class:active={activeTab === tab}
-          disabled={$estateChestPending ||
-            (tab !== 'Objects' && !$hasLandscapingToolbox)}
-          title={tab !== 'Objects' && !$hasLandscapingToolbox
-            ? "Carry a Landscaper's Toolbox to use this tool"
-            : tab}
+          disabled={$estateChestPending || hint !== null}
+          title={hint ?? tab}
           onclick={() => selectTab(tab)}>{tab}</button
         >
       {/each}
@@ -402,9 +409,12 @@
             <button
               class="object-row"
               class:active={$fenceMode !== null}
-              title={$fenceCount
-                ? 'Place or recover fences'
-                : 'Select to recover placed fences'}
+              disabled={upstairs}
+              title={upstairs
+                ? groundOnlyHint
+                : $fenceCount
+                  ? 'Place or recover fences'
+                  : 'Select to recover placed fences'}
               onclick={selectFence}
             >
               {#if fenceDefinition}

@@ -144,7 +144,11 @@ impl GameState {
         })?;
         let players = self.players.read().await;
         let player = players.get(player_id).ok_or("Character not found.")?;
-        if player.health == 0 || player.floor_level != 0 {
+        // The toolbox requests Ground even upstairs, where it opens the furniture catalog.
+        if player.health == 0
+            || player.floor_level < 0
+            || (player.floor_level > 0 && tool != LandscapingTool::Ground)
+        {
             return Err("Stand on outdoor ground while alive to decorate your estate.");
         }
         if tool != LandscapingTool::Fence {
