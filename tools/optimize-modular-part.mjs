@@ -1,3 +1,4 @@
+import { optimizeBarbarianPants } from './optimize-barbarian-pants.mjs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -41,6 +42,7 @@ const document = await io.readBinary(original)
 if (document.getRoot().listExtensionsUsed().some(extension => extension.extensionName === 'EXT_meshopt_compression')) {
   throw new Error('Use the uncompressed source to avoid repeated texture compression.')
 }
+const textureLimits = ktx2 ? await optimizeBarbarianPants(document) : undefined
 await document.transform(
   prune({ keepLeaves: true, keepAttributes: true, keepIndices: true }),
   dedup({ propertyTypes: [PropertyType.TEXTURE] })
@@ -71,8 +73,9 @@ try {
     const hasAlpha = metadata.hasAlpha
     if (keepAlphaPng && hasAlpha && texture.getMimeType() === 'image/png' && metadata.width <= size && metadata.height <= size)
       continue
+    const limit = Math.min(size, textureLimits?.get(texture) ?? size)
     if (body || !hasAlpha)
-      input.resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
+      input.resize({ width: limit, height: limit, fit: 'inside', withoutEnlargement: true })
     if (ktx2) {
       texture.setImage(await toKtx2(input, colors.has(texture))).setMimeType('image/ktx2')
       continue

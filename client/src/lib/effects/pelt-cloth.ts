@@ -11,11 +11,31 @@ export function createPeltCloth(
   original: THREE.BufferGeometry,
   config: PeltPhysics
 ) {
-  const { columns, rows, pinned_rows: pinnedRows } = config.cloth!
+  const {
+    columns,
+    rows,
+    pinned_rows: pinnedRows,
+    followers = [],
+  } = config.cloth!
   const count = columns * rows
   const pinned = columns * pinnedRows
   const positions = geometry.getAttribute('position') as THREE.BufferAttribute
-  if (positions.count !== count * 2) throw new Error('Invalid pelt cloth grid')
+  if (
+    positions.count !== count * 2 + followers.length ||
+    followers.some((i) => !Number.isInteger(i) || i < 0 || i >= count)
+  )
+    throw new Error('Invalid pelt cloth grid')
+  const groups = new Map<number, number[]>()
+  followers.forEach((anchor, i) => {
+    const vertices = groups.get(anchor) ?? []
+    vertices.push(count * 2 + i)
+    groups.set(anchor, vertices)
+  })
+  const attachments = Array.from(groups, ([anchor, vertices]) => ({
+    anchor,
+    vertices,
+    smooth: anchor >= Math.max(pinned, columns) && anchor + columns < count,
+  }))
   const rest = original.getAttribute('position') as THREE.BufferAttribute
   const normals = geometry.getAttribute('normal') as THREE.BufferAttribute
   const restNormals = original.getAttribute('normal') as THREE.BufferAttribute
@@ -129,7 +149,13 @@ export function createPeltCloth(
     }
   }
 
-  function deform() {
+  function displacement(index: number) {
+    return delta
+      .fromBufferAttribute(positions, index)
+      .sub(next.fromBufferAttribute(rest, index))
+  }
+
+  function deform(frame: THREE.Matrix4, contact: Contact) {
     for (let i = 0; i < count; i++) {
       local.copy(points[i]).applyMatrix4(inverse)
       if (i < pinned) local.fromBufferAttribute(rest, i)
@@ -169,6 +195,23 @@ export function createPeltCloth(
         positions.setXYZ(i + count, next.x, next.y, next.z)
       }
     }
+    for (const { anchor, vertices, smooth } of attachments) {
+      down.copy(displacement(anchor))
+      if (smooth) {
+        down.multiplyScalar(0.5)
+        down.addScaledVector(displacement(anchor - columns), 0.25)
+        down.addScaledVector(displacement(anchor + columns), 0.25)
+      }
+      for (const vertex of vertices) {
+        local.fromBufferAttribute(rest, vertex).add(down)
+        if (anchor >= pinned) {
+          local.applyMatrix4(frame)
+          contact(local, outward[anchor])
+          local.applyMatrix4(inverse)
+        }
+        positions.setXYZ(vertex, local.x, local.y, local.z)
+      }
+    }
     positions.needsUpdate = true
     geometry.computeVertexNormals()
     for (let i = 0; i < pinned; i++) {
@@ -186,7 +229,7 @@ export function createPeltCloth(
     preserveLengths()
     for (let i = 0; i < count; i++) previous[i].copy(points[i])
     accumulator = 0
-    deform()
+    deform(frame, contact)
   }
 
   function update(
@@ -244,7 +287,7 @@ export function createPeltCloth(
       for (let i = pinned; i < count; i++)
         if (contacts[i]) previous[i].copy(points[i])
     }
-    deform()
+    deform(frame, contact)
   }
   return { reset, update }
 }

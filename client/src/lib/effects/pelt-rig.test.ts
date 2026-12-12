@@ -889,3 +889,29 @@ describe('flexible belt attachments', () => {
     expect(mesh.geometry).toBe(source)
   })
 })
+
+it('moves attached leather with the fur edge without adding cloth nodes', () => {
+  const { mesh, settings } = softFixture('fur')
+  const geometry = mesh.geometry
+  const follower = geometry.getAttribute('position').count
+  const anchor = follower / 2 - 1
+  const initial = worldVertex(mesh, anchor)
+  for (const [name, attr] of Object.entries(geometry.attributes)) {
+    const start = anchor * attr.itemSize
+    const extra = attr.array.slice(start, start + attr.itemSize)
+    if (name === 'position') extra[0] += 0.02
+    geometry.setAttribute(
+      name,
+      new THREE.Float32BufferAttribute([...attr.array, ...extra], attr.itemSize)
+    )
+  }
+  settings.cloth!.followers = [anchor]
+  const rig = createPeltRig(mesh, settings)
+  rig.reset()
+  for (let i = 0; i < 20; i++)
+    rig.update(1 / 60, { windDirX: 1, windDirZ: 0, windStrength: 5 })
+  const edge = worldVertex(mesh, anchor)
+  expect(edge.distanceTo(initial)).toBeGreaterThan(1e-5)
+  expect(worldVertex(mesh, follower).distanceTo(edge)).toBeCloseTo(0.02, 6)
+  rig.dispose()
+})

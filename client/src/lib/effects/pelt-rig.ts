@@ -14,7 +14,12 @@ export interface PeltPhysics {
   length: number
   attachment_depth?: number
   attachment_vertices?: number[]
-  cloth?: { columns: number; rows: number; pinned_rows: number }
+  cloth?: {
+    columns: number
+    rows: number
+    pinned_rows: number
+    followers?: number[]
+  }
   bend?: {
     droop: number
     contact?: boolean

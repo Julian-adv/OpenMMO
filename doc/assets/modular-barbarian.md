@@ -365,3 +365,22 @@ node tools/prepare-modular-character.mjs --part helmet_barbarian
 ```sh
 node tools/prepare-modular-character.mjs --part top_barbarian
 ```
+
+## 모피 하의 최적화 (2026-12-12)
+
+기존 `assets/modular_human_male_01/fitted/pants_barbarian.glb`와 내장 텍스처만 사용했다.
+[원본 제작 기록](modular-barbarian-sources.json)의 이용 조건을 그대로 따른다.
+KTX-Software 4.4.2의 `toktx`를 PATH에 두고 저장소 루트에서 재생성한다.
+
+```sh
+node tools/optimize-modular-part.mjs assets/modular_human_male_01/fitted/pants_barbarian.glb client/public/models/characters/modular_male/pants_barbarian.glb --ktx2
+```
+
+기본 색상은 512²로 유지했다. 노멀은 256², 금속·거칠기는 128²로 줄이고 모피와 가죽은 256×384 한 장에 묶었다.
+가죽 끈의 가운데 열을 없애고 양쪽 모피에 각각 두 개씩 병합했다.
+끈이 다리를 통과하는 문제를 줄이기 위해 모피 가장자리의 변위를 평활화하고 끈에도 충돌 보정을 적용했다.
+새 GLB는 `cloth.followers`를 지원하는 클라이언트와 함께 배포한다.
+
+하의는 1,749,700 → 788,284바이트, 3,323 → 3,147삼각형, 기본 패스 10 → 6회, 독립 물리 파츠 8 → 4개다.
+Node 24.22.1에서 기존·신규 순서를 번갈아 4회 측정했다. 동작별 60Hz로 60프레임 예열 후 600프레임씩 측정한
+`updatePeltPhysics` 평균은 걷기 0.314 → 0.257ms, 달리기 0.312 → 0.253ms, 앉기 0.270 → 0.210ms다.
