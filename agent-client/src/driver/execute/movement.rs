@@ -904,6 +904,7 @@ async fn move_to_dungeon_floor_inner(
                 z,
                 floor,
                 WalkOpts {
+                    floor_only: floor != 0,
                     sprint,
                     stop_after,
                     auto_potion,
@@ -925,8 +926,9 @@ async fn move_to_dungeon_floor_inner(
                     }
                     if emit_events {
                         state.lock().await.push_agent_event(format!(
-                            "[MoveFailed] You could not reach the entrance of {}.",
-                            dungeon.name
+                            "[MoveFailed] You could not reach the entrance of {} because {}.",
+                            dungeon.name,
+                            reason.clause()
                         ));
                     }
                     return (MoveResult::Blocked(reason), dungeon_name);
@@ -985,6 +987,7 @@ async fn move_to_dungeon_floor_inner(
             pos.z,
             floor,
             WalkOpts {
+                floor_only: true,
                 sprint,
                 stop_after,
                 auto_potion,
@@ -1039,19 +1042,19 @@ async fn move_to_dungeon_floor_inner(
         }
         MoveResult::Blocked(reason) => {
             if emit_events || reason != LostReason::LockedDoor {
-                warn!("Descent to {} floor {depth} blocked", dungeon.name);
+                warn!(?reason, "Move to {} floor {depth} blocked", dungeon.name);
             }
             emit_events.then(|| {
                 format!(
-                    "[MoveFailed] You could not get to floor {depth} of {} — the way is \
-                     sealed. Try a floor closer to where you are.",
-                    dungeon.name
+                    "[MoveFailed] You could not reach floor {depth} of {} because {}.",
+                    dungeon.name,
+                    reason.clause()
                 )
             })
         }
         MoveResult::Died => None,
         MoveResult::Error => {
-            error!("Descent to {} floor {depth} errored", dungeon.name);
+            error!("Move to {} floor {depth} errored", dungeon.name);
             emit_events.then(|| {
                 format!(
                     "[MoveFailed] Something went wrong on the way to floor {depth} of {}.",

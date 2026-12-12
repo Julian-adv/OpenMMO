@@ -286,6 +286,7 @@ pub struct WalkConfig<'a> {
 
 #[derive(Default)]
 pub(crate) struct WalkOpts<'a> {
+    pub floor_only: bool,
     pub background: bool,
     pub sprint: Option<bool>,
     pub stop_after: StopAfter,
@@ -330,7 +331,7 @@ pub async fn walk_configured(
             sprint: cfg.sprint,
             stop_after,
             auto_potion: cfg.auto_potion,
-            warned_no_potion: None,
+            ..Default::default()
         },
     )
     .await
@@ -363,6 +364,7 @@ async fn walk_inner(
     owned_request: &mut Option<u32>,
 ) -> Walked {
     let WalkOpts {
+        floor_only,
         background,
         sprint,
         stop_after,
@@ -475,6 +477,9 @@ async fn walk_inner(
         let status = (request_id == Some(s.move_request_id))
             .then_some(s.move_status)
             .flatten();
+        if floor_only && on_target_floor && status == Some(MoveStatus::Arrived) {
+            return Walked::Arrived;
+        }
         if let (false, WalkTo::Monster(id)) = (is_live, to) {
             let arrived_at_last_seen = status == Some(MoveStatus::Arrived)
                 && request_is_final
@@ -1451,7 +1456,7 @@ mod tests {
     use super::*;
     use crate::state::tests::{
         add_house_to_view, bag_item, dungeon_state, ground_item, house, monster, p, room,
-        sealed_box, test_player, test_state,
+        sealed_box, stand_at, test_player, test_state,
     };
     use onlinerpg_shared::housing::{PassabilityGrid, RoomData, RoomType, WallConfig, WallVariant};
     use onlinerpg_shared::ServerMessage;
@@ -1476,6 +1481,70 @@ mod tests {
 
     fn move_progress(request_id: u32, x: f32, status: MoveStatus) -> ServerMessage {
         move_progress_at(request_id, p(x, 0.0, 0.0), 0, status)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bastion_ascent_accepts_a_sidestep_on_the_upper_landing() {
+        let (s, _, mut rx) = dungeon_state();
+        let dungeon = s
+            .world_cache
+            .read()
+            .unwrap()
+            .dungeon_by_id("sundered_bastion")
+            .unwrap();
+        let state = Arc::new(Mutex::new(s));
+        for (depth, exact) in [(24u8, false), (20, false), (24, true)] {
+            let shaft = dungeon.layouts()[depth as usize].up_shaft;
+            stand_at(
+                &mut *state.lock().await,
+                &dungeon,
+                depth + 1,
+                shaft.exit_cell(),
+            );
+            let beside = onlinerpg_shared::dungeon::cell_center(
+                &dungeon.entrance,
+                depth,
+                shaft.step_cell(0, 1),
+            );
+            let landing = dungeon.ascent_position(depth).unwrap();
+            let mut action = serde_json::json!({"type": "move", "depth": depth});
+            if exact {
+                action["x"] = landing.x.into();
+                action["z"] = landing.z.into();
+            }
+            let request = serde_json::json!({"actions": [action]}).to_string();
+            let simulate = async {
+                for position in std::iter::once(beside).chain(exact.then_some(landing)) {
+                    let Some(ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    }) = rx.recv().await
+                    else {
+                        panic!("expected stair goal")
+                    };
+                    assert_eq!((x, z), (landing.x, landing.z));
+                    state.lock().await.push_event(move_progress_at(
+                        request_id,
+                        position,
+                        -(depth as i8),
+                        MoveStatus::Arrived,
+                    ));
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(
+                    crate::driver::handle_response(&state, &request, &None, &None, false),
+                    simulate
+                );
+            })
+            .await
+            .expect("ascent stalled");
+            assert!(rx.try_recv().is_err());
+            let events = state.lock().await.drain_agent_events().join("\n");
+            assert!(
+                events.contains(&format!("[Arrived] You are on floor {depth}")),
+                "{events}"
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

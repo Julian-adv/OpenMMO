@@ -225,7 +225,7 @@ fn coordinates_in(line: &str) -> Vec<(f32, f32)> {
 }
 
 /// Put the agent on `depth`, standing on `cell`.
-fn stand_at(
+pub(crate) fn stand_at(
     s: &mut SharedState,
     dungeon: &crate::dungeon::Dungeon,
     depth: u8,
