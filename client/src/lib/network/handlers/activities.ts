@@ -8,7 +8,6 @@ import {
   reportSkillFailure,
 } from '../../stores/gameStore'
 import { remotePlayerManager } from '../../managers/remotePlayerManager'
-import { FishingAnimationName } from '../../types/animations'
 import {
   cancelPendingFishingSounds,
   playFishingSound,
@@ -24,6 +23,7 @@ import { grilling } from '../../stores/hungerStore'
 import { campfireManager } from '../../managers/campfireManager'
 import { mealManager } from '../../managers/mealManager'
 import { catchMessage } from '../fishingMessages'
+import type { FishingOutcome } from '../networkTypes'
 import {
   myFishing,
   applyFightUpdate,
@@ -197,7 +197,8 @@ export const activitiesHandlers: HandlerMap = {
     upsertBobber(
       data.player_id,
       data.position,
-      FISHING_CAST_SWING_DELAY_MS + fishing_cast_ms()
+      FISHING_CAST_SWING_DELAY_MS + fishing_cast_ms(),
+      { origin: data.origin, rotation: data.rotation }
     )
     if (isSelfPlayer(data.player_id)) {
       myFishing.set({ phase: 'casting' })
@@ -208,12 +209,7 @@ export const activitiesHandlers: HandlerMap = {
       )
       addLocalCombatMessage(translate('fishing.cast'))
     } else {
-      remotePlayerManager.handleInteraction(
-        data.player_id,
-        FishingAnimationName.CAST,
-        0,
-        data.rotation
-      )
+      remotePlayerManager.applyFishingPose(data.player_id)
     }
   },
   FishingBite(data) {
@@ -249,7 +245,11 @@ export const activitiesHandlers: HandlerMap = {
     }
   },
   FishingEnded(data) {
-    const caught = data.outcome?.Caught
+    const outcome: FishingOutcome = data.outcome
+    const caught =
+      typeof outcome === 'object' && 'Caught' in outcome
+        ? outcome.Caught
+        : undefined
     if (caught && getItemDef(caught.item_def_id)?.category === 'fish') {
       landFishingCatch(data.player_id, caught)
     } else {
@@ -257,8 +257,8 @@ export const activitiesHandlers: HandlerMap = {
     }
     const isSelf = isSelfPlayer(data.player_id)
     if (!isSelf) remotePlayerManager.handleStopInteraction(data.player_id)
-    if (!isSelf && data.outcome?.Caught?.trophy) {
-      const { item_def_id, size_cm } = data.outcome.Caught
+    if (!isSelf && caught?.trophy) {
+      const { item_def_id, size_cm } = caught
       addLocalCombatMessage(
         translate('fishing.playerTrophy', {
           name: actorName(data.player_id),
@@ -270,15 +270,14 @@ export const activitiesHandlers: HandlerMap = {
     if (isSelf) {
       myFishing.set({ phase: 'idle' })
       cancelPendingFishingSounds()
-      const outcome = data.outcome
-      if (outcome === 'Escaped') {
+      if (outcome === 'Aborted') {
+        addLocalCombatMessage(translate('fishing.reel'))
+      } else if ('Escaped' in outcome) {
         playFishingSound('snap')
-        const text = translate('fishing.escaped')
+        const text = translate(`fishing.escaped.${outcome.Escaped}`)
         addLocalCombatMessage(text)
         addSystemMessage(text)
-      } else if (outcome === 'Aborted') {
-        addLocalCombatMessage(translate('fishing.reel'))
-      } else if (outcome?.Caught) {
+      } else {
         playFishingSound('catch')
         const { item_def_id, size_cm, trophy } = outcome.Caught
         const text = catchMessage(

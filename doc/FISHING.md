@@ -119,6 +119,8 @@ from dungeon treasure: `ItemDefs::load` rejects a rod with `chestTier` set
   the target is fishable.
   On a rowboat, the target must also lie within 45° of the stern; casting
   preserves the boat's heading and the seated angler's stern-facing pose.
+  `FishingCasted` carries the angler's `origin` and `rotation` alongside the
+  bobber's `position` so spectators can finish movement at the cast location.
 - **Wait**: uniform 3.2–9.6 s for every angler.
   The fish — species, size, trophy — is rolled *at the bite*,
   not at resolution. Trophy status is revealed at the hook; species and
@@ -131,7 +133,9 @@ from dungeon treasure: `ItemDefs::load` rejects a rod with `chestTier` set
   also loses the catch. `Hold` outside a fight and duplicate `Hook` inputs
   during a fight are ignored.
 - **End** (`FishingEnded { outcome }` broadcast): `Caught { item_def_id,
-  size_cm, trophy }`, `Escaped`, or `Aborted`. A caught fish arrives through
+  size_cm, trophy }`, `Escaped(reason)`, or `Aborted`. The server distinguishes
+  an early pull, missed bite, unset hook, snapped line, loose line, timeout,
+  and empty catch table. A caught fish arrives through
   the normal `InventoryUpdated` (fish stack by species and trophy variant — exact size is
   announced, not stored), or spills as a ground item when the
   bag can't take the weight — never silently lost. Moving, attacking,

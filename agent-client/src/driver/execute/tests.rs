@@ -2441,6 +2441,11 @@ async fn fish_without_coordinates_reports_the_confirmed_cast_without_walking() {
         assert_eq!(position.x.hypot(position.z), 4.0);
         state.lock().await.push_event(ServerMessage::FishingCasted {
             player_id,
+            origin: onlinerpg_shared::Position {
+                x: 0.,
+                y: 0.,
+                z: 0.,
+            },
             position,
             rotation: 0.0,
         });

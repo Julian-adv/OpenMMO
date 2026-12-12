@@ -358,7 +358,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v200: hiring office mercenaries (`Mercenary*` messages, doc/MERCENARY_HIRE.md).
 /// v201: `PartyMember.level`.
 /// v202: `PlayerAttacked.effective` for weapon weakness bonus hits.
-pub const PROTOCOL_VERSION: u32 = 202;
+/// v203: FishingCasted includes the angler position and Escaped carries a reason.
+pub const PROTOCOL_VERSION: u32 = 203;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

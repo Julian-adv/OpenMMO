@@ -1104,11 +1104,17 @@ mod tests {
             )
         );
 
-        state.lock().await.push_event(ServerMessage::FishingCasted {
+        let cast = ServerMessage::FishingCasted {
             player_id,
+            origin: Position {
+                x: entry.pos[0],
+                y: entry.pos[1],
+                z: entry.pos[2],
+            },
             position: entry.fishing_target().unwrap(),
             rotation: entry.rotation.to_radians(),
-        });
+        };
+        state.lock().await.push_event(cast.clone());
         maintain_scheduled_fishing(&state, entry).await;
         assert!(rx.try_recv().is_err());
         state
@@ -1162,11 +1168,7 @@ mod tests {
             Ok(ClientMessage::FishingCast { .. })
         ));
 
-        state.lock().await.push_event(ServerMessage::FishingCasted {
-            player_id,
-            position: entry.fishing_target().unwrap(),
-            rotation: entry.rotation.to_radians(),
-        });
+        state.lock().await.push_event(cast);
         state
             .lock()
             .await

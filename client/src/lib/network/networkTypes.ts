@@ -685,7 +685,16 @@ export type FishingOutcome =
         trophy: boolean
       }
     }
-  | 'Escaped'
+  | {
+      Escaped:
+        | 'TooEarly'
+        | 'MissedBite'
+        | 'NotHooked'
+        | 'LineSnapped'
+        | 'LooseLine'
+        | 'TimedOut'
+        | 'NoFish'
+    }
   | 'Aborted'
 
 export type Skills = {

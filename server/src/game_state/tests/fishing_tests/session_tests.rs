@@ -95,7 +95,7 @@ async fn a_late_hook_escapes_without_changing_skills() {
         msgs.iter().any(|m| matches!(
             m,
             ServerMessage::FishingEnded {
-                outcome: FishingOutcome::Escaped,
+                outcome: FishingOutcome::Escaped(FishingEscape::MissedBite),
                 ..
             }
         )),

@@ -1317,6 +1317,7 @@ mod tests {
         events(&mut far_rx);
         let cast = ServerMessage::FishingCasted {
             player_id: angler.id,
+            origin: angler.position,
             position: distant.position,
             rotation: 0.0,
         };

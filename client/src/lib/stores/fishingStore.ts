@@ -106,6 +106,7 @@ export type BobberFight = {
 }
 
 export type BobberState = {
+  angler?: { origin: Position; rotation: number }
   position: Position
   /** Flight time left before the cast lands: the renderer keeps the float
    *  hidden (and the line undrawn) until this many ms have elapsed. */
@@ -129,12 +130,17 @@ export const fishingBobbers = writable<Map<number, BobberState>>(bobbers)
 export function upsertBobber(
   playerId: number,
   position: Position,
-  landsInMs = 0
+  landsInMs = 0,
+  angler?: BobberState['angler']
 ) {
   removeFishingCatch(playerId)
   bobbers = new Map(bobbers)
-  bobbers.set(playerId, { position, landsInMs, bite: false })
+  bobbers.set(playerId, { position, landsInMs, bite: false, angler })
   fishingBobbers.set(bobbers)
+}
+
+export function fishingPose(playerId: number) {
+  return bobbers.get(playerId)?.angler
 }
 
 export function markBobberBite(playerId: number) {

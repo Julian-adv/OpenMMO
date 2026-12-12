@@ -1232,16 +1232,24 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             if state.self_player_id.as_ref() != Some(player_id) {
                 return None;
             }
-            use onlinerpg_shared::fishing::FishingOutcome;
+            use onlinerpg_shared::fishing::{FishingEscape, FishingOutcome};
             Some(match outcome {
                 FishingOutcome::Caught {
                     item_def_id,
                     size_cm,
                     trophy,
                 } => caught_line(item_def_id, *size_cm, *trophy),
-                FishingOutcome::Escaped => {
-                    "[Fishing] The fish got away. You can cast again with the fish action."
-                        .to_string()
+                FishingOutcome::Escaped(reason) => {
+                    let why = match reason {
+                        FishingEscape::TooEarly => "You pulled before the bite.",
+                        FishingEscape::MissedBite => "The bite window closed before the hook was set.",
+                        FishingEscape::NotHooked => "You moved the line before setting the hook.",
+                        FishingEscape::LineSnapped => "Too much tension snapped the line.",
+                        FishingEscape::LooseLine => "The line went slack and the hook slipped.",
+                        FishingEscape::TimedOut => "The fight timed out before you landed the fish.",
+                        FishingEscape::NoFish => "No fish were available.",
+                    };
+                    format!("[Fishing] {why} You can cast again.")
                 }
                 FishingOutcome::Aborted => "[Fishing] You reeled in your line.".to_string(),
             })

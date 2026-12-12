@@ -4,7 +4,7 @@
 
 use super::*;
 use onlinerpg_shared::fishing::{
-    auto_stance, FishState, FishingAction, FishingOutcome, BITE_WINDOW_MS, CAST_MS,
+    auto_stance, FishState, FishingAction, FishingEscape, FishingOutcome, BITE_WINDOW_MS, CAST_MS,
     FIGHT_TIMEOUT_MS, LATENCY_GRACE_MS, WAIT_MAX_MS,
 };
 use tokio::time::{advance, Duration};

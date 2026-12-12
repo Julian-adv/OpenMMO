@@ -2,6 +2,7 @@ import { steerHorse } from '../utils/horseMovement'
 import { SvelteMap } from 'svelte/reactivity'
 import { get } from 'svelte/store'
 import { hmrSingleton } from '../utils/hmr'
+import { fishingPose } from '../stores/fishingStore'
 import { gameStore } from '../stores/gameStore'
 import { isTorchItemDefId } from '../stores/inventoryStore'
 import {
@@ -474,6 +475,15 @@ class PlayerStateManager {
       speed: 0,
       rotation,
     })
+    // A world snapshot can deliver the cast before the player.
+    this.applyFishingPose(playerId)
+  }
+
+  applyFishingPose(playerId: number) {
+    const pose = fishingPose(playerId)
+    if (!pose) return
+    this.setAuthoritativePose(playerId, pose.origin, pose.rotation)
+    this.handleInteraction(playerId, FishingAnimationName.CAST, 0)
   }
 
   private enqueueAttack(playerId: number, attack: QueuedAttack) {
@@ -672,6 +682,7 @@ class PlayerStateManager {
       ...player,
       state: 'interact',
       speed: 0,
+      movementMode: undefined,
       interactionAnim: anim,
       interactionCounter: (player.interactionCounter ?? 0) + 1,
       interactOffsetY: offsetY,

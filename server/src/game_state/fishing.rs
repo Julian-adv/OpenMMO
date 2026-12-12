@@ -6,15 +6,15 @@
 
 use onlinerpg_shared::fishing::{
     fish_pull_ps, reel_speed_mps, stamina_drain_ps, stamina_max, FishState, FishingAction,
-    FishingOutcome, BITE_WINDOW_MS, CAST_MS, CATCH_SLACK_M, EXHAUSTED_STEER_PER_TICK,
-    FIGHT_TIMEOUT_MS, FISH_WANDER_RADIUS_M, FLOTSAM_SHARE_PCT, GIVE_LINE_EXTRA_MPS,
-    LATENCY_GRACE_MS, MAX_CAST_DISTANCE_METERS, MIN_FISHABLE_DEPTH_M, MIN_FISH_DISTANCE_M,
-    PANIC_BAND_M, REST_MAX_MS, REST_MIN_MS, RUN_MAX_MS, RUN_MAX_PER_RARITY_MS, RUN_MIN_MS,
-    RUN_SPEED_BASE_MPS, RUN_SPEED_PER_RARITY_MPS, SHORE_SAMPLE_STEP_M, STAMINA_DRAIN_MIN_TENSION,
-    STAMINA_RECOVER_PS, TENSION_GIVE_RELIEF_PS, TENSION_INITIAL, TENSION_MAX, TENSION_REEL_PS,
-    TENSION_REST_DECAY_PS, TROPHY_FIGHT_TIMEOUT_MS, TROPHY_HOOK_CHECK_MS, TROPHY_HOOK_SLIP_CHANCE,
-    TROPHY_MIN_TENSION, TROPHY_ROLL_CHANCE_PCT, TROPHY_TENSION_RATE, WAIT_MAX_MS, WAIT_MIN_MS,
-    WATERLINE_MARGIN_M,
+    FishingEscape, FishingOutcome, BITE_WINDOW_MS, CAST_MS, CATCH_SLACK_M,
+    EXHAUSTED_STEER_PER_TICK, FIGHT_TIMEOUT_MS, FISH_WANDER_RADIUS_M, FLOTSAM_SHARE_PCT,
+    GIVE_LINE_EXTRA_MPS, LATENCY_GRACE_MS, MAX_CAST_DISTANCE_METERS, MIN_FISHABLE_DEPTH_M,
+    MIN_FISH_DISTANCE_M, PANIC_BAND_M, REST_MAX_MS, REST_MIN_MS, RUN_MAX_MS, RUN_MAX_PER_RARITY_MS,
+    RUN_MIN_MS, RUN_SPEED_BASE_MPS, RUN_SPEED_PER_RARITY_MPS, SHORE_SAMPLE_STEP_M,
+    STAMINA_DRAIN_MIN_TENSION, STAMINA_RECOVER_PS, TENSION_GIVE_RELIEF_PS, TENSION_INITIAL,
+    TENSION_MAX, TENSION_REEL_PS, TENSION_REST_DECAY_PS, TROPHY_FIGHT_TIMEOUT_MS,
+    TROPHY_HOOK_CHECK_MS, TROPHY_HOOK_SLIP_CHANCE, TROPHY_MIN_TENSION, TROPHY_ROLL_CHANCE_PCT,
+    TROPHY_TENSION_RATE, WAIT_MAX_MS, WAIT_MIN_MS, WATERLINE_MARGIN_M,
 };
 use onlinerpg_shared::inventory::EquipSlot;
 use onlinerpg_shared::mount::MountKind;
@@ -97,10 +97,7 @@ pub(crate) struct FightRolls {
 /// How one fight tick ended, if it did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FightOutcome {
-    /// Tension hit the max — the line snapped.
-    Snapped,
-    /// The fish threw the hook from lost pressure or the fight deadline.
-    ThrewHook,
+    Escaped(FishingEscape),
     /// Exhausted fish reeled inside catch range.
     Landed,
 }
@@ -122,7 +119,7 @@ pub(crate) fn step_fight(
         FIGHT_TIMEOUT_MS
     };
     if f.elapsed_ms >= timeout_ms as f32 {
-        return Some(FightOutcome::ThrewHook);
+        return Some(FightOutcome::Escaped(FishingEscape::TimedOut));
     }
 
     // How every burst starts, shared by the flip and the panic below.
@@ -169,7 +166,7 @@ pub(crate) fn step_fight(
     }
     f.tension = (f.tension + tension_ps * dt).max(0.0);
     if f.tension >= TENSION_MAX {
-        return Some(FightOutcome::Snapped);
+        return Some(FightOutcome::Escaped(FishingEscape::LineSnapped));
     }
 
     // Stamina: drag burns it only while Running under real tension; a rested
@@ -229,7 +226,7 @@ pub(crate) fn step_hook_slip(
     while f.loose_ms >= TROPHY_HOOK_CHECK_MS {
         f.loose_ms -= TROPHY_HOOK_CHECK_MS;
         if roll() < TROPHY_HOOK_SLIP_CHANCE {
-            return Some(FightOutcome::ThrewHook);
+            return Some(FightOutcome::Escaped(FishingEscape::LooseLine));
         }
     }
     None
@@ -533,15 +530,13 @@ impl GameState {
         } else {
             player_pos.bearing_xz_to(&bobber).unwrap_or(player_rotation)
         };
-        self.broadcast_fishing(
-            &bobber,
-            ServerMessage::FishingCasted {
+        self.interest_lock()
+            .publish_fishing(ServerMessage::FishingCasted {
                 player_id: *player_id,
+                origin: player_pos,
                 position: bobber,
                 rotation,
-            },
-        )
-        .await;
+            });
     }
 
     /// Handle `ClientMessage::FishingRespond`. Timing is judged here against
@@ -570,29 +565,28 @@ impl GameState {
                 // consequences below.
                 _ if action == FishingAction::Hold => return,
                 // Yanking the rod before the bite scares the fish off.
-                FishingPhase::Casting { .. } | FishingPhase::Waiting { .. } => Verdict::Escaped,
+                FishingPhase::Casting { .. } | FishingPhase::Waiting { .. } => {
+                    Err(FishingEscape::TooEarly)
+                }
                 FishingPhase::Bite { since } => {
                     let deadline = *since
                         + Duration::from_millis(u64::from(BITE_WINDOW_MS + LATENCY_GRACE_MS));
                     if Instant::now() > deadline {
-                        // Too late — the tick will call it escaped; treat the
-                        // stale response the same way rather than racing it.
-                        Verdict::Escaped
+                        Err(FishingEscape::MissedBite)
                     } else if action == FishingAction::Hook {
-                        Verdict::Hooked
+                        Ok(())
                     } else {
-                        // Reeling or giving line before the hook is set:
-                        // the fish spits the bait.
-                        Verdict::Escaped
+                        Err(FishingEscape::NotHooked)
                     }
                 }
             }
         };
 
         match verdict {
-            Verdict::Hooked => self.begin_fight(player_id).await,
-            Verdict::Escaped => {
-                self.end_fishing(player_id, FishingOutcome::Escaped).await;
+            Ok(()) => self.begin_fight(player_id).await,
+            Err(reason) => {
+                self.end_fishing(player_id, FishingOutcome::Escaped(reason))
+                    .await;
             }
         }
     }
@@ -781,42 +775,35 @@ impl GameState {
                     }
                 }
                 Due::Bite(player_id, sid) => {
-                    let rolled = self.roll_fish();
-                    let bobber = {
+                    let Some(fish) = self.roll_fish() else {
+                        self.end_fishing_if(
+                            &player_id,
+                            Some(sid),
+                            FishingOutcome::Escaped(FishingEscape::NoFish),
+                        )
+                        .await;
+                        continue;
+                    };
+                    {
                         let mut sessions = self.fishing_sessions.write().await;
                         let Some(session) =
                             sessions.get_mut(&player_id).filter(|s| s.session_id == sid)
                         else {
                             continue;
                         };
-                        match rolled {
-                            Some(fish) => {
-                                session.rolled_fish = Some(fish);
-                                session.phase = FishingPhase::Bite { since: now };
-                                Some(session.bobber)
-                            }
-                            // Empty catch table (no fish defs): nothing can
-                            // ever bite, end the session instead of hanging.
-                            None => None,
-                        }
-                    };
-                    match bobber {
-                        Some(bobber) => {
-                            self.broadcast_fishing(
-                                &bobber,
-                                ServerMessage::FishingBite { player_id },
-                            )
-                            .await;
-                        }
-                        None => {
-                            self.end_fishing_if(&player_id, Some(sid), FishingOutcome::Escaped)
-                                .await;
-                        }
+                        session.rolled_fish = Some(fish);
+                        session.phase = FishingPhase::Bite { since: now };
                     }
+                    self.interest_lock()
+                        .publish_fishing(ServerMessage::FishingBite { player_id });
                 }
                 Due::Expired(player_id, sid) => {
-                    self.end_fishing_if(&player_id, Some(sid), FishingOutcome::Escaped)
-                        .await;
+                    self.end_fishing_if(
+                        &player_id,
+                        Some(sid),
+                        FishingOutcome::Escaped(FishingEscape::MissedBite),
+                    )
+                    .await;
                 }
             }
         }
@@ -824,15 +811,10 @@ impl GameState {
         if fights.is_empty() {
             return;
         }
-        // One write-lock pass steps every fight (each step is sub-microsecond
-        // pure math — no awaits inside); broadcasts and endings follow
-        // outside the lock.
+        // Publish after releasing the session lock.
         enum After {
-            // Boxed: the message dwarfs the other two variants, and this
-            // vector holds one entry per fight in flight.
-            Beat(Position, Box<ServerMessage>),
-            Landed,
-            Escaped,
+            Beat(Box<ServerMessage>),
+            Ended(FightOutcome),
         }
         let mut results: Vec<(PlayerId, u64, After)> = Vec::with_capacity(fights.len());
         {
@@ -875,31 +857,28 @@ impl GameState {
                 };
                 session.bobber = fight_fish_pos(state, &player_pos, &cast, steer);
                 let after = match outcome {
-                    None => After::Beat(
-                        session.bobber,
-                        Box::new(ServerMessage::FishingFight {
-                            player_id,
-                            bobber: session.bobber,
-                            fish_state: state.fish_state,
-                            stance: state.stance,
-                            tension_pct: state.tension.round() as u32,
-                            trophy: state.trophy,
-                            stamina_pct: (state.stamina / stamina_max(rarity) * 100.0).round()
-                                as u32,
-                        }),
-                    ),
-                    Some(FightOutcome::Landed) => After::Landed,
-                    Some(FightOutcome::Snapped | FightOutcome::ThrewHook) => After::Escaped,
+                    None => After::Beat(Box::new(ServerMessage::FishingFight {
+                        player_id,
+                        bobber: session.bobber,
+                        fish_state: state.fish_state,
+                        stance: state.stance,
+                        tension_pct: state.tension.round() as u32,
+                        trophy: state.trophy,
+                        stamina_pct: (state.stamina / stamina_max(rarity) * 100.0).round() as u32,
+                    })),
+                    Some(outcome) => After::Ended(outcome),
                 };
                 results.push((player_id, sid, after));
             }
         }
         for (player_id, sid, after) in results {
             match after {
-                After::Beat(bobber, msg) => self.broadcast_fishing(&bobber, *msg).await,
-                After::Landed => self.finish_fishing_caught(&player_id, sid, auth).await,
-                After::Escaped => {
-                    self.end_fishing_if(&player_id, Some(sid), FishingOutcome::Escaped)
+                After::Beat(msg) => self.interest_lock().publish_fishing(*msg),
+                After::Ended(FightOutcome::Landed) => {
+                    self.finish_fishing_caught(&player_id, sid, auth).await
+                }
+                After::Ended(FightOutcome::Escaped(reason)) => {
+                    self.end_fishing_if(&player_id, Some(sid), FishingOutcome::Escaped(reason))
                         .await;
                 }
             }
@@ -989,9 +968,8 @@ impl GameState {
             };
             (session.bobber, trophy)
         };
-        self.broadcast_fishing(
-            &announce,
-            ServerMessage::FishingFight {
+        self.interest_lock()
+            .publish_fishing(ServerMessage::FishingFight {
                 player_id: *player_id,
                 bobber: announce,
                 fish_state: FishState::Running,
@@ -999,9 +977,7 @@ impl GameState {
                 tension_pct: TENSION_INITIAL.round() as u32,
                 stamina_pct: 100,
                 trophy,
-            },
-        )
-        .await;
+            });
     }
 
     /// Award the exhausted catch once; `sid` rejects a cancelled or replaced session.
@@ -1098,18 +1074,11 @@ impl GameState {
                 }
             }
         }
-        self.broadcast_fishing(
-            &session.bobber,
-            ServerMessage::FishingEnded {
+        self.interest_lock()
+            .publish_fishing(ServerMessage::FishingEnded {
                 player_id: *player_id,
                 outcome,
-            },
-        )
-        .await;
-    }
-
-    async fn broadcast_fishing(&self, _bobber: &Position, msg: ServerMessage) {
-        self.interest_lock().publish_fishing(msg);
+            });
     }
 
     async fn send_fishing_error(&self, player_id: &PlayerId, message: &str) {
@@ -1121,11 +1090,6 @@ impl GameState {
         )
         .await;
     }
-}
-
-enum Verdict {
-    Hooked,
-    Escaped,
 }
 
 fn rarity_of(rolled: &Option<RolledFish>) -> u32 {
@@ -1181,7 +1145,7 @@ mod tests {
     fn reel_only_play_snaps_the_line() {
         let mut f = fresh_fight(1);
         let (outcome, ticks) = run_fight(&mut f, 1, |_| FishingAction::Reel);
-        assert_eq!(outcome, FightOutcome::Snapped);
+        assert_eq!(outcome, FightOutcome::Escaped(FishingEscape::LineSnapped));
         assert!(ticks < 60, "cranking against a running fish snaps fast");
     }
 
@@ -1189,7 +1153,7 @@ mod tests {
     fn slack_line_stalling_never_tires_the_fish_and_times_out() {
         let mut f = fresh_fight(1);
         let (outcome, _) = run_fight(&mut f, 1, |_| FishingAction::GiveLine);
-        assert_eq!(outcome, FightOutcome::ThrewHook);
+        assert_eq!(outcome, FightOutcome::Escaped(FishingEscape::TimedOut));
         assert!(
             f.stamina > stamina_max(1) * 0.8,
             "a slack line must not tire the fish (stamina {})",
@@ -1202,7 +1166,7 @@ mod tests {
         let mut f = fresh_fight(3);
         let (outcome, _) = run_fight(&mut f, 3, |_| FishingAction::Hold);
         assert!(
-            matches!(outcome, FightOutcome::Snapped | FightOutcome::ThrewHook),
+            matches!(outcome, FightOutcome::Escaped(_)),
             "hands-off play must never land a fish, got {outcome:?}"
         );
     }
@@ -1278,7 +1242,11 @@ mod tests {
             if let Some(o) = step_fight(&mut f, 0.25, rarity, &mut || roll_fight(rarity, &mut rng))
             {
                 if trophy {
-                    assert_ne!(o, FightOutcome::Snapped, "the policy must control tension");
+                    assert_ne!(
+                        o,
+                        FightOutcome::Escaped(FishingEscape::LineSnapped),
+                        "the policy must control tension"
+                    );
                 }
                 return o == FightOutcome::Landed;
             }
@@ -1302,7 +1270,7 @@ mod tests {
             assert_eq!(
                 outcome,
                 if tick == 12 {
-                    Some(FightOutcome::ThrewHook)
+                    Some(FightOutcome::Escaped(FishingEscape::LooseLine))
                 } else {
                     None
                 }
@@ -1364,7 +1332,7 @@ mod tests {
             assert_eq!(step_fight(&mut f, 0.25, 3, &mut || ROLLS), None);
             assert_eq!(
                 step_fight(&mut f, 0.25, 3, &mut || ROLLS),
-                Some(FightOutcome::ThrewHook)
+                Some(FightOutcome::Escaped(FishingEscape::TimedOut))
             );
         }
     }

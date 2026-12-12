@@ -38,6 +38,17 @@ pub enum FishState {
     Exhausted,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FishingEscape {
+    TooEarly,
+    MissedBite,
+    NotHooked,
+    LineSnapped,
+    LooseLine,
+    TimedOut,
+    NoFish,
+}
+
 /// How a fishing session ended, carried by `ServerMessage::FishingEnded`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FishingOutcome {
@@ -50,8 +61,7 @@ pub enum FishingOutcome {
         /// Successful trophy roll, or at/over the species' trophyCm.
         trophy: bool,
     },
-    /// Hooked too early, too late, or not at all.
-    Escaped,
+    Escaped(FishingEscape),
     /// The angler moved, fought, disconnected, or reeled in deliberately.
     Aborted,
 }

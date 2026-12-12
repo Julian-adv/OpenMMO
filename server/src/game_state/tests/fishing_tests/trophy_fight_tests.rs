@@ -61,7 +61,7 @@ async fn cautious_play_cannot_land_a_trophy_or_award_an_ordinary_fish() {
             auto_stance(state, tension, false)
         })
         .await;
-    assert_eq!(outcome, FishingOutcome::Escaped);
+    assert!(matches!(outcome, FishingOutcome::Escaped(_)));
     assert!(game_state
         .get_player_inventory(&id)
         .await
@@ -93,7 +93,7 @@ async fn a_snapped_trophy_line_awards_nothing() {
     let (outcome, _) =
         flow_tests::fight_to_the_end(&game_state, &id, &mut rx, |_, _, _| FishingAction::Reel)
             .await;
-    assert_eq!(outcome, FishingOutcome::Escaped);
+    assert_eq!(outcome, FishingOutcome::Escaped(FishingEscape::LineSnapped));
     assert!(game_state
         .get_player_inventory(&id)
         .await
@@ -198,7 +198,7 @@ async fn loose_trophy_hook_can_escape_after_one_second_without_a_reward() {
             matches!(
                 msg,
                 ServerMessage::FishingEnded {
-                    outcome: FishingOutcome::Escaped,
+                    outcome: FishingOutcome::Escaped(FishingEscape::LooseLine),
                     ..
                 }
             )

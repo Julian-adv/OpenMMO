@@ -229,7 +229,9 @@ async fn the_session_ending_cancels_a_reaction_in_flight() {
     });
     s.push_event(ServerMessage::FishingEnded {
         player_id: PlayerId::from(1),
-        outcome: onlinerpg_shared::fishing::FishingOutcome::Escaped,
+        outcome: onlinerpg_shared::fishing::FishingOutcome::Escaped(
+            onlinerpg_shared::fishing::FishingEscape::LineSnapped,
+        ),
     });
 
     tokio::time::sleep(std::time::Duration::from_millis(
@@ -281,8 +283,13 @@ fn fishing_ended_buffers_only_own_outcome() {
     s.self_player_id = Some(PlayerId::from(1));
     let ended = |id: u64| ServerMessage::FishingEnded {
         player_id: PlayerId::from(id),
-        outcome: onlinerpg_shared::fishing::FishingOutcome::Escaped,
+        outcome: onlinerpg_shared::fishing::FishingOutcome::Escaped(
+            onlinerpg_shared::fishing::FishingEscape::LineSnapped,
+        ),
     };
+    let line = crate::driver::format_event(&s, &ended(1)).unwrap();
+    assert!(line.contains("tension snapped the line"));
+    assert_eq!(line.lines().count(), 1);
     assert_eq!(s.push_event(ended(2)), EventUrgency::Noise);
     assert!(s.events.is_empty(), "spectator ending must not buffer");
     assert_eq!(s.push_event(ended(1)), EventUrgency::Urgent);

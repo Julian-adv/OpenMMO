@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { remotePlayerManager as manager } from './remotePlayerManager'
+import { removeBobber, upsertBobber } from '../stores/fishingStore'
 import type { MovePath, MoveProgress } from '../network/networkTypes'
 
 vi.mock('../wasm/onlinerpg_shared', async (importOriginal) => ({
@@ -48,8 +49,50 @@ describe('watched player movement', () => {
     manager.watchMovement(id, path)
   })
   afterEach(() => {
+    removeBobber(id)
     manager.reset()
     vi.restoreAllMocks()
+  })
+  it('casts at the server position before movement playback finishes', () => {
+    now = 200
+    manager.update(16)
+    expect(manager.players.get(id)?.state).toBe('moving')
+    const origin = position(2)
+    upsertBobber(id, position(6), 0, { origin, rotation: 1 })
+    manager.applyFishingPose(id)
+    manager.watchMovement(id, progress(300, 'stopped'))
+    manager.update(16)
+    expect(manager.players.get(id)).toMatchObject({
+      position: origin,
+      rotation: 1,
+      state: 'interact',
+      speed: 0,
+      interactionAnim: 'fishing_cast',
+    })
+    manager.handleInteractionFinished(id)
+    manager.update(16)
+    expect(manager.players.get(id)?.interactionAnim).toBe('fishing_idle')
+    removeBobber(id)
+    manager.handleStopInteraction(id)
+    manager.update(16)
+    expect(manager.players.get(id)).toMatchObject({
+      position: origin,
+      state: 'idle',
+    })
+  })
+  it('restores a cast delivered before the player snapshot', () => {
+    manager.removePlayer(id)
+    upsertBobber(id, position(6), 0, { origin: position(2), rotation: 1 })
+    manager.applyFishingPose(id)
+    manager.initPlayer(id, position(0), 0)
+    expect(manager.players.get(id)).toMatchObject({
+      position: position(2),
+      rotation: 1,
+      interactionAnim: 'fishing_cast',
+    })
+    removeBobber(id)
+    manager.initPlayer(id, position(4), 0)
+    expect(manager.players.get(id)?.state).toBe('idle')
   })
   it.each([30, 60, 120])(
     'keeps the server pace between 5 Hz updates at %i fps',

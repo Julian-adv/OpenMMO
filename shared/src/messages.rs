@@ -2373,6 +2373,7 @@ pub enum ServerMessage {
     /// Carried here so bystanders need not wait for a face-turn packet.
     FishingCasted {
         player_id: PlayerId,
+        origin: Position,
         position: Position,
         rotation: f32,
     },

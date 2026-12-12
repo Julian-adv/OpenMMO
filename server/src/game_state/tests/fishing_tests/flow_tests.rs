@@ -138,13 +138,16 @@ async fn cast_broadcast_faces_the_water() {
     let (id, mut rx) = make_angler(&game_state, "angler_facing").await;
 
     game_state.start_fishing(&id, water_target()).await;
-    let rotation = drain(&mut rx)
+    let (origin, rotation) = drain(&mut rx)
         .iter()
         .find_map(|m| match m {
-            ServerMessage::FishingCasted { rotation, .. } => Some(*rotation),
+            ServerMessage::FishingCasted {
+                origin, rotation, ..
+            } => Some((*origin, *rotation)),
             _ => None,
         })
         .expect("cast should be accepted");
+    assert_eq!((origin.x, origin.z), (-100., 50.));
     // Angler at (-100, 50), water at (-103, 50): facing is atan2(-3, 0).
     let expected = (-3.0f32).atan2(0.0);
     assert!(
@@ -353,7 +356,7 @@ async fn ignored_bite_escapes_without_changing_skills() {
     assert!(msgs.iter().any(|m| matches!(
         m,
         ServerMessage::FishingEnded {
-            outcome: FishingOutcome::Escaped,
+            outcome: FishingOutcome::Escaped(FishingEscape::MissedBite),
             ..
         }
     )));
@@ -374,7 +377,7 @@ async fn hooking_early_scares_the_fish_off() {
     assert!(msgs.iter().any(|m| matches!(
         m,
         ServerMessage::FishingEnded {
-            outcome: FishingOutcome::Escaped,
+            outcome: FishingOutcome::Escaped(FishingEscape::TooEarly),
             ..
         }
     )));
@@ -508,7 +511,7 @@ async fn reeling_against_every_run_snaps_the_line() {
 
     let (outcome, msgs) =
         fight_to_the_end(&game_state, &id, &mut rx, |_, _, _| FishingAction::Reel).await;
-    assert_eq!(outcome, FishingOutcome::Escaped);
+    assert_eq!(outcome, FishingOutcome::Escaped(FishingEscape::LineSnapped));
     // The snap came from tension, not the timeout: the fight died young.
     let beats = msgs
         .iter()
@@ -544,7 +547,7 @@ async fn ignoring_the_fight_escapes_the_fish() {
         advance(Duration::from_millis(250)).await;
         game_state.tick_fishing(None).await;
     }
-    assert_eq!(outcome, Some(FishingOutcome::Escaped));
+    assert!(matches!(outcome, Some(FishingOutcome::Escaped(_))));
     assert!(!game_state.dirty_skills.read().await.contains(&id));
 }
 
