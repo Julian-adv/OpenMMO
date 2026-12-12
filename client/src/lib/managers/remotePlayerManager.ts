@@ -22,7 +22,13 @@ import { FishingAnimationName, SitAnimationName } from '../types/animations'
 import { shortestWrappedDeltaX, wrapWorldX } from '../terrain/world-wrap'
 import type { TerrainHeightManager } from './terrainHeightManager'
 import { mountFloats, mountSpeedMult } from '../utils/mounts'
-import type { MountKind, PlayerCharge } from '../network/networkTypes'
+import { MovementPlayback } from '../utils/movementPlayback'
+import type {
+  MountKind,
+  PlayerCharge,
+  MovePath,
+  MoveProgress,
+} from '../network/networkTypes'
 import { chargeDashPose, type ChargeDash } from '../stores/chargeStrikeStore'
 import { floatingSurfaceY } from '../utils/floatingSurface'
 
@@ -155,6 +161,37 @@ class PlayerStateManager {
   // Valhalla Charge legs, run on their own clock ahead of the walk.
   private dashes = new Map<number, ChargeDash>()
 
+  private watched: {
+    id: number
+    playback: MovementPlayback
+    sprinting?: boolean
+  } | null = null
+
+  watchMovement(id: number, update: MovePath | MoveProgress) {
+    const player = this.players.get(id)
+    if (
+      !player ||
+      FROZEN_STATES.has(player.state) ||
+      this.trails.has(id) ||
+      this.dashes.has(id)
+    )
+      return
+    if (this.watched?.id !== id) {
+      if ('status' in update) return
+      this.watched = { id, playback: new MovementPlayback() }
+      this.movementData.delete(id)
+    }
+    if (!this.watched.playback.accept(update)) return
+    if ('status' in update && update.status !== 'moving') {
+      this.watched = null
+      this.setTargetPosition(id, update.position, update.rotation)
+    }
+  }
+
+  private clearWatchPath(id: number) {
+    if (this.watched?.id === id) this.watched = null
+  }
+
   private trailStep: { rotation?: number; reachedAttacks?: QueuedAttack[] } = {}
 
   // Move remote players toward their target positions with acceleration/deceleration
@@ -208,8 +245,32 @@ class PlayerStateManager {
       const mount = other?.mount ?? null
       const floor = other?.floorLevel ?? 0
       const hasTorch = isTorchItemDefId(other?.gear.off_hand)
-      const movementConfig = movementConfigFor(mount, sprinting)
 
+      if (this.watched?.id === playerId) {
+        const pose = this.watched.playback.sample()
+        if (pose) {
+          pose.position.y = this.groundY(
+            mount,
+            floor,
+            pose.position,
+            pose.position.y
+          )
+          const moving = pose.speed > 0
+          const run =
+            this.watched.sprinting ??
+            pose.speed > movementConfigFor(mount, false).maxSpeed + 0.01
+          this.players.set(playerId, {
+            ...pose,
+            state: moving ? 'moving' : 'idle',
+            movementMode: moving
+              ? getMovementMode(undefined, hasTorch, run)
+              : undefined,
+          })
+          return
+        }
+      }
+
+      const movementConfig = movementConfigFor(mount, sprinting)
       const trail = this.trails.get(playerId)
       if (trail) {
         const speed = movementConfig.maxSpeed * TRAIL_CATCH_UP_MULT
@@ -400,7 +461,7 @@ class PlayerStateManager {
 
   // Initialize remote player state with position and rotation
   initPlayer(playerId: number, position: Position, rotation: number) {
-    this.flushQueuedAttacks(playerId)
+    this.resetPlayback(playerId)
     this.dashes.delete(playerId)
     this.trails.delete(playerId)
     this.targetPositions.set(playerId, { ...position })
@@ -443,7 +504,8 @@ class PlayerStateManager {
     )
   }
 
-  private flushQueuedAttacks(playerId: number) {
+  private resetPlayback(playerId: number) {
+    this.clearWatchPath(playerId)
     const queue = this.attackQueue.get(playerId)
     if (queue) {
       this.attackQueue.delete(playerId)
@@ -462,7 +524,7 @@ class PlayerStateManager {
 
   // Clean up data for players that have left
   removePlayer(playerId: number) {
-    this.flushQueuedAttacks(playerId)
+    this.resetPlayback(playerId)
     this.dashes.delete(playerId)
     this.players.delete(playerId)
     this.movementData.delete(playerId)
@@ -476,6 +538,7 @@ class PlayerStateManager {
 
   // Reset all data
   reset() {
+    this.watched = null
     this.players.clear()
     this.movementData.clear()
     this.targetPositions.clear()
@@ -501,7 +564,7 @@ class PlayerStateManager {
   }
 
   handleDead(playerId: number) {
-    this.flushQueuedAttacks(playerId)
+    this.resetPlayback(playerId)
     this.targetSprinting.delete(playerId)
     const player = this.players.get(playerId)
     if (!player) return
@@ -515,7 +578,7 @@ class PlayerStateManager {
   }
 
   handleRespawn(playerId: number, position: Position, rotation: number) {
-    this.flushQueuedAttacks(playerId)
+    this.resetPlayback(playerId)
     this.dashes.delete(playerId)
     this.trails.delete(playerId)
     this.movementData.delete(playerId)
@@ -533,7 +596,7 @@ class PlayerStateManager {
 
   dashPlayer(charge: PlayerCharge) {
     const id = charge.player_id
-    this.flushQueuedAttacks(id)
+    this.resetPlayback(id)
     this.trails.delete(id)
     this.attackStartTimes.delete(id)
     this.movementData.delete(id)
@@ -579,7 +642,7 @@ class PlayerStateManager {
   }
 
   teleportPlayer(playerId: number, position: Position, rotation: number) {
-    this.flushQueuedAttacks(playerId)
+    this.resetPlayback(playerId)
     this.dashes.delete(playerId)
     this.trails.delete(playerId)
     this.targetPositions.set(playerId, { ...position })
@@ -604,6 +667,7 @@ class PlayerStateManager {
     const player = this.players.get(playerId)
     if (!player) return
 
+    this.clearWatchPath(playerId)
     const newState: PlayerState = {
       ...player,
       state: 'interact',
@@ -622,7 +686,7 @@ class PlayerStateManager {
   setAuthoritativePose(playerId: number, position: Position, rotation: number) {
     const player = this.players.get(playerId)
     if (!player) return
-    this.flushQueuedAttacks(playerId)
+    this.resetPlayback(playerId)
     this.trails.delete(playerId)
     this.movementData.delete(playerId)
     this.targetSprinting.delete(playerId)
@@ -674,6 +738,7 @@ class PlayerStateManager {
     const player = this.players.get(playerId)
     if (!player) return false
 
+    this.clearWatchPath(playerId)
     const attack: QueuedAttack = {
       onStart,
       rotation: this.targetRotations.get(playerId),
@@ -704,6 +769,7 @@ class PlayerStateManager {
     rotation: number,
     sprinting = false
   ) {
+    if (this.watched?.id === playerId) this.watched.sprinting = sprinting
     const player = this.players.get(playerId)
     const pinAttackTrail =
       player !== undefined &&

@@ -718,6 +718,14 @@
       let cameraOffset = calculateCameraOffset()
       loopProfiler.record('cameraOffset', performance.now() - cameraOffsetStart)
 
+      // Update remote player interpolation
+      const remoteInterpolationStart = performance.now()
+      remotePlayerManager.update(deltaTime)
+      loopProfiler.record(
+        'remoteInterpolation',
+        performance.now() - remoteInterpolationStart
+      )
+
       // Movement runs in map/housing editor so right-click-to-move works.
       const playerControlStart = performance.now()
       if (playerControl) {
@@ -759,14 +767,6 @@
       loopProfiler.record(
         'playerControl',
         performance.now() - playerControlStart
-      )
-
-      // Update remote player interpolation
-      const remoteInterpolationStart = performance.now()
-      remotePlayerManager.update(deltaTime)
-      loopProfiler.record(
-        'remoteInterpolation',
-        performance.now() - remoteInterpolationStart
       )
 
       // One wind reading per frame, shared by the cape, wind particles and rain.

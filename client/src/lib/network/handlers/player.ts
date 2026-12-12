@@ -189,10 +189,14 @@ export const playerHandlers: HandlerMap = {
     }
   },
   PlayerMovePath(data, ctx) {
-    ctx.events.movePath.emit(data)
+    const id = watchMode ? get(watchedPlayerId) : null
+    if (id !== null) remotePlayerManager.watchMovement(id, data)
+    else ctx.events.movePath.emit(data)
   },
   PlayerMoveProgress(data, ctx) {
-    ctx.events.moveProgress.emit(data)
+    const id = watchMode ? get(watchedPlayerId) : null
+    if (id !== null) remotePlayerManager.watchMovement(id, data)
+    else ctx.events.moveProgress.emit(data)
   },
   PlayerTeleportEffect(data) {
     playTeleportEffect(

@@ -3,39 +3,22 @@ import type {
   MoveDirection,
   MovePath,
   MoveProgress,
-  MoveWaypoint,
   Position,
 } from '../../network/networkTypes'
 import { shortestWrappedDeltaX, wrapWorldX } from '../../terrain/world-wrap'
 import { STOP_BLEND_MS } from '../../utils/movementUtils'
+import { MovementPlayback, type Pose } from '../../utils/movementPlayback'
 
 const SEND_INTERVAL_MS = 200
-const MAX_EXTRAPOLATION_MS = 500
-
-type Pose = {
-  position: Position
-  rotation: number
-  speed: number
-}
-
-type MovementUpdate = {
-  progress: MoveProgress
-  waypoints: MoveWaypoint[]
-  at: number
-}
 
 export class ServerMovement {
+  private readonly playback = new MovementPlayback()
   private directionInput: MoveDirection | null = null
   private requestId: number | null = null
   private stopId: number | null = null
   private lastPose: Pose | null = null
   private stopBlend: { from: Pose; target: Pose; at: number } | null = null
-  private waypoints: MoveWaypoint[] = []
-  private anchor: MoveProgress | null = null
-  private anchorAt = 0
-  private queuedUpdates: MovementUpdate[] = []
   private sentGoalIds: number[] = []
-  private blockedPose: Pose | null = null
   private nextSendAt = 0
   private pending: MoveGoal | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -56,12 +39,6 @@ export class ServerMovement {
       this.stopBlend !== null ||
       (this.directionInput !== null && this.stopId !== null)
     )
-  }
-
-  get searchElapsedMs(): number | null {
-    return this.anchor?.status === 'searching'
-      ? performance.now() - this.anchorAt
-      : null
   }
 
   isCurrentRequest(requestId: number) {
@@ -125,50 +102,29 @@ export class ServerMovement {
     this.nextSendAt = performance.now() + SEND_INTERVAL_MS
   }
 
-  acceptPath(path: MovePath): boolean {
-    return this.acceptUpdate(
-      { ...path, next_waypoint: 0, status: 'moving' },
-      path.waypoints
-    )
+  get searchElapsedMs() {
+    return this.playback.searchElapsedMs
   }
 
-  private acceptUpdate(progress: MoveProgress, waypoints: MoveWaypoint[]) {
-    const goalIndex = this.sentGoalIds.indexOf(progress.request_id)
+  private accept(update: MoveProgress | MovePath) {
+    const goalIndex = this.sentGoalIds.indexOf(update.request_id)
     if (
-      (this.directionInput
-        ? !this.isCurrentRequest(progress.request_id)
-        : goalIndex < 0) ||
-      progress.server_time_ms < this.latestServerTime
+      this.directionInput
+        ? !this.isCurrentRequest(update.request_id)
+        : goalIndex < 0
     )
       return false
-    if (goalIndex >= 0) this.sentGoalIds.splice(0, goalIndex)
-    const now = performance.now()
-    // Retargets and progress share the approved path's playback clock.
-    const at = this.anchor
-      ? this.anchorAt + (progress.server_time_ms - this.anchor.server_time_ms)
-      : now
-    const update = { progress, waypoints, at }
-    if (at > now) this.queuedUpdates.push(update)
-    else {
-      this.queuedUpdates = []
-      this.applyUpdate(update)
-    }
+    if (!this.playback.accept(update)) return false
+    if (goalIndex > 0) this.sentGoalIds.splice(0, goalIndex)
     return true
   }
 
-  private get latestServerTime() {
-    return (
-      this.queuedUpdates.at(-1)?.progress.server_time_ms ??
-      this.anchor?.server_time_ms ??
-      0
-    )
+  acceptPath(path: MovePath) {
+    return this.accept(path)
   }
 
-  private applyUpdate({ progress, waypoints, at }: MovementUpdate) {
-    this.waypoints = waypoints
-    this.blockedPose = null
-    this.anchor = progress
-    this.anchorAt = at
+  acceptProgress(progress: MoveProgress) {
+    return this.accept(progress)
   }
 
   acceptStopped(
@@ -197,21 +153,10 @@ export class ServerMovement {
     return true
   }
 
-  acceptProgress(progress: MoveProgress): boolean {
-    const latest = this.queuedUpdates.at(-1)
-    const previous = latest?.progress ?? this.anchor
-    const waypoints =
-      progress.status === 'moving' &&
-      progress.request_id === previous?.request_id
-        ? (latest?.waypoints ?? this.waypoints)
-        : []
-    return this.acceptUpdate(progress, waypoints)
-  }
-
   sample(blocked: (from: Position, to: Position) => boolean): Pose | null {
     const pose = this.stopBlend
       ? this.sampleStop(blocked)
-      : this.samplePath(blocked)
+      : this.playback.sample(blocked)
     if (pose) this.lastPose = pose
     return pose
   }
@@ -251,69 +196,6 @@ export class ServerMovement {
     }
   }
 
-  private samplePath(
-    blocked: (from: Position, to: Position) => boolean
-  ): Pose | null {
-    const now = performance.now()
-    while (this.queuedUpdates.length && this.queuedUpdates[0].at <= now) {
-      this.applyUpdate(this.queuedUpdates.shift()!)
-    }
-    if (this.blockedPose) return this.blockedPose
-    const anchor = this.anchor
-    if (!anchor) return null
-    let position = { ...anchor.position }
-    let rotation = anchor.rotation
-    let speed = this.waypoints.length > anchor.next_waypoint ? anchor.speed : 0
-    const elapsedMs = now - this.anchorAt
-    let elapsed = Math.min(elapsedMs, MAX_EXTRAPOLATION_MS) / 1000
-    let budget = speed * elapsed
-    if (anchor.status === 'moving') {
-      for (
-        let index = anchor.next_waypoint;
-        index < this.waypoints.length;
-        index++
-      ) {
-        const waypoint = this.waypoints[index]
-        const target = waypoint.position
-        const dx = shortestWrappedDeltaX(position.x, target.x)
-        const dz = target.z - position.z
-        const length = Math.hypot(dx, dz)
-        if (waypoint.travel_seconds != null)
-          speed = length / Math.max(waypoint.travel_seconds, 1e-5)
-        const fraction =
-          waypoint.travel_seconds != null
-            ? Math.min(elapsed / waypoint.travel_seconds, 1)
-            : length < 1e-5
-              ? 1
-              : Math.min(budget / length, 1)
-        const next = {
-          x: wrapWorldX(position.x + dx * fraction),
-          y: position.y + (target.y - position.y) * fraction,
-          z: position.z + dz * fraction,
-        }
-        if (blocked(position, next)) {
-          speed = 0
-          this.blockedPose = { position, rotation, speed }
-          break
-        }
-        position = next
-        if (waypoint.rotation != null) {
-          const delta = Math.atan2(
-            Math.sin(waypoint.rotation - rotation),
-            Math.cos(waypoint.rotation - rotation)
-          )
-          rotation += delta * fraction
-        } else if (length > 1e-5) rotation = Math.atan2(dx, dz)
-        elapsed -= (waypoint.travel_seconds ?? 0) * fraction
-        budget -= length * fraction
-        if (fraction < 1) break
-        if (index === this.waypoints.length - 1) speed = 0
-      }
-      if (elapsedMs >= MAX_EXTRAPOLATION_MS) speed = 0
-    }
-    return { position, rotation, speed }
-  }
-
   finish() {
     this.clear(false)
   }
@@ -327,11 +209,8 @@ export class ServerMovement {
     this.lastPose = null
     this.stopBlend = null
     this.requestId = null
-    this.anchor = null
-    this.queuedUpdates = []
+    this.playback.clear()
     this.sentGoalIds = []
-    this.waypoints = []
-    this.blockedPose = null
     if (!notify) this.stopId = null
     if (active && notify) {
       this.stopId = this.nextId()
