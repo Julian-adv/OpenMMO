@@ -124,9 +124,6 @@ impl SharedState {
             if let Some(d) = dungeon.as_ref() {
                 line.push_str(&self.format_key_state(d, depth));
             }
-            // Chests in our own room, described the way they render so the
-            // agent can go for the one it wants. No coordinates — walking
-            // over is the action's job.
             let spent = dungeon
                 .as_ref()
                 .is_some_and(|d| self.treasure_chest_spent(&d.id));
@@ -145,46 +142,44 @@ impl SharedState {
                 ));
             }
             line.push_str(&self.format_room_props(p));
-            // Floor map in world coordinates: without it the LLM aims moves
-            // into solid rock and collects [MoveFailed] walls. Cell centres
-            // sit on .5 — rounding them to whole metres names the next cell.
             if let Some(d) = dungeon.as_ref() {
                 if let Some(layout) = d.layouts().get(depth as usize - 1) {
                     let me = world_to_cell(&d.entrance, p.position.x, p.position.z);
-                    let rooms = layout
-                        .rooms
-                        .iter()
-                        .enumerate()
-                        .map(|(i, room)| {
-                            // The final room's center holds the sealed chest;
-                            // name a cell the agent can walk onto.
-                            let c =
-                                cell_center(&d.entrance, depth, layout.stand_cell(room.center()));
-                            format!(
-                                "room {} center ({:.1}, {:.1}) {}x{}m{}",
-                                i + 1,
-                                c.x,
-                                c.z,
-                                room.w,
-                                room.d,
-                                if room.contains(me.0, me.1) {
-                                    " (you are here)"
-                                } else {
-                                    ""
-                                }
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    line.push_str(&format!("\nRooms on this floor: {rooms}"));
-                    // Only the up shaft's exit row and the down shaft's entry
-                    // row are landings on this floor; the rest of a shaft is
-                    // blocked here, so its min corner is not a reachable goal.
-                    let up = cell_center(&d.entrance, depth, layout.up_shaft.exit_cell());
-                    line.push_str(&format!("\nStairs up at ({:.1}, {:.1})", up.x, up.z));
-                    if let Some(down) = &layout.down_shaft {
-                        let dn = cell_center(&d.entrance, depth, down.entry_cell());
-                        line.push_str(&format!("; stairs down at ({:.1}, {:.1})", dn.x, dn.z));
+                    let up_cell = layout.up_shaft.exit_cell();
+                    let down_cell = layout.down_shaft.map(|shaft| shaft.entry_cell());
+                    use std::fmt::Write as _;
+                    line.push_str("\nRooms on this floor: ");
+                    for (i, room) in layout.rooms.iter().enumerate() {
+                        if i > 0 {
+                            line.push_str(" · ");
+                        }
+                        let c = cell_center(&d.entrance, depth, layout.stand_cell(room.center()));
+                        let _ = write!(
+                            line,
+                            "room {} center ({:.1}, {:.1}) {}x{}m",
+                            i + 1,
+                            c.x,
+                            c.z,
+                            room.w,
+                            room.d
+                        );
+                        let inside = |(x, z)| room.contains(x, z);
+                        for (cell, tag) in [
+                            (Some(up_cell), " [stairs up]"),
+                            (down_cell, " [stairs down]"),
+                            (layout.chest, " [great chest]"),
+                            (Some(me), " (you are here)"),
+                        ] {
+                            if cell.is_some_and(inside) {
+                                line.push_str(tag);
+                            }
+                        }
+                    }
+                    let up = cell_center(&d.entrance, depth, up_cell);
+                    let _ = write!(line, "\nStairs up at ({:.1}, {:.1})", up.x, up.z);
+                    if let Some(cell) = down_cell {
+                        let dn = cell_center(&d.entrance, depth, cell);
+                        let _ = write!(line, "; stairs down at ({:.1}, {:.1})", dn.x, dn.z);
                     }
                     line.push_str(
                         "\nEverything outside rooms and corridors is solid rock — aim \

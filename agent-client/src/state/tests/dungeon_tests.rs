@@ -32,9 +32,8 @@ fn a_sighted_chest_is_approached_from_a_cell_a_path_can_reach() {
     }
 }
 
-/// Floor descriptions must name reachable cell centers.
 #[test]
-fn the_floor_map_only_names_cells_the_agent_can_stand_on() {
+fn floor_maps_show_landmarks_and_reachable_coordinates() {
     let (mut s, _crypt, _rx) = dungeon_state();
     let mut orientations = std::collections::HashSet::new();
 
@@ -64,6 +63,33 @@ fn the_floor_map_only_names_cells_the_agent_can_stand_on() {
 
             let line = s.format_dungeon_state().expect("underground state line");
             let where_ = format!("{} floor {depth}", dungeon.id);
+            let labels: Vec<_> = line
+                .lines()
+                .find_map(|l| l.strip_prefix("Rooms on this floor: "))
+                .unwrap()
+                .split(" · ")
+                .collect();
+            assert_eq!(labels.len(), layout.rooms.len(), "{where_}");
+            let up = layout.up_shaft.exit_cell();
+            let down = layout.down_shaft.map(|shaft| shaft.entry_cell());
+            for (room, label) in layout.rooms.iter().zip(labels) {
+                let inside = |(x, z)| room.contains(x, z);
+                assert_eq!(
+                    label.contains("[stairs up]"),
+                    inside(up),
+                    "{where_}: {label}"
+                );
+                assert_eq!(
+                    label.contains("[stairs down]"),
+                    down.is_some_and(inside),
+                    "{where_}: {label}"
+                );
+                assert_eq!(
+                    label.contains("[great chest]"),
+                    layout.chest.is_some_and(inside),
+                    "{where_}: {label}"
+                );
+            }
             let named = coordinates_in(&line);
             assert!(
                 named.len() > layout.rooms.len(),
@@ -71,9 +97,6 @@ fn the_floor_map_only_names_cells_the_agent_can_stand_on() {
             );
             for (x, z) in named {
                 let p = Position { x, y: 0.0, z };
-                // Printed coordinates must survive the round trip back to
-                // the cell they name. Cell centres sit on .5, so rounding
-                // them to whole metres silently names the cell next door.
                 let cell = world_to_cell(&dungeon.entrance, x, z);
                 let centre = cell_center(&dungeon.entrance, depth, cell);
                 assert_eq!(
