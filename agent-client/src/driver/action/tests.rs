@@ -91,7 +91,8 @@ fn the_sprint_opt_out_parses_on_every_walking_action() {
         | AgentAction::StorageChestWithdraw { sprint, .. }
         | AgentAction::Sell { sprint, .. }
         | AgentAction::Buy { sprint, .. }
-        | AgentAction::Buyback { sprint, .. } => sprint,
+        | AgentAction::Buyback { sprint, .. }
+        | AgentAction::Inspect { sprint, .. } => sprint,
         other => panic!("expected a walking action for {json}, got {other:?}"),
     };
 
@@ -159,6 +160,10 @@ fn the_sprint_opt_out_parses_on_every_walking_action() {
         (
             r#"{"actions": [{"type": "storage_chest_withdraw", "item": 991}]}"#,
             r#"{"actions": [{"type": "storage_chest_withdraw", "item": 991, "sprint": false}]}"#,
+        ),
+        (
+            r#"{"actions": [{"type": "inspect", "target": "Alice"}]}"#,
+            r#"{"actions": [{"type": "inspect", "target": "Alice", "sprint": false}]}"#,
         ),
     ] {
         assert_eq!(sprint_of(bare), None, "{bare}");
@@ -1737,5 +1742,33 @@ fn salon_actions_parse_menu_and_change_appearance_aliases() {
         assert_eq!(hair.as_deref(), Some("wavy_bone"));
         assert_eq!(hair_color.as_deref(), Some("blond"));
         assert_eq!(eye_color.as_deref(), Some("blue"));
+    }
+}
+
+#[test]
+fn inspect_parses_aliases_and_use_ability_auscultation() {
+    for json in [
+        r#"{"actions": [{"type": "inspect", "target": "Alice"}]}"#,
+        r#"{"actions": [{"type": "auscultation", "player": "Alice"}]}"#,
+        r#"{"actions": [{"type": "auscultate", "monster_id": "Alice"}]}"#,
+    ] {
+        let AgentAction::Inspect { target, .. } = parse_single_action(json) else {
+            panic!("expected Inspect for {json}");
+        };
+        assert_eq!(target, "Alice");
+    }
+
+    for json in [
+        r#"{"actions": [{"type": "use_ability", "ability": "auscultation", "target": "m14"}]}"#,
+        r#"{"actions": [{"type": "use_ability", "ability": "inspect", "target": "m14"}]}"#,
+    ] {
+        let AgentAction::UseAbility {
+            ability: AgentAbility::Auscultation,
+            monster_id,
+        } = parse_single_action(json)
+        else {
+            panic!("expected Auscultation ability for {json}");
+        };
+        assert_eq!(monster_id.as_deref(), Some("m14"));
     }
 }

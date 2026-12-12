@@ -34,6 +34,8 @@ pub(in crate::driver) enum AgentAbility {
     ValhallaCharge,
     HealingPrayer,
     BattleHymn,
+    #[serde(alias = "inspect")]
+    Auscultation,
 }
 
 fn default_one() -> u32 {
@@ -336,6 +338,20 @@ pub(in crate::driver) enum AgentAction {
     LandWithdraw {
         #[serde(alias = "copper", alias = "gold")]
         amount: i64,
+    },
+    #[serde(rename = "inspect", alias = "auscultation", alias = "auscultate")]
+    Inspect {
+        #[serde(
+            alias = "player",
+            alias = "monster",
+            alias = "monster_id",
+            alias = "player_name",
+            alias = "target_id",
+            alias = "targetId"
+        )]
+        target: String,
+        #[serde(default)]
+        sprint: Option<bool>,
     },
     #[serde(
         rename = "salon",

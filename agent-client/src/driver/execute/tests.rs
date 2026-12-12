@@ -2173,3 +2173,210 @@ async fn salon_lists_styles_with_descriptions_and_applies_appearance_change() {
         "{events:?}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn inspect_checks_stethoscope_targets_players_and_monsters_and_formats_result() {
+    use crate::driver::prompt::format_event;
+    use crate::state::tests::bag_item;
+    use onlinerpg_shared::ability::{
+        AbilityId, AbilityRejectReason, InspectedEquipment, InspectionResult, InspectionTarget,
+    };
+    use onlinerpg_shared::inventory::EquipSlot;
+    use onlinerpg_shared::{ClientMessage, PlayerId, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    let my_name = me.name.clone();
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let mut alice = test_player(1.2, 0.0);
+    alice.id = PlayerId::from(31);
+    alice.name = "Alice".into();
+    s.nearby_players.insert(alice.id, alice);
+    let mut goblin = crate::state::tests::monster("m7");
+    goblin.position.x = 1.5;
+    goblin.monster_type = "goblin".into();
+    s.nearby_monsters.insert(goblin.id.clone(), goblin);
+    assert!(
+        !s.format_world_state()
+            .contains("Auscultation (stethoscope)"),
+        "stethoscope hint must stay hidden when unequipped"
+    );
+
+    let state = Arc::new(Mutex::new(s));
+    let no_gear =
+        serde_json::json!({"actions": [{"type": "inspect", "target": "Alice"}]}).to_string();
+    handle_response(&state, &no_gear, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[InspectFailed] Equip a stethoscope")),
+        "{events:?}"
+    );
+
+    {
+        let mut st = state.lock().await;
+        st.self_equipped
+            .insert(EquipSlot::Neck, bag_item(9, "stethoscope", 1));
+        assert!(
+            st.format_world_state()
+                .contains("Auscultation (stethoscope): ready."),
+            "stethoscope hint should show when equipped"
+        );
+    }
+
+    let self_target = serde_json::json!({
+        "actions": [{"type": "inspect", "target": my_name}]
+    })
+    .to_string();
+    handle_response(&state, &self_target, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.contains("[InspectFailed] You cannot inspect yourself")),
+        "{events:?}"
+    );
+
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        while let Some(cmd) = rx.recv().await {
+            if let ClientMessage::UseAbility {
+                ability: AbilityId::Auscultation,
+                monster_id,
+                target_player_id,
+            } = cmd
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                let mut st = sim_state.lock().await;
+                if let Some(pid) = target_player_id {
+                    seen.push(("player", pid.to_string()));
+                    st.push_event(ServerMessage::InspectionResult {
+                        inspection: InspectionResult {
+                            target: InspectionTarget::Player { player_id: pid },
+                            name: "Alice".into(),
+                            level: 12,
+                            health: 95,
+                            max_health: 120,
+                            guard: 18,
+                            equipment: vec![
+                                InspectedEquipment {
+                                    slot: EquipSlot::Chest,
+                                    item_def_id: "iron_cuirass".into(),
+                                    enchant: 2,
+                                },
+                                InspectedEquipment {
+                                    slot: EquipSlot::MainHand,
+                                    item_def_id: "iron_sword".into(),
+                                    enchant: 0,
+                                },
+                            ],
+                        },
+                    });
+                } else if let Some(mid) = monster_id {
+                    seen.push(("monster", mid.clone()));
+                    st.push_event(ServerMessage::InspectionResult {
+                        inspection: InspectionResult {
+                            target: InspectionTarget::Monster { monster_id: mid },
+                            name: "Goblin".into(),
+                            level: 3,
+                            health: 20,
+                            max_health: 20,
+                            guard: 10,
+                            equipment: vec![],
+                        },
+                    });
+                }
+                if seen.len() == 2 {
+                    break;
+                }
+            }
+        }
+        seen
+    });
+
+    let inspect_both = serde_json::json!({
+        "actions": [
+            {"type": "inspect", "target": "Alice"},
+            {"type": "use_ability", "ability": "auscultation", "target": "m7"}
+        ]
+    })
+    .to_string();
+    handle_response(&state, &inspect_both, &None, &None, false).await;
+    assert_eq!(
+        sim.await.unwrap(),
+        vec![("player", "31".into()), ("monster", "m7".into())]
+    );
+
+    let mut st = state.lock().await;
+    let formatted: Vec<String> = st
+        .drain_events()
+        .iter()
+        .filter_map(|m| format_event(&st, m))
+        .collect();
+    assert!(
+        formatted.iter().any(|l| {
+            l == "[Inspect] Alice Lv.12, HP 95/120, Guard 18 — equipped: chest: iron_cuirass +2, main_hand: iron_sword"
+        }),
+        "{formatted:?}"
+    );
+    assert!(
+        formatted
+            .iter()
+            .any(|l| l == "[Inspect] Goblin [m7] Lv.3, HP 20/20, Guard 10 — equipped: none"),
+        "{formatted:?}"
+    );
+
+    let rejected = format_event(
+        &st,
+        &ServerMessage::AbilityRejected {
+            ability: AbilityId::Auscultation,
+            reason: AbilityRejectReason::OutOfRange,
+        },
+    )
+    .unwrap();
+    assert_eq!(rejected, "[InspectFailed] target is out of range.");
+
+    st.self_player.as_mut().unwrap().mount = Some(onlinerpg_shared::mount::MountKind::Horse);
+    drop(st);
+    let mounted =
+        serde_json::json!({"actions": [{"type": "inspect", "target": "Alice"}]}).to_string();
+    handle_response(&state, &mounted, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e == "[InspectFailed] Dismount first."),
+        "{events:?}"
+    );
+
+    {
+        let mut st = state.lock().await;
+        st.self_player.as_mut().unwrap().mount = None;
+        st.nearby_monsters.get_mut("m7").unwrap().state = onlinerpg_shared::MonsterState::Dead;
+        st.nearby_players
+            .get_mut(&PlayerId::from(31))
+            .unwrap()
+            .health = 0;
+    }
+    let dead_monster =
+        serde_json::json!({"actions": [{"type": "inspect", "target": "m7"}]}).to_string();
+    handle_response(&state, &dead_monster, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e == "[InspectFailed] Monster m7 is dead."),
+        "{events:?}"
+    );
+    let dead_player =
+        serde_json::json!({"actions": [{"type": "inspect", "target": "Alice"}]}).to_string();
+    handle_response(&state, &dead_player, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events.iter().any(|e| e == "[InspectFailed] Alice is dead."),
+        "{events:?}"
+    );
+}

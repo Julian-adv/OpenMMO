@@ -239,6 +239,7 @@ impl SharedState {
             | ServerMessage::LandscapeEditResult { .. }
             | ServerMessage::LandscapingMode { .. }
             | ServerMessage::LandscapingPaletteUnlocked { .. }
+            | ServerMessage::InspectionResult { .. }
             | ServerMessage::RespawnOptions { .. } => EventUrgency::Routine,
             ServerMessage::FenceEditResult { error: None } => EventUrgency::Noise,
 
@@ -2247,7 +2248,7 @@ impl SharedState {
             {
                 self.ability_replies += 1;
             }
-            ServerMessage::AbilityRejected { .. } => {
+            ServerMessage::AbilityRejected { .. } | ServerMessage::InspectionResult { .. } => {
                 self.ability_replies += 1;
             }
             ServerMessage::FenceEditResult { error } => {

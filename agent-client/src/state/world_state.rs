@@ -55,6 +55,12 @@ pub fn buff_ability(ability: AbilityId) -> Option<BuffAbility> {
             requires: "a living, unmounted Bard",
             equipment: "an instrument in your bag or hands",
         }),
+        AbilityId::Auscultation => Some(BuffAbility {
+            tag: "Inspect",
+            name: "Auscultation",
+            requires: "a living, unmounted character with a living target within 2m on your floor and no wall between you",
+            equipment: "a stethoscope in your neck slot",
+        }),
         _ => None,
     }
 }
@@ -71,30 +77,49 @@ pub fn hp_text(health: u32, max_health: u32) -> String {
 }
 
 impl SharedState {
+    fn ability_readiness(
+        &self,
+        player: &Player,
+        ability: AbilityId,
+        equipped: bool,
+    ) -> std::borrow::Cow<'static, str> {
+        use std::borrow::Cow;
+        if player.health == 0 {
+            return Cow::Borrowed("respawn first");
+        }
+        if player.is_mounted() {
+            return Cow::Borrowed("dismount first");
+        }
+        if !equipped {
+            let equipment = buff_ability(ability).map_or("the required gear", |a| a.equipment);
+            return Cow::Owned(format!("equip {equipment} first"));
+        }
+        let wait = self.ability_wait(ability);
+        if !wait.is_zero() {
+            return Cow::Owned(format!("ready in {:.1}s", wait.as_secs_f32()));
+        }
+        let mana_cost = ability.mana_cost();
+        if mana_cost == 0 {
+            return Cow::Borrowed("ready");
+        }
+        match self.self_mana {
+            Some((mana, _)) if mana >= mana_cost => Cow::Borrowed("ready"),
+            Some(_) => Cow::Owned(format!("not enough MP; requires {mana_cost} MP")),
+            None => Cow::Borrowed("waiting for MP state"),
+        }
+    }
+
     fn buff_ability_status(
         &self,
         player: &Player,
         ability: AbilityId,
         equipped: bool,
-    ) -> (String, String) {
-        let wait = self.ability_wait(ability);
-        let mana_cost = ability.mana_cost();
-        let readiness = if player.health == 0 {
-            "respawn first".to_string()
-        } else if player.is_mounted() {
-            "dismount first".to_string()
-        } else if !equipped {
-            let equipment = buff_ability(ability).map_or("the required gear", |a| a.equipment);
-            format!("equip {equipment} first")
-        } else if !wait.is_zero() {
-            format!("ready in {:.1}s", wait.as_secs_f32())
-        } else {
-            match self.self_mana {
-                Some((mana, _)) if mana >= mana_cost => "ready".to_string(),
-                Some(_) => format!("not enough MP; requires {mana_cost} MP"),
-                None => "waiting for MP state".to_string(),
-            }
-        };
+    ) -> (
+        std::borrow::Cow<'static, str>,
+        std::borrow::Cow<'static, str>,
+    ) {
+        use std::borrow::Cow;
+        let readiness = self.ability_readiness(player, ability, equipped);
         let remaining = self
             .buff_expires_at
             .get(&ability)
@@ -102,9 +127,9 @@ impl SharedState {
                 expires.saturating_duration_since(tokio::time::Instant::now())
             });
         let buff = if remaining.is_zero() {
-            "not active".to_string()
+            Cow::Borrowed("not active")
         } else {
-            format!("active for {:.1}s", remaining.as_secs_f32())
+            Cow::Owned(format!("active for {:.1}s", remaining.as_secs_f32()))
         };
         (readiness, buff)
     }
@@ -258,6 +283,10 @@ impl SharedState {
                 listed.join(", ")
             ));
         }
+    }
+
+    pub fn wears_stethoscope(&self) -> bool {
+        onlinerpg_shared::inventory::wears_stethoscope(&self.self_equipped)
     }
 
     pub fn format_world_state(&self) -> String {
@@ -431,7 +460,7 @@ Use the readiness and rage status above. Wait for server success or failure feed
             .as_ref()
             .filter(|player| player.class == onlinerpg_shared::CharacterClass::Caveman)
         {
-            let (readiness, _) = self.buff_ability_status(player, AbilityId::PrimalRoar, true);
+            let readiness = self.ability_readiness(player, AbilityId::PrimalRoar, true);
             let mana_cost = AbilityId::PrimalRoar.mana_cost();
             let shield = onlinerpg_shared::ability::primal_roar_temp_health(player.max_health);
             let temp = self.self_temp_health;
@@ -459,8 +488,7 @@ Use the readiness status above. Wait for server success or failure feedback."#,
                 matches!(def.weapon_type.as_deref(), Some("sword" | "spear"))
                     && !def.is_two_handed()
             });
-            let (readiness, _) =
-                self.buff_ability_status(player, AbilityId::ValhallaCharge, equipped);
+            let readiness = self.ability_readiness(player, AbilityId::ValhallaCharge, equipped);
             let mana_cost = AbilityId::ValhallaCharge.mana_cost();
             lines.push(format!(
                 r#"Valhalla Charge: {readiness}.
@@ -482,7 +510,7 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             .as_ref()
             .filter(|player| player.class == onlinerpg_shared::CharacterClass::Priest)
         {
-            let (readiness, _) = self.buff_ability_status(player, AbilityId::HealingPrayer, true);
+            let readiness = self.ability_readiness(player, AbilityId::HealingPrayer, true);
             let mana_cost = AbilityId::HealingPrayer.mana_cost();
             let roll = self
                 .characters
@@ -518,16 +546,16 @@ Use the readiness status above. Wait for server success or failure feedback."#,
             .as_ref()
             .filter(|player| player.class == onlinerpg_shared::CharacterClass::Bard)
         {
-            let (readiness, _) =
-                self.buff_ability_status(player, AbilityId::BattleHymn, self.holds_instrument());
+            let readiness =
+                self.ability_readiness(player, AbilityId::BattleHymn, self.holds_instrument());
             let wait = self.ability_wait(AbilityId::BattleHymn);
             let performing = player.object_type.as_deref() == Some(MUSIC_EMOTE);
             // The cast runs as the cooldown, so a wait while strumming is the hymn.
             let status = if performing && !wait.is_zero() {
-                format!(
+                std::borrow::Cow::Owned(format!(
                     "playing; done in {:.1}s if you keep still",
                     wait.as_secs_f32()
-                )
+                ))
             } else {
                 readiness
             };
@@ -553,6 +581,18 @@ Use the readiness status above. Wait for server success or failure feedback."#,
                     left.as_secs()
                 ));
             }
+        }
+        if let Some(player) = self
+            .self_player
+            .as_ref()
+            .filter(|_| !self.dialogue_only() && self.wears_stethoscope())
+        {
+            let readiness = self.ability_readiness(player, AbilityId::Auscultation, true);
+            lines.push(format!(
+                "Auscultation (stethoscope): {readiness}.\n\
+                 Inspect a nearby player or monster's level, HP, Guard, and equipped gear within {}m with {{\"type\": \"inspect\", \"target\": \"<player name or monster id>\"}}.",
+                onlinerpg_shared::ability::AUSCULTATION_RANGE
+            ));
         }
         if let Some((satiation, state)) = self.self_hunger {
             let mut line = format!("Hunger: {state:?} ({satiation}/1000)");

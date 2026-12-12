@@ -663,6 +663,7 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                 _ => None,
             }
         }
+        ServerMessage::InspectionResult { inspection } => Some(format_inspection(inspection)),
         ServerMessage::AbilityRejected { ability, reason }
             if crate::state::buff_ability(*ability).is_some() =>
         {
@@ -1287,6 +1288,42 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         // Skip unknown/unhandled event types
         _ => None,
     }
+}
+
+fn format_inspection(inspection: &onlinerpg_shared::ability::InspectionResult) -> String {
+    use onlinerpg_shared::ability::InspectionTarget;
+    use std::fmt::Write as _;
+
+    let mut out =
+        String::with_capacity(64 + inspection.name.len() + inspection.equipment.len() * 28);
+    out.push_str("[Inspect] ");
+    match &inspection.target {
+        InspectionTarget::Monster { monster_id } => {
+            let _ = write!(out, "{} [{monster_id}]", inspection.name);
+        }
+        InspectionTarget::Player { .. } => {
+            out.push_str(&inspection.name);
+        }
+    }
+    let _ = write!(
+        out,
+        " Lv.{}, HP {}/{}, Guard {} — equipped: ",
+        inspection.level, inspection.health, inspection.max_health, inspection.guard
+    );
+    if inspection.equipment.is_empty() {
+        out.push_str("none");
+    } else {
+        for (i, item) in inspection.equipment.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            let _ = write!(out, "{}: {}", item.slot.as_str(), item.item_def_id);
+            if item.enchant != 0 {
+                let _ = write!(out, " {:+}", item.enchant);
+            }
+        }
+    }
+    out
 }
 
 /// The `[Fishing]` line for a landed catch, with category-aware next steps.

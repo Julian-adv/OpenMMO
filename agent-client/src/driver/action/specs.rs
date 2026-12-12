@@ -555,6 +555,15 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "salon", "face": "rugged", "hair": "wavy_bone", "hair_color": "blond", "eye_color": "blue"}"##,
     },
     ActionSpec {
+        names: &["inspect"],
+        aliases: &["auscultation", "auscultate"],
+        doc: r#"- Inspect a nearby living player or monster's level, HP, Guard, and equipped
+  gear while wearing a stethoscope in your neck slot (range 2m, no wall between
+  you; walks up to a nearby player automatically if farther):
+  {"type": "inspect", "target": "Alice"}
+  {"type": "inspect", "target": "m21"}"#,
+    },
+    ActionSpec {
         names: &["watch_work", "watch_accept", "watch_rack"],
         aliases: &[],
         doc: r#"- Day work with the Aldermark guard, one recruit to a watch. Standing

@@ -6,7 +6,7 @@ use tracing::{info, warn};
 use crate::state::SharedState;
 
 use super::super::action::{attack_command, AgentAbility, AgentAction};
-use super::super::combat::{no_ammo_note, walk_chase, ChaseResult};
+use super::super::combat::{approach_player, no_ammo_note, walk_chase, ChaseResult};
 use super::super::skill_dodge::AutoPotion;
 use super::super::walk::{LostReason, StopAfter, WalkTo};
 use super::{send_or_log, wait_for_answer, TurnCtx};
@@ -94,15 +94,12 @@ pub(super) async fn try_handle(
             let target = target.as_deref().map(str::trim).unwrap_or_default();
             let (monster_id, target_player_id) = if target.is_empty() || s.names_self(target) {
                 (None, None)
-            } else if s.nearby_monsters.contains_key(target) {
-                (Some(target.to_string()), None)
-            } else if let Some((id, _)) = s.resolve_nearby_player(target) {
-                (None, Some(id))
             } else {
-                s.push_agent_event(format!(
-                    "[HealingPrayerFailed] No player or monster '{target}' is nearby; nothing was sent."
-                ));
-                return true;
+                match resolve_ability_target(&mut s, target, "HealingPrayerFailed") {
+                    Some(AbilityTarget::Monster(id)) => (Some(id), None),
+                    Some(AbilityTarget::Player(id)) => (None, Some(id)),
+                    None => return true,
+                }
             };
             let cmd = onlinerpg_shared::ClientMessage::UseAbility {
                 ability: onlinerpg_shared::ability::AbilityId::HealingPrayer,
@@ -111,9 +108,135 @@ pub(super) async fn try_handle(
             };
             send_ability_and_wait(state, s, cmd, "healing_prayer").await;
         }
+        AgentAction::Inspect { target, sprint } => {
+            handle_inspect(state, target, *sprint).await;
+        }
+        AgentAction::UseAbility {
+            ability: AgentAbility::Auscultation,
+            monster_id: target,
+        } => {
+            handle_inspect(state, target.as_deref().unwrap_or_default(), None).await;
+        }
         _ => return false,
     }
     true
+}
+
+const INSPECT_APPROACH_MARGIN_M: f32 = 0.1;
+
+enum AbilityTarget {
+    Monster(String),
+    Player(onlinerpg_shared::PlayerId),
+}
+
+fn resolve_ability_target(
+    s: &mut SharedState,
+    target: &str,
+    fail_tag: &str,
+) -> Option<AbilityTarget> {
+    if s.nearby_monsters.contains_key(target) {
+        Some(AbilityTarget::Monster(target.to_string()))
+    } else if let Some((id, _)) = s.resolve_nearby_player(target) {
+        Some(AbilityTarget::Player(id))
+    } else {
+        s.push_agent_event(format!(
+            "[{fail_tag}] No player or monster '{target}' is nearby; nothing was sent."
+        ));
+        None
+    }
+}
+
+fn player_in_inspect_range(s: &SharedState, pid: &onlinerpg_shared::PlayerId, range: f32) -> bool {
+    s.self_player
+        .as_ref()
+        .zip(s.nearby_players.get(pid))
+        .is_some_and(|(me, other)| {
+            me.health > 0
+                && other.health > 0
+                && other.floor_level == s.self_floor_level
+                && me.position.dist_xz_sq(&other.position) <= range * range
+        })
+}
+
+async fn handle_inspect(state: &Arc<Mutex<SharedState>>, raw_target: &str, sprint: Option<bool>) {
+    use onlinerpg_shared::ability::{AbilityId, AUSCULTATION_RANGE};
+
+    let target = raw_target.trim();
+    let mut s = state.lock().await;
+    if target.is_empty() {
+        s.push_agent_event(
+            "[InspectFailed] Name a nearby player or monster id to inspect.".to_string(),
+        );
+        return;
+    }
+    if s.names_self(target) {
+        s.push_agent_event(
+            "[InspectFailed] You cannot inspect yourself — check your stats and worn gear in the world state."
+                .to_string(),
+        );
+        return;
+    }
+    if !s.wears_stethoscope() {
+        s.push_agent_event(
+            "[InspectFailed] Equip a stethoscope in your neck slot first.".to_string(),
+        );
+        return;
+    }
+    if let Some(me) = s.self_player.as_ref() {
+        if me.health == 0 {
+            s.push_agent_event("[InspectFailed] Respawn first.".to_string());
+            return;
+        }
+        if me.is_mounted() {
+            s.push_agent_event("[InspectFailed] Dismount first.".to_string());
+            return;
+        }
+    }
+    let (monster_id, target_player_id) =
+        match resolve_ability_target(&mut s, target, "InspectFailed") {
+            Some(AbilityTarget::Monster(id)) => match s.nearby_monsters.get(&id) {
+                Some(m) if m.floor_level != s.self_floor_level => {
+                    s.push_agent_event(format!(
+                    "[InspectFailed] No player or monster '{target}' is nearby; nothing was sent."
+                ));
+                    return;
+                }
+                Some(m) if m.state == onlinerpg_shared::MonsterState::Dead => {
+                    s.push_agent_event(format!("[InspectFailed] Monster {id} is dead."));
+                    return;
+                }
+                _ => (Some(id), None),
+            },
+            Some(AbilityTarget::Player(pid)) => {
+                if s.nearby_players.get(&pid).is_some_and(|p| p.health == 0) {
+                    let who = s.player_display_name(&pid);
+                    s.push_agent_event(format!("[InspectFailed] {who} is dead."));
+                    return;
+                }
+                let approach_range = AUSCULTATION_RANGE - INSPECT_APPROACH_MARGIN_M;
+                if s.self_player.is_some() && !player_in_inspect_range(&s, &pid, approach_range) {
+                    drop(s);
+                    let result = approach_player(state, &pid, sprint).await;
+                    s = state.lock().await;
+                    if !matches!(result, ChaseResult::InRange)
+                        && !player_in_inspect_range(&s, &pid, AUSCULTATION_RANGE)
+                    {
+                        let why = result.shortfall().unwrap_or_default();
+                        let who = s.player_display_name(&pid);
+                        s.push_agent_event(format!("[InspectFailed] Could not reach {who}{why}."));
+                        return;
+                    }
+                }
+                (None, Some(pid))
+            }
+            None => return,
+        };
+    let cmd = onlinerpg_shared::ClientMessage::UseAbility {
+        ability: AbilityId::Auscultation,
+        monster_id,
+        target_player_id,
+    };
+    send_ability_and_wait(state, s, cmd, "inspect").await;
 }
 
 pub(super) fn unreachable_note(monster_id: &str, loss: &LostReason) -> String {

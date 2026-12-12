@@ -116,8 +116,8 @@ pub(in crate::driver) fn action_to_command(
         AgentAction::UseAbility {
             ability,
             monster_id,
-        } => Some(ClientMessage::UseAbility {
-            ability: match ability {
+        } => {
+            let ability = match ability {
                 AgentAbility::GuardianWard => onlinerpg_shared::ability::AbilityId::GuardianWard,
                 AgentAbility::Rage => onlinerpg_shared::ability::AbilityId::Rage,
                 AgentAbility::PrimalRoar => onlinerpg_shared::ability::AbilityId::PrimalRoar,
@@ -126,10 +126,14 @@ pub(in crate::driver) fn action_to_command(
                 }
                 AgentAbility::HealingPrayer => onlinerpg_shared::ability::AbilityId::HealingPrayer,
                 AgentAbility::BattleHymn => onlinerpg_shared::ability::AbilityId::BattleHymn,
-            },
-            monster_id: monster_id.clone(),
-            target_player_id: None,
-        }),
+                AgentAbility::Auscultation => return None,
+            };
+            Some(ClientMessage::UseAbility {
+                ability,
+                monster_id: monster_id.clone(),
+                target_player_id: None,
+            })
+        }
         AgentAction::Move {
             target,
             x,
@@ -291,6 +295,7 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::LandDeposit { .. }
         | AgentAction::LandWithdraw { .. }
         | AgentAction::Salon { .. }
+        | AgentAction::Inspect { .. }
         | AgentAction::Reroll
         | AgentAction::Wait => None,
     }

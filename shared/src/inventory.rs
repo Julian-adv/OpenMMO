@@ -193,6 +193,14 @@ pub const TORCH_ITEM_IDS: &[&str] = &["torch", "worn_torch"];
 
 pub const COIN_PILE_ITEM_ID: &str = "coin_pile";
 
+pub const STETHOSCOPE_ITEM_ID: &str = "stethoscope";
+
+pub fn wears_stethoscope(equipped: &HashMap<EquipSlot, ItemInstance>) -> bool {
+    equipped
+        .get(&EquipSlot::Neck)
+        .is_some_and(|item| item.item_def_id == STETHOSCOPE_ITEM_ID)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroundItem {
     pub instance_id: u64,

@@ -34,11 +34,12 @@ impl AgentAction {
             | Self::LandDeposit { .. }
             | Self::LandWithdraw { .. }
             | Self::Salon { .. }
+            | Self::Inspect { .. }
             | Self::Fish { .. }
             | Self::Respawn { .. }
             | Self::Sit { .. }
             | Self::UseAbility {
-                ability: AgentAbility::ValhallaCharge,
+                ability: AgentAbility::ValhallaCharge | AgentAbility::Auscultation,
                 ..
             } => true,
             Self::Say { .. }
@@ -285,6 +286,7 @@ impl AgentAction {
             | Self::LandDeposit { .. }
             | Self::LandWithdraw { .. }
             | Self::Salon { .. }
+            | Self::Inspect { .. }
             | Self::Fish { .. }
             | Self::StopFishing
             | Self::Sit { .. }
@@ -412,6 +414,7 @@ impl AgentAction {
             Self::LandDeposit { .. } => "land_deposit",
             Self::LandWithdraw { .. } => "land_withdraw",
             Self::Salon { .. } => "salon",
+            Self::Inspect { .. } => "inspect",
             Self::WatchWork => "watch_work",
             Self::WatchAccept => "watch_accept",
             Self::WatchRack => "watch_rack",

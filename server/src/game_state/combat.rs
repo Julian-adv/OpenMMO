@@ -620,9 +620,7 @@ impl super::GameState {
     }
 
     pub fn wears_stethoscope(inv: &PlayerInventory) -> bool {
-        inv.equipped
-            .get(&EquipSlot::Neck)
-            .is_some_and(|item| item.item_def_id == "stethoscope")
+        onlinerpg_shared::inventory::wears_stethoscope(&inv.equipped)
     }
 
     pub fn equipped_max_health_per_level(&self, inv: &PlayerInventory) -> u32 {
