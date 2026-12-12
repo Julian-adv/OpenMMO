@@ -1763,6 +1763,14 @@ async fn landscaping_info_paint_and_furniture_redirects_work() {
     );
 }
 
+fn add_merchant(s: &mut SharedState, id: u64, name: &str, x: f32) {
+    let mut merchant = test_player(x, 0.0);
+    merchant.id = id.into();
+    merchant.name = name.into();
+    merchant.is_official_npc = true;
+    s.nearby_players.insert(merchant.id, merchant);
+}
+
 #[tokio::test(start_paused = true)]
 async fn buy_and_buyback_wait_for_server_reply_and_report_cost() {
     use onlinerpg_shared::inventory::PlayerInventory;
@@ -1774,11 +1782,7 @@ async fn buy_and_buyback_wait_for_server_reply_and_report_cost() {
     s.self_player_id = Some(me.id);
     s.self_player = Some(me);
     s.self_gold = Some(1000);
-    let mut merchant = test_player(1.0, 0.0);
-    merchant.id = PlayerId::from(9);
-    merchant.name = "Wick".into();
-    merchant.is_official_npc = true;
-    s.nearby_players.insert(merchant.id, merchant);
+    add_merchant(&mut s, 9, "Wick", 1.0);
     s.merchant_buyback.insert(
         PlayerId::from(9),
         vec![BuybackEntry {
@@ -2445,5 +2449,99 @@ async fn fish_without_coordinates_reports_the_confirmed_cast_without_walking() {
     let request = r#"{"actions":[{"type":"fish"}]}"#;
     let (_, expected) = tokio::join!(handle_response(&state, request, &None, &None, false), cast);
     assert_eq!(state.lock().await.drain_agent_events(), [expected]);
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_buy_does_not_cancel_the_remaining_86_purchases() {
+    use onlinerpg_shared::{
+        inventory::PlayerInventory, messages::MoveStatus, ClientMessage, ServerMessage,
+    };
+    use serde_json::json;
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0., 0.);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    add_merchant(&mut s, 8, "Rica", 65.0);
+    add_merchant(&mut s, 9, "Wick", 12.0);
+    let state = Arc::new(Mutex::new(s));
+    let mut actions = vec![json!({"type":"buy", "item":"bread", "merchant":"Wick"}); 87];
+    actions[0]["merchant"] = json!("Rica");
+    actions.insert(1, json!({"type":"info", "topic":"time"}));
+    let request = json!({"actions":actions}).to_string();
+    let server = async {
+        let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+            panic!("expected an approach to Wick")
+        };
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::PlayerMoveProgress {
+                request_id,
+                position: crate::state::tests::p(6., 0., 0.),
+                rotation: 0.,
+                floor_level: 0,
+                server_time_ms: 0,
+                next_waypoint: 0,
+                speed: 5.,
+                status: MoveStatus::Partial,
+            });
+        for n in 1..=86 {
+            let Some(ClientMessage::BuyItem {
+                merchant_player_id,
+                item_def_id,
+            }) = rx.recv().await
+            else {
+                panic!("expected purchase {n}")
+            };
+            assert_eq!(merchant_player_id.get(), 9);
+            assert_eq!(item_def_id, "bread");
+            let mut s = state.lock().await;
+            s.push_event(ServerMessage::InventoryUpdated {
+                inventory: PlayerInventory::default(),
+            });
+            s.push_event(ServerMessage::GoldUpdate {
+                gold: 10000 - n * 60,
+            });
+        }
+    };
+    let run = async {
+        tokio::join!(
+            handle_response(&state, &request, &None, &None, false),
+            server
+        );
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), run)
+        .await
+        .unwrap();
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events[0].starts_with("[BuyFailed] You could not reach Rica"),
+        "{events:?}"
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.starts_with("[Bought]")).count(),
+        86
+    );
+    assert!(!events.iter().any(|e| e.starts_with("[Aborted]")));
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_move_still_blocks_buying_at_the_wrong_location() {
+    let (mut s, mut rx) = test_state();
+    s.self_player = Some(test_player(0., 0.));
+    add_merchant(&mut s, 9, "Wick", 1.0);
+    let state = Arc::new(Mutex::new(s));
+    let request =
+        r#"{"actions":[{"type":"move","target":"missing place"},{"type":"buy","item":"bread"}]}"#;
+    handle_response(&state, request, &None, &None, false).await;
+    let events = state.lock().await.drain_agent_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.starts_with("[Aborted]") && e.contains("buy")),
+        "{events:?}"
+    );
     assert!(rx.try_recv().is_err());
 }

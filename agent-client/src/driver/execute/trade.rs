@@ -6,7 +6,8 @@ use tracing::{info, warn};
 use crate::state::{PlayerTradePrice, PlayerTradeTerms, SharedState};
 
 use super::super::action::AgentAction;
-use super::super::combat::approach_player;
+use super::super::combat::ChaseResult;
+use super::super::walk::{walk, WalkTo};
 use super::{resolve_bag_lines, send_or_log, wait_for_answer, wait_until, TurnCtx};
 
 pub(super) async fn try_handle(
@@ -166,15 +167,8 @@ pub(super) async fn try_handle(
                 wait_for_answer(state, seen, answered).await;
             }
         }
-        AgentAction::Sell {
-            item,
-            merchant,
-            qty,
-            sprint,
-        } => {
-            let Some((merchant_id, merchant_name)) =
-                reach_merchant(state, "SellFailed", merchant.as_deref(), *sprint).await
-            else {
+        AgentAction::Sell { item, qty, .. } => {
+            let Some((merchant_id, merchant_name)) = reach_merchant(state, action).await else {
                 return true;
             };
             let mut s = state.lock().await;
@@ -229,14 +223,8 @@ pub(super) async fn try_handle(
                 ctx.spend_lines(&lines);
             }
         }
-        AgentAction::Buy {
-            item,
-            merchant,
-            sprint,
-        } => {
-            let Some((merchant_id, merchant_name)) =
-                reach_merchant(state, "BuyFailed", merchant.as_deref(), *sprint).await
-            else {
+        AgentAction::Buy { item, .. } => {
+            let Some((merchant_id, merchant_name)) = reach_merchant(state, action).await else {
                 return true;
             };
             let shelf = crate::shop_info::merchant_shop(&merchant_name)
@@ -272,14 +260,8 @@ pub(super) async fn try_handle(
                 s.push_agent_event(note);
             }
         }
-        AgentAction::Buyback {
-            item,
-            merchant,
-            sprint,
-        } => {
-            let Some((merchant_id, merchant_name)) =
-                reach_merchant(state, "BuybackFailed", merchant.as_deref(), *sprint).await
-            else {
+        AgentAction::Buyback { item, .. } => {
+            let Some((merchant_id, merchant_name)) = reach_merchant(state, action).await else {
                 return true;
             };
             let mut s = state.lock().await;
@@ -434,10 +416,25 @@ fn resolve_trade_push_target(
 
 pub(super) async fn reach_merchant(
     state: &Arc<Mutex<SharedState>>,
-    tag: &str,
-    merchant: Option<&str>,
-    sprint: Option<bool>,
+    action: &AgentAction,
 ) -> Option<(onlinerpg_shared::PlayerId, String)> {
+    let (tag, merchant, sprint) = match action {
+        AgentAction::Buy {
+            merchant, sprint, ..
+        } => ("BuyFailed", merchant.as_deref(), *sprint),
+        AgentAction::Sell {
+            merchant, sprint, ..
+        } => ("SellFailed", merchant.as_deref(), *sprint),
+        AgentAction::Buyback {
+            merchant, sprint, ..
+        } => ("BuybackFailed", merchant.as_deref(), *sprint),
+        AgentAction::BlessScrolls { .. } => (
+            "BlessFailed",
+            Some(onlinerpg_shared::family::MERGER_OFFICIANT),
+            None,
+        ),
+        _ => unreachable!("expected a merchant action"),
+    };
     let resolved = {
         let mut s = state.lock().await;
         let id = match merchant {
@@ -468,7 +465,12 @@ pub(super) async fn reach_merchant(
         id.map(|id| (id, s.player_display_name(&id)))
     };
     let (id, name) = resolved?;
-    if let Some(why) = approach_player(state, &id, sprint).await.shortfall() {
+    let target = match action {
+        AgentAction::Buy { .. } => WalkTo::Merchant(&id),
+        _ => WalkTo::Character(&id),
+    };
+    let result = ChaseResult::from(walk(state, &target, false, sprint).await);
+    if let Some(why) = result.shortfall() {
         state
             .lock()
             .await

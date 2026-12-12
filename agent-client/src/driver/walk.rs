@@ -64,6 +64,7 @@ const MAX_SHORTCUT_DOORS: usize = 3;
 pub enum WalkTo<'a> {
     Monster(&'a str),
     Character(&'a PlayerId),
+    Merchant(&'a PlayerId),
     GroundItem(u64),
 
     Point {
@@ -99,7 +100,7 @@ impl WalkTo<'_> {
     fn resolve(&self, s: &SharedState) -> Option<(Position, u8, bool)> {
         let (pos, level, is_live) = match self {
             Self::Monster(id) => s.chase_monster_location(id)?,
-            Self::Character(id) => {
+            Self::Character(id) | Self::Merchant(id) => {
                 let p = s.nearby_players.get(*id)?;
                 (p.position, p.floor_level, true)
             }
@@ -133,8 +134,12 @@ impl WalkTo<'_> {
         match self {
             // Characters carry a little arrive slack over APPROACH_RANGE so
             // reaching the pulled-back path goal always counts as in range.
-            Self::Character(_) => Tuning {
-                arrive_range: APPROACH_RANGE + 0.2,
+            Self::Character(_) | Self::Merchant(_) => Tuning {
+                arrive_range: if matches!(self, Self::Merchant(_)) {
+                    onlinerpg_shared::world::MAX_TRADE_DISTANCE
+                } else {
+                    APPROACH_RANGE + 0.2
+                },
                 max_distance: MAX_MOVE_TARGET_DISTANCE,
                 max_secs: MAX_APPROACH_SECS,
                 needs_clear_line: false,
@@ -180,7 +185,7 @@ impl std::fmt::Display for WalkTo<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Monster(id) => f.write_str(id),
-            Self::Character(id) => write!(f, "{id}"),
+            Self::Character(id) | Self::Merchant(id) => write!(f, "{id}"),
             Self::GroundItem(id) => write!(f, "item {id}"),
             Self::Point { pos, .. } => write!(f, "point ({:.1}, {:.1})", pos.x, pos.z),
             Self::Place { x, z, .. } | Self::Schedule { x, z, .. } => {
@@ -376,7 +381,10 @@ async fn walk_inner(
     let tuning = to.tuning(&*state.lock().await);
     let schedule = matches!(to, WalkTo::Schedule { .. });
     let fixed = matches!(to, WalkTo::Place { .. } | WalkTo::Schedule { .. });
-    let moving = matches!(to, WalkTo::Monster(_) | WalkTo::Character(_));
+    let moving = matches!(
+        to,
+        WalkTo::Monster(_) | WalkTo::Character(_) | WalkTo::Merchant(_)
+    );
     let started = Instant::now();
     let deadline = tuning
         .max_secs

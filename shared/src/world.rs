@@ -130,6 +130,8 @@ pub const EVENT_DELIVERY_RADIUS: f32 = 32.0;
 /// How far a shout (`!` chat) carries.
 pub const SHOUT_RADIUS: f32 = EVENT_DELIVERY_RADIUS * 3.0;
 
+pub const MAX_TRADE_DISTANCE: f32 = 6.0;
+
 /// Player walk speed in units/sec. Client prediction, agent-client walks and
 /// the server's authoritative movement simulation must all agree on this.
 pub const PLAYER_MOVE_SPEED: f32 = 3.0;

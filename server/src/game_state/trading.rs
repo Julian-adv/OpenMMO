@@ -14,8 +14,7 @@ use super::deals::{
 use super::inventory::{draw_from_bag, stack_into_bag, BagInsert, Draw};
 use super::StoredBuyback;
 
-/// Maximum distance between player and trader for any shop interaction.
-pub(super) const MAX_TRADE_DISTANCE: f32 = 6.0;
+pub(super) use onlinerpg_shared::world::MAX_TRADE_DISTANCE;
 
 /// Most recent buyback entries kept per (player, merchant); older entries are
 /// dropped oldest-first.

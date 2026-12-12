@@ -70,10 +70,7 @@ pub(super) async fn try_handle(
             }
         }
         AgentAction::BlessScrolls { qty } => {
-            let blesser = onlinerpg_shared::family::MERGER_OFFICIANT;
-            let Some((npc_player_id, _)) =
-                reach_merchant(state, "BlessFailed", Some(blesser), None).await
-            else {
+            let Some((npc_player_id, _)) = reach_merchant(state, action).await else {
                 return true;
             };
             let quantity = {

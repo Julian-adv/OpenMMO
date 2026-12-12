@@ -352,8 +352,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
     ActionSpec {
         names: &["buy"],
         aliases: &["buy_item", "purchase"],
-        doc: r#"- Buy one item from a merchant's catalog at base price. You walk to them
-  first; the item lands in your bag if your gold covers it. What each
+        doc: r#"- Buy one item from a merchant's catalog at base price. You approach within
+  6m first. Later buys still run if one purchase fails. What each
   nearby merchant sells is listed under their name in the world state.
   Naming the merchant is optional — without one you buy from the nearest.
   One unit per action — repeat for more:

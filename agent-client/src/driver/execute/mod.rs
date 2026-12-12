@@ -283,19 +283,30 @@ pub(in crate::driver) async fn run_turn(
     let mut pending: Option<(&AgentAction, crate::state::ActionProgress)> = None;
     let mut skipped: Vec<&str> = Vec::new();
 
-    for action in &agent_resp.actions {
+    for (index, action) in agent_resp.actions.iter().enumerate() {
         if let Some((prev, mark)) = pending.take() {
             if settle_action(state, prev, mark).await == ActionOutcome::Failed
                 && prev.takes_over_movement()
             {
                 let s = state.lock().await;
-                warn!(
-                    npc = s.self_player.as_ref().map(|p| p.name.as_str()),
-                    player_id = s.self_player_id.map(onlinerpg_shared::PlayerId::get),
-                    action = prev.label(),
-                    "Position lost by a failed action"
-                );
-                ctx.lost_position = ctx.lost_position.or(Some(prev.label()));
+                // Each purchase resolves its merchant from the current position.
+                let can_resume = matches!(prev, AgentAction::Buy { .. })
+                    && !s.is_dead()
+                    && matches!(
+                        agent_resp.actions[index..]
+                            .iter()
+                            .find(|a| a.needs_position()),
+                        Some(AgentAction::Buy { .. })
+                    );
+                if !can_resume {
+                    warn!(
+                        npc = s.self_player.as_ref().map(|p| p.name.as_str()),
+                        player_id = s.self_player_id.map(onlinerpg_shared::PlayerId::get),
+                        action = prev.label(),
+                        "Position lost by a failed action"
+                    );
+                    ctx.lost_position = ctx.lost_position.or(Some(prev.label()));
+                }
             }
         }
 
