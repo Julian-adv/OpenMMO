@@ -250,6 +250,7 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::WatchWork
         | AgentAction::WatchAccept
         | AgentAction::WatchRack
+        | AgentAction::Dismount
         | AgentAction::Use { .. }
         | AgentAction::DeleteBookmark { .. }
         | AgentAction::BlessScrolls { .. }

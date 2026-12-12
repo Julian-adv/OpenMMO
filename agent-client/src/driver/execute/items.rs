@@ -20,6 +20,10 @@ const PROP_SWING_WAIT_MS: u64 = 1000;
 
 pub(super) type Approach = (onlinerpg_shared::Position, i8, f32);
 
+fn mount_answered(s: &SharedState) -> u64 {
+    s.mount_replies.wrapping_add(s.system_message_replies)
+}
+
 pub(super) async fn try_handle(
     state: &Arc<Mutex<SharedState>>,
     action: &AgentAction,
@@ -96,6 +100,26 @@ pub(super) async fn try_handle(
                 .await;
             }
         }
+        AgentAction::Dismount => {
+            let mut s = state.lock().await;
+            let Some(mount) = s.self_player.as_ref().and_then(|p| p.mount) else {
+                s.push_agent_event("[Mount] You are already on foot.".into());
+                return true;
+            };
+            let item_id = mount.item_id();
+            let Some(item) = s.self_bag.iter().find(|i| i.item_def_id == item_id) else {
+                s.push_agent_event(format!("[UseFailed] Missing {item_id} to dismount."));
+                return true;
+            };
+            let cmd = onlinerpg_shared::ClientMessage::UseItem {
+                instance_id: item.instance_id,
+            };
+            let seen = mount_answered(&s);
+            if send_or_log(&mut s, cmd, "dismount").await {
+                drop(s);
+                wait_for_answer(state, seen, mount_answered).await;
+            }
+        }
         AgentAction::Use {
             item,
             bookmark,
@@ -161,8 +185,6 @@ pub(super) async fn try_handle(
                 }
             };
             let is_use_item = matches!(cmd, onlinerpg_shared::ClientMessage::UseItem { .. });
-            let mount_answered =
-                |s: &SharedState| s.mount_replies.wrapping_add(s.system_message_replies);
             let mount_seen = (is_use_item
                 && onlinerpg_shared::mount::MountKind::from_item_id(&def_id).is_some())
             .then(|| mount_answered(&s));

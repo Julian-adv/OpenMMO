@@ -202,6 +202,52 @@ async fn mount_use_waits_for_mount_change_or_refusal_and_formats_feedback() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn dismount_uses_the_current_mount_once_even_when_repeated() {
+    use crate::state::tests::{bag_item, synchronize_view, teleport_state};
+    use onlinerpg_shared::{mount::MountKind, ClientMessage, ServerMessage};
+
+    for (mount, expected) in [(MountKind::Horse, 100), (MountKind::Rowboat, 101)] {
+        let (mut s, mut rx) = teleport_state("horse_reins");
+        s.self_bag.push(bag_item(101, "rowboat", 1));
+        s.self_player.as_mut().unwrap().mount = Some(mount);
+        synchronize_view(&mut s);
+        let state = Arc::new(Mutex::new(s));
+        let request = r#"{"actions":[{"type":"dismount"},{"type":"dismount"}]}"#;
+        let server = async {
+            let command = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+                .await
+                .expect("dismount did not send a command");
+            let Some(ClientMessage::UseItem { instance_id }) = command else {
+                panic!("expected use of the current mount item");
+            };
+            assert_eq!(instance_id, expected);
+            state
+                .lock()
+                .await
+                .push_event(ServerMessage::PlayerMountChanged {
+                    player_id: 1.into(),
+                    mount: None,
+                });
+        };
+        tokio::join!(
+            handle_response(&state, request, &None, &None, false),
+            server
+        );
+        assert!(rx.try_recv().is_err());
+        let mut s = state.lock().await;
+        assert!(s
+            .drain_agent_events()
+            .iter()
+            .any(|line| line.contains("already on foot")));
+        let events = s.drain_events();
+        let lines = events
+            .iter()
+            .filter_map(|msg| crate::driver::format_event(&s, msg));
+        assert!(lines.eq(["[Mount] You dismounted."]));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn potion_use_waits_for_heal_or_cooldown_refusal() {
     use crate::driver::format_event;
     use crate::state::tests::{synchronize_view, teleport_state};

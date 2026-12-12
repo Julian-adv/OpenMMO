@@ -119,6 +119,7 @@ impl AgentAction {
             | Self::TipHat { .. }
             | Self::Serve { .. }
             | Self::DeclineTrade
+            | Self::Dismount
             | Self::Use { .. }
             | Self::Bookmark { .. }
             | Self::DeleteBookmark { .. }
@@ -143,6 +144,7 @@ impl AgentAction {
                     | Self::OfferDeal { .. }
                     | Self::BuyFromPlayer { .. }
                     | Self::SellToPlayer { .. }
+                    | Self::Dismount
                     | Self::Use { .. }
                     | Self::Bookmark { .. }
                     | Self::Drop { .. }
@@ -357,6 +359,7 @@ impl AgentAction {
             | Self::TipHat { .. }
             | Self::Serve { .. }
             | Self::DeclineTrade
+            | Self::Dismount
             | Self::Use { .. }
             | Self::Bookmark { .. }
             | Self::DeleteBookmark { .. }
@@ -462,6 +465,7 @@ impl AgentAction {
             Self::Serve { .. } => "serve",
             Self::DeclineTrade => "decline_trade",
             Self::PartySay { .. } => "party_say",
+            Self::Dismount => "dismount",
             Self::Use { .. } => "use",
             Self::Bookmark { .. } => "bookmark",
             Self::DeleteBookmark { .. } => "delete_bookmark",

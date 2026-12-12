@@ -688,6 +688,8 @@ pub(in crate::driver) enum AgentAction {
         qty: Option<Qty>,
         sprint: Option<bool>,
     },
+    #[serde(rename = "dismount")]
+    Dismount,
     /// Use an item from the bag: gear is equipped (or taken off if already
     /// worn), consumables are drunk, eaten or read. Mirrors the web quickslot.
     #[serde(rename = "use", alias = "use_item", alias = "equip", alias = "eat")]

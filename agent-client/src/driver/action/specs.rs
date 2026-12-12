@@ -280,6 +280,12 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "stop_fishing"}"#,
     },
     ActionSpec {
+        names: &["dismount"],
+        aliases: &[],
+        doc: r#"- Get off your horse or leave your rowboat. If already on foot, this has no effect:
+  {"type": "dismount"}"#,
+    },
+    ActionSpec {
         names: &["use"],
         aliases: &["use_item", "equip", "eat"],
         doc: r#"- Use an item you are carrying — wear a piece of gear, drink a potion, read
