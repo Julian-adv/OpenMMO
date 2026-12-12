@@ -263,10 +263,10 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         names: &["fish"],
         aliases: &[],
         doc: r#"- Fish (needs a fishing rod worn in your main hand — use it from your bag
-  first). Cast at water coordinates from the world state, or omit x/z to
-  cast at the water just south of you. Hooking and fighting the fish is
-  automatic; you will get a [Fishing] event with the outcome. Moving or
-  attacking cancels fishing:
+  first). With a rod in your bag or equipped, look shows nearby water.
+  Omit x and z to find fishable water within 8m without moving, or supply
+  both coordinates. From a rowboat, cast behind you. Hooking and reeling
+  are automatic. Moving or attacking cancels fishing. Wait for [Fishing]:
   {"type": "fish", "x": 10.0, "z": -5.0}
   {"type": "fish"}"#,
     },

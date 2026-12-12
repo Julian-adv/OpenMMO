@@ -26,6 +26,28 @@ pub(super) async fn try_handle(
     ctx: &mut TurnCtx,
 ) -> bool {
     match action {
+        AgentAction::Fish { x, z } => {
+            let target = match (*x, *z) {
+                (Some(x), Some(z)) => Ok(onlinerpg_shared::Position { x, y: 0.0, z }),
+                (None, None) => SharedState::auto_cast_target(state).await,
+                _ => Err("Provide both x and z, or omit both to find water."),
+            };
+            match target {
+                Ok(position) => {
+                    send_and_wait(
+                        state,
+                        onlinerpg_shared::ClientMessage::FishingCast { position },
+                        "fish",
+                        |s| s.fishing_replies.wrapping_add(s.system_message_replies),
+                    )
+                    .await;
+                }
+                Err(reason) => state
+                    .lock()
+                    .await
+                    .push_agent_event(format!("[FishFailed] {reason}")),
+            }
+        }
         AgentAction::DeleteBookmark { name } => {
             let id = {
                 let mut s = state.lock().await;

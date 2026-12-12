@@ -10,6 +10,7 @@ use onlinerpg_shared::{Character, ClientMessage, ServerMessage};
 use onlinerpg_terrain::coords::{tile_to_region, world_to_tile};
 use onlinerpg_terrain::height::HeightSampler;
 use onlinerpg_terrain::io::TerrainIO;
+use onlinerpg_terrain::water::WaterSampler;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
@@ -20,6 +21,7 @@ use crate::ws;
 
 pub struct World {
     pub terrain_snapshots: Arc<crate::terrain_snapshots::TerrainSnapshots>,
+    pub water_sampler: Arc<WaterSampler>,
     pub height_sampler: Arc<HeightSampler>,
     pub splat_sampler: Arc<crate::splat::SplatSampler>,
     pub world_cache: Arc<std::sync::RwLock<WorldCache>>,
@@ -31,11 +33,20 @@ impl World {
     /// `terrain` is a local terrain directory or an HTTP origin.
     pub fn open(terrain: &str, cache_dir: &str, api_base_url: String) -> Self {
         let height_sampler = Arc::new(create_height_sampler(terrain, cache_dir));
+        let water_sampler = Arc::new(if crate::is_http_source(terrain) {
+            WaterSampler::new(crate::terrain_http::HttpWaterTiles(
+                terrain.trim_end_matches('/').to_owned(),
+            ))
+        } else {
+            WaterSampler::new(TerrainIO::new(terrain.into()))
+        });
+        let water_sweeper = Arc::clone(&water_sampler);
         let sweeper = Arc::clone(&height_sampler);
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(onlinerpg_terrain::TILE_CACHE_SWEEP_PERIOD).await;
                 sweeper.sweep_stale_tiles().await;
+                water_sweeper.sweep_stale_tiles().await;
             }
         });
         let mut cache = WorldCache::new();
@@ -45,6 +56,7 @@ impl World {
                 terrain, cache_dir,
             )),
             height_sampler,
+            water_sampler,
             splat_sampler: Arc::new(create_splat_sampler(terrain, cache_dir)),
             world_cache: Arc::new(std::sync::RwLock::new(cache)),
             api_base_url,
@@ -181,6 +193,7 @@ impl Session {
             characters,
             cmd_tx,
             Arc::clone(&world.height_sampler),
+            Arc::clone(&world.water_sampler),
             Arc::clone(&world.splat_sampler),
             Arc::clone(&world.world_cache),
             watch.clone(),
@@ -913,6 +926,7 @@ mod tests {
                 dir.to_str().unwrap(),
             )),
             height_sampler: Arc::new(HeightSampler::new(crate::state::tests::NoTiles)),
+            water_sampler: Arc::new(WaterSampler::new(crate::state::tests::NoTiles)),
             splat_sampler: Arc::new(crate::splat::SplatSampler::new(
                 crate::state::tests::NoTiles,
             )),

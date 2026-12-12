@@ -1123,38 +1123,6 @@ fn decline_trade_parses_and_stays_off_the_socket() {
 }
 
 #[test]
-fn fish_action_parses_and_casts() {
-    let action = parse_single_action(r#"{"actions": [{"type": "fish", "x": 10.0, "z": -5.0}]}"#);
-    let cmd = action_to_command(&action, None);
-    match cmd {
-        Some(ClientMessage::FishingCast { position }) => {
-            assert_eq!(position.x, 10.0);
-            assert_eq!(position.z, -5.0);
-        }
-        other => panic!("expected FishingCast, got {other:?}"),
-    }
-}
-
-#[test]
-fn fish_without_coords_casts_ahead_of_the_agent() {
-    let action = parse_single_action(r#"{"actions": [{"type": "fish"}]}"#);
-    let pos = onlinerpg_shared::Position {
-        x: 1.0,
-        y: 0.0,
-        z: 2.0,
-    };
-    match action_to_command(&action, Some(&pos)) {
-        Some(ClientMessage::FishingCast { position }) => {
-            assert_eq!(position.x, 1.0);
-            assert_eq!(position.z, 6.0);
-        }
-        other => panic!("expected FishingCast, got {other:?}"),
-    }
-    // No coordinates and no known position: nothing to send.
-    assert!(action_to_command(&action, None).is_none());
-}
-
-#[test]
 fn stop_fishing_parses() {
     let action = parse_single_action(r#"{"actions": [{"type": "stop_fishing"}]}"#);
     assert!(matches!(

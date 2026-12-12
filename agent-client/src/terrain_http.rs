@@ -230,6 +230,30 @@ impl HeightTiles for HttpHeightTiles {
     }
 }
 
+pub(crate) struct HttpWaterTiles(pub String);
+
+#[async_trait::async_trait]
+impl onlinerpg_terrain::water::WaterTiles for HttpWaterTiles {
+    async fn read_water_field(&self, tx: i32, tz: i32) -> std::io::Result<Option<Vec<u8>>> {
+        let url = format!("{}/api/terrain/water-field/{tx}/{tz}", self.0);
+        let response = http_client()
+            .get(url)
+            .send()
+            .await
+            .map_err(std::io::Error::other)?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let bytes = response
+            .error_for_status()
+            .map_err(std::io::Error::other)?
+            .bytes()
+            .await
+            .map_err(std::io::Error::other)?;
+        Ok(Some(bytes.to_vec()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

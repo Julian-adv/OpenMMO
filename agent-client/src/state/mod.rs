@@ -208,6 +208,7 @@ mod dungeon;
 mod events;
 mod family;
 mod family_chest;
+mod fishing;
 pub(crate) use family_chest::EstateChestKind;
 mod inventory;
 mod mail;
@@ -646,6 +647,7 @@ pub struct SharedState {
     action_result_deadline: Option<tokio::time::Instant>,
     /// Terrain height sampler (shared across NPC connections)
     pub height_sampler: Arc<HeightSampler>,
+    water_sampler: Arc<onlinerpg_terrain::water::WaterSampler>,
     pub splat_sampler: Arc<crate::splat::SplatSampler>,
     /// Shared world cache: passability + houses (shared across NPC connections)
     pub world_cache: Arc<std::sync::RwLock<WorldCache>>,
@@ -741,6 +743,7 @@ impl SharedState {
         characters: Vec<Character>,
         cmd_tx: mpsc::Sender<ClientMessage>,
         height_sampler: Arc<HeightSampler>,
+        water_sampler: Arc<onlinerpg_terrain::water::WaterSampler>,
         splat_sampler: Arc<crate::splat::SplatSampler>,
         world_cache: Arc<std::sync::RwLock<WorldCache>>,
         watch: Option<Arc<crate::watch::NpcWatch>>,
@@ -899,6 +902,7 @@ impl SharedState {
             action_events_pushed: 0,
             action_result_deadline: None,
             height_sampler,
+            water_sampler,
             splat_sampler,
             world_cache,
             world_view: Default::default(),

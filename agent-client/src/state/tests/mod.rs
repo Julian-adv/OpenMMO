@@ -24,6 +24,13 @@ impl onlinerpg_terrain::height::HeightTiles for NoTiles {
 }
 
 #[async_trait::async_trait]
+impl onlinerpg_terrain::water::WaterTiles for NoTiles {
+    async fn read_water_field(&self, _tx: i32, _tz: i32) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+}
+
+#[async_trait::async_trait]
 impl crate::splat::SplatTiles for NoTiles {
     async fn read_splat(&self, _tx: i32, _tz: i32) -> std::io::Result<Vec<u8>> {
         Err(std::io::Error::other("no terrain in tests"))
@@ -42,6 +49,7 @@ pub(crate) fn test_state() -> (SharedState, mpsc::Receiver<ClientMessage>) {
         Vec::new(),
         tx,
         Arc::new(HeightSampler::new(NoTiles)),
+        Arc::new(onlinerpg_terrain::water::WaterSampler::new(NoTiles)),
         Arc::new(crate::splat::SplatSampler::new(NoTiles)),
         Arc::new(std::sync::RwLock::new(WorldCache::new())),
         None,
@@ -191,6 +199,7 @@ fn dungeon_state_at(
         Vec::new(),
         tx,
         Arc::new(HeightSampler::new(NoTiles)),
+        Arc::new(onlinerpg_terrain::water::WaterSampler::new(NoTiles)),
         Arc::new(crate::splat::SplatSampler::new(NoTiles)),
         world,
         None,

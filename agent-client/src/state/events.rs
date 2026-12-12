@@ -392,9 +392,7 @@ impl SharedState {
                 .self_player
                 .as_ref()
                 .is_some_and(|p| p.health > 0 && p.object_type.is_none())
-            && self
-                .main_hand_def()
-                .is_some_and(|item| item.category.as_deref() == Some("fishing_rod"))
+            && self.has_equipped_fishing_rod()
     }
 
     /// Push an event and update tracked state. Returns the urgency of the event.
@@ -2280,9 +2278,21 @@ impl SharedState {
                 self.update_ability_cooldown(AbilityId::DaggerDoubleSlash, *cooldown_ms);
             }
             // Fishing reflexes use the same reaction delays as human players.
-            ServerMessage::FishingCasted { player_id, .. }
-                if self.self_player_id.as_ref() == Some(player_id) =>
-            {
+            ServerMessage::FishingCasted {
+                player_id,
+                position,
+                ..
+            } if self.self_player_id.as_ref() == Some(player_id) => {
+                if self
+                    .self_player
+                    .as_ref()
+                    .is_some_and(|p| !p.is_official_npc)
+                {
+                    self.push_agent_event(format!(
+                        "[Fishing] Cast at ({:.1}, {:.1}).",
+                        position.x, position.z
+                    ));
+                }
                 self.set_self_fishing(true);
                 self.fishing_retry_at = None;
                 self.fishing_replies += 1;

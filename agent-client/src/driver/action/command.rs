@@ -52,8 +52,6 @@ pub(in crate::driver) fn attack_command(
     }
 }
 
-/// Converts a stateless `AgentAction` into a `ClientMessage`; `player_pos`
-/// resolves relative moves and default fishing casts.
 pub(in crate::driver) fn action_to_command(
     action: &AgentAction,
     player_pos: Option<&onlinerpg_shared::Position>,
@@ -171,20 +169,6 @@ pub(in crate::driver) fn action_to_command(
                 place: RespawnPlace::Town,
             }),
         },
-        AgentAction::Fish { x, z } => {
-            let (cx, cz) = match (x, z, player_pos) {
-                (Some(x), Some(z), _) => (*x, *z),
-                (_, _, Some(pp)) => (pp.x, pp.z + 4.0),
-                _ => return None,
-            };
-            Some(ClientMessage::FishingCast {
-                position: onlinerpg_shared::Position {
-                    x: cx,
-                    y: 0.0,
-                    z: cz,
-                },
-            })
-        }
         AgentAction::StopFishing => Some(ClientMessage::FishingStop),
         AgentAction::PartyInvite { player } => Some(ClientMessage::PartyInvite {
             target_name: player.clone(),
@@ -209,6 +193,7 @@ pub(in crate::driver) fn action_to_command(
         AgentAction::Bookmark { name } => Some(ClientMessage::SaveBookmark { name: name.clone() }),
         // Handled in `execute`, or no-op in-world.
         AgentAction::Follow { .. }
+        | AgentAction::Fish { .. }
         | AgentAction::BuyFromPlayer { .. }
         | AgentAction::SellToPlayer { .. }
         | AgentAction::CancelPlayerTrade

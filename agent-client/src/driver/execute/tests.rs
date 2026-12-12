@@ -1902,7 +1902,8 @@ async fn furniture_maid_fishing_and_friends_wait_for_server_reply() {
                     });
                     count += 1;
                 }
-                ClientMessage::FishingCast { .. } => {
+                ClientMessage::FishingCast { position } => {
+                    assert_eq!((position.x, position.z), (-1450.0, 4777.0));
                     st.push_event(ServerMessage::FishingError {
                         message: "No water there.".into(),
                     });
@@ -2410,4 +2411,39 @@ async fn inspect_checks_stethoscope_targets_players_and_monsters_and_formats_res
         events.iter().any(|e| e == "[InspectFailed] Alice is dead."),
         "{events:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn fish_without_coordinates_reports_the_confirmed_cast_without_walking() {
+    use onlinerpg_shared::{inventory::EquipSlot, ClientMessage, ServerMessage};
+    use onlinerpg_terrain::{defaults::HEIGHTMAP_SIZE, height::encode_height};
+
+    let (mut s, mut rx) = test_state();
+    let player = test_player(0.0, 0.0);
+    let player_id = player.id;
+    s.self_player_id = Some(player_id);
+    s.self_player = Some(player);
+    s.self_equipped.insert(
+        EquipSlot::MainHand,
+        crate::state::tests::bag_item(1, "fishing_rod", 1),
+    );
+    let bed = encode_height(-1.0).to_le_bytes().repeat(HEIGHTMAP_SIZE / 2);
+    s.height_sampler.update_tile(0, 0, &bed).await.unwrap();
+    let state = Arc::new(Mutex::new(s));
+    let cast = async {
+        let Some(ClientMessage::FishingCast { position }) = rx.recv().await else {
+            panic!("expected fishing cast")
+        };
+        assert_eq!(position.x.hypot(position.z), 4.0);
+        state.lock().await.push_event(ServerMessage::FishingCasted {
+            player_id,
+            position,
+            rotation: 0.0,
+        });
+        format!("[Fishing] Cast at ({:.1}, {:.1}).", position.x, position.z)
+    };
+    let request = r#"{"actions":[{"type":"fish"}]}"#;
+    let (_, expected) = tokio::join!(handle_response(&state, request, &None, &None, false), cast);
+    assert_eq!(state.lock().await.drain_agent_events(), [expected]);
+    assert!(rx.try_recv().is_err());
 }

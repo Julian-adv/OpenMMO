@@ -405,9 +405,6 @@ fn stateless_reply_counter(
     s: &SharedState,
 ) -> Option<fn(&SharedState) -> u64> {
     match action {
-        AgentAction::Fish { .. } => {
-            Some(|s| s.fishing_replies.wrapping_add(s.system_message_replies))
-        }
         AgentAction::StopFishing if s.self_fishing => {
             Some(|s| s.fishing_replies.wrapping_add(s.system_message_replies))
         }

@@ -982,14 +982,21 @@ impl Game {
 
     pub async fn look(&self, full: bool) -> anyhow::Result<String> {
         let state = self.state().await?;
+        let water = SharedState::fishing_hint(&state).await;
+        let with_water = |mut view: String| {
+            if let Some(hint) = &water {
+                let _ = write!(view, "\n{hint}");
+            }
+            view
+        };
         let mut s = state.lock().await;
         let mut shown = self.shown.lock().await;
         let full = full || shown.needs_full();
-        let view = s.take_world_state(full);
+        let view = with_water(s.take_world_state(full));
         let view_len = view.len();
         let mut out = shown.render(view, full);
         if !full && out.len() > view_len {
-            out = shown.render(s.format_world_state(), true);
+            out = shown.render(with_water(s.format_world_state()), true);
         }
         let events = Self::take_event_lines(&mut s);
         drop(s);
@@ -1762,6 +1769,7 @@ mod tests {
             Vec::new(),
             tx,
             Arc::clone(&world.height_sampler),
+            Arc::clone(&world.water_sampler),
             Arc::clone(&world.splat_sampler),
             Arc::clone(&world.world_cache),
             None,
