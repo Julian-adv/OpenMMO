@@ -145,10 +145,11 @@ impl SharedState {
         }
 
         if let Some(place) = crate::town_places::find(asked) {
+            let goal = place.position();
             return Ok(MoveTarget::Place {
                 name: place.name.to_string(),
-                x: place.x,
-                z: place.z,
+                x: goal.x,
+                z: goal.z,
                 floor: place.floor,
             });
         }

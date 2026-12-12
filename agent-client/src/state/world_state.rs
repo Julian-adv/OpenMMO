@@ -920,9 +920,15 @@ impl SharedState {
             .collect();
         ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (dist, place) in ordered {
+            let goal = place.position();
+            let at = if place.entrance.is_some() {
+                "entrance at"
+            } else {
+                "at"
+            };
             lines.push(format!(
-                "Place: {} ({}, {}) at ({:.1}, {:.1}), {dist:.0}m away — open {}",
-                place.name, place.npc, place.summary, place.x, place.z, place.hours
+                "Place: {} ({}, {}) {at} ({:.1}, {:.1}), {dist:.0}m away — open {}",
+                place.name, place.npc, place.summary, goal.x, goal.z, place.hours
             ));
         }
     }

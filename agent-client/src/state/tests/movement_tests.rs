@@ -182,6 +182,45 @@ fn a_dungeon_name_resolves_however_it_is_written() {
 }
 
 #[test]
+fn named_moves_use_the_entrances_shown_in_places() {
+    let (mut s, _rx) = test_state();
+    s.self_player = Some(test_player(-1459.5, 4798.5));
+    let directory = s.game_info(Some("places"));
+    for (name, aliases, z, distance) in [
+        (
+            "Two Moons Chapel",
+            ["Maelis", "예배당", "두 달 교회"],
+            4798.5,
+            5,
+        ),
+        (
+            "Aldermark Inn",
+            ["The Wanderer's Rest", "Wanderer’s Rest", "여관"],
+            4751.5,
+            47,
+        ),
+    ] {
+        let prefix = format!("Place: {name} ");
+        let entrance = format!("entrance at (-1454.5, {z:.1}), {distance}m away");
+        assert!(
+            directory
+                .lines()
+                .any(|line| line.starts_with(&prefix) && line.contains(&entrance)),
+            "{directory}"
+        );
+        let goal = Ok(MoveTarget::Place {
+            name: name.into(),
+            x: -1454.5,
+            z,
+            floor: 0,
+        });
+        for target in std::iter::once(name).chain(aliases) {
+            assert_eq!(s.resolve_move_target(target), goal, "{target}");
+        }
+    }
+}
+
+#[test]
 fn town_place_name_resolves_and_nearby_npc_takes_precedence() {
     let (mut s, _rx) = test_state();
     let me = test_player(-1470.0, 4750.0);

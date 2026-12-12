@@ -12,6 +12,7 @@ pub struct TownPlace {
     pub summary: &'static str,
     pub x: f32,
     pub z: f32,
+    pub entrance: Option<(f32, f32)>,
     pub floor: u8,
     pub hours: &'static str,
     pub aliases: &'static [&'static str],
@@ -19,11 +20,8 @@ pub struct TownPlace {
 
 impl TownPlace {
     pub fn position(&self) -> Position {
-        Position {
-            x: self.x,
-            y: 0.0,
-            z: self.z,
-        }
+        let (x, z) = self.entrance.unwrap_or((self.x, self.z));
+        Position { x, y: 0.0, z }
     }
 }
 
@@ -43,6 +41,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "general store",
         x: -1473.3,
         z: 4732.8,
+        entrance: None,
         floor: 0,
         hours: "06:30-23:00 (dinner 19:00-19:30)",
         aliases: &["General Store", "Rica's Shop", "Rica", "리카", "잡화점"],
@@ -54,6 +53,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "night stall",
         x: -1472.0,
         z: 4746.0,
+        entrance: None,
         floor: 0,
         hours: "night (shelters at Inn in rain)",
         aliases: &["Night Stall", "Wick", "위크", "윅", "야간 상점"],
@@ -65,11 +65,14 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "inn & food",
         x: -1443.9,
         z: 4748.9,
+        entrance: Some((-1454.5, 4751.5)),
         floor: 0,
         hours: "24h",
         aliases: &[
             "Inn",
             "The Inn",
+            "The Wanderer's Rest",
+            "Wanderer's Rest",
             "Miriel",
             "Cocoly",
             "미리엘",
@@ -84,6 +87,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "clothing shop",
         x: -1484.5,
         z: 4791.6,
+        entrance: None,
         floor: 0,
         hours: "06:30-22:00 (dinner 18:00-18:30)",
         aliases: &["Tailor", "Clothing Shop", "Linnea", "리네아", "옷가게"],
@@ -95,6 +99,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "hair & face salon",
         x: -1483.0,
         z: 4775.4,
+        entrance: None,
         floor: 0,
         hours: "06:30-22:00 (dinner 19:00-19:30)",
         aliases: &[
@@ -114,6 +119,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "furniture shop",
         x: -1452.0,
         z: 4777.0,
+        entrance: None,
         floor: 0,
         hours: "06:30-00:00 (dinner 18:00-18:30)",
         aliases: &[
@@ -131,6 +137,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "fences, palettes & house scrolls",
         x: -1450.0,
         z: 4763.8,
+        entrance: None,
         floor: 0,
         hours: "06:00-23:00",
         aliases: &[
@@ -148,6 +155,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "land deeds & tax",
         x: -1450.55,
         z: 4743.6,
+        entrance: None,
         floor: 0,
         hours: "day (06:30-19:00)",
         aliases: &[
@@ -165,6 +173,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "maid hiring roster",
         x: -1484.0,
         z: 4755.5,
+        entrance: None,
         floor: 0,
         hours: "24h",
         aliases: &["Maid Office", "Hortensia", "호르텐시아", "인력 사무소"],
@@ -176,6 +185,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "chapel & family mergers",
         x: -1434.33,
         z: 4798.47,
+        entrance: Some((-1454.5, 4798.5)),
         floor: 0,
         hours: "day (rectory until 22:00)",
         aliases: &[
@@ -184,6 +194,8 @@ static TOWN_PLACES: &[TownPlace] = &[
             "Maelis",
             "마엘리스",
             "두 달 교회",
+            "두 달 예배당",
+            "예배당",
             "교회",
         ],
     },
@@ -194,6 +206,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "town watch & day work",
         x: -1460.1,
         z: 4740.1,
+        entrance: None,
         floor: 0,
         hours: "05:40-22:10 (patrols hourly)",
         aliases: &[
@@ -212,6 +225,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         summary: "fishing rods & pickaxes",
         x: -1499.9,
         z: 4728.4,
+        entrance: None,
         floor: 0,
         hours: "08:30-02:00 (dinner 19:00-19:30)",
         aliases: &["Riverbank", "Angler", "Tobin", "토빈", "낚시터"],

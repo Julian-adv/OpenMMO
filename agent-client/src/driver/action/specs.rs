@@ -180,7 +180,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "move", "target": "m21"}
   To an item lying on the ground, so you can pick it up:
   {"type": "move", "target": 6043}
-  To a named town shop, landmark, or dungeon listed by info (places or dungeons):
+  Move by name using info (places or dungeons). Places marked with an entrance
+  stop you outside the door. Target a visible character by name to approach them.
   {"type": "move", "target": "Moonthread Tailor"}
   To a place, using exact coordinates from the world state:
   {"type": "move", "x": 10.0, "z": -5.0}
