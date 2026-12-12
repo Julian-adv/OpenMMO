@@ -110,12 +110,7 @@ impl SharedState {
     ) {
         use std::borrow::Cow;
         let readiness = self.ability_readiness(player, ability, missing_gear);
-        let remaining = self
-            .buff_expires_at
-            .get(&ability)
-            .map_or(std::time::Duration::ZERO, |expires| {
-                expires.saturating_duration_since(tokio::time::Instant::now())
-            });
+        let remaining = self.buff_remaining(ability);
         let buff = if remaining.is_zero() {
             Cow::Borrowed("not active")
         } else {
@@ -187,7 +182,7 @@ impl SharedState {
     pub fn live_monster(&self, monster_id: &str) -> Option<&Monster> {
         self.nearby_monsters
             .get(monster_id)
-            .filter(|m| m.state != MonsterState::Dead)
+            .filter(|m| !m.is_dead())
     }
 
     pub fn monster_alive(&self, monster_id: &str) -> bool {
@@ -517,14 +512,12 @@ impl SharedState {
             let mana_cost = AbilityId::BattleHymn.mana_cost();
             lines.push(format!("Battle Hymn: {status}. Cost: {mana_cost} MP."));
         }
-        if let Some(until) = self.buff_expires_at.get(&AbilityId::BattleHymn) {
-            let left = until.saturating_duration_since(tokio::time::Instant::now());
-            if !left.is_zero() {
-                lines.push(format!(
-                    "Battle Hymn: you move and attack {speed_percent}% faster for {}s more.",
-                    left.as_secs()
-                ));
-            }
+        let left = self.buff_remaining(AbilityId::BattleHymn);
+        if !left.is_zero() {
+            lines.push(format!(
+                "Battle Hymn: you move and attack {speed_percent}% faster for {}s more.",
+                left.as_secs()
+            ));
         }
         if let Some(player) = self
             .self_player

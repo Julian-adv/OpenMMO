@@ -170,6 +170,27 @@ async fn llm_guardian_ward_dispatches_without_target_or_attack_recovery() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn inactive_guardian_ward_still_reports_cooldown_failure() {
+    let (mut state, mut rx) = knight_state();
+    state.push_event(ServerMessage::AbilityCooldowns {
+        cooldowns: vec![AbilityTimer {
+            ability: AbilityId::GuardianWard,
+            remaining_ms: 3_000,
+        }],
+    });
+    let state = Arc::new(Mutex::new(state));
+    let response = format!(r#"{{"actions":[{CAST_WARD}]}}"#);
+    handle_response(&state, &response, &None, &None, false).await;
+    assert!(rx.try_recv().is_err());
+    assert!(state
+        .lock()
+        .await
+        .drain_agent_events()
+        .iter()
+        .any(|line| line.starts_with("[GuardianWardFailed]")));
+}
+
+#[tokio::test(start_paused = true)]
 async fn guardian_ward_cooldown_and_buff_follow_server_snapshots_and_expire() {
     let (mut state, mut rx) = knight_state();
     state.push_event(ServerMessage::AbilityCooldowns {
@@ -203,7 +224,7 @@ async fn guardian_ward_cooldown_and_buff_follow_server_snapshots_and_expire() {
         .await
         .drain_agent_events()
         .iter()
-        .any(|line| line.starts_with("[GuardianWardFailed]")));
+        .any(|line| line.starts_with("[GuardianWardSkipped]") && line.contains("45.0s")));
     tokio::time::advance(Duration::from_secs(45)).await;
     assert!(state
         .lock()

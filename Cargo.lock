@@ -17,6 +17,7 @@ dependencies = [
  "axum",
  "flate2",
  "futures-util",
+ "hashlink",
  "libc",
  "onlinerpg-shared",
  "onlinerpg-terrain",

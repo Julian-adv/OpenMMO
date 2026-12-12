@@ -4,6 +4,12 @@ use super::*;
 
 const POTION_COOLDOWN_SLACK_MS: u64 = 50;
 
+fn remaining(until: Option<&tokio::time::Instant>) -> std::time::Duration {
+    until.map_or(std::time::Duration::ZERO, |end| {
+        end.saturating_duration_since(tokio::time::Instant::now())
+    })
+}
+
 pub(super) fn animation_delay_ms(key: &str) -> Option<u64> {
     static TIMING: OnceLock<serde_json::Value> = OnceLock::new();
     TIMING
@@ -136,12 +142,12 @@ impl SharedState {
         self.ability_wait(AbilityId::DaggerDoubleSlash)
     }
 
+    pub(super) fn buff_remaining(&self, ability: AbilityId) -> std::time::Duration {
+        remaining(self.buff_expires_at.get(&ability))
+    }
+
     pub fn ability_wait(&self, ability: AbilityId) -> std::time::Duration {
-        self.ability_ready_at
-            .get(&ability)
-            .map_or(std::time::Duration::ZERO, |ready| {
-                ready.saturating_duration_since(tokio::time::Instant::now())
-            })
+        remaining(self.ability_ready_at.get(&ability))
     }
 
     pub(super) fn update_ability_cooldown(&mut self, ability: AbilityId, remaining_ms: u64) {
@@ -231,6 +237,13 @@ impl SharedState {
         if let ClientMessage::UseAbility { ability, .. } = &msg {
             let wait = self.ability_wait(*ability);
             if let Some(info) = super::buff_ability(*ability).filter(|_| !wait.is_zero()) {
+                if *ability == AbilityId::GuardianWard && !self.buff_remaining(*ability).is_zero() {
+                    self.push_agent_event(format!(
+                        "[GuardianWardSkipped] Your ward is already active. Recast available in {:.1}s.",
+                        wait.as_secs_f32()
+                    ));
+                    return Ok(());
+                }
                 self.push_agent_event(format!(
                     "[{}Failed] Wait {:.1}s before casting {} again.",
                     info.tag,

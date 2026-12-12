@@ -2722,6 +2722,62 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn dead_monster_does_not_reappear_from_a_late_snapshot() {
+        use super::Game;
+        use onlinerpg_shared::ServerMessage;
+
+        let (mut s, _rx) = test_state();
+        let spawn = |id| ServerMessage::MonsterSpawned {
+            monster: test_monster(id, 3.0),
+        };
+        s.push_event(spawn("m21"));
+        Game::take_events(&mut s);
+        s.push_event(monster_dead("m21"));
+        assert!(Game::take_events(&mut s).contains("[MonsterDead] m21"));
+        s.push_event(ServerMessage::MonsterRemoved {
+            monster_id: "m21".into(),
+        });
+        tokio::time::advance(std::time::Duration::from_secs(240)).await;
+        s.push_event(spawn("m21"));
+        s.push_event(spawn("m22"));
+        let events = Game::take_events(&mut s);
+        assert!(!events.contains("[MonsterSpawned] m21 "), "{events}");
+        assert!(!s.nearby_monsters.contains_key("m21"));
+        assert!(events.contains("[MonsterSpawned] m22 "), "{events}");
+    }
+
+    #[tokio::test]
+    async fn death_supersedes_buffered_spawn_and_sighting() {
+        use super::Game;
+        use onlinerpg_shared::ServerMessage;
+
+        let (mut s, _rx) = test_state();
+        s.self_player = Some(test_player(100));
+        let mut monster = test_monster("m21", 3.0);
+        monster.aggressive = true;
+        s.push_event(ServerMessage::MonsterSpawned { monster });
+        s.push_event(monster_dead("m21"));
+        let events = Game::take_events(&mut s);
+        assert_eq!(events, "[MonsterDead] m21");
+    }
+
+    #[tokio::test]
+    async fn corpse_snapshot_supersedes_a_buffered_spawn_without_a_death_event() {
+        use onlinerpg_shared::ServerMessage;
+
+        let (mut s, _rx) = test_state();
+        let mut monster = test_monster("m21", 3.0);
+        s.push_event(ServerMessage::MonsterSpawned {
+            monster: monster.clone(),
+        });
+        monster.health = 0;
+        s.push_event(ServerMessage::MonsterSpawned { monster });
+        assert!(super::Game::take_events(&mut s).is_empty());
+        assert!(s.nearby_monsters["m21"].is_dead());
+        assert!(!s.monster_alive("m21"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn fight_does_not_chase_dead_monster_after_removal() {
         use super::Game;
         use onlinerpg_shared::{ClientMessage, ServerMessage};
@@ -2873,7 +2929,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn guardian_ward_act_waits_for_server_result_and_updates_look_state() {
+    async fn repeated_guardian_ward_reports_one_cast_and_skips_the_retry() {
         use super::Game;
         use onlinerpg_shared::ability::{AbilityId, AbilityTimer};
         use onlinerpg_shared::inventory::{EquipSlot, ItemInstance};
@@ -2955,17 +3011,16 @@ mod tests {
             }
         });
 
-        let actions = [serde_json::json!({
+        let ward = serde_json::json!({
             "type": "use_ability",
             "ability": "guardian_ward"
-        })];
-        let outcome = Game::run_act_sequence(&state, &actions).await;
+        });
+        let outcome = Game::run_act_sequence(&state, &[ward.clone(), ward]).await;
         sim.await.unwrap();
         let report = Game::report(&state, &outcome).await;
-        assert!(
-            report.contains("[GuardianWard]"),
-            "expected GuardianWard result line in act reply: {report}"
-        );
+        assert_eq!(report.matches("[GuardianWard]").count(), 1, "{report}");
+        assert!(report.contains("[GuardianWardSkipped]"), "{report}");
+        assert!(!report.contains("Failed"), "{report}");
         let world = state.lock().await.format_world_state();
         assert!(
             world.contains("Your ward: active for"),

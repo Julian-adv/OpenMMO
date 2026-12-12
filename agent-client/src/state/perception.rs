@@ -588,11 +588,7 @@ impl SharedState {
         // monster in sight — one event line per grazing mob would flood the
         // prompt in a dense spawn field.
         for (id, m) in &self.nearby_monsters {
-            if dialogue_only
-                || m.floor_level != self_floor
-                || m.state == MonsterState::Dead
-                || !m.aggressive
-            {
+            if dialogue_only || !m.aggressive || !live_on_floor(m, self_floor) {
                 continue;
             }
             if let Some(key) = track(format!("m:{id}")) {
@@ -642,12 +638,12 @@ impl SharedState {
         }
     }
 
-    pub(super) fn refresh_sighting_line(&self, line: String) -> String {
+    pub(super) fn refresh_sighting_line(&self, line: String) -> Option<String> {
         let Some(body) = line.strip_prefix("[Sighted] ") else {
-            return line;
+            return Some(line);
         };
         let Some(self_pos) = self.self_player.as_ref().map(|p| p.position) else {
-            return line;
+            return Some(line);
         };
         if let Some(rest) = body.strip_prefix("loot on the ground: ") {
             return rest
@@ -660,27 +656,32 @@ impl SharedState {
                         .filter(|item| item.floor_level == self.self_floor_level)
                         .map(|item| format_ground_item_sighting(&self_pos, iid, item))
                 })
-                .unwrap_or(line);
+                .or(Some(line));
         }
         if let Some((name, _)) = body.split_once(" entrance (") {
             if self.self_floor_level >= 0 {
                 let wc = self.world_cache.read().unwrap();
                 if let Some(dg) = wc.all_dungeons().iter().find(|d| d.name == name) {
-                    return format_dungeon_sighting(&self_pos, dg);
+                    return Some(format_dungeon_sighting(&self_pos, dg));
                 }
             }
-            return line;
+            return Some(line);
         }
-        body.split_once(" — ")
+        let Some((id, _)) = body
+            .split_once(" — ")
             .and_then(|(head, _)| head.split_once(" ["))
             .and_then(|(_, tail)| tail.split_once(']'))
-            .and_then(|(id, _)| {
-                self.nearby_monsters
-                    .get(id)
-                    .filter(|m| live_on_floor(m, self.self_floor_level))
-                    .map(|m| format_monster_sighting(&self_pos, id, m))
-            })
-            .unwrap_or(line)
+        else {
+            return Some(line);
+        };
+        if self.dead_monster_ids.contains_key(id) {
+            return None;
+        }
+        self.nearby_monsters
+            .get(id)
+            .filter(|m| live_on_floor(m, self.self_floor_level))
+            .map(|m| format_monster_sighting(&self_pos, id, m))
+            .or(Some(line))
     }
 
     /// Remember an item on the ground.

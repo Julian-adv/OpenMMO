@@ -8,6 +8,7 @@ repository = "https://github.com/Julian-adv/OpenMMO"
 schema = ["dep:schemars"]
 
 [dependencies]
+hashlink = "0.9"
 onlinerpg-shared = { path = "../shared" }
 onlinerpg-terrain = { path = "../terrain" }
 schemars = { version = "1", optional = true }

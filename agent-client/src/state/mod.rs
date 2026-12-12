@@ -710,6 +710,7 @@ pub struct SharedState {
     active_monster_skills: HashMap<String, ActiveMonsterSkill>,
     next_skill_cast_id: u64,
     recent_monsters: HashMap<String, RecentMonster>,
+    dead_monster_ids: hashlink::LruCache<String, ()>,
     ability_ready_at: HashMap<AbilityId, tokio::time::Instant>,
     buff_expires_at: HashMap<AbilityId, tokio::time::Instant>,
     /// Notified when an urgent event arrives
@@ -946,6 +947,7 @@ impl SharedState {
             active_monster_skills: HashMap::new(),
             next_skill_cast_id: 0,
             recent_monsters: HashMap::new(),
+            dead_monster_ids: hashlink::LruCache::new(MAX_EVENTS),
             ability_ready_at: HashMap::new(),
             buff_expires_at: HashMap::new(),
             urgent_notify: Arc::new(Notify::new()),
@@ -980,7 +982,7 @@ impl SharedState {
     }
 
     pub(super) fn remember_recent_monster(&mut self, monster_id: String, monster: Monster) {
-        if monster.state == MonsterState::Dead || monster.floor_level != self.self_floor_level {
+        if monster.is_dead() || monster.floor_level != self.self_floor_level {
             return;
         }
         let now = tokio::time::Instant::now();

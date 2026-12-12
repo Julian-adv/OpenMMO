@@ -468,6 +468,7 @@ impl SharedState {
             events,
         } = &msg
         {
+            let new_world = *reset && self.world_view.world_epoch != *world_epoch;
             if !self
                 .world_view
                 .accept(world_epoch, *generation, *sequence, *reset, events)
@@ -491,6 +492,9 @@ impl SharedState {
                 self.world_view.synchronized = false;
                 self.pending_commands.push(ClientMessage::ResyncWorld);
                 return EventUrgency::Noise;
+            }
+            if new_world {
+                self.dead_monster_ids.clear();
             }
             self.world_view.synchronized = *ready;
             self.world_view.position = Some(*position);
@@ -648,6 +652,7 @@ impl SharedState {
                 self.active_monster_skills.clear();
                 self.clear_combat_tracking();
                 self.recent_monsters.clear();
+                self.dead_monster_ids.clear();
                 self.player_trade = Default::default();
                 self.set_self_fishing(false);
                 self.fishing_retry_at = None;
@@ -1591,8 +1596,15 @@ impl SharedState {
                 }
             }
             ServerMessage::MonsterSpawned { monster } => {
-                self.recent_monsters.remove(&monster.id);
-                self.monster_chasing.remove(&monster.id);
+                // Respawns get new IDs. A late snapshot must not revive a removed corpse.
+                if monster.is_dead() {
+                    self.record_monster_death(&monster.id);
+                } else if self.dead_monster_ids.contains_key(&monster.id) {
+                    return EventUrgency::Noise;
+                } else {
+                    self.recent_monsters.remove(&monster.id);
+                    self.monster_chasing.remove(&monster.id);
+                }
                 self.nearby_monsters
                     .insert(monster.id.clone(), monster.clone());
             }
@@ -1608,21 +1620,10 @@ impl SharedState {
                 }
             }
             ServerMessage::MonsterDead { monster_id, .. } => {
-                self.combat_monsters.remove(monster_id);
-                self.monster_chasing.remove(monster_id);
-                self.recent_monsters.remove(monster_id);
-                let had_skill = self.active_monster_skills.remove(monster_id).is_some();
+                self.record_monster_death(monster_id);
                 if let Some(monster) = self.nearby_monsters.get_mut(monster_id) {
                     monster.health = 0;
                     monster.state = MonsterState::Dead;
-                }
-                if had_skill
-                    || self
-                        .active_auto_attack
-                        .as_ref()
-                        .is_none_or(|a| a.monster_id == *monster_id)
-                {
-                    self.combat_notify.notify_one();
                 }
             }
             ServerMessage::MonsterRemoved { monster_id } => {
@@ -2552,6 +2553,21 @@ impl SharedState {
         urgency
     }
 
+    fn record_monster_death(&mut self, id: &str) {
+        self.dead_monster_ids.insert(id.to_owned(), ());
+        self.combat_monsters.remove(id);
+        self.monster_chasing.remove(id);
+        self.recent_monsters.remove(id);
+        if self.active_monster_skills.remove(id).is_some()
+            || self
+                .active_auto_attack
+                .as_ref()
+                .is_none_or(|a| a.monster_id == id)
+        {
+            self.combat_notify.notify_one();
+        }
+    }
+
     pub(crate) fn expire_routine_events(&mut self) {
         let now = Instant::now();
         self.events
@@ -2566,6 +2582,12 @@ impl SharedState {
         let mut events: Vec<_> = std::mem::take(&mut self.events)
             .into_iter()
             .map(|(_, event)| event)
+            .filter(|event| match event {
+                ServerMessage::MonsterSpawned { monster } => {
+                    !self.dead_monster_ids.contains_key(&monster.id)
+                }
+                _ => true,
+            })
             .collect();
 
         // Append latest snapshots
@@ -2598,7 +2620,7 @@ impl SharedState {
         let events = std::mem::take(&mut self.agent_events);
         events
             .into_iter()
-            .map(|line| self.refresh_sighting_line(line.text))
+            .filter_map(|line| self.refresh_sighting_line(line.text))
             .collect()
     }
 
