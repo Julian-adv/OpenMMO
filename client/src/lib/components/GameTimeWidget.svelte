@@ -29,10 +29,16 @@
 
 <script lang="ts">
   import { MathUtils } from 'three'
-  import { t } from '../i18n'
+  import { locale, t } from '../i18n'
+  import { placeName } from '../i18n/places'
+  import { DUNGEON_ENTRANCES } from '../data/dungeonDefs'
   import { formatCalendarDate } from '../data/gameCalendar'
   import { calendarShown } from '../stores/inventoryStore'
-  import { currentDungeonDepth, isUnderground } from '../stores/dungeonStore'
+  import {
+    currentDungeonDepth,
+    currentDungeonId,
+    isUnderground,
+  } from '../stores/dungeonStore'
   import { getSolarDaylightWindow } from '../utils/celestialSimulation'
   import {
     type MoonDefinition,
@@ -330,6 +336,11 @@
       ...moonVisuals.map((m) => m.eclipseFactor)
     )
   })
+
+  const dungeonName = $derived.by(() => {
+    const entrance = DUNGEON_ENTRANCES.find((e) => e.id === $currentDungeonId)
+    return entrance ? placeName(entrance.id, entrance.name, $locale) : ''
+  })
 </script>
 
 <div class="time-widget" class:compact={!$calendarShown}>
@@ -342,7 +353,12 @@
   <div class="sky-track">
     {#if $isUnderground}
       <img class="horizon dungeon" src="/icons/horizon-dungeon.png" alt="" />
-      <span class="dungeon-floor">{$currentDungeonDepth}</span>
+      <span class="dungeon-floor">
+        {$currentDungeonDepth}
+        {#if dungeonName}
+          <span class="dungeon-name">{dungeonName}</span>
+        {/if}
+      </span>
     {:else}
       <div
         class="night-sky"
@@ -510,7 +526,8 @@
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    padding-left: 8px;
+    gap: 8px;
+    padding: 0 8px;
     z-index: 2;
     font-size: 15px;
     font-weight: bold;
@@ -518,6 +535,14 @@
     text-shadow:
       0 0 6px rgba(0, 0, 0, 0.9),
       0 1px 2px rgba(0, 0, 0, 0.95);
+  }
+
+  .dungeon-name {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .sun {
