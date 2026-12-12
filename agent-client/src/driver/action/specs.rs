@@ -282,7 +282,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         names: &["use"],
         aliases: &["use_item", "equip", "eat"],
         doc: r#"- Use an item you are carrying — wear a piece of gear, drink a potion, read
-  a scroll, eat food, or mount/dismount (horse_reins, rowboat). Name it as it appears in your bag. Using gear you
+  a scroll, eat food, mount/dismount (horse_reins, rowboat), or call/dismiss a pet
+  (pet_puppy, pet_kitten, pet_bunny). Name it as it appears in your bag. Using gear you
   already wear takes it off; wearing a torch is how you light your way
   outside at night (it lights on equip, so other players see your light too,
   and goes out when you take it off):

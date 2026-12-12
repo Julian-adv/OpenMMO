@@ -42,6 +42,7 @@ pub mod mount_movement;
 pub mod notice_board;
 pub mod occupancy;
 pub mod pathfinding;
+pub mod pet;
 pub mod pricing;
 pub mod reach;
 pub mod respawn;
@@ -358,7 +359,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v200: hiring office mercenaries (`Mercenary*` messages, doc/MERCENARY_HIRE.md).
 /// v201: `PartyMember.level`.
 /// v202: `PlayerAttacked.effective` for weapon weakness bonus hits.
-pub const PROTOCOL_VERSION: u32 = 202;
+/// v203: companion pets (`Player.pet`, `PlayerPetChanged`, doc/PETS.md).
+pub const PROTOCOL_VERSION: u32 = 203;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from
@@ -712,6 +714,7 @@ mod tests {
             drank_at: 0,
             client_kind: Default::default(),
             mount: None,
+            pet: None,
             ready_at: 0,
             invulnerable: false,
             invisible: false,

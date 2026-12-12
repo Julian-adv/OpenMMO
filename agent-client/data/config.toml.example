@@ -292,6 +292,20 @@ account = "npc_hairdresser"
 gender = "female"
 llm = "codex"
 
+# Inn cook; sells the buff dishes (doc/BUFF_FOOD.md).
+[[npcs]]
+id = "chef"
+account = "npc_chef"
+gender = "female"
+llm = "codex"
+
+# Pet stall keeper; sells the companion pets (doc/PETS.md).
+[[npcs]]
+id = "pet_keeper"
+account = "npc_pet_keeper"
+gender = "female"
+llm = "codex"
+
 # Maid office (doc/MAID_HIRE.md): the manager keeps the roster; the three
 # official maids are hired out to estates and posted there by the server.
 [[npcs]]

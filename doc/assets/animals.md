@@ -68,3 +68,11 @@ GLB에는 중복 걷기를 제외한 원본 5개와 파생 좌회전 2개, 총 7
 크레딧: “Horse” by MAXDESIGN-3D, [Sketchfab](https://sketchfab.com/3d-models/horse-6d0f9c1ce82f41048a282b6c47a50684),
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 OnlineRPG용으로 크기·재질을 조정하고, 애니메이션을 분할하고, 기승점을 추가했다.
+
+## Pets (강아지·고양이·토끼)
+
+- 모델 파일 없음. `client/src/lib/utils/petCompanion.ts`가 three.js 기본 도형으로 실행 중에 만든다(2026-12-11).
+  외부 모델·텍스처·AI 생성물이 없으며 저장소 라이선스를 따른다.
+- 머리 끝 높이 0.85m로 맞춘다. 텍스처 없는 `MeshStandardMaterial`(roughness 0.9), 발광 없음, 그림자를 드리운다.
+- 걷기·꼬리 흔들기·깡충 뛰기는 코드로 움직인다. 리깅된 GLB로 교체하면 이 항목에 출처와 라이선스를 적는다.
+- 게임 규칙: [PETS.md](../PETS.md). 아이콘 출처는 [items.md](items.md).

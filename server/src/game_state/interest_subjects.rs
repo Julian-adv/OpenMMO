@@ -201,6 +201,7 @@ impl Interest {
             | ServerMessage::PlayerWetToggled { player_id, .. }
             | ServerMessage::PlayerPetrifiedToggled { player_id, .. }
             | ServerMessage::PlayerMountChanged { player_id, .. }
+            | ServerMessage::PlayerPetChanged { player_id, .. }
             | ServerMessage::PlayerTitleChanged { player_id, .. }
             | ServerMessage::PlayerAppearanceChanged { player_id, .. }
             | ServerMessage::PlayerFamilyChanged { player_id, .. }
@@ -217,6 +218,7 @@ impl Interest {
                                 ServerMessage::PlayerWetToggled { wet, .. } => { player.wet = *wet; },
                                 ServerMessage::PlayerPetrifiedToggled { petrified, .. } => { player.petrified = *petrified; },
                                 ServerMessage::PlayerMountChanged { mount, .. } => { player.mount = *mount; },
+                                ServerMessage::PlayerPetChanged { pet, .. } => { player.pet = *pet; },
                                 ServerMessage::PlayerTitleChanged { title, .. } => { player.title = title.clone(); },
                                 ServerMessage::PlayerAppearanceChanged { appearance, .. } => { player.appearance = *appearance; },
                                 ServerMessage::PlayerFamilyChanged { family, .. } => { player.family = family.clone(); },

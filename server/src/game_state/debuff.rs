@@ -97,6 +97,33 @@ impl HungerData {
         self.active(now).map(|d| d.def.drain_mult).product()
     }
 
+    pub(super) fn damage_bonus(&self, now: Instant) -> i32 {
+        self.active(now).map(|d| d.def.damage_bonus).sum()
+    }
+
+    pub(super) fn guard_bonus(&self, now: Instant) -> i32 {
+        self.active(now).map(|d| d.def.guard_bonus).sum()
+    }
+
+    /// (max mana, mana regen) multipliers.
+    pub(super) fn mana_mults(&self, now: Instant) -> (f32, f32) {
+        self.active(now).fold((1.0, 1.0), |(max, regen), d| {
+            (max * d.def.max_mana_mult, regen * d.def.mana_regen_mult)
+        })
+    }
+
+    pub(super) fn xp_mult(&self, now: Instant) -> f32 {
+        self.active(now).map(|d| d.def.xp_mult).product()
+    }
+
+    /// The `lasting` buff and its whole seconds left, for the character row.
+    pub(super) fn lasting_for_save(&self, now: Instant) -> Option<(String, u32)> {
+        self.active(now).find(|d| d.def.lasting).and_then(|d| {
+            let secs = d.until.saturating_duration_since(now).as_secs() as u32;
+            (secs > 0).then(|| (d.def.id.clone(), secs))
+        })
+    }
+
     pub(super) fn debuff_blocks_regen(&self, now: Instant) -> bool {
         self.active(now).any(|d| d.def.blocks_regen)
     }
@@ -192,6 +219,13 @@ impl super::GameState {
         for msg in msgs {
             self.send_direct_message(player_id, msg).await;
         }
+        // A meal may have displaced another, so both sides are re-read.
+        if def.lasting {
+            self.refresh_player_mana(player_id).await;
+            self.send_direct_message(player_id, self.effective_stats(player_id).await.into())
+                .await;
+            self.mark_dirty(player_id).await;
+        }
         // Mirrored here rather than at the call site: every way of applying
         // `wet` comes through this function, and the flag must not depend on
         // which one did.
@@ -226,7 +260,23 @@ impl super::GameState {
         self.inflict_debuff(player_id, stage, Some(true)).await;
     }
 
-    /// Death drops every debuff, and a Battle Hymn with them.
+    /// Put a saved `lasting` buff back at login with the time it had left.
+    pub(crate) async fn restore_lasting_buff(&self, player_id: &PlayerId, def_id: &str, secs: u32) {
+        let Some(def) = debuff_def(def_id).filter(|def| def.lasting && secs > 0) else {
+            return;
+        };
+        let secs = u64::from(secs).min(def.duration_secs);
+        if let Some(data) = self.hunger.write().await.get_mut(player_id) {
+            data.debuffs.retain(|d| d.def.id != def.id);
+            data.debuffs.push(ActiveDebuff {
+                def,
+                until: Instant::now() + Duration::from_secs(secs),
+            });
+        }
+    }
+
+    /// Death drops every debuff but the `lasting` ones, and a Battle Hymn
+    /// with them.
     pub(crate) async fn clear_debuffs(&self, player_id: &PlayerId) {
         let now = Instant::now();
         let (msgs, was_wet, was_stone, hymn) = {
@@ -237,12 +287,12 @@ impl super::GameState {
             data.rain_exposure_secs = 0.0;
             data.cold_exposure_secs = 0.0;
             let hymn = data.hymn_until.take().is_some();
-            if data.debuffs.is_empty() && !hymn {
+            if data.debuffs.iter().all(|d| d.def.lasting) && !hymn {
                 return;
             }
             let was_wet = data.carries(WET_DEBUFF_ID, now);
             let was_stone = data.petrified();
-            data.debuffs.clear();
+            data.debuffs.retain(|d| d.def.lasting);
             (data.status_msgs(now), was_wet, was_stone, hymn)
         };
         self.wake_player_attack(player_id).await;
@@ -288,6 +338,7 @@ impl super::GameState {
         let mut dried: Vec<PlayerId> = Vec::new();
         let mut thawed: Vec<PlayerId> = Vec::new();
         let mut unsung: Vec<PlayerId> = Vec::new();
+        let mut restat: Vec<PlayerId> = Vec::new();
         {
             let mut hunger = self.hunger.write().await;
             if due {
@@ -308,6 +359,9 @@ impl super::GameState {
                         }
                         if spent.def.petrifies {
                             thawed.push(*pid);
+                        }
+                        if spent.def.guard_bonus != 0 || spent.def.max_mana_mult != 1.0 {
+                            restat.push(*pid);
                         }
                         if let Some(dice) = &spent.def.end_damage {
                             let hurt = crate::game::combat::roll_dice(dice);
@@ -340,6 +394,12 @@ impl super::GameState {
         }
         for pid in unsung {
             self.send_buff_update(&pid).await;
+        }
+        for pid in restat {
+            self.refresh_player_mana(&pid).await;
+            self.send_direct_message(&pid, self.effective_stats(&pid).await.into())
+                .await;
+            self.mark_dirty(&pid).await;
         }
         self.clear_wet_flags(dried).await;
         for pid in thawed {

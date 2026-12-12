@@ -395,6 +395,18 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                 None => "[Mount] You dismounted.".to_string(),
             })
         }
+        ServerMessage::PlayerPetChanged { player_id, pet }
+            if state.self_player_id.as_ref() == Some(player_id) =>
+        {
+            Some(match pet {
+                Some(kind) => format!(
+                    "[Pet] Your {} is out; it fetches loot dropped within {:.0}m into your bag.",
+                    kind.label(),
+                    onlinerpg_shared::pet::PET_FETCH_RADIUS
+                ),
+                None => "[Pet] Your pet went away.".to_string(),
+            })
+        }
         ServerMessage::ServerAnnouncement { message } => Some(format!("[Announcement] {message}")),
         ServerMessage::ServerNotice { message } => {
             message.as_ref().map(|message| format!("[Notice] {message}"))
@@ -1260,12 +1272,16 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             };
             Some(line)
         }
-        ServerMessage::DebuffUpdate { debuffs } => Some(if debuffs.is_empty() {
-            "[Debuff] You are free of ailments.".to_string()
-        } else {
-            let list: Vec<String> = debuffs
+        ServerMessage::DebuffUpdate { debuffs } => {
+            let (meals, ailments): (Vec<_>, Vec<_>) = debuffs
                 .iter()
-                .map(|d| match d.id.as_str() {
+                .partition(|d| meal_buff_note(&d.id).is_some());
+            let mut lines = vec![if ailments.is_empty() {
+                "[Debuff] You are free of ailments.".to_string()
+            } else {
+                let list: Vec<String> = ailments
+                    .iter()
+                    .map(|d| match d.id.as_str() {
                     "food_poisoning" => format!(
                         "food poisoning for {} more minutes (heavy penalties — cooked food next time)",
                         d.remaining_ms.div_ceil(60_000)
@@ -1274,11 +1290,22 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                         "bleeding for {} more seconds (losing HP each second, no natural healing)",
                         d.remaining_ms.div_ceil(1_000)
                     ),
-                    other => format!("{other} for {} more seconds", d.remaining_ms.div_ceil(1_000)),
-                })
-                .collect();
-            format!("[Debuff] Afflicted: {}.", list.join("; "))
-        }),
+                        other => {
+                            format!("{other} for {} more seconds", d.remaining_ms.div_ceil(1_000))
+                        }
+                    })
+                    .collect();
+                format!("[Debuff] Afflicted: {}.", list.join("; "))
+            }];
+            lines.extend(meals.iter().filter_map(|d| {
+                Some(format!(
+                    "[Buff] Meal buff: {} for {} more minutes. Another buff dish would replace it.",
+                    meal_buff_note(&d.id)?,
+                    d.remaining_ms.div_ceil(60_000)
+                ))
+            }));
+            Some(lines.join("\n"))
+        }
         ServerMessage::GrillEnded {
             grilled_item_def_id,
         } => Some(match grilled_item_def_id {
@@ -1329,6 +1356,20 @@ fn format_inspection(inspection: &onlinerpg_shared::ability::InspectionResult) -
 /// The `[Fishing]` line for a landed catch, with category-aware next steps.
 /// Keep the phrasing in sync with the browser client's `catchMessage`
 /// (client/src/lib/network/fishingMessages.ts).
+/// What a meal buff does, for the ids of doc/BUFF_FOOD.md.
+fn meal_buff_note(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "meal_might" => "+2 damage on every hit",
+        "meal_guard" => "+2 guard",
+        "meal_swift" => "10% faster movement",
+        "meal_fervor" => "10% faster attacks",
+        "meal_depth" => "20% more maximum mana",
+        "meal_flow" => "50% faster mana regeneration",
+        "meal_insight" => "10% more XP from kills",
+        _ => return None,
+    })
+}
+
 fn caught_line(item_def_id: &str, size_cm: u16, trophy: bool) -> String {
     match crate::item_defs::get(item_def_id).and_then(|d| d.category.as_deref()) {
         Some("coin_catch") => format!(

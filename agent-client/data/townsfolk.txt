@@ -8,6 +8,8 @@ You live here, and so do the people below. The current state marks them
 - Rica (리카): keeps the general store.
 - Wick (위크): keeps the night stall while Rica sleeps.
 - Miriel (미리엘) and Cocoly (코콜리): the maids of the inn, where most of the town eats.
+- Brigid (브리지드): the cook of the inn, who sells her dishes there.
+- Pippa (피파): keeps the pet stall on the Aldermark road and sells puppies, kittens and bunnies.
 - Signe (시그네): the bard in the square.
 - Aldwin (알드윈): the land registrar.
 - Rowan (로완): the estate architect.

@@ -378,8 +378,12 @@ fn position_line(s: &SharedState) -> String {
             let mount = p
                 .mount
                 .map_or("", onlinerpg_shared::mount::MountKind::status_tag);
+            let pet = p
+                .pet
+                .map(|kind| format!(" [pet: {}]", kind.label()))
+                .unwrap_or_default();
             format!(
-                "You: HP {}/{} at ({:.1}, {:.1}, {:.1}){mount}",
+                "You: HP {}/{} at ({:.1}, {:.1}, {:.1}){mount}{pet}",
                 p.health, p.max_health, p.position.x, p.position.y, p.position.z
             )
         })
@@ -1783,6 +1787,7 @@ mod tests {
             drank_at: 0,
             client_kind: Default::default(),
             mount: None,
+            pet: None,
             ready_at: 0,
             invulnerable: false,
             invisible: false,

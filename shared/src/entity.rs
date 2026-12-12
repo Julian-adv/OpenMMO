@@ -102,6 +102,9 @@ pub struct Player {
     pub object_id: Option<u32>,
     #[serde(default)]
     pub mount: Option<MountKind>,
+    /// Companion pet out at the owner's side (doc/PETS.md).
+    #[serde(default)]
+    pub pet: Option<crate::pet::PetKind>,
     #[serde(default)]
     pub radiance_on: bool,
     #[serde(default)]
@@ -384,6 +387,7 @@ mod tests {
             drank_at: 0,
             client_kind: ClientKind::default(),
             mount: None,
+            pet: None,
             ready_at: 0,
             invulnerable: false,
             invisible: false,
@@ -439,6 +443,7 @@ mod tests {
             drank_at: 0,
             client_kind: ClientKind::default(),
             mount: None,
+            pet: None,
             ready_at: 0,
             invulnerable: false,
             invisible: false,
@@ -501,6 +506,7 @@ mod tests {
             drank_at: 0,
             client_kind: ClientKind::default(),
             mount: None,
+            pet: None,
             ready_at: 0,
             invulnerable: false,
             invisible: false,

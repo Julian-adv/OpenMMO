@@ -107,7 +107,8 @@
   import { BoatWaterEffects } from '../effects/boat-water'
   import { seatedFishingClip } from '../utils/seatedFishing'
   import { createSitSequenceState, stepSitSequence } from '../utils/sitSequence'
-  import type { MountKind } from '../network/networkTypes'
+  import type { MountKind, PetKind } from '../network/networkTypes'
+  import { PetCompanion } from '../utils/petCompanion'
   import { SvelteMap } from 'svelte/reactivity'
   import { get } from 'svelte/store'
   import { timeScale } from '../stores/timeStore'
@@ -280,6 +281,8 @@
     /** Key into `danceAnchors`. */
     danceBeatId?: number
     mount?: MountKind | null
+    pet?: PetKind | null
+    petFetch?: { x: number; z: number; seq: number }
     interactOffsetY?: number
     attackCounter?: number
     hitCounter?: number
@@ -336,6 +339,8 @@
     interactionCounter,
     danceBeatId,
     mount = null,
+    pet = null,
+    petFetch,
     interactOffsetY = 0,
     attackCounter,
     hitCounter,
@@ -463,6 +468,21 @@
   let riderMotion: RiderMotion | null = null
   let rowingMotion: RiderMotion | null = null
   let horseReins: HorseReins | null = null
+  let petCompanion = $state<PetCompanion | null>(null)
+
+  $effect(() => {
+    if (!pet) return
+    const companion = new PetCompanion(pet)
+    petCompanion = companion
+    return () => {
+      petCompanion = null
+      companion.dispose()
+    }
+  })
+
+  $effect(() => {
+    if (petFetch) untrack(() => petCompanion)?.fetch(petFetch.x, petFetch.z)
+  })
   const seatPosition = new THREE.Vector3()
   // Boats remain visible during combat and interactions.
   const riding = $derived(
@@ -2122,6 +2142,12 @@
     riderMotion?.restore()
     rowingMotion?.restore()
     updatePose(deltaTime)
+    petCompanion?.update(
+      deltaTime,
+      modelGroup?.position ?? position,
+      modelGroup?.rotation.y ?? rotation,
+      true
+    )
     if (boatWater && camera) {
       boatWater.update(deltaTime, camera, rowing, waterSunDirection?.y ?? 1)
     }
@@ -2472,6 +2498,9 @@
 </script>
 
 <T.Group visible={!teleportHidden}>
+  {#if petCompanion}
+    <T is={petCompanion.root} />
+  {/if}
   <!-- Character Model -->
   {#if boatWater}
     <T is={boatWater.group} />

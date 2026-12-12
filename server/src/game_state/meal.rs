@@ -262,11 +262,14 @@ impl GameState {
     /// An official NPC sets `item_def_id` in front of the guest on the chair
     /// or bed `seat_object_id`.
     pub async fn serve_meal(&self, player_id: &PlayerId, seat_object_id: u32, item_def_id: &str) {
-        let Some(def) = self
-            .item_defs
-            .get(item_def_id)
-            .filter(|d| is_servable(d.category.as_deref(), d.world_model.as_deref(), d.nutrition))
-        else {
+        let Some(def) = self.item_defs.get(item_def_id).filter(|d| {
+            is_servable(
+                d.category.as_deref(),
+                d.world_model.as_deref(),
+                d.nutrition,
+                d.use_debuff.as_deref(),
+            )
+        }) else {
             self.send_system_message(
                 player_id,
                 format!("{item_def_id} is not a dish you can serve."),

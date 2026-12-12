@@ -1,7 +1,7 @@
 use super::GameState;
 use crate::types::{Player, PlayerId, ServerMessage};
 use onlinerpg_shared::ability::AbilityRejectReason;
-use onlinerpg_shared::mana::{mana_regen_amount, max_mana, MANA_REGEN_DELAY_MS};
+use onlinerpg_shared::mana::{mana_regen_amount, max_mana, scaled_mana, MANA_REGEN_DELAY_MS};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -34,9 +34,9 @@ impl ManaData {
         self.regen_after = Instant::now() + Duration::from_millis(MANA_REGEN_DELAY_MS);
     }
 
-    fn recalculate(&mut self, player: &Player, wis: u8) -> bool {
+    fn recalculate(&mut self, player: &Player, wis: u8, max_mult: f32) -> bool {
         let previous = (self.mana, self.max_mana);
-        self.max_mana = max_mana(&player.class, wis, player.level);
+        self.max_mana = scaled_mana(max_mana(&player.class, wis, player.level), max_mult);
         self.mana = self.mana.min(self.max_mana);
         previous != (self.mana, self.max_mana)
     }
@@ -49,7 +49,8 @@ impl GameState {
         wis: u8,
         saved: Option<u32>,
     ) -> ServerMessage {
-        let maximum = max_mana(&player.class, wis, player.level);
+        let max_mult = self.hunger_max_mana_mult(&player.id).await;
+        let maximum = scaled_mana(max_mana(&player.class, wis, player.level), max_mult);
         let data = ManaData {
             mana: saved.unwrap_or(maximum).min(maximum),
             max_mana: maximum,
@@ -74,6 +75,7 @@ impl GameState {
     }
 
     pub(super) async fn refresh_player_mana(&self, player_id: &PlayerId) {
+        let max_mult = self.hunger_max_mana_mult(player_id).await;
         let changed = {
             let players = self.players.read().await;
             let chars = self.player_characters.read().await;
@@ -83,7 +85,9 @@ impl GameState {
                 chars.get(player_id),
                 mana.get_mut(player_id),
             ) {
-                (Some(player), Some((_, attrs)), Some(data)) => data.recalculate(player, attrs.wis),
+                (Some(player), Some((_, attrs)), Some(data)) => {
+                    data.recalculate(player, attrs.wis, max_mult)
+                }
                 _ => false,
             }
         };
@@ -95,6 +99,7 @@ impl GameState {
 
     pub(super) async fn tick_mana_regeneration(&self) {
         let mut changed = Vec::new();
+        let meal_mults = self.hunger_mana_mults().await;
         {
             let players = self.players.read().await;
             let chars = self.player_characters.read().await;
@@ -105,7 +110,8 @@ impl GameState {
                 let (Some(player), Some((_, attrs))) = (players.get(id), chars.get(id)) else {
                     continue;
                 };
-                let recalculated = data.recalculate(player, attrs.wis);
+                let (max_mult, regen_mult) = meal_mults.get(id).copied().unwrap_or((1.0, 1.0));
+                let recalculated = data.recalculate(player, attrs.wis, max_mult);
                 let before = data.mana;
                 if player.is_damageable(now_ms)
                     && now_ms.saturating_sub(player.last_combat_at) >= super::OUT_OF_COMBAT_MS
@@ -121,7 +127,10 @@ impl GameState {
                     };
                     data.mana = data
                         .mana
-                        .saturating_add(mana_regen_amount(attrs.wis, player.level) * multiplier)
+                        .saturating_add(
+                            scaled_mana(mana_regen_amount(attrs.wis, player.level), regen_mult)
+                                * multiplier,
+                        )
                         .min(data.max_mana);
                 }
                 if recalculated || before != data.mana {

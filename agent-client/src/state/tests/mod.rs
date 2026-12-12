@@ -142,6 +142,7 @@ pub(crate) fn test_player(x: f32, z: f32) -> Player {
         drank_at: 0,
         client_kind: Default::default(),
         mount: None,
+        pet: None,
         ready_at: 0,
         invulnerable: false,
         invisible: false,

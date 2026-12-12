@@ -73,6 +73,7 @@ export type ServerPlayer = {
   appearance?: CharacterAppearance
   is_official_npc: boolean
   mount?: MountKind | null
+  pet?: PetKind | null
   radiance_on?: boolean
   raging?: boolean
   floor_level: number
@@ -667,6 +668,9 @@ export type SkillId = 'fishing' | 'telepathy'
 
 /** Shared `MountKind` wire strings (`Player::mount`). */
 export type MountKind = 'horse' | 'rowboat'
+
+/** Shared `PetKind` wire strings (`Player::pet`). */
+export type PetKind = 'puppy' | 'kitten' | 'bunny'
 
 /** Shared `FishingAction` wire strings (`ClientMessage::FishingRespond`).
  *  `hook` answers a bite; the rest are held stances during the fight. */

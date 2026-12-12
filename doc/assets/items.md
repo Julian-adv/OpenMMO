@@ -195,6 +195,7 @@
     - 원화는 ChatGPT 이미지 생성 (ChatGPT Pro 20x, 2026-09-03) ![원화](../images/items/beer.png)
 - wine.glb — Meshy.ai (유료 생성, 2026-09-02, "Crimson Chalice", 소스 `assets/items/wine/Meshy_AI_Crimson_Chalice_0902170706_texture.glb`). 완전 소유권·상업 OK (characters.md License 참조). GLB를 Blender로 임포트해 높이 0.26m로 스케일 적용(0.16×0.26×0.16m), 원점=바닥 중심, 텍스처 2048²→512²로 축소, 검은 emissive 제거. 아이콘은 Cycles 직교 측면·위 각도 렌더 512²→128² (2026-09-03). items.csv 등록(drink·nutrition 120·basePrice 60, 여관 메이드의 `serve` 전용)
     - 원화는 ChatGPT 이미지 생성 (ChatGPT Pro 20x, 2026-09-03) ![원화](../images/items/wine.png)
+- 버프 요리 7종([BUFF_FOOD.md](../BUFF_FOOD.md), 2026-12-11)은 전용 모델·아이콘을 만들지 않고 jerky·inn_soup·chicken_rice·grilled_trout·cheese_wedge의 아이콘과 GLB를 임시로 함께 쓴다. 새 에셋 파일은 없다.
 - inn_soup.glb (든든한 수프) — Tripo Studio MCP `image_to_model` (Tripo Studio Max, 2026-12-02, hd v3.1-20260211, PBR, face_limit 4000, task `01a2354e-db35-7b1d-b531-2766fa861fd7`). 기록 `assets/items/inn_soup/tripo_v1/generation.json`, meshopt를 푼 소스 `tripo_v1/source.glb`. 나무 그릇에 담긴 고기·채소 수프와 나무 숟가락. `tools/blender-scripts/export_item_asset.py --size 0.30`으로 숟가락을 포함한 긴 쪽 0.30m(0.28×0.22×0.30m, chicken_rice 접시 0.35m보다 작은 한 그릇), 원점=바닥 중심, 텍스처 512² WebP, 3,914 triangles, 173KB. 아이콘은 같은 스크립트의 Cycles 렌더(`--icon-rotation -60 0 0`) 128². items.csv 등록(food·nutrition 500·basePrice 40, 상점 판매 없음 — 여관 메이드의 서빙 전용, 먹으면 잃은 경험치 회복 버프, [INN_RECOVERY.md](../INN_RECOVERY.md))
     - 원화는 Codex ImageGen (ChatGPT Pro 20x, 2026-12-02, chicken_rice 원화를 스타일 참고로 첨부, 프롬프트 `assets/items/inn_soup/concept_prompt.txt`) ![원화](../images/items/inn_soup.png)
 - jerky.glb — 2026-12-05 교체. Tripo Studio MCP (`tripo_image_to_model`, Smart Mesh `Nexus-v2.0-20260801`, triangles, `face_limit: 4000`, `pbr: true`, `texture_quality: detailed`, `delight: true`), 개인 Tripo Studio 계정 크레딧([Tripo 이용 조건](https://developers.tripo3d.ai/en/terms)). 작업 ID `01a24225-30e3-7644-8217-677911eb88f6`, 모델 ID `01a24226-12e1-7c41-b137-9fed0260169c`, 원본 4,288 triangles (`assets/items/jerky/tripo_v2/generation.json`). `tools/decode-tripo-glb.mjs`로 압축 해제 후 `assets/items/jerky/tripo_v2/arrange.py`로 바닥 4조각에 비스듬히 얹은 2조각을 더해 자연스럽게 배치하고(6,394 triangles), `export_item_asset.py --source assets/items/jerky/tripo_v2/arranged.glb --name jerky --category objects --size 0.18 --icon-rotation 35 0 42 --exposure -0.7`로 0.18×0.17×0.035m 바닥 모델(512² WebP q90, emissive 제거)과 128² 아이콘(`client/public/items/objects/jerky.png`)을 생성.
@@ -300,6 +301,11 @@
     - 재현: `blender -b --python-exit-code 1 -P tools/blender-scripts/build_horse_reins.py`.
       무게 0.5, 중첩 불가, 기본가 15000(1골드 50실버), Rica 판매. 사용 시 소모 없이 탑승·하차한다.
       말 모델은 [MAXDESIGN-3D의 Horse, CC BY 4.0](animals.md), 규칙은 [MOUNTS.md](../MOUNTS.md).
+
+- pet_puppy.png / pet_kitten.png / pet_bunny.png (펫 아이콘) — Pillow로 절차적으로 자체 제작, 2026-12-11.
+  외부 이미지·AI 생성물 없음. 프로젝트 자체 에셋으로 저장소 라이선스를 따른다.
+  512²로 그려 128² RGBA로 줄인 앉은 모습의 3/4 구도 아이콘이며 색은 게임 안 펫 모델과 같다.
+    - 재현: `python tools/build_pet_icons.py`. 바닥 모델은 없다(`worldModel` 비움). 규칙은 [PETS.md](../PETS.md).
 
 - 대물 물고기 5종(`trophy_*`)은 위 Fishing icons의 같은 어종 아이콘을 재사용한다. 새 이미지 생성 없음 (2026-09-09).
 - peddler_stall.png (Peddler's Stall 아이콘) — 새 에셋 없음. `client/public/models/objects/black_market_table.glb`를 그대로 렌더한 것이며, 원본 출처·라이선스는 [props.md](props.md)의 `black_market_table.glb` 항목을 따른다 (Meshy AI "Bottles and Scrolls", Pro 요금제, 2026-08-09 생성, 완전 소유권·상업 OK).

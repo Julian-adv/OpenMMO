@@ -3,7 +3,7 @@
   import { hungerState, grilling } from '../stores/hungerStore'
   import { visibleAbilityBuffs } from '../stores/abilityStore'
   import { formatRemaining } from '../data/debuffPresentation'
-  import { visibleDebuffs } from '../stores/debuffStore'
+  import { visibleDebuffs, visibleMealBuffs } from '../stores/debuffStore'
   import {
     HUNGER_BAND_INFO,
     formatHungerModifier,
@@ -71,6 +71,20 @@
         </div>
       {/if}
     </section>
+
+    {#each $visibleMealBuffs as meal (meal.id)}
+      <section class="effect-card meal-card" aria-label={meal.label}>
+        <span class="effect-icon">{meal.icon}</span>
+        <div>
+          <strong>{meal.label}</strong>
+          <small
+            >{meal.note} · {$t('status.remaining', {
+              time: meal.remaining,
+            })}</small
+          >
+        </div>
+      </section>
+    {/each}
 
     {#each $visibleDebuffs as debuff (debuff.id)}
       <section class="effect-card debuff-card" aria-label={debuff.label}>
@@ -311,6 +325,19 @@
 
   .debuff-card small {
     color: #a98a80;
+  }
+
+  .meal-card {
+    border: 1px solid rgba(140, 214, 140, 0.25);
+    background: rgba(70, 130, 70, 0.12);
+  }
+
+  .meal-card strong {
+    color: #c9f0c0;
+  }
+
+  .meal-card small {
+    color: #8fa98a;
   }
 
   .grilling-card {

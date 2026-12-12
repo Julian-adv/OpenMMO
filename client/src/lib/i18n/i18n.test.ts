@@ -18,6 +18,7 @@ import {
   activeDebuffs,
   resetDebuffStore,
   visibleDebuffs,
+  visibleMealBuffs,
 } from '../stores/debuffStore'
 import en from './locales/en.json'
 import ko from './locales/ko.json'
@@ -331,6 +332,32 @@ describe('message rendering', () => {
       unsubscribe()
     }
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('lists a buff dish with the buffs and keeps it out of the debuffs', () => {
+    expect(debuffPresentation('meal_might', 'ko')).toMatchObject({
+      label: '사냥꾼의 기운',
+      note: '피해 +2',
+      buff: true,
+    })
+    expect(debuffPresentation('wet', 'en').buff).toBe(false)
+    languagePreference.set('en')
+    activeDebuffs.set([
+      { id: 'meal_insight', until: Date.now() + 3_600_000 },
+      { id: 'bleed', until: Date.now() + 8_000 },
+    ])
+    const stop = [visibleDebuffs, visibleMealBuffs].map((store) =>
+      store.subscribe(() => {})
+    )
+    try {
+      expect(get(visibleDebuffs).map((d) => d.id)).toEqual(['bleed'])
+      expect(get(visibleMealBuffs)).toMatchObject([
+        { id: 'meal_insight', label: "Sage's Insight", remaining: '60m' },
+      ])
+    } finally {
+      stop.forEach((unsubscribe) => unsubscribe())
+      activeDebuffs.set([])
+    }
   })
 
   it('preserves unknown status effects and rounds localized countdowns up', () => {

@@ -394,6 +394,9 @@ export const playerHandlers: HandlerMap = {
   PlayerMountChanged(data) {
     updatePlayer(data.player_id, { mount: data.mount })
   },
+  PlayerPetChanged(data) {
+    updatePlayer(data.player_id, { pet: data.pet })
+  },
   PlayerWetToggled(data) {
     if (!isSelfPlayer(data.player_id))
       updatePlayer(data.player_id, { wet: data.wet })

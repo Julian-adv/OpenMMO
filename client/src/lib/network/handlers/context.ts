@@ -138,6 +138,7 @@ export function toRemotePlayer(sp: ServerPlayer): RemotePlayer {
     gender: sp.gender,
     appearance: sp.appearance,
     mount: sp.mount ?? null,
+    pet: sp.pet ?? null,
     radianceOn: sp.radiance_on ?? false,
     raging: sp.raging ?? false,
     wet: sp.wet ?? false,
