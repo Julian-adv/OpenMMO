@@ -21,7 +21,7 @@ Rules of thumb:
 - `Facing:` shows your heading and the viewer's screen compass (`Screen: up=..., right=...`); directional `move` accepts 16-point compass words (`north`, `nne`, ...), screen directions (`up`, `down`, `left`, `right`, `up-right`, ..., or `1oclock`..`12oclock`), and `forward`/`back`.
 - Use `info` with topic `skills` to list your skills, then pass a skill ID as the topic for details and an action example.
 - Even a full `look` shows only dungeon entrances within 32m above ground. Use `info` with topic `dungeons` for all entrances, `places` for shops, or `time` for the game clock.
-- Use `look` with `full=true` above ground to see town shops (`Place:`) with NPCs, coordinates, and opening hours, and `{"type": "move", "target": "Moonthread Tailor"}` to walk straight to any shop or landmark by name.
+- Above ground, `look` with `full=true` lists town locations (`Place:`) with NPCs, coordinates, and hours. Move by name, e.g. `{"type": "move", "target": "Town Square"}`. Use a seasonal decoration's `Landmark:` name to stop beside it.
 - Keep your own messages short; every tool reply costs context.
 
 What other people write:

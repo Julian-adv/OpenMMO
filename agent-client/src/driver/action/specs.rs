@@ -183,6 +183,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   Move by name using info (places or dungeons). Places marked with an entrance
   stop you outside the door. Target a visible character by name to approach them.
   {"type": "move", "target": "Moonthread Tailor"}
+  Use "Town Square" for the square. Use a Landmark name from look to stop beside it:
+  {"type": "move", "target": "Christmas Tree"}
   To a place, using exact coordinates from the world state:
   {"type": "move", "x": 10.0, "z": -5.0}
   Coordinates are taken on the floor you stand on; add "floor" for another

@@ -33,6 +33,7 @@ pub struct WorldCache {
     dungeon_revisions: HashMap<String, u64>,
     dungeon_cached: HashSet<String>,
     fetched_furniture_regions: HashSet<(i32, i32)>,
+    pub(super) landmarks: Vec<landmarks::Landmark>,
     /// Static placements used to resolve furniture interactions.
     furniture_placements: HashMap<(i32, i32), Vec<FurniturePlacement>>,
     /// Open `swingDoor` objects by (region x, region z, placement id).
@@ -98,6 +99,7 @@ impl WorldCache {
                 &furniture::region_cache_key(region.0, region.1),
             );
         }
+        self.landmarks.clear();
         self.furniture_placements.clear();
         self.fetched_furniture_regions.clear();
         self.object_doors.clear();
@@ -263,6 +265,7 @@ impl WorldCache {
             dungeon_revisions: HashMap::new(),
             dungeon_cached: HashSet::new(),
             fetched_furniture_regions: HashSet::new(),
+            landmarks: Vec::new(),
             furniture_placements: HashMap::new(),
             object_doors: HashSet::new(),
             fence_views: HashMap::new(),
@@ -691,6 +694,7 @@ impl WorldCache {
 
     /// `ObjectRegionsChanged`: these regions are fetched again.
     pub fn forget_furniture_regions(&mut self, regions: &[(i32, i32)]) {
+        self.landmarks.retain(|l| !regions.contains(&l.region));
         for region in regions {
             self.fetched_furniture_regions.remove(region);
         }
@@ -701,7 +705,12 @@ impl WorldCache {
     /// `passability_set_furniture` (same `furniture:rx,rz` key + shared
     /// `furniture` resolution). Empty/non-solid regions clear the entry.
     pub fn sync_furniture(&mut self, rx: i32, rz: i32, mut placements: Vec<FurniturePlacement>) {
+        let region = (rx, rz);
+        self.landmarks.retain(|l| l.region != region);
         for p in &mut placements {
+            if let Some(landmark) = landmarks::Landmark::new(region, p) {
+                self.landmarks.push(landmark);
+            }
             p.open_doors = self
                 .object_doors
                 .iter()
@@ -712,7 +721,7 @@ impl WorldCache {
         }
         let key = furniture::region_cache_key(rx, rz);
         furniture::sync_passability(&mut self.passability_cache, &key, &placements);
-        self.furniture_placements.insert((rx, rz), placements);
+        self.furniture_placements.insert(region, placements);
     }
 
     pub fn is_door_open(&self, door: &DoorId) -> bool {

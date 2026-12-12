@@ -909,6 +909,7 @@ impl SharedState {
         let Some(p) = self.self_player.as_ref() else {
             return;
         };
+        self.push_landmarks(lines, &p.position);
         let mut ordered: Vec<(f32, &crate::town_places::TownPlace)> = crate::town_places::all()
             .iter()
             .map(|place| {

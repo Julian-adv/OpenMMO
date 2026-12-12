@@ -211,6 +211,7 @@ mod family_chest;
 mod fishing;
 pub(crate) use family_chest::EstateChestKind;
 mod inventory;
+mod landmarks;
 mod mail;
 pub use mail::refusal_text as mail_refusal_text;
 mod movement;

@@ -219,6 +219,29 @@ static TOWN_PLACES: &[TownPlace] = &[
         ],
     },
     TownPlace {
+        id: "town_square",
+        name: "Aldermark Town Square",
+        npc: "Signe",
+        summary: "town square & music",
+        x: -1470.0,
+        z: 4750.9,
+        entrance: None,
+        floor: 0,
+        hours: "24h",
+        aliases: &[
+            "Square",
+            "Town Square",
+            "Aldermark Square",
+            "Plaza",
+            "Signe",
+            "시그네",
+            "광장",
+            "마을 광장",
+            "앨더마크 광장",
+            "앨더마크 마을 광장",
+        ],
+    },
+    TownPlace {
         id: "riverbank",
         name: "Tobin's Riverbank",
         npc: "Tobin",
@@ -380,6 +403,10 @@ mod tests {
             (
                 "guard_station",
                 include_str!("../data/npcs/karl/schedule.json"),
+            ),
+            (
+                "town_square",
+                include_str!("../data/npcs/signe/schedule.json"),
             ),
             (
                 "riverbank",

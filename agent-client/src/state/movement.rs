@@ -154,7 +154,8 @@ impl SharedState {
             });
         }
 
-        Err(self.unknown_target(asked))
+        self.landmark_target(asked)
+            .ok_or_else(|| self.unknown_target(asked))
     }
 
     /// Ids and distances of the monsters in sight of a given type, nearest
