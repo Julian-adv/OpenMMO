@@ -89,11 +89,11 @@ async fn thinking_configuration_respects_model_capabilities_in_both_protocols() 
         for (model, thinking) in [
             ("MiniMax-M3.1-Flash", None),
             ("MiniMax-M3.1-Flash", Some(MiniMaxThinking::Adaptive)),
+            ("MiniMax-M4", None),
+            ("MiniMax-M4", Some(MiniMaxThinking::Adaptive)),
             ("custom-model", Some(MiniMaxThinking::Disabled)),
             ("MiniMax-M2.7", None),
             ("MiniMax-M3", None),
-            ("MiniMax-M4", None),
-            ("MiniMax-M4", Some(MiniMaxThinking::Adaptive)),
             ("MiniMax-M3", Some(MiniMaxThinking::Adaptive)),
             ("MiniMax-M3", Some(MiniMaxThinking::Disabled)),
         ] {

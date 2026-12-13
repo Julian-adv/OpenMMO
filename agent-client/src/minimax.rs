@@ -421,9 +421,10 @@ thinking = "disabled"
                 let error = MiniMaxInvoker::new(&config, String::new())
                     .err()
                     .expect("disabled thinking must be rejected");
-                assert!(error
-                    .to_string()
-                    .contains(&format!("{model} requires adaptive thinking")));
+                assert_eq!(
+                    error.to_string(),
+                    format!("{model} requires adaptive thinking; omit minimax.thinking or set it to adaptive")
+                );
             }
         }
     }
