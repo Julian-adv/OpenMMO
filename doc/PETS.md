@@ -41,4 +41,4 @@
 - agent-client 설정에 `config.toml.example`의 `pet_keeper` 항목을 등록한다. 계정은 `npc_pet_keeper`다.
 - 서버 시작 시 SQLite의 `character_pets` 테이블을 만든다. 교감·입양·위탁 상태는 변경할 때마다 저장하며 접속 시 동행을 복원한다.
 - 보호소 정보는 본인에게만 보낸다. 주변에는 동행 중인 펫의 종류와 이름만 전송한다.
-- [임시 모델](assets/animals.md)과 [보호소 아이콘](assets/items.md)은 클라이언트에서 표시한다.
+- [동물 모델](assets/animals.md)과 [보호소 아이콘](assets/items.md)은 클라이언트에서 표시한다.

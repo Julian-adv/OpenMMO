@@ -1,4 +1,4 @@
-"""Draws the pet item icons (doc/assets/items.md). Run from the repo root."""
+"""Draws the kitten and bunny shelter icons (doc/assets/items.md). Run from the repo root."""
 
 from pathlib import Path
 
@@ -10,7 +10,6 @@ OUT = Path("client/public/items/objects")
 DARK = "#231c1a"
 
 PETS = {
-    "pet_puppy": {"fur": "#c58a4c", "accent": "#f2e3c6", "inner": "#8a5a2c", "ears": "floppy"},
     "pet_kitten": {"fur": "#8c9098", "accent": "#f3f1ec", "inner": "#e7a9b0", "ears": "pointed"},
     "pet_bunny": {"fur": "#efe9df", "accent": "#ffffff", "inner": "#eeb3bb", "ears": "long"},
 }

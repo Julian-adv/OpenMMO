@@ -69,10 +69,26 @@ GLB에는 중복 걷기를 제외한 원본 5개와 파생 좌회전 2개, 총 7
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 OnlineRPG용으로 크기·재질을 조정하고, 애니메이션을 분할하고, 기승점을 추가했다.
 
-## Pets (강아지·고양이·토끼)
+## 강아지
 
-- 모델 파일 없음. `client/src/lib/utils/petCompanion.ts`가 three.js 기본 도형으로 실행 중에 만든다(2026-12-11).
-  외부 모델·텍스처·AI 생성물이 없으며 저장소 라이선스를 따른다.
-- 머리 끝 높이 0.85m로 맞춘다. 텍스처 없는 `MeshStandardMaterial`(roughness 0.9), 발광 없음, 그림자를 드리운다.
-- 걷기·꼬리 흔들기·깡충 뛰기는 코드로 움직인다. 리깅된 GLB로 교체하면 이 항목에 출처와 라이선스를 적는다.
-- 게임 규칙: [PETS.md](../PETS.md). 아이콘 출처는 [items.md](items.md).
+- 동물 보호소와 동행에 쓰는 스패니얼 믹스. 원화 `assets/pets/puppy/concept.png`는 2026-12-13 ChatGPT Pro 20x의 ImageGen으로 생성했다. 갈색 귀, 이마에서 주둥이로 이어지는 흰 무늬, 청록색 목줄과 황동 별 장식을 기준으로 삼았다.
+- 메시, 털 텍스처, 리그, 애니메이션은 프로젝트에서 자체 제작했다. 외부 모델이나 모션은 쓰지 않았다. 저장소 라이선스를 따른다.
+- Blender 5.2 LTS 원본 `assets/pets/puppy/puppy.blend`에 1024² 털 텍스처를 포함했다. 리그를 다시 만들 때는 같은 폴더의 메시·UV 데이터 `coat.npz`와 털 텍스처 `coat.png`를 함께 쓴다.
+- 게임 모델 `client/public/models/pets/puppy.glb`는 폭 0.276m, 높이 0.642m, 길이 0.740m다. 원점은 지면, 전방은 +Z, 스케일은 1이다. WebP 털 텍스처와 눈·코·장식의 정점 색상을 쓴다.
+- 메시 2개, 본 19개, 삼각형 총 11,484개. 몸과 털 8,170개, 표정과 장식 3,314개다. 얼굴 앞쪽 영역(삼각형 중심의 높이 0.4m 초과, Z 0.2m 초과, 좌우 0.09m 이내)에 3,651개를 배정했다.
+- 30fps 기준 `idle` 96프레임, `walk` 24프레임, `run` 14프레임, `fetch` 18프레임이다. 클라이언트는 하나의 GLB를 캐시하고 개체별로 골격과 동작을 제어한다.
+- 세 방향 원화와 Blender 렌더를 비교해 눈과 목줄 위치를 수정했다. 앞발과 주둥이가 겹치던 줍기 자세를 조정했다. 브라우저에서 게임 로더로 GLB를 불러와 네 동작과 전환을 확인했다.
+
+저장소 루트에서 다음 순서로 재생성한다.
+
+```sh
+uv pip install --python .venv/bin/python numpy scipy scikit-image fast-simplification xatlas Pillow
+.venv/bin/python tools/blender-scripts/puppy_mesh.py
+blender -b --python-exit-code 1 -P tools/blender-scripts/puppy_rig.py
+```
+
+## 고양이와 토끼
+
+`client/src/lib/utils/petCompanion.ts`가 Three.js 기본 도형으로 0.85m 높이의 모델을 만든다. 걷기와 꼬리 움직임, 뜀뛰기는 코드로 제어한다. 2026-12-11 자체 제작했으며 저장소 라이선스를 따른다. 강아지의 이전 도형 모델은 GLB 로드 실패 시에만 표시한다.
+
+[게임 규칙](../PETS.md)과 [보호소 아이콘](items.md)도 참고한다.

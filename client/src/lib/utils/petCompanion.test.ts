@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { existsSync } from 'node:fs'
+import { loadHeadlessGlb } from './headless-glb.fixture'
+import { PUPPY_PATH, PuppyModel } from './puppyModel'
+import * as cache from './gltfCache'
+import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { PET_HEIGHT, PetCompanion, petRestPoint } from './petCompanion'
+import { PetCompanion, petRestPoint } from './petCompanion'
 
 const KINDS = ['puppy', 'kitten', 'bunny'] as const
+
+const hasPuppyModel = existsSync('public' + PUPPY_PATH)
 
 function run(pet: PetCompanion, owner: THREE.Vector3, seconds: number) {
   for (let t = 0; t < seconds; t += 1 / 60) pet.update(1 / 60, owner, 0, true)
@@ -13,13 +19,19 @@ function gap(pet: PetCompanion, to: { x: number; z: number }) {
 }
 
 describe('pet companion', () => {
-  it('stands about half a character tall', () => {
+  vi.spyOn(cache, 'loadGLB').mockImplementation(async (url) =>
+    loadHeadlessGlb(url)
+  )
+  it('uses the intended height of each species', async () => {
     for (const kind of KINDS) {
       const pet = new PetCompanion(kind)
+      await pet.ready
+      if (kind === 'puppy' && hasPuppyModel)
+        expect(pet.root.getObjectByName('Head')).toBeInstanceOf(THREE.Bone)
       pet.root.updateMatrixWorld(true)
       const box = new THREE.Box3().setFromObject(pet.root)
-      expect(box.max.y).toBeGreaterThan(PET_HEIGHT * 0.9)
-      expect(box.max.y).toBeLessThan(PET_HEIGHT * 1.1)
+      expect(box.max.y).toBeGreaterThan(pet.height * 0.9)
+      expect(box.max.y).toBeLessThan(pet.height * 1.1)
       expect(box.min.y).toBeGreaterThan(-0.02)
       pet.dispose()
     }
@@ -62,8 +74,9 @@ describe('pet companion', () => {
     expect(pet.root.position.y).toBe(30)
   })
 
-  it('dashes to fetched loot and returns', () => {
+  it('dashes to fetched loot and returns', async () => {
     const pet = new PetCompanion('puppy')
+    await pet.ready
     const owner = new THREE.Vector3(0, 0, 0)
     pet.update(1 / 60, owner, 0, true)
     pet.fetch(5, 0)
@@ -78,8 +91,9 @@ describe('pet companion', () => {
     expect(gap(pet, owner)).toBeLessThan(1.8)
   })
 
-  it("returns to its side after fetching loot at the owner's feet", () => {
+  it("returns to its side after fetching loot at the owner's feet", async () => {
     const pet = new PetCompanion('puppy')
+    await pet.ready
     const owner = new THREE.Vector3()
     pet.update(1 / 60, owner, 0, true)
     const start = pet.root.position.clone()
@@ -93,4 +107,38 @@ describe('pet companion', () => {
     pet.update(1 / 60, new THREE.Vector3(), 0, false)
     expect(pet.root.visible).toBe(false)
   })
+})
+
+it.skipIf(!hasPuppyModel)(
+  'loads an independently posed puppy from the cached rig',
+  async () => {
+    const gltf = await loadHeadlessGlb(PUPPY_PATH)
+    expect(gltf.animations.map((a) => a.name).sort()).toEqual([
+      'fetch',
+      'idle',
+      'run',
+      'walk',
+    ])
+    const a = new PuppyModel(gltf)
+    const b = new PuppyModel(gltf)
+    const head = a.root.getObjectByName('Head')!
+    const rest = b.root.getObjectByName('Head')!
+    expect(head).not.toBe(rest)
+    a.pickUp()
+    a.update(0.26, 0)
+    expect(head.getWorldPosition(new THREE.Vector3()).y).toBeLessThan(
+      rest.getWorldPosition(new THREE.Vector3()).y - 0.12
+    )
+    a.update(0.28, 0)
+    expect(a.pickingUp).toBe(false)
+    a.dispose()
+    b.dispose()
+  }
+)
+
+it('does not attach a late model to a dismissed companion', async () => {
+  const puppy = new PetCompanion('puppy')
+  puppy.dispose()
+  await puppy.ready
+  expect(puppy.root.children).toHaveLength(0)
 })

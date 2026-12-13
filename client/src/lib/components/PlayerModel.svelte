@@ -2155,7 +2155,7 @@
     if (petLabel && petCompanion && camera) {
       petLabel.visible = petCompanion.root.visible
       petLabel.position.copy(petCompanion.root.position)
-      petLabel.position.y += 1.04
+      petLabel.position.y += petCompanion.height + 0.19
       petLabel.quaternion.copy(camera.quaternion)
     }
     if (boatWater && camera) {

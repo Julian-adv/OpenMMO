@@ -1,16 +1,4 @@
-"""Shared icon recipe for the item icons rendered from Blender.
-
-Every icon in client/public/items is the same shot: the subject framed edge to
-edge under an orthographic camera looking down -Z, lit by area lamps, rendered
-in Cycles at 512² and downscaled to the 128² the game loads. Only the subject,
-its pose and its lights differ, so those are the arguments.
-
-Import it from a `-b -P` script:
-
-    import importlib.util, os, sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from icon_render import add_light, render_icon
-"""
+"""Shared Blender lighting, framing and icon export."""
 
 import bpy
 from mathutils import Vector
@@ -116,11 +104,13 @@ def render_icon(objects, out_path, pivot_rotation, margin=1.04) -> None:
     scene.render.resolution_x = scene.render.resolution_y = RENDER_SIZE
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
-    scene.render.filepath = out_path
+    save_icon(out_path)
+
+
+def save_icon(out_path):
+    bpy.context.scene.render.filepath = out_path
     bpy.ops.render.render(write_still=True)
 
-    # Render large and downscale here so a re-render reproduces the shipped
-    # file rather than needing a second tool.
     img = bpy.data.images.load(out_path, check_existing=False)
     img.scale(ICON_SIZE, ICON_SIZE)
     img.file_format = "PNG"
