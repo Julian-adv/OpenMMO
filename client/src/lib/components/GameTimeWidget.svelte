@@ -31,7 +31,7 @@
   import { MathUtils } from 'three'
   import { locale, t } from '../i18n'
   import { placeName } from '../i18n/places'
-  import { DUNGEON_ENTRANCES } from '../data/dungeonDefs'
+  import { getDungeonEntrance } from '../data/dungeonDefs'
   import { formatCalendarDate } from '../data/gameCalendar'
   import { calendarShown } from '../stores/inventoryStore'
   import {
@@ -337,10 +337,7 @@
     )
   })
 
-  const dungeonName = $derived.by(() => {
-    const entrance = DUNGEON_ENTRANCES.find((e) => e.id === $currentDungeonId)
-    return entrance ? placeName(entrance.id, entrance.name, $locale) : ''
-  })
+  const dungeon = $derived(getDungeonEntrance($currentDungeonId))
 </script>
 
 <div class="time-widget" class:compact={!$calendarShown}>
@@ -355,8 +352,10 @@
       <img class="horizon dungeon" src="/icons/horizon-dungeon.png" alt="" />
       <span class="dungeon-floor">
         {$currentDungeonDepth}
-        {#if dungeonName}
-          <span class="dungeon-name">{dungeonName}</span>
+        {#if dungeon}
+          <span class="dungeon-name">
+            {placeName(dungeon.id, dungeon.name, $locale)}
+          </span>
         {/if}
       </span>
     {:else}

@@ -23,6 +23,11 @@ export interface DungeonEntranceDef {
   layoutStyle?: string
 }
 
-export const DUNGEON_ENTRANCES: DungeonEntranceDef[] = Object.values(
-  dungeonsJson as Record<string, DungeonEntranceDef>
-)
+const entrancesById: Record<string, DungeonEntranceDef> = dungeonsJson
+export const DUNGEON_ENTRANCES = Object.values(entrancesById)
+
+export function getDungeonEntrance(id: string | null) {
+  return id !== null && Object.hasOwn(entrancesById, id)
+    ? entrancesById[id]
+    : undefined
+}

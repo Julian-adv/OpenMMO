@@ -35,7 +35,11 @@ import {
   dungeonPropsResetRevision,
   dungeonPropsRevision,
 } from '../stores/dungeonStore'
-import { DUNGEON_ENTRANCES, type DungeonEntranceDef } from '../data/dungeonDefs'
+import {
+  DUNGEON_ENTRANCES,
+  getDungeonEntrance,
+  type DungeonEntranceDef,
+} from '../data/dungeonDefs'
 import { shortestWrappedDeltaX } from '../terrain/world-wrap'
 import type { DungeonWall } from '../utils/dungeon-geo-constants'
 import { shaftRect } from '../utils/dungeon-shaft'
@@ -1046,7 +1050,7 @@ class DungeonManager {
     if (isOpen === null) this.doorSubjects.delete(key)
     else this.doorSubjects.set(key, { entranceId, depth, doorId, open: isOpen })
     if (isOpen !== null && entranceId !== this.id) {
-      const entry = DUNGEON_ENTRANCES.find((entry) => entry.id === entranceId)
+      const entry = getDungeonEntrance(entranceId)
       if (entry) this.enter(entry.id, entry)
     }
     this.applyDoorToggle(entranceId, depth, doorId, isOpen ?? false)
@@ -1073,7 +1077,7 @@ class DungeonManager {
       })
     else this.propSubjects.delete(key)
     if (active && entranceId !== this.id) {
-      const entry = DUNGEON_ENTRANCES.find((entry) => entry.id === entranceId)
+      const entry = getDungeonEntrance(entranceId)
       if (entry) this.enter(entry.id, entry)
     }
     if (entranceId !== this.id) return
