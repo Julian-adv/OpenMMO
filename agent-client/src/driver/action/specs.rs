@@ -906,7 +906,7 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         aliases: &["serve_meal", "bring_food"],
         doc: r#"- A seated guest ordered food — fetch it from the kitchen
   and set it on the table in front of them. You walk the round trip
-  yourself, no move action needed; say something when it lands. The
+  yourself. Leave the plate quietly when it lands. The
   kitchen's plates: sages_banquet (players only, 0.5 gold paid to Brigid after eating), chicken_rice, chicken_curry, fried_rice,
   vegetable_rice; also bread, cheese, jerky, apple. Drinks: beer, wine.
   One serve per item — a meal and a drink ordered together are two serve

@@ -63,7 +63,7 @@
     "assets/items/valkyrie_boots/fitted_v1/body-occlusion.json": "e5fd12be641d3917f5f152681d25f310bfd7351989605636d6e0530cb75d664c",
     "assets/items/valkyrie_gloves/fitted_v3/body-occlusion.json": "2e67e4b201465d13889f5b6ea64aecfde8e63a2c347074e172c1c4c944a22448",
     "assets/items/valkyrie_helmet/fitted_v2/body-occlusion.json": "319a3f4848040f2cef370435ca95acbbdfa968c8d9544710391860dee620a7a2",
-    "client/src/lib/utils/femaleCharacter.ts": "c7911deb5f3bc90291efe38a4a3385849243f98374b8454c97346dc1b7ab066b",
+    "client/src/lib/utils/femaleCharacter.ts": "e7a5d19500f39149e1b566f3eb6c20fd89ce9c866ccab542775de7635059ab16",
     "assets/items/female_caveman_top/tripo_v1/fitted_v7/top_female_caveman.glb": "e447242db6e34cb2ab8b0f67cbb621f4dee14ad036dfee7f193be4f80a78f23f",
     "assets/items/female_caveman_top/tripo_v1/fitted_v7/body-occlusion.json": "95494be44e0f651739bf853c24e783172338fab0dcf2cd79c7a3361195c7dd9f",
     "assets/items/female_caveman_bottom/tripo_v1/fitted_v9/bottom_female_caveman.glb": "ce641e30dcebe965a0c4aac09a5e233c5887d0aa81be2218875bf3866819b6f9",
@@ -190,7 +190,13 @@
     "assets/items/female_manager_outfit/bottom/fitted_v1/bottom_female_manager.glb": "b7b7fc5fe95f4ca66728208534c2d21a074021fba240adda15622df6df2da2bc",
     "assets/items/female_manager_outfit/boots/fitted_v1/boots_female_manager.glb": "4982a832c1ef7676a95962092a676d230ae37d8b3754695480b6c4b75894f19f",
     "assets/items/female_manager_outfit/bottom/fitted_v1/body-occlusion.json": "76dd0dce9193b56d244fb34e99c33579fdb7818521b98743889de239ce7ed6aa",
-    "assets/items/female_manager_outfit/boots/fitted_v1/body-occlusion.json": "53422127e787588d181baa1d38b0bff5270d99be11580586ef21a1ebd5fbace0"
+    "assets/items/female_manager_outfit/boots/fitted_v1/body-occlusion.json": "53422127e787588d181baa1d38b0bff5270d99be11580586ef21a1ebd5fbace0",
+    "assets/items/female_innkeeper_outfit/top/fitted_v1/top_female_innkeeper.glb": "8d74674471e9b821e460503a98a9bf7585e0baf79a3b3cedc32063c2627ee0de",
+    "assets/items/female_innkeeper_outfit/top/fitted_v1/body-occlusion.json": "08c5b6cece13e491da3e5cf31744c7324bc774f890f5ca3449998fd9514b9bc5",
+    "assets/items/female_innkeeper_outfit/bottom/fitted_v1/bottom_female_innkeeper.glb": "920a7074c62a028e4c54afc03855cdaece5b20d2cc0740f848088da8b7a2c99a",
+    "assets/items/female_innkeeper_outfit/boots/fitted_v1/boots_female_innkeeper.glb": "e74f2d5fd95a864d893bbfc9630f6796ae557a0fc11dd771090d042c691949bd",
+    "assets/items/female_innkeeper_outfit/bottom/fitted_v1/body-occlusion.json": "50220bcd0e551eb4c42173066e75ef35015c0262f0bf7b560e9a9bced5a06515",
+    "assets/items/female_innkeeper_outfit/boots/fitted_v1/body-occlusion.json": "5f47353b1838ed22a30fcd737db2c92ec9428bc929765bc5c382ce533884f953"
   },
   "outputs": {
     "client/public/models/characters/modular_female/base.glb": "21127d9b271f2594f773408d3dd2852fdc98c306e19160f1b25b57cae037615c",
@@ -291,7 +297,10 @@
     "client/public/models/characters/modular_female/animations/spear.glb": "5fc9401420d38ef3fd42c578141bd4b725b5351ed873914c4e17a38fd3eac245",
     "client/public/models/characters/modular_female/animations/cart_push.glb": "f4f7c04a738c1b8d6e95f1490f16042043ca326377b8bde50bd1074eef038c00",
     "client/public/models/characters/modular_female/animations/snow_dig.glb": "1cb33f3ba71827618c4da649db7bef5ee95257478626fa6806a9e0290a3d880e",
-    "client/public/models/characters/modular_female/animations/war_horn.glb": "61a81bf3f6fef2cd1bd62bd1fc8c4c19b8d72701a379a7cd5ff4872dd0e48e3d"
+    "client/public/models/characters/modular_female/animations/war_horn.glb": "61a81bf3f6fef2cd1bd62bd1fc8c4c19b8d72701a379a7cd5ff4872dd0e48e3d",
+    "client/public/models/characters/modular_female/innkeeper_top.glb": "af61638ba52fd10045b773380538602d93214d063fc2b87bca443a6203f3f1d6",
+    "client/public/models/characters/modular_female/innkeeper_bottom.glb": "807abfc9cace8cb25c1658d4c92f98337c2b5d64362016aaa4a4b2994198606a",
+    "client/public/models/characters/modular_female/innkeeper_boots.glb": "fde151030b807ffd0d29ccb0899e897067eb96a2e2bc740ee46b276b0d8ae401"
   },
   "underwear_weight_patch": {
     "date": "2026-10-15",

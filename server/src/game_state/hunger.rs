@@ -20,6 +20,7 @@ use tokio::time::Instant;
 pub(crate) struct HungerData {
     pub satiation: u32,
     pub inn_bill: i64,
+    pub(super) inn_order: Option<super::meal::InnOrder>,
     pub(super) inn_visit: super::inn_bill::InnVisit,
     pub debuffs: Vec<super::debuff::ActiveDebuff>,
     pub rain_exposure_secs: f32,
@@ -100,6 +101,7 @@ impl super::GameState {
             HungerData {
                 satiation,
                 inn_bill: 0,
+                inn_order: None,
                 inn_visit: super::inn_bill::InnVisit::Outside,
                 debuffs: Vec::new(),
                 rain_exposure_secs: 0.0,

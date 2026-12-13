@@ -24,4 +24,4 @@ fenna,Fenna,maid,,,,,,maid_helmet;navy_maid_top;navy_maid_pants;navy_maid_boots,
 willem,Willem,knight,,,,,,steel_longsword;raven_shield;iron_helmet;breastplate;plate_greaves;iron_boots;iron_gauntlets,빌렘,true,15,150,,,true,true,,,,,,crop,#4a3525,male,,,,mercenary,5000
 cora,Cora,barbarian,,,,,,great_sword;worn_barbarian_helmet;breastplate;plate_greaves;plate_boots;plate_gauntlets,코라,true,25,270,,,true,true,,,,,,ponytail,#8b2d24,female,,,,mercenary,15000
 alric,Alric,priest,,,,,,morningstar;earth_shield;helm_of_brilliance;breastplate;plate_greaves;plate_boots;plate_gauntlets;wool_cape,알릭,true,35,290,,,true,true,,,,,,wavy_bone,#c7c1b8,male,,,,mercenary,30000
-chef,Brigid,merchant,,,,,,shopkeeper_top;shopkeeper_pants;shopkeeper_boots,브리지드,true,,,,,,,,,,,,bob,#7a4a2b,female,,,,,
+chef,Brigid,merchant,,,,,,innkeeper_top;innkeeper_pants;innkeeper_boots,브리지드,true,,,,,,,,,,,,bob,#7a4a2b,female,,,,,

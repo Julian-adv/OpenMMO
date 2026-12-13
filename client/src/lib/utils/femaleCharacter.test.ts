@@ -504,6 +504,7 @@ describe('female modular starter outfits', () => {
         const bard = item.worldModel?.startsWith('armor/bard_')
         const ceremony = item.worldModel?.startsWith('armor/ceremony_')
         const shopkeeper = item.worldModel?.startsWith('armor/shopkeeper_')
+        const innkeeper = item.worldModel?.startsWith('armor/innkeeper_')
         const guard =
           id === 'chain_mail' || item.worldModel?.startsWith('armor/guard_')
         const maid = item.worldModel?.startsWith('armor/maid_')
@@ -524,6 +525,7 @@ describe('female modular starter outfits', () => {
             [maid, `maid_${part}`, part],
             [guard, `guard_${part}`, part],
             [shopkeeper, `shopkeeper_${part}`, part],
+            [innkeeper, `innkeeper_${part}`, part],
             [ceremony, `ceremony_${part}`, part],
             [bard, `bard_${part}`, part],
             [priest, `priest_${part}`, part],

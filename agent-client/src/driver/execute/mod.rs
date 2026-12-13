@@ -236,11 +236,37 @@ pub(in crate::driver) async fn handle_response(
 
 pub(in crate::driver) async fn run_turn(
     state: &Arc<Mutex<SharedState>>,
-    agent_resp: ParsedTurn,
+    mut agent_resp: ParsedTurn,
     memory_file: &Option<String>,
     favor_file: &Option<String>,
     skip_movement: bool,
 ) -> Option<(String, Option<bool>)> {
+    // Validate before a paired "say" can promise a meal.
+    if agent_resp
+        .actions
+        .iter()
+        .any(|a| matches!(a, AgentAction::Serve { .. }))
+    {
+        let mut s = state.lock().await;
+        let mut rejected = false;
+        agent_resp.actions.retain(|action| {
+            if let AgentAction::Serve { player, dish } = action {
+                if crate::item_defs::resolve_dish(dish)
+                    == Some(onlinerpg_shared::meal::SAGES_BANQUET)
+                    && !s.take_banquet_request(player)
+                {
+                    rejected = true;
+                    return false;
+                }
+            }
+            true
+        });
+        if rejected {
+            agent_resp
+                .actions
+                .retain(|a| !matches!(a, AgentAction::Say { .. }));
+        }
+    }
     if !agent_resp.errors.is_empty() {
         let mut s = state.lock().await;
         for err in &agent_resp.errors {

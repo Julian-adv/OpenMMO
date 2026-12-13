@@ -1,3 +1,4 @@
+import { npcNameById } from '../../data/traderDefs'
 import { translate } from '../../i18n'
 import { get } from 'svelte/store'
 import { watchMode } from '../../stores/watchStore'
@@ -159,6 +160,19 @@ export const economyHandlers: HandlerMap = {
   },
   GroundItemClaimEnded(data) {
     groundItemManager.endClaim(data.instance_id)
+  },
+  InnBill(data) {
+    shopSession.set({
+      innBill: Number(data.amount),
+      merchantPlayerId: data.npc_player_id,
+      merchantName: npcNameById('chef'),
+      catalog: [],
+      sellRatePercent: 0,
+      priceIndexPercent: 100,
+      wishlist: [],
+      stock: [],
+      buyback: [],
+    })
   },
   ShopState(data) {
     const session = {

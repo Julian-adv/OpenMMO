@@ -1819,9 +1819,9 @@
     )
   }
 
-  function payInnBill(intent: Extract<ClickIntent, { type: 'interact_npc' }>) {
+  function viewInnBill(intent: Extract<ClickIntent, { type: 'interact_npc' }>) {
     approachAndAct({ position: intent.position, ...NPC_TRADE_APPROACH }, () =>
-      networkManager.sendPayInnBill(intent.playerId)
+      networkManager.sendViewInnBill(intent.playerId)
     )
   }
 
@@ -2227,7 +2227,7 @@
         if (npc.name === npcNameById('chef')) {
           entries.push({
             label: translate('trade.payInnBill'),
-            action: () => payInnBill(intent),
+            action: () => viewInnBill(intent),
           })
         }
         if (caps.trade) {
@@ -2496,7 +2496,7 @@
         }
         const caps = getNpcCapabilities(npc.name)
         if (npc.name === npcNameById('chef')) {
-          payInnBill(intent)
+          viewInnBill(intent)
           return
         }
         if (caps.defaultAction === 'trade') {

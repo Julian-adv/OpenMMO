@@ -1623,6 +1623,16 @@ pub enum ClientMessage {
         contract_id: i64,
         stance: crate::mercenary::MercenaryStance,
     },
+    OrderInnMeal {
+        npc_player_id: PlayerId,
+    },
+    DeliverInnMeal {
+        guest_id: PlayerId,
+        order_id: u64,
+    },
+    ViewInnBill {
+        npc_player_id: PlayerId,
+    },
     PayInnBill {
         npc_player_id: PlayerId,
     },
@@ -1740,6 +1750,8 @@ impl ClientMessage {
             | OpenStall { .. }
             | BuyFromStall { .. }
             | SellToStall { .. }
+            | OrderInnMeal { .. }
+            | DeliverInnMeal { .. }
             | ServeMeal { .. }
             | EatMeal { .. }
             | OpenShop { .. }
@@ -3306,6 +3318,16 @@ pub enum ServerMessage {
         item_id: u64,
         record: Option<EstateTrophyRecord>,
     },
+    InnBill {
+        npc_player_id: PlayerId,
+        amount: i64,
+    },
+    InnMealOrdered {
+        guest_id: PlayerId,
+        guest_name: String,
+        seat_object_id: u32,
+        order_id: u64,
+    },
 }
 
 pub use crate::entity::PlayerId;
@@ -3631,6 +3653,8 @@ impl ServerMessage {
             | Self::HouseDemolitionResult { .. }
             | Self::InventoryState { .. }
             | Self::InventoryUpdated { .. }
+            | Self::InnBill { .. }
+            | Self::InnMealOrdered { .. }
             | Self::ShopState { .. }
             | Self::GoldUpdate { .. }
             | Self::EffectiveStatsUpdated { .. }

@@ -40,6 +40,7 @@ type Style =
   | 'bard'
   | 'ceremony'
   | 'shopkeeper'
+  | 'innkeeper'
   | 'guard'
   | 'maid'
   | 'pink_maid'
@@ -57,6 +58,7 @@ const prefixes: Record<Style, string> = {
   bard: 'bard_',
   ceremony: 'ceremony_',
   shopkeeper: 'shopkeeper_',
+  innkeeper: 'innkeeper_',
   guard: 'guard_',
   maid: 'maid_',
   pink_maid: 'pink_maid_',
@@ -70,6 +72,7 @@ const NO_HELMET_STYLES = [
   'caveman',
   'ranger',
   'shopkeeper',
+  'innkeeper',
   'pink_maid',
   'navy_maid',
   'manager',
@@ -130,6 +133,7 @@ const LAZY_STYLES: Partial<Record<Style, readonly Slot[]>> = {
   bard: slots,
   ceremony: slots,
   shopkeeper: ['top', 'bottom', 'boots'],
+  innkeeper: ['top', 'bottom', 'boots'],
   guard: slots,
   maid: slots,
   pink_maid: slots.filter((slot) => slot !== 'helmet'),

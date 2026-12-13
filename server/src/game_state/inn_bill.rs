@@ -118,7 +118,7 @@ impl GameState {
         }
     }
 
-    pub async fn pay_inn_bill(&self, id: &PlayerId, chef: &PlayerId) {
+    async fn at_inn_counter(&self, id: &PlayerId, chef: &PlayerId) -> bool {
         let inside = {
             let players = self.players.read().await;
             [id, chef].into_iter().all(|key| {
@@ -136,6 +136,41 @@ impl GameState {
                 ),
             )
             .await;
+            return false;
+        }
+        true
+    }
+
+    pub async fn view_inn_bill(&self, id: &PlayerId, chef: &PlayerId) {
+        if !self.at_inn_counter(id, chef).await {
+            return;
+        }
+        let amount = self
+            .hunger
+            .read()
+            .await
+            .get(id)
+            .map_or(0, |data| data.inn_bill);
+        if amount == 0 {
+            self.send_system_message(
+                id,
+                localized("server.innClear", "Brigid: Your bill is clear."),
+            )
+            .await;
+            return;
+        }
+        self.send_direct_message(
+            id,
+            onlinerpg_shared::ServerMessage::InnBill {
+                npc_player_id: *chef,
+                amount,
+            },
+        )
+        .await;
+    }
+
+    pub async fn pay_inn_bill(&self, id: &PlayerId, chef: &PlayerId) {
+        if !self.at_inn_counter(id, chef).await {
             return;
         }
         let result = {

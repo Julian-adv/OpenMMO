@@ -512,9 +512,7 @@ impl SharedState {
 
     /// The chair we are sitting on, if any.
     pub fn own_chair(&self) -> Option<u32> {
-        self.own_furniture()
-            .filter(|(kind, _)| *kind == SIT_OBJECT_TYPE)
-            .map(|(_, id)| id)
+        self.self_player.as_ref().and_then(super::seated_chair)
     }
 
     /// The chair or bed we are using, where a served plate can reach us.

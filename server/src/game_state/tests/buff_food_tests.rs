@@ -120,6 +120,14 @@ async fn only_the_guest_can_eat_and_payment_unlocks_service() {
     assert_eq!(game.get_player_gold(&id).await, 4999);
     assert_eq!(game.get_player_save_data(&id).await.unwrap().inn_bill, 5000);
     game.player_gold.write().await.insert(id, 12000);
+    game.view_inn_bill(&id, &maid).await;
+    assert!(!drain(&mut rx)
+        .iter()
+        .any(|m| matches!(m, ServerMessage::InnBill { .. })));
+    game.view_inn_bill(&id, &chef).await;
+    assert!(drain(&mut rx).iter().any(|m| matches!(m, ServerMessage::InnBill { npc_player_id, amount: 5000 } if *npc_player_id == chef)));
+    assert_eq!(game.get_player_gold(&id).await, 12000);
+    assert_eq!(game.get_player_save_data(&id).await.unwrap().inn_bill, 5000);
     tokio::join!(game.pay_inn_bill(&id, &chef), game.pay_inn_bill(&id, &chef));
     assert_eq!(game.get_player_gold(&id).await, 7000);
     assert_eq!(game.get_player_save_data(&id).await.unwrap().inn_bill, 0);
@@ -362,4 +370,84 @@ async fn official_npcs_get_no_meal_buff() {
         .register_player_character(&id, 0, attrs_with_cha(10), 0, None)
         .await;
     assert!(!game_state.inflict_debuff(&id, "meal_insight", None).await);
+}
+
+#[tokio::test]
+async fn inn_menu_order_goes_to_one_maid_and_is_charged_only_on_eating() {
+    let game = make_test_game_state("inn_menu");
+    let (guest, mut guest_rx) = make_diner(&game, "guest", 100).await;
+    let maid = pid("Miriel");
+    let mut rx = game.register_direct_channel(&maid).await;
+    game.order_inn_meal(&guest, &maid).await;
+    assert!(drain(&mut guest_rx).iter().any(|msg| matches!(msg, ServerMessage::SystemMessage { localization: Some(l), .. } if l.code == "server.innSeat")));
+    assert!(
+        game.set_player_interaction(&guest, Some("chair".into()), Some(43))
+            .await
+    );
+    game.order_inn_meal(&guest, &maid).await;
+    game.order_inn_meal(&guest, &maid).await;
+    let orders: Vec<_> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|msg| match msg {
+            ServerMessage::InnMealOrdered {
+                guest_id,
+                seat_object_id: 43,
+                order_id,
+                ..
+            } if guest_id == guest => Some(order_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(orders.len(), 1);
+    let id = orders[0];
+    game.deliver_inn_meal(&pid("Brigid"), guest, id).await;
+    assert!(game.meals.read().await.is_empty());
+    game.deliver_inn_meal(&maid, guest, id).await;
+    let plate = game
+        .meals
+        .read()
+        .await
+        .values()
+        .next()
+        .unwrap()
+        .meal
+        .clone();
+    assert_eq!(plate.item_def_id, "sages_banquet");
+    assert_eq!(plate.for_player, guest);
+    assert_eq!(game.hunger.read().await[&guest].inn_bill, 0);
+    game.deliver_inn_meal(&maid, guest, id).await;
+    game.serve_meal(&maid, 43, "sages_banquet").await;
+    game.eat_meal(&guest, plate.id).await;
+    assert_eq!(game.hunger.read().await[&guest].inn_bill, 5000);
+    assert!(!drain(&mut guest_rx).iter().any(|msg| matches!(msg,
+        ServerMessage::SystemMessage { localization: Some(l), .. } if l.code.starts_with("server.inn")
+    )));
+    game.order_inn_meal(&guest, &maid).await;
+    assert!(!drain(&mut rx)
+        .iter()
+        .any(|msg| matches!(msg, ServerMessage::InnMealOrdered { .. })));
+}
+
+#[tokio::test]
+async fn inn_menu_order_cannot_pass_to_another_guest() {
+    let game = make_test_game_state("inn_menu_guest");
+    let (guest, _rx) = make_diner(&game, "guest", 100).await;
+    let (other, _rx) = make_diner(&game, "other", 100).await;
+    let maid = pid("Miriel");
+    let mut rx = game.register_direct_channel(&maid).await;
+    game.set_player_interaction(&guest, Some("chair".into()), Some(43))
+        .await;
+    game.order_inn_meal(&guest, &maid).await;
+    let order_id = drain(&mut rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::InnMealOrdered { order_id, .. } => Some(order_id),
+            _ => None,
+        })
+        .unwrap();
+    game.set_player_interaction(&guest, None, None).await;
+    game.set_player_interaction(&other, Some("chair".into()), Some(43))
+        .await;
+    game.deliver_inn_meal(&maid, guest, order_id).await;
+    assert!(game.meals.read().await.is_empty());
 }

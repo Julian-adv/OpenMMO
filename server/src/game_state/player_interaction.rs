@@ -399,6 +399,13 @@ impl GameState {
             player.clone()
         };
         drop(movement.regions);
+        if previous.object_type.as_deref() == Some(onlinerpg_shared::meal::CHAIR)
+            && (previous.object_id != object_id || previous.object_type != object_type)
+        {
+            if let Some(data) = self.hunger.write().await.get_mut(player_id) {
+                data.inn_order = None;
+            }
+        }
         let performance_over =
             object_type.as_deref() != Some(onlinerpg_shared::messages::MUSIC_EMOTE);
         if performance_over {

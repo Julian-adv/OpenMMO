@@ -10,7 +10,7 @@ const config: RobePhysics = {
   vertices: [2, 3, 4, 5],
 }
 
-function fixture(shared?: THREE.BufferGeometry) {
+function fixture(shared?: THREE.BufferGeometry, longSkirt = false) {
   const root = new THREE.Group()
   const hip = new THREE.Bone()
   hip.name = 'Hips'
@@ -27,6 +27,13 @@ function fixture(shared?: THREE.BufferGeometry) {
     knee.position.y = -0.46
     upper.add(knee)
     bones.push(upper, knee)
+    if (longSkirt) {
+      const foot = new THREE.Bone()
+      foot.name = side + 'Foot'
+      foot.position.y = -0.48
+      knee.add(foot)
+      bones.push(foot)
+    }
     return upper
   })
   const geometry = shared ?? new THREE.BufferGeometry()
@@ -58,7 +65,15 @@ function fixture(shared?: THREE.BufferGeometry) {
   root.updateMatrixWorld(true)
   mesh.bind(new THREE.Skeleton(bones))
   const skeleton = mesh.skeleton
-  const rig = createRobeRig(mesh, config)
+  if (longSkirt) {
+    mesh.userData.part_id = 'bottom_female_shopkeeper'
+    geometry.getAttribute('position').setY(5, 0.19)
+    geometry.getAttribute('position').setY(4, 0.58)
+  }
+  const rig = createRobeRig(
+    mesh,
+    longSkirt ? { ...config, hem_height_m: 0.19 } : config
+  )
   const frame = (dt = 1 / 30) => {
     root.updateMatrixWorld(true)
     rig.update(dt)
@@ -113,6 +128,28 @@ describe('lightweight robe motion', () => {
     expect(f.vertex(5).y).toBeGreaterThan(before[3].y + 0.05)
     expect(f.mesh.skeleton.bones).toHaveLength(f.skeleton.bones.length + 6)
     expect(robeBaseSkeleton(f.mesh)).toBe(f.skeleton)
+    f.rig.dispose()
+  })
+
+  it('drapes the apron below bent knees and follows the ankle through a stride', () => {
+    const f = fixture(undefined, true)
+    const waist = f.vertex(3)
+    for (const thigh of f.upperLegs) {
+      thigh.rotation.x = -Math.PI / 2
+      thigh.children[0].rotation.x = Math.PI / 2
+    }
+    f.frame()
+    expect(f.vertex(4).y - f.vertex(5).y).toBeGreaterThan(0.35)
+    expect(Math.abs(f.vertex(4).z - f.vertex(5).z)).toBeLessThan(0.08)
+    expect(f.vertex(4).z).toBeGreaterThan(0.5)
+    f.upperLegs[0].rotation.x = -0.65
+    f.upperLegs[0].children[0].rotation.x = 1
+    f.upperLegs[1].rotation.x = 0.15
+    f.upperLegs[1].children[0].rotation.x = 0
+    f.frame()
+    expect(f.vertex(5).z).toBeLessThan(0.42)
+    expect(f.vertex(5).y).toBeLessThan(0.3)
+    expect(f.vertex(3).distanceTo(waist)).toBeLessThan(1e-6)
     f.rig.dispose()
   })
 

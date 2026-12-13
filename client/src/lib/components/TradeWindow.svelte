@@ -28,6 +28,7 @@
   import { inventoryStore, playerGold } from '../stores/inventoryStore'
   import {
     displayName,
+    itemDisplayName,
     getItemDef,
     type ItemDefinition,
   } from '../data/itemDefs'
@@ -69,6 +70,26 @@
   const merchant = $derived(
     session ? getMerchantByNpcName(session.merchantName) : undefined
   )
+  const banquet = $derived(
+    merchant?.id === 'miriel' || merchant?.id === 'cocoly'
+      ? getItemDef('sages_banquet')
+      : undefined
+  )
+  let orderSentAt = $state(0)
+
+  function confirmBill() {
+    if (watchMode || !session?.innBill || $playerGold < session.innBill) return
+    networkManager.sendPayInnBill(session.merchantPlayerId)
+    shopSession.set(null)
+  }
+
+  function orderBanquet() {
+    if (watchMode || !session || !banquet || Date.now() - orderSentAt < 1500)
+      return
+    networkManager.sendOrderInnMeal(session.merchantPlayerId)
+    orderSentAt = Date.now()
+  }
+
   const currencyItem = $derived(merchant?.currencyItem)
   const currencyBalance = $derived(
     currencyItem
@@ -160,6 +181,7 @@
       cart = []
       pendingAdd = null
       portraitFailed = false
+      orderSentAt = 0
     }
   })
 
@@ -518,7 +540,75 @@
   }
 </script>
 
-{#if session}
+{#snippet panelHeader(title: string)}
+  <div class="panel-header" data-drag-handle>
+    <span class="panel-title">{title}</span>
+    <button
+      class="close-btn"
+      aria-label={$t('common.close')}
+      onclick={() => shopSession.set(null)}>&times;</button
+    >
+  </div>
+{/snippet}
+
+{#if session?.innBill}
+  {@const meal = getItemDef('sages_banquet')}
+  {@const balance = $playerGold - session.innBill}
+  <div
+    class="trade-window inn-bill"
+    role="dialog"
+    aria-label={$t('trade.payInnBill')}
+    data-panel="trade"
+    use:draggablePanel={'trade'}
+  >
+    {@render panelHeader(`${traderName} · ${$t('trade.payInnBill')}`)}
+    <div class="cart-line cart-current">
+      <span class="cart-label">{$t('trade.yourGold')}</span>
+      <GoldAmount copper={$playerGold} />
+    </div>
+    <div class="cart-line">
+      {#if meal}
+        <img
+          class="item-icon"
+          src="/items/{meal.icon}"
+          alt=""
+          draggable="false"
+        />
+      {/if}
+      <span class="item-name"
+        >{itemDisplayName('sages_banquet', 0, $locale)}</span
+      >
+      <span class="cart-total">−<GoldAmount copper={session.innBill} /></span>
+    </div>
+    <div class="cart-footer">
+      {#if balance < 0}
+        <span class="checkout-error" role="status"
+          >{$t('server.insufficientGold')}</span
+        >
+      {:else}
+        <div class="cart-line">
+          <span class="cart-label">{$t('trade.after')}</span>
+          <GoldAmount copper={balance} />
+        </div>
+      {/if}
+      <div class="bill-actions">
+        <button
+          class="confirm-btn cancel"
+          onclick={() => shopSession.set(null)}
+        >
+          {$t('common.cancel')}
+        </button>
+        <button
+          class="confirm-btn"
+          disabled={watchMode || balance < 0}
+          onclick={confirmBill}
+        >
+          {$t('trade.payInnBill')}
+        </button>
+      </div>
+    </div>
+  </div>
+{:else if session}
   <div
     class="trade-window"
     class:estate-window={isRegistrar}
@@ -540,22 +630,15 @@
         onerror={() => (portraitFailed = true)}
       />
     {/if}
-    <div class="panel-header" data-drag-handle>
-      <span class="panel-title">
-        {isRegistrar
-          ? $t('trade.estateTitle', { name: traderName })
-          : isResident
-            ? $t('trade.residentTitle', { name: traderName })
-            : currencyItem
-              ? $t('trade.exchangeTitle', { name: traderName })
-              : $t('trade.shopTitle', { name: traderName })}
-      </span>
-      <button
-        class="close-btn"
-        aria-label={$t('common.close')}
-        onclick={() => shopSession.set(null)}>&times;</button
-      >
-    </div>
+    {@render panelHeader(
+      isRegistrar
+        ? $t('trade.estateTitle', { name: traderName })
+        : isResident
+          ? $t('trade.residentTitle', { name: traderName })
+          : currencyItem
+            ? $t('trade.exchangeTitle', { name: traderName })
+            : $t('trade.shopTitle', { name: traderName })
+    )}
 
     <div class="trade-columns">
       <div class="trade-column">
@@ -567,6 +650,30 @@
               : $t('trade.buy')}
         </div>
         <div class="item-list">
+          {#if banquet}
+            <button
+              class="item-row"
+              disabled={watchMode || now - orderSentAt < 1500}
+              onclick={orderBanquet}
+              use:itemTooltip={{ def: banquet, side: 'left' }}
+            >
+              <img
+                class="item-icon"
+                src="/items/{banquet.icon}"
+                alt=""
+                draggable="false"
+              />
+              <span class="item-name banquet">
+                {displayName(banquet, 0, $locale)}
+                <small>
+                  {$t('trade.tableOrder')}
+                </small>
+              </span>
+              <span class="item-price">
+                <GoldAmount copper={banquet.basePrice ?? 0} />
+              </span>
+            </button>
+          {/if}
           {#each buyCatalog as itemDefId (itemDefId)}
             {@const def = getItemDef(itemDefId)}
             {#if def}
@@ -878,6 +985,23 @@
 />
 
 <style>
+  .inn-bill {
+    width: 280px;
+    overflow-y: auto;
+  }
+
+  .bill-actions {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    gap: 8px;
+  }
+
+  .bill-actions .confirm-btn.cancel {
+    background: rgb(255 255 255 / 6%);
+    border-color: rgb(255 255 255 / 18%);
+    color: inherit;
+  }
+
   .checkout-error {
     color: #f0b8b8;
   }
@@ -953,6 +1077,15 @@
     margin-top: 8px;
     padding-top: 6px;
     border-top: 1px solid rgba(255, 255, 255, 0.15);
+  }
+
+  .item-name.banquet {
+    white-space: normal;
+  }
+
+  .banquet small {
+    display: block;
+    color: #d9c38b;
   }
 
   .item-price {

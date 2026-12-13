@@ -86,6 +86,12 @@ const MAX_RECENT_SEATINGS: usize = 8;
 /// Emotes ride the same interaction field, hence the exact match.
 pub(crate) const SIT_OBJECT_TYPE: &str = onlinerpg_shared::meal::CHAIR;
 
+pub(crate) fn seated_chair(player: &Player) -> Option<u32> {
+    player
+        .object_id
+        .filter(|_| player.object_type.as_deref() == Some(SIT_OBJECT_TYPE))
+}
+
 /// A chair or bed: where a served plate can reach its guest.
 pub(crate) fn is_seat_type(object_type: &str) -> bool {
     object_type == SIT_OBJECT_TYPE || onlinerpg_shared::schedule::is_bed_type(object_type)
@@ -109,10 +115,10 @@ pub(crate) struct AutoAttackStop {
     pub reason: Option<onlinerpg_shared::AttackRejectReason>,
 }
 
-/// An order the LLM accepted: who gets what, at which chair. A meal and a
-/// drink ordered together merge into one request and ride one trip.
+/// Dishes for one guest on one kitchen trip.
 #[derive(Debug, Clone)]
 pub struct ServeRequest {
+    pub order_id: Option<u64>,
     pub guest_id: PlayerId,
     pub guest_name: String,
     pub chair_object_id: u32,
@@ -121,6 +127,7 @@ pub struct ServeRequest {
 
 #[derive(Debug)]
 pub struct PendingLine {
+    seated_speaker: Option<PlayerId>,
     text: String,
     deadline: Option<tokio::time::Instant>,
 }
@@ -538,6 +545,7 @@ pub struct SharedState {
     /// Previously consumed conversation context.
     chat_history: VecDeque<String>,
     pending_chat: VecDeque<PendingLine>,
+    seated_speakers: HashSet<PlayerId>,
     pub queued_llm_priority: Option<crate::llm_scheduler::RequestPriority>,
     /// Titles of our own recent performances, oldest first (`MAX_RECENT_SONGS`).
     recent_songs: VecDeque<String>,
@@ -841,6 +849,7 @@ impl SharedState {
             events: Vec::new(),
             chat_history: VecDeque::new(),
             pending_chat: VecDeque::new(),
+            seated_speakers: HashSet::new(),
             queued_llm_priority: None,
             recent_songs: VecDeque::new(),
             favor: BTreeMap::new(),

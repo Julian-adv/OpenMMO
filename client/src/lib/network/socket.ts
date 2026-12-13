@@ -1151,6 +1151,14 @@ class NetworkManager {
     this.sendMessage({ ImpoundReclaim: { npc_player_id: npcPlayerId } })
   }
 
+  sendOrderInnMeal(npcPlayerId: number) {
+    this.sendMessage({ OrderInnMeal: { npc_player_id: npcPlayerId } })
+  }
+
+  sendViewInnBill(npcPlayerId: number) {
+    this.sendMessage({ ViewInnBill: { npc_player_id: npcPlayerId } })
+  }
+
   sendPayInnBill(npcPlayerId: number) {
     this.sendMessage({ PayInnBill: { npc_player_id: npcPlayerId } })
   }
@@ -2215,7 +2223,9 @@ export const networkManager = hmrSingleton(
 let lastOpenMerchantId: number | null = null
 shopSession.subscribe((session) => {
   const merchantId =
-    session && session.merchantPlayerId >= 0 ? session.merchantPlayerId : null
+    session && session.innBill === undefined && session.merchantPlayerId >= 0
+      ? session.merchantPlayerId
+      : null
   if (merchantId === lastOpenMerchantId) return
   if (lastOpenMerchantId !== null) {
     networkManager.sendCloseShop(lastOpenMerchantId)

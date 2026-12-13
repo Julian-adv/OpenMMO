@@ -73,6 +73,6 @@ OpenAI Codex built-in ImageGen, **ChatGPT Pro 20x**. OpenAI 생성 출력물 이
 
 ## 남은 일
 
-- 달릴 때 뒤로 찬 다리의 부츠가 치마 뒤를 뚫는다. 걸을 때 치마가 넓게 벌어진다.
-- 수면·앉기 동작(밤에는 2층으로 올라가 확인하지 못했다), 거래 창 열기, 거래 창 초상화와의 차이(치마 색, 초커)는 확인하지 않았다.
+- 2026-12-13에 [브리기드의 치마와 함께](modular-female-innkeeper-parts.md) 앉기와 보행, 달리기 동작을 조정했다.
+- 수면 동작(밤에는 2층으로 올라가 확인하지 못했다), 거래 창 열기, 거래 창 초상화와의 차이(치마 색, 초커)는 확인하지 않았다.
 - 2026-11-16 HF에 올렸다. 쓰지 않는 v1의 `segmented.glb`·`split.json`은 사용자 요청으로 지웠다. `split-female-shopkeeper-outfit.py`는 v2만 다룬다.

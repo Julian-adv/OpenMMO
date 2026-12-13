@@ -11,6 +11,7 @@ export interface RobePhysics {
   fixed_vertices?: number[]
   // Fraction of the clearance angle to apply; a short skirt reads better grazing the thigh than flaring.
   lift?: number
+  longSkirt?: boolean
   // With colliders, moving legs still drive the hem by this much so running keeps its bounce.
   follow?: number
   blend_m?: number
@@ -110,6 +111,122 @@ function drivenVertices(
   return vertices
 }
 
+// Front and back of the lap, knee and hem, in pairs. The ankle can swing behind a raised knee.
+function weightLongSkirt(
+  geometry: THREE.BufferGeometry,
+  config: RobePhysics,
+  hips: number,
+  first: number
+) {
+  const positions = geometry.getAttribute('position')
+  const joints = geometry.getAttribute('skinIndex')
+  const weights = geometry.getAttribute('skinWeight')
+  const levels = [
+    config.driven_below_m ?? config.waist_height_m,
+    0.81,
+    0.58,
+    config.hem_height_m,
+  ]
+  for (const i of drivenVertices(positions, config)) {
+    const y = positions.getY(i)
+    const band = y > levels[1] ? 0 : y > levels[2] ? 1 : 2
+    const below = THREE.MathUtils.clamp(
+      (levels[band] - y) / (levels[band] - levels[band + 1]),
+      0,
+      1
+    )
+    const front = THREE.MathUtils.smoothstep(
+      positions.getZ(i) - config.center_z_m,
+      -0.18,
+      0.16
+    )
+    const bone = first + band * 2
+    joints.setXYZW(
+      i,
+      band ? bone - 2 : hips,
+      band ? bone - 1 : hips,
+      bone,
+      bone + 1
+    )
+    weights.setXYZW(
+      i,
+      (1 - below) * front,
+      (1 - below) * (1 - front),
+      below * front,
+      below * (1 - front)
+    )
+  }
+}
+
+function longSkirtMotion(
+  base: THREE.Skeleton,
+  hips: number,
+  toHip: THREE.Matrix4,
+  bones: THREE.Bone[]
+) {
+  const hip = base.bones[hips]
+  const toRest = toHip.clone().invert()
+  const local = new THREE.Matrix4()
+  const points = ['LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot'].map(
+    (name) => {
+      const bone = base.bones.find((b) => b.name === name)
+      if (!bone) throw new Error('Missing long skirt bone ' + name)
+      return { bone, point: new THREE.Vector3() }
+    }
+  )
+  const [left, right, leftFoot, rightFoot] = points.map((entry) => entry.point)
+  const origin = new THREE.Vector3().applyMatrix4(toRest)
+  const pivot = bones.map((bone) => bone.position.clone())
+  const delta = new THREE.Vector3()
+  const axes = new THREE.Matrix3().setFromMatrix4(toHip)
+  function move(i: number, up: number, forward: number) {
+    bones[i].position
+      .copy(pivot[i])
+      .add(delta.set(0, up, forward).applyMatrix3(axes))
+    bones[i].updateMatrixWorld(true)
+  }
+  return () => {
+    local.copy(hip.matrixWorld).invert().premultiply(toRest)
+    for (const { bone, point } of points)
+      point
+        .setFromMatrixPosition(bone.matrixWorld)
+        .applyMatrix4(local)
+        .sub(origin)
+    const sit = THREE.MathUtils.smoothstep(
+      Math.min(left.z, right.z),
+      0.12,
+      0.36
+    )
+    const knee = Math.max(0, Math.max(left.z, right.z) - 0.045)
+    const back = Math.min(0, Math.min(left.z, right.z) + 0.09)
+    const toe = Math.max(knee * 0.72, Math.max(leftFoot.z, rightFoot.z) - 0.035)
+    const heel = Math.min(0, Math.min(leftFoot.z, rightFoot.z) + 0.105)
+    const rise = Math.max(0, Math.max(left.y, right.y) + 0.43)
+    const kick =
+      THREE.MathUtils.smoothstep(
+        Math.max(leftFoot.y, rightFoot.y),
+        -0.74,
+        -0.22
+      ) * THREE.MathUtils.smoothstep(-heel, 0.03, 0.18)
+    const trail = heel - kick * 0.14
+    const mix = THREE.MathUtils.lerp
+    move(0, mix(rise * 0.42, 0.14, sit), knee * 0.59)
+    move(1, sit * 0.045 + kick * 0.255, back * 0.55 + trail * kick * 0.78)
+    move(2, mix(rise * 0.55, 0.34, sit), knee)
+    move(
+      3,
+      mix(kick * 0.33, 0.22, sit),
+      mix(Math.min(back, trail * (0.34 + 0.61 * kick)), 0.33, sit)
+    )
+    move(4, mix(toe * 0.31, 0.3, sit), mix(toe, 0.34, sit))
+    move(
+      5,
+      mix(kick * 0.29 - heel * 0.17, 0.25, sit),
+      mix(heel - kick * 0.055, 0.5, sit)
+    )
+  }
+}
+
 function sharedGeometry(
   original: THREE.BufferGeometry,
   config: RobePhysics,
@@ -122,6 +239,13 @@ function sharedGeometry(
     return shared
   }
   const geometry = original.clone()
+  if (config.longSkirt) {
+    weightLongSkirt(geometry, config, hips, boneCount)
+    geometry.computeBoundingSphere()
+    shared = { geometry, users: 1, hems: [] }
+    geometries.set(original, shared)
+    return shared
+  }
   const positions = geometry.getAttribute('position')
   const joints = geometry.getAttribute('skinIndex') as THREE.BufferAttribute
   const weights = geometry.getAttribute('skinWeight') as THREE.BufferAttribute
@@ -297,6 +421,14 @@ function createHinge(
   let accumulator = 0
   let initialized = false
 
+  const drape = config.longSkirt
+    ? longSkirtMotion(
+        base,
+        hips,
+        toHip,
+        controls.map((c) => c.bone)
+      )
+    : null
   function refresh() {
     inverseHip.copy(hip.matrixWorld).invert()
     anchor.setFromMatrixPosition(hip.matrixWorld)
@@ -332,7 +464,7 @@ function createHinge(
   const extended = new WeakSet<HemPoint[][]>()
   // Contact already present in the bind pose is accepted so the rest shape stays put.
   function extend(hems: HemPoint[][]) {
-    if (extended.has(hems)) return
+    if (drape || extended.has(hems)) return
     extended.add(hems)
     const bind = shields.map((shield) => {
       const toUnit = new THREE.Matrix4()
@@ -465,6 +597,11 @@ function createHinge(
   }
 
   function reset() {
+    if (drape) {
+      initialized = true
+      accumulator = 0
+      return drape()
+    }
     refresh()
     for (const leg of legs) {
       leg.previous.copy(leg.direction)
@@ -494,6 +631,7 @@ function createHinge(
     accumulator += Math.max(0, dt)
     if (accumulator + 1e-10 < step) return
     accumulator %= step
+    if (drape) return drape()
     refresh()
     if (
       anchor.distanceToSquared(previousAnchor) >
@@ -555,6 +693,7 @@ function acquireHinge(mesh: THREE.SkinnedMesh, config: RobePhysics) {
     config.waist_height_m,
     config.center_z_m,
     ...config.waist_radii_m,
+    config.longSkirt,
     config.lift ?? 1,
     config.max_angle ?? MAX_ANGLE,
     config.follow ?? 0,
@@ -595,6 +734,12 @@ export function createRobeRig(
   config: RobePhysics,
   onDispose?: () => void
 ) {
+  if (
+    ['bottom_female_shopkeeper', 'bottom_female_innkeeper'].includes(
+      mesh.userData.part_id
+    )
+  )
+    config = { ...config, longSkirt: true }
   const original = mesh.geometry
   const originalSkeleton = mesh.skeleton
   const hinge = acquireHinge(mesh, config)

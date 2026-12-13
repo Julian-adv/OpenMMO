@@ -174,6 +174,7 @@ export async function showFemaleBase(
         <option value="navy_maid">남색 메이드 상의 (피팅 검수 중)</option>
         <option value="manager">인력 사무소 매니저 재킷 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 블라우스와 코르셋 (피팅 검수 중)</option>
+        <option value="innkeeper">여관 주인 조끼와 코르셋</option>
         <option value="santa">산타 벨벳 코르셋 (피팅 검수 중)</option>
         <option value="rogue">로그 가죽 코르셋</option>
       </select>
@@ -194,6 +195,7 @@ export async function showFemaleBase(
         <option value="navy_maid">남색 메이드 앞치마 치마 (피팅 검수 중)</option>
         <option value="manager">인력 사무소 매니저 롱스커트 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앞치마 치마 (피팅 검수 중)</option>
+        <option value="innkeeper">여관 주인 앞치마 치마</option>
         <option value="santa">산타 프릴 미니스커트 (피팅 검수 중)</option>
         <option value="rogue">로그 벨트 미니스커트</option>
       </select>
@@ -212,6 +214,7 @@ export async function showFemaleBase(
         <option value="navy_maid">남색 메이드 스타킹과 발목끈 구두 (피팅 검수 중)</option>
         <option value="manager">인력 사무소 매니저 앵클부츠 (피팅 검수 중)</option>
         <option value="shopkeeper">잡화점 앵클부츠 (피팅 검수 중)</option>
+        <option value="innkeeper">여관 주인 가죽 부츠</option>
         <option value="santa">산타 레이스업 부츠 (피팅 검수 중)</option>
         <option value="rogue">로그 빨간 밑창 가죽 부츠</option>
         <option value="barbarian">야만전사 가죽 하이힐 샌들</option>
@@ -1432,6 +1435,7 @@ export async function showFemaleBase(
     navy_maid: '남색 메이드',
     manager: '매니저',
     shopkeeper: '잡화점',
+    innkeeper: '여관 주인',
   }
   const fitSlotNames: Record<string, string> = {
     helmet: '투구',

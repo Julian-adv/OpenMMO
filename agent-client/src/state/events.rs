@@ -331,6 +331,8 @@ impl SharedState {
             | ServerMessage::StallPlaced { .. }
             | ServerMessage::StallAppeared { .. }
             | ServerMessage::StallRemoved { .. }
+            | ServerMessage::InnBill { .. }
+            | ServerMessage::InnMealOrdered { .. }
             | ServerMessage::MealPlaced { .. }
             | ServerMessage::MealAppeared { .. }
             | ServerMessage::MealEaten { .. }
@@ -457,6 +459,25 @@ impl SharedState {
     }
 
     pub fn push_event(&mut self, msg: ServerMessage) -> EventUrgency {
+        if let ServerMessage::InnMealOrdered {
+            guest_id,
+            guest_name,
+            seat_object_id,
+            order_id,
+        } = msg
+        {
+            self.forget_table_speaker(guest_id);
+            self.pending_serve
+                .retain(|r| r.guest_id != guest_id || r.order_id.is_none());
+            self.pending_serve.push(ServeRequest {
+                order_id: Some(order_id),
+                guest_id,
+                guest_name,
+                chair_object_id: seat_object_id,
+                dishes: vec![onlinerpg_shared::meal::SAGES_BANQUET.to_owned()],
+            });
+            return EventUrgency::Noise;
+        }
         if let ServerMessage::WorldUpdate {
             world_epoch,
             generation,
@@ -1207,6 +1228,7 @@ impl SharedState {
             }
             ServerMessage::PlayerLeft { player_id }
             | ServerMessage::PlayerDisappeared { player_id } => {
+                self.forget_table_speaker(*player_id);
                 self.nearby_players.remove(player_id);
                 self.seen_nearby_players.remove(player_id);
                 self.monster_chasing.retain(|_, pid| pid != player_id);
@@ -1577,8 +1599,13 @@ impl SharedState {
                     // type counts as taking a seat — and only on the
                     // transition, so a re-broadcast can't re-summon the maid.
                     let was_seated = p.object_type.as_deref() == Some(SIT_OBJECT_TYPE);
+                    let left_seat =
+                        was_seated && (p.object_id != *object_id || p.object_type != *object_type);
                     p.object_type = object_type.clone();
                     p.object_id = *object_id;
+                    if left_seat {
+                        self.forget_table_speaker(*player_id);
+                    }
                     if was_seated && object_type.as_deref() != Some(SIT_OBJECT_TYPE) {
                         let restyled = self.restyled.remove(player_id);
                         push_capped(
@@ -2715,6 +2742,7 @@ impl SharedState {
             watch.push("agent", event.clone());
         }
         self.agent_events.push(PendingLine {
+            seated_speaker: None,
             text: event,
             deadline,
         });

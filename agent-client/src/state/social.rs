@@ -285,9 +285,23 @@ impl SharedState {
                 (Some(h), Some(m)) => format!("[{h:02}:{m:02}] {line}"),
                 _ => line,
             };
+            let seated_speaker = match msg {
+                ServerMessage::ChatMessage { player_id, .. } => Some(*player_id),
+                ServerMessage::WhisperMessage { from, .. } => {
+                    self.resolve_nearby_player(from).map(|(id, _)| id)
+                }
+                _ => None,
+            }
+            .filter(|id| {
+                self.nearby_players
+                    .get(id)
+                    .and_then(super::seated_chair)
+                    .is_some()
+            });
             push_capped(
                 &mut self.pending_chat,
                 PendingLine {
+                    seated_speaker,
                     text: stamped,
                     deadline,
                 },
@@ -310,8 +324,26 @@ impl SharedState {
         });
     }
 
+    pub fn forget_table_speaker(&mut self, guest: PlayerId) {
+        self.seated_speakers.remove(&guest);
+        for line in &mut self.pending_chat {
+            if line.seated_speaker == Some(guest) {
+                line.seated_speaker = None;
+            }
+        }
+    }
+
+    pub fn take_banquet_request(&mut self, name: &str) -> bool {
+        self.resolve_nearby_player(name)
+            .is_some_and(|(id, npc)| !npc && self.seated_speakers.remove(&id))
+    }
+
     pub fn finish_conversation(&mut self) {
+        self.seated_speakers.clear();
         for line in self.pending_chat.drain(..) {
+            if let Some(id) = line.seated_speaker {
+                self.seated_speakers.insert(id);
+            }
             push_capped(&mut self.chat_history, line.text, MAX_CHAT_HISTORY);
         }
     }

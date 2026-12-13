@@ -1238,13 +1238,9 @@ pub async fn llm_driver(
                 } else {
                     info!("[{label}] {name} took a seat nearby — going over for the order");
                     format!(
-                        "[Guest] {name} just took a seat at one of your tables and \
-                         you are on your way over — no move action needed. Greet \
-                         them in your own words and take their order; if they have \
-                         already called it out, skip the asking and bring it. A dish \
-                         they ask for, you bring with the serve action; other goods \
-                         they buy by clicking you to open your shop. If they have \
-                         already left the seat, let it go."
+                        "[Guest] {name} just sat down. You are walking over. Greet them and \
+                         ask what they would like. Only accept an explicit new order from \
+                         {name} in NEW CONVERSATION. Ignore orders from earlier visits."
                     )
                 };
                 visit = Some(Visit {
@@ -1330,7 +1326,7 @@ pub async fn llm_driver(
         // === Serving: taken orders, walked as one kitchen round trip ===
         // Drained whoever we are, so a non-maid's stray `serve` is answered
         // instead of sitting queued behind a gate that never opens.
-        if attack_target.is_none() {
+        if attack_target.is_none() && !running(&visit_walk) {
             let mut own_plates: Vec<(u32, Vec<String>)> = Vec::new();
             let trips: Vec<(ServeRequest, ScheduleEntry)> = {
                 let mut s = state.lock().await;
@@ -1359,11 +1355,9 @@ pub async fn llm_driver(
                             "[ServeFailed] {} is staff, not a guest — she feeds herself.",
                             req.guest_name
                         ));
-                    } else if !claims.try_claim(
-                        ClaimKey::Guest(req.guest_id),
-                        &label,
-                        GUEST_CLAIM_TTL,
-                    ) {
+                    } else if req.order_id.is_none()
+                        && !claims.try_claim(ClaimKey::Guest(req.guest_id), &label, GUEST_CLAIM_TTL)
+                    {
                         let holder = claims
                             .holder(&ClaimKey::Guest(req.guest_id))
                             .unwrap_or_else(|| "the other maid".to_string());
@@ -1421,7 +1415,28 @@ pub async fn llm_driver(
                         info!("[{log_label}] bringing {order} to {}", req.guest_name);
                         movement::execute_schedule_move(&walk_state, &table).await;
                         let mut s = walk_state.lock().await;
+                        if let Some(order_id) = req.order_id {
+                            let cmd = onlinerpg_shared::ClientMessage::DeliverInnMeal {
+                                guest_id: req.guest_id,
+                                order_id,
+                            };
+                            if let Err(e) = s.send_command(cmd).await {
+                                error!("Failed to deliver inn order: {e}");
+                            }
+                            continue;
+                        }
+                        let mut includes_banquet = false;
                         for dish in &req.dishes {
+                            if dish == onlinerpg_shared::meal::SAGES_BANQUET {
+                                includes_banquet = true;
+                                if s.nearby_players
+                                    .get(&req.guest_id)
+                                    .and_then(crate::state::seated_chair)
+                                    != Some(req.chair_object_id)
+                                {
+                                    continue;
+                                }
+                            }
                             let cmd = onlinerpg_shared::ClientMessage::ServeMeal {
                                 seat_object_id: req.chair_object_id,
                                 item_def_id: dish.clone(),
@@ -1429,6 +1444,9 @@ pub async fn llm_driver(
                             if let Err(e) = s.send_command(cmd).await {
                                 error!("Failed to send serve: {e}");
                             }
+                        }
+                        if includes_banquet {
+                            continue;
                         }
                         s.push_ambient_event(format!(
                             "[Served] You set the {order} down in front of {}. A word to them \
@@ -3059,6 +3077,51 @@ mod tests {
         assert!(!c.try_claim(ClaimKey::Bed(52), "cocoly", VISIT_DWELL));
         assert!(c.try_claim(ClaimKey::Bed(52), "miriel", VISIT_DWELL));
         assert!(c.try_claim(ClaimKey::Bed(53), "cocoly", VISIT_DWELL));
+    }
+
+    #[tokio::test]
+    async fn inn_menu_order_runs_the_delivery_without_chat() {
+        let (mut s, mut rx) = night_maid();
+        let mut guest = test_player(-1443.9, 4748.9);
+        guest.id = 8.into();
+        guest.name = "Jake".into();
+        guest.object_type = Some(crate::state::SIT_OBJECT_TYPE.to_owned());
+        guest.object_id = Some(46);
+        let guest_id = guest.id;
+        s.nearby_players.insert(guest_id, guest);
+        s.push_event(onlinerpg_shared::ServerMessage::InnMealOrdered {
+            guest_id,
+            guest_name: "Jake".into(),
+            seat_object_id: 46,
+            order_id: 33,
+        });
+        let config = DriverConfig {
+            serve_tables: true,
+            tables: vec![VisitSpot {
+                object_id: 46,
+                pos: [-1443.9, 1.3, 4748.9],
+                rotation: 0.,
+                floor_level: 0,
+            }],
+            ..test_driver_config("test_maid")
+        };
+        let driver = tokio::spawn(llm_driver(
+            Arc::new(Mutex::new(s)),
+            Arc::new(Capture(Arc::default())),
+            LlmScheduler::new(1, Duration::from_secs(5)),
+            config,
+        ));
+        let delivery = tokio::time::timeout(Duration::from_secs(6), async {
+            while let Some(cmd) = rx.recv().await {
+                if let ClientMessage::DeliverInnMeal { guest_id, order_id } = cmd {
+                    return (guest_id, order_id);
+                }
+            }
+            panic!("maid disconnected")
+        })
+        .await;
+        driver.abort();
+        assert_eq!(delivery.unwrap(), (guest_id, 33));
     }
 
     #[tokio::test]

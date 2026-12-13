@@ -1075,6 +1075,70 @@ async fn friends_online_asks_the_server_when_the_roster_has_someone() {
 }
 
 #[tokio::test]
+async fn inn_chat_order_requires_fresh_speech_at_this_seating() {
+    use onlinerpg_shared::ServerMessage;
+    let (mut s, mut rx) = test_state();
+    let mut me = test_player(-1445., 4750.);
+    me.name = "Miriel".into();
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let mut guest = test_player(-1446., 4750.);
+    guest.id = 8.into();
+    guest.name = "Jake".into();
+    guest.object_type = Some(crate::state::SIT_OBJECT_TYPE.into());
+    guest.object_id = Some(43);
+    let guest_id = guest.id;
+    let position = guest.position;
+    s.nearby_players.insert(guest_id, guest);
+    let order = || ServerMessage::ChatMessage {
+        player_id: guest_id,
+        message: "정식".into(),
+    };
+    s.push_event(order());
+    s.finish_conversation();
+    for seated in [false, true] {
+        s.push_event(ServerMessage::PlayerInteractionChanged {
+            player_id: guest_id,
+            position,
+            rotation: 0.,
+            floor_level: 0,
+            object_type: seated.then(|| crate::state::SIT_OBJECT_TYPE.to_owned()),
+            object_id: seated.then_some(43),
+        });
+    }
+    let state = Arc::new(Mutex::new(s));
+    handle_response(
+        &state,
+        r#"{"actions":[{"type":"say","message":"정식 가져다드릴게요."},{"type":"serve","player":"Jake","dish":"현자의 정식"}]}"#,
+        &None,
+        &None,
+        true,
+    ).await;
+    assert!(rx.try_recv().is_err());
+    {
+        let mut s = state.lock().await;
+        assert!(s.pending_serve.is_empty());
+        s.push_event(order());
+        s.finish_conversation();
+    }
+    handle_response(
+        &state,
+        r#"{"actions":[{"type":"serve","player":"Jake","dish":"현자의 정식"}]}"#,
+        &None,
+        &None,
+        true,
+    )
+    .await;
+    let mut s = state.lock().await;
+    assert!(!s.take_banquet_request("Jake"));
+    let req = &s.pending_serve[0];
+    assert_eq!(req.guest_id, guest_id);
+    assert_eq!(req.chair_object_id, 43);
+    assert_eq!(req.dishes, ["sages_banquet"]);
+    assert!(req.order_id.is_none());
+}
+
+#[tokio::test]
 async fn a_seated_maid_serves_herself_without_a_trip() {
     let (mut s, mut rx) = test_state();
     let mut me = crate::state::tests::test_player(-1450.0, 4754.0);

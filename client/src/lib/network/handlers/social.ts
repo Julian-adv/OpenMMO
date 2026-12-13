@@ -147,7 +147,12 @@ export const socialHandlers: HandlerMap = {
   },
   SystemMessage(data) {
     const code = data.localization?.code
-    if (code === 'server.innDue' || code === 'server.innBill') {
+    if (
+      code === 'server.innDue' ||
+      code === 'server.innBill' ||
+      code === 'server.innPaid' ||
+      code === 'server.innClear'
+    ) {
       const chef = npcNameById('chef')
       const line = translateServerMessage(data)
       for (const [id, player] of getGameState().otherPlayers) {
@@ -157,7 +162,7 @@ export const socialHandlers: HandlerMap = {
           return
         }
       }
-      addSystemMessage(chef ? `${chef}: ${line}` : line)
+      addChatMessage({ sender: 'remote', name: chef, text: line })
       return
     }
     if (isCoinPileJackpot(data.localization)) playPropSound('coinJackpot')

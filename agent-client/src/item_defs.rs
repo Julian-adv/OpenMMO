@@ -157,14 +157,17 @@ pub fn get(item_def_id: &str) -> Option<&'static ItemDef> {
 }
 
 /// Everything an inn maid may set on a table.
-pub fn dish_ids() -> Vec<&'static str> {
-    let mut ids: Vec<&str> = defs()
-        .iter()
-        .filter(|(id, d)| d.is_dish(id))
-        .map(|(id, _)| id.as_str())
-        .collect();
-    ids.sort_unstable();
-    ids
+fn dish_ids() -> &'static [&'static str] {
+    static DISHES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    DISHES.get_or_init(|| {
+        let mut ids: Vec<&str> = defs()
+            .iter()
+            .filter(|(id, d)| d.is_dish(id))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids
+    })
 }
 
 pub fn menu_line() -> String {
@@ -176,7 +179,7 @@ pub fn resolve_dish(asked: &str) -> Option<&'static str> {
     if asked.trim() == "현자의 정식" {
         return Some(onlinerpg_shared::meal::SAGES_BANQUET);
     }
-    resolve_named(&dish_ids(), asked)
+    resolve_named(dish_ids(), asked)
 }
 
 /// Pick the item the agent meant out of a candidate list — what it carries,
