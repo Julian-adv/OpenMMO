@@ -128,6 +128,7 @@ pub struct CharacterSaveData {
     pub gold: i64,
     pub satiation: u32,
     pub inn_bill: i64,
+    pub inn_bill_item: Option<String>,
     /// A `lasting` buff id and its seconds left (doc/BUFF_FOOD.md).
     pub lasting_buff: Option<(String, u32)>,
     /// The archer's chosen pile; rides the periodic save so a relog resumes
@@ -161,7 +162,7 @@ impl AuthService {
              satiation = ?11, last_seen_at = ?12, active_ammo = ?14, mana = ?15, \
              dungeon_epoch = ?16, recover_banked_xp = ?17, recover_buff_base_xp = ?18, \
              recover_buff_minutes = ?19, recover_eat_by_ms = ?20, \
-             recover_buff_cap = ?21, lasting_buff = ?22, lasting_buff_secs = ?23, inn_bill = ?24 \
+             recover_buff_cap = ?21, lasting_buff = ?22, lasting_buff_secs = ?23, inn_bill = ?24, inn_bill_item = ?25 \
              WHERE id = ?13",
         )?;
         let now = unix_now();
@@ -193,6 +194,7 @@ impl AuthService {
                     .as_ref()
                     .map_or(0, |(_, secs)| i64::from(*secs)),
                 d.inn_bill,
+                d.inn_bill_item.as_deref(),
             ])?;
         }
         Ok(())

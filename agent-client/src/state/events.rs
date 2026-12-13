@@ -473,6 +473,7 @@ impl SharedState {
             }
         }
         if let ServerMessage::InnMealOrdered {
+            item_def_id,
             guest_id,
             guest_name,
             seat_object_id,
@@ -487,7 +488,7 @@ impl SharedState {
                 guest_id,
                 guest_name,
                 chair_object_id: seat_object_id,
-                dishes: vec![onlinerpg_shared::meal::SAGES_BANQUET.to_owned()],
+                dishes: vec![item_def_id],
             });
             return EventUrgency::Noise;
         }

@@ -23,9 +23,10 @@ impl GameState {
                 .is_some_and(|inn| inn.contains_building_floor(position.x, position.z, 0))
     }
 
-    pub(crate) async fn restore_inn_bill(&self, id: &PlayerId, amount: i64) {
+    pub(crate) async fn restore_inn_bill(&self, id: &PlayerId, amount: i64, item: Option<&str>) {
         if let Some(data) = self.hunger.write().await.get_mut(id) {
             data.inn_bill = amount;
+            data.inn_bill_item = Some(item.unwrap_or(SAGES_BANQUET).to_owned());
             data.inn_visit = InnVisit::Outside;
         }
     }
@@ -145,12 +146,7 @@ impl GameState {
         if !self.at_inn_counter(id, chef).await {
             return;
         }
-        let amount = self
-            .hunger
-            .read()
-            .await
-            .get(id)
-            .map_or(0, |data| data.inn_bill);
+        let (amount, item) = super::hunger::bill_for_save(&*self.hunger.read().await, id);
         if amount == 0 {
             self.send_system_message(
                 id,
@@ -163,6 +159,7 @@ impl GameState {
             id,
             onlinerpg_shared::ServerMessage::InnBill {
                 npc_player_id: *chef,
+                item_def_id: item.unwrap_or_else(|| SAGES_BANQUET.into()),
                 amount,
             },
         )
@@ -185,10 +182,13 @@ impl GameState {
                 Err(localized("server.insufficientGold", "Not enough gold"))
             } else {
                 *balance -= data.inn_bill;
-                Ok(std::mem::take(&mut data.inn_bill))
+                Ok((
+                    std::mem::take(&mut data.inn_bill),
+                    data.inn_bill_item.take(),
+                ))
             }
         };
-        let amount = match result {
+        let (amount, item) = match result {
             Ok(amount) => amount,
             Err(msg) => return self.send_system_message(id, msg).await,
         };
@@ -196,7 +196,7 @@ impl GameState {
         self.send_gold_update(id).await;
         self.record_gold_sink(
             crate::metrics::GoldSink::ItemPurchase {
-                item_def_id: SAGES_BANQUET.into(),
+                item_def_id: item.unwrap_or_else(|| SAGES_BANQUET.into()),
             },
             1,
             amount,

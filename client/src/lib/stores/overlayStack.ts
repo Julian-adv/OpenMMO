@@ -29,6 +29,7 @@ export type OverlayId =
   | 'loading'
   | 'respawn'
   | 'tipHat'
+  | 'mealSwap'
   | 'capeDye'
   | 'landClaim'
   | 'houseDemolition'
@@ -81,6 +82,7 @@ const OVERLAYS: Record<OverlayId, { layer: number; close?: () => void }> = {
   loading: { layer: 2 },
   respawn: { layer: 3 },
   tipHat: { layer: 3 },
+  mealSwap: { layer: 8 },
   capeDye: { layer: 3 },
   landClaim: { layer: 3 },
   houseDemolition: { layer: 3 },

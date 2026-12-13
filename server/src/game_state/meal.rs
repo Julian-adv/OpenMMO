@@ -31,10 +31,11 @@ pub(super) const BED_NEAR_GUEST_M: f32 = 3.5;
 
 use super::localization::localized;
 use onlinerpg_shared::maid::MAID_SOUP;
-use onlinerpg_shared::meal::{CHAIR, SAGES_BANQUET, TABLE};
+use onlinerpg_shared::meal::{is_inn_special, CHAIR, TABLE};
 use onlinerpg_shared::respawn::AID_COT;
 
 pub(super) struct InnOrder {
+    item_def_id: String,
     id: u64,
     maid: PlayerId,
     chair: u32,
@@ -51,11 +52,11 @@ fn is_inn_maid(official: bool, name: &str) -> bool {
     official && matches!(name, "Miriel" | "Cocoly")
 }
 
-fn banquet_waiting(meals: &HashMap<u64, MealEntry>, guest: PlayerId, chair: u32) -> bool {
+fn special_waiting(meals: &HashMap<u64, MealEntry>, guest: PlayerId, chair: u32) -> bool {
     meals.values().any(|e| {
         e.meal.for_player == guest
             && e.meal.seat_object_id == chair
-            && e.meal.item_def_id == SAGES_BANQUET
+            && is_inn_special(&e.meal.item_def_id)
             && !e.meal.eaten
     })
 }
@@ -279,7 +280,10 @@ impl GameState {
         stand.as_ref().map(super::estate_storage::placement)
     }
 
-    pub async fn order_inn_meal(&self, guest: &PlayerId, maid: &PlayerId) {
+    pub async fn order_inn_meal(&self, guest: &PlayerId, maid: &PlayerId, item_def_id: &str) {
+        if !is_inn_special(item_def_id) {
+            return;
+        }
         let seat = {
             let players = self.players.read().await;
             players
@@ -333,10 +337,11 @@ impl GameState {
             .inn_order
             .as_ref()
             .is_some_and(|order| order.chair == chair && order.expires > Instant::now());
-        if pending || banquet_waiting(&meals, *guest, chair) {
+        if pending || special_waiting(&meals, *guest, chair) {
             return;
         }
         data.inn_order = Some(InnOrder {
+            item_def_id: item_def_id.into(),
             id: order_id,
             chair,
             maid: *maid,
@@ -347,6 +352,7 @@ impl GameState {
         self.send_direct_message(
             maid,
             ServerMessage::InnMealOrdered {
+                item_def_id: item_def_id.into(),
                 guest_id: *guest,
                 guest_name,
                 seat_object_id: chair,
@@ -370,7 +376,7 @@ impl GameState {
     }
 
     pub async fn deliver_inn_meal(&self, maid: &PlayerId, guest: PlayerId, order_id: u64) {
-        let chair = {
+        let (chair, dish) = {
             let hunger = self.hunger.read().await;
             let Some(order) = hunger
                 .get(&guest)
@@ -379,9 +385,9 @@ impl GameState {
             else {
                 return;
             };
-            order.chair
+            (order.chair, order.item_def_id.clone())
         };
-        self.serve_meal_for(maid, chair, SAGES_BANQUET, Some((guest, order_id)))
+        self.serve_meal_for(maid, chair, &dish, Some((guest, order_id)))
             .await;
     }
 
@@ -458,7 +464,8 @@ impl GameState {
             return;
         }
         let seat_kind = seat_kind.unwrap_or_default();
-        if item_def_id == SAGES_BANQUET
+        let special = is_inn_special(item_def_id);
+        if special
             && (seat_kind != CHAIR
                 || !is_inn_maid(official, &maid_name)
                 || !self.in_inn(&maid_position, floor_level)
@@ -467,7 +474,7 @@ impl GameState {
         {
             self.send_system_message(
                 player_id,
-                "Only inn maids can serve Sage's Banquet to players seated at an inn table.",
+                "Only inn maids can serve inn specials to players seated at an inn table.",
             )
             .await;
             return;
@@ -516,7 +523,7 @@ impl GameState {
                 let stand = self.estate_nightstand_near(cot, &bed).await;
                 Some(bedside_spot(&bed, stand.as_ref()))
             }
-            None if seat_kind == CHAIR => (if item_def_id == SAGES_BANQUET {
+            None if seat_kind == CHAIR => (if special {
                 self.inn_table(seat_object_id, &guest_position, floor_level)
             } else {
                 self.resolve_table(seat_object_id, &guest_position, floor_level)
@@ -574,8 +581,8 @@ impl GameState {
                     return;
                 }
             }
-            if item_def_id == SAGES_BANQUET {
-                if banquet_waiting(&meals, guest_id, seat_object_id) {
+            if special {
+                if special_waiting(&meals, guest_id, seat_object_id) {
                     return;
                 }
                 let mut hunger = self.hunger.write().await;
@@ -616,7 +623,7 @@ impl GameState {
             None,
         )
         .await;
-        if item_def_id == SAGES_BANQUET {
+        if special {
             return;
         }
         let name = self.item_name(item_def_id);
@@ -645,7 +652,7 @@ impl GameState {
         let Some(eater) = self.players.read().await.get(player_id).cloned() else {
             return;
         };
-        let (meal, slot, banquet) = {
+        let (meal, slot, special) = {
             let mut meals = self.meals.write().await;
             let Some(e) = meals.get_mut(&meal_id) else {
                 self.send_system_message(player_id, "That plate is gone.")
@@ -662,14 +669,14 @@ impl GameState {
                     .await;
                 return;
             }
-            let banquet = if e.meal.item_def_id == SAGES_BANQUET {
+            let special = if is_inn_special(&e.meal.item_def_id) {
                 if e.meal.for_player != *player_id
                     || !self.in_inn(&eater.position, eater.floor_level)
                     || eater.position.dist_xz_sq(&e.meal.position) > MEAL_SERVICE_RADIUS_M.powi(2)
                 {
                     return;
                 }
-                let Some(dish) = self.item_defs.get(SAGES_BANQUET) else {
+                let Some(dish) = self.item_defs.get(&e.meal.item_def_id) else {
                     return;
                 };
                 let (Some(price), Some(nutrition), Some(buff)) = (
@@ -692,16 +699,17 @@ impl GameState {
                     self.remind_inn_guest(player_id, bill).await;
                     return;
                 }
-                if let Some((price, _, _)) = banquet {
+                if let Some((price, _, _)) = special {
                     let Some(data) = hunger.get_mut(player_id) else {
                         return;
                     };
                     data.inn_bill = price;
+                    data.inn_bill_item = Some(e.meal.item_def_id.clone());
                     data.inn_visit = super::inn_bill::InnVisit::Dining;
                 }
             }
             e.meal.eaten = true;
-            (e.meal.clone(), e.slot, banquet)
+            (e.meal.clone(), e.slot, special)
         };
         self.publish_nearby(
             &meal.position,
@@ -710,7 +718,7 @@ impl GameState {
             None,
         )
         .await;
-        let (nutrition, alcohol) = match (banquet, slot) {
+        let (nutrition, alcohol) = match (special, slot) {
             (Some((_, nutrition, _)), _) => (nutrition, None),
             (None, MealSlot::Drink) => self
                 .item_defs
@@ -721,7 +729,7 @@ impl GameState {
         let (outcome, gained) = self.apply_eat(player_id, nutrition).await;
         self.settle_meal(player_id, &meal.item_def_id, outcome, gained)
             .await;
-        if let Some((_, _, buff)) = banquet {
+        if let Some((_, _, buff)) = special {
             self.inflict_debuff(player_id, buff, None).await;
             return;
         }

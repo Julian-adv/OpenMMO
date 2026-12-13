@@ -1130,7 +1130,7 @@ async fn inn_chat_order_requires_fresh_speech_at_this_seating() {
     )
     .await;
     let mut s = state.lock().await;
-    assert!(!s.take_banquet_request("Jake"));
+    assert!(!s.take_special_request("Jake"));
     let req = &s.pending_serve[0];
     assert_eq!(req.guest_id, guest_id);
     assert_eq!(req.chair_object_id, 43);

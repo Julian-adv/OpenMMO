@@ -20,6 +20,7 @@ use tokio::time::Instant;
 pub(crate) struct HungerData {
     pub satiation: u32,
     pub inn_bill: i64,
+    pub inn_bill_item: Option<String>,
     pub(super) inn_order: Option<super::meal::InnOrder>,
     pub(super) inn_visit: super::inn_bill::InnVisit,
     pub debuffs: Vec<super::debuff::ActiveDebuff>,
@@ -66,6 +67,16 @@ pub(super) fn satiation_for_save(
         .unwrap_or(onlinerpg_shared::hunger::SATIATION_START)
 }
 
+pub(super) fn bill_for_save(
+    hunger: &std::collections::HashMap<PlayerId, HungerData>,
+    id: &PlayerId,
+) -> (i64, Option<String>) {
+    hunger
+        .get(id)
+        .map(|data| (data.inn_bill, data.inn_bill_item.clone()))
+        .unwrap_or_default()
+}
+
 pub(super) fn lasting_buff_for_save(
     hunger: &std::collections::HashMap<PlayerId, HungerData>,
     player_id: &PlayerId,
@@ -101,6 +112,7 @@ impl super::GameState {
             HungerData {
                 satiation,
                 inn_bill: 0,
+                inn_bill_item: None,
                 inn_order: None,
                 inn_visit: super::inn_bill::InnVisit::Outside,
                 debuffs: Vec::new(),
@@ -188,12 +200,43 @@ impl super::GameState {
         self.hunger_mults(player_id).await.1
     }
 
-    /// Flat hit-roll change from the player's debuffs; 0 for the exempt.
-    pub(super) async fn hunger_hit_mod(&self, player_id: &PlayerId) -> i32 {
+    pub(super) async fn hunger_guard_bonus(&self, player_id: &PlayerId) -> i32 {
         let hunger = self.hunger.read().await;
         hunger
             .get(player_id)
-            .map_or(0, |data| data.debuff_hit_mod(Instant::now()))
+            .map_or(0, |data| data.guard_bonus(Instant::now()))
+    }
+
+    pub(super) async fn hunger_max_mana_mult(&self, player_id: &PlayerId) -> f32 {
+        let now = Instant::now();
+        self.hunger
+            .read()
+            .await
+            .get(player_id)
+            .map_or(1.0, |d| d.mana_mults(now).0)
+    }
+
+    /// Off-baseline (max mana, mana regen) multipliers; an absent id means (1, 1).
+    pub(super) async fn hunger_mana_mults(
+        &self,
+    ) -> std::collections::HashMap<PlayerId, (f32, f32)> {
+        let now = Instant::now();
+        let hunger = self.hunger.read().await;
+        hunger
+            .iter()
+            .filter(|(_, d)| !d.debuffs.is_empty())
+            .filter_map(|(pid, d)| {
+                let mults = d.mana_mults(now);
+                (mults != (1.0, 1.0)).then_some((*pid, mults))
+            })
+            .collect()
+    }
+
+    pub(super) async fn hunger_combat_mods(&self, player_id: &PlayerId) -> (i32, i32) {
+        let hunger = self.hunger.read().await;
+        hunger
+            .get(player_id)
+            .map_or((0, 0), |data| data.combat_mods(Instant::now()))
     }
 
     /// Kill XP after the recipient's own `xpMult` buffs.

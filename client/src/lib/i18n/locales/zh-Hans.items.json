@@ -609,6 +609,18 @@
   "defense_purse_3.description": "守住领地防卫战所得的钱币。使用后存入钱包。",
   "defense_purse_4.name": "顶级守护钱袋",
   "defense_purse_4.description": "守住领地防卫战所得的钱币。使用后存入钱包。",
+  "ironpot_stew.name": "铁锅炖菜",
+  "ironpot_stew.description": "在旅馆餐桌旁向女仆点餐。一小时内防御 +1。餐后向布里吉德支付0.5金币。",
+  "swiftfoot_curry.name": "疾足咖喱",
+  "swiftfoot_curry.description": "在旅馆餐桌旁向女仆点餐。一小时内移动速度 +10%。餐后向布里吉德支付0.5金币。",
+  "firepepper_skewers.name": "火椒烤串",
+  "firepepper_skewers.description": "在旅馆餐桌旁向女仆点餐。一小时内攻击速度 +10%。餐后向布里吉德支付0.5金币。",
+  "moonberry_tart.name": "月莓挞",
+  "moonberry_tart.description": "在旅馆餐桌旁向女仆点餐。一小时内法力上限 +20%。餐后向布里吉德支付0.5金币。",
+  "honey_herb_porridge.name": "蜂蜜药草粥",
+  "honey_herb_porridge.description": "在旅馆餐桌旁向女仆点餐。一小时内法力恢复 +50%。餐后向布里吉德支付0.5金币。",
+  "hunters_roast.name": "猎人烤肉",
+  "hunters_roast.description": "在旅馆餐桌旁向女仆点餐。一小时内武器伤害增加1。餐后向布里吉德支付0.5金币。",
   "sages_banquet.name": "贤者套餐",
   "sages_banquet.description": "在旅馆餐桌旁向女仆点餐。一小时内击杀怪物的经验值提高5%。餐后向布里吉德支付0.5金币。"
 }

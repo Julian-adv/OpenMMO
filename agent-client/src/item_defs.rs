@@ -176,10 +176,18 @@ pub fn menu_line() -> String {
 
 /// The dish id an LLM named — by id or display name — among servable food.
 pub fn resolve_dish(asked: &str) -> Option<&'static str> {
-    if asked.trim() == "현자의 정식" {
-        return Some(onlinerpg_shared::meal::SAGES_BANQUET);
+    match asked.trim() {
+        "현자의 정식" => Some(onlinerpg_shared::meal::SAGES_BANQUET),
+        "사냥꾼의 구이" | "사냥꾼의 로스트" | "Hunter’s Roast" => {
+            Some(onlinerpg_shared::meal::HUNTERS_ROAST)
+        }
+        "무쇠솥 스튜" => Some("ironpot_stew"),
+        "날랜발 카레" => Some("swiftfoot_curry"),
+        "불고추 꼬치" => Some("firepepper_skewers"),
+        "달딸기 타르트" => Some("moonberry_tart"),
+        "꿀 약초죽" => Some("honey_herb_porridge"),
+        name => resolve_named(dish_ids(), name),
     }
-    resolve_named(dish_ids(), asked)
 }
 
 /// Pick the item the agent meant out of a candidate list — what it carries,
@@ -215,6 +223,9 @@ mod tests {
             assert_eq!(resolve_dish(name), Some("sages_banquet"));
         }
         assert!(menu_line().contains("sages_banquet"));
+        for name in ["사냥꾼의 구이", "Hunter's Roast", "hunters_roast"] {
+            assert_eq!(resolve_dish(name), Some("hunters_roast"));
+        }
     }
 
     #[test]

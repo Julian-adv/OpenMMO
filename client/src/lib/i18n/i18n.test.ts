@@ -13,7 +13,11 @@ import { titleName, titleNameNow } from '../data/titleDefs'
 import { itemDescription, itemDisplayName, getItemDef } from '../data/itemDefs'
 import { catchMessage } from '../network/fishingMessages'
 import { attackLog } from '../network/combatLog'
-import { debuffPresentation, formatRemaining } from '../data/debuffPresentation'
+import {
+  debuffPresentation,
+  formatRemaining,
+  replacedMealBuff,
+} from '../data/debuffPresentation'
 import {
   activeDebuffs,
   resetDebuffStore,
@@ -343,6 +347,23 @@ describe('message rendering', () => {
       unsubscribe()
     }
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('warns only when a meal replaces another active meal buff', () => {
+    const sage = { id: 'meal_insight', until: 300 }
+    const roast = { id: 'meal_hunt', until: 300 }
+    expect(replacedMealBuff(roast.id, [sage], 100)).toBe(sage)
+    expect(replacedMealBuff(sage.id, [roast], 100)).toBe(roast)
+    expect(replacedMealBuff(roast.id, [roast], 100)).toBeUndefined()
+    expect(replacedMealBuff(roast.id, [sage], 300)).toBeUndefined()
+    expect(replacedMealBuff(undefined, [sage], 100)).toBeUndefined()
+    expect(
+      translate(
+        'meal.replace',
+        { item: 'hunters_roast', buff: '현자의 통찰' },
+        'ko'
+      )
+    ).toBe('사냥꾼의 구이를 먹으면 현자의 통찰 효과가 사라집니다. 먹을까요?')
   })
 
   it('lists a buff dish with the buffs and keeps it out of the debuffs', () => {

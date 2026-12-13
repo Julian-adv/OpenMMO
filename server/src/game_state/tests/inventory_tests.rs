@@ -869,7 +869,7 @@ async fn earth_amulet_adds_max_hp_per_level_without_healing() {
             0,
             0,
             0,
-            0,
+            (0, None),
             None,
             None,
             None,

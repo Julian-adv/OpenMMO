@@ -443,7 +443,7 @@ pub(super) async fn try_handle(
                     dishes: vec![dish_id.to_string()],
                 }),
             }
-            if dish_id == onlinerpg_shared::meal::SAGES_BANQUET {
+            if onlinerpg_shared::meal::is_inn_special(dish_id) {
                 return true;
             }
             s.push_agent_event_quiet(format!(

@@ -163,7 +163,7 @@ export const economyHandlers: HandlerMap = {
   },
   InnBill(data) {
     shopSession.set({
-      innBill: Number(data.amount),
+      innBill: { amount: Number(data.amount), itemDefId: data.item_def_id },
       merchantPlayerId: data.npc_player_id,
       merchantName: npcNameById('chef'),
       catalog: [],

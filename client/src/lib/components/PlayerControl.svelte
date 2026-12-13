@@ -104,6 +104,7 @@
   import { getNpcCapabilities } from '../data/traderDefs'
   import { tipHatManager } from '../managers/tipHatManager'
   import { mealManager } from '../managers/mealManager'
+  import { replacedMealBuff } from '../data/debuffPresentation'
   import { activeDebuffs } from '../stores/debuffStore'
   import { staggerRadius, staggerTarget } from './player-control/stagger'
   import { tipHatDialog } from '../stores/tipHatStore'
@@ -127,6 +128,7 @@
   import { hungerState, SPRINT_MIN_SATIATION } from '../stores/hungerStore'
   import { skillsStore } from '../stores/skillsStore'
   import {
+    getItemDef,
     isRangedWeapon,
     weaponAttackIntervalMs,
     weaponRangeMeters,
@@ -1847,9 +1849,18 @@
 
   /** No walk-up: the server checks that we sit at the plate's chair. */
   function eatMeal(intent: Extract<ClickIntent, { type: 'meal' }>) {
-    if (mealManager.meals.get(intent.mealId)?.eaten === false) {
-      networkManager.sendEatMeal(intent.mealId)
+    const meal = mealManager.meals.get(intent.mealId)
+    if (!meal || meal.eaten) return
+    const buff = replacedMealBuff(
+      getItemDef(meal.item_def_id)?.useDebuff,
+      get(activeDebuffs),
+      Date.now()
+    )
+    if (buff && meal.for_player === get(gameStore).currentPlayer?.id) {
+      mealManager.confirmation.set({ mealId: meal.id, buffId: buff.id })
+      return
     }
+    networkManager.sendEatMeal(meal.id)
   }
 
   function inspectAltar(intent: Extract<ClickIntent, { type: 'altar' }>) {

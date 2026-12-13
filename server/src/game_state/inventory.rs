@@ -1651,7 +1651,7 @@ impl super::GameState {
             (def_id, p.position, p.floor_level)
         };
 
-        if def_id == onlinerpg_shared::meal::SAGES_BANQUET {
+        if onlinerpg_shared::meal::is_inn_special(&def_id) {
             return;
         }
         if raw_fish

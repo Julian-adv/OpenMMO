@@ -89,8 +89,21 @@ impl HungerData {
             .min()
     }
 
-    pub(super) fn debuff_hit_mod(&self, now: Instant) -> i32 {
-        self.active(now).map(|d| d.def.hit_mod).sum()
+    pub(super) fn guard_bonus(&self, now: Instant) -> i32 {
+        self.active(now).map(|d| d.def.guard_bonus).sum()
+    }
+
+    /// (max mana, mana regen) multipliers.
+    pub(super) fn mana_mults(&self, now: Instant) -> (f32, f32) {
+        self.active(now).fold((1.0, 1.0), |(max, regen), d| {
+            (max * d.def.max_mana_mult, regen * d.def.mana_regen_mult)
+        })
+    }
+
+    pub(super) fn combat_mods(&self, now: Instant) -> (i32, i32) {
+        self.active(now).fold((0, 0), |(hit, damage), d| {
+            (hit + d.def.hit_mod, damage + d.def.weapon_damage)
+        })
     }
 
     pub(super) fn debuff_drain_mult(&self, now: Instant) -> f32 {
@@ -179,6 +192,7 @@ impl super::GameState {
             return false;
         }
         let now = Instant::now();
+        let mut replaced = None;
         let msgs = {
             let mut hunger = self.hunger.write().await;
             let Some(data) = hunger.get_mut(player_id) else {
@@ -193,7 +207,11 @@ impl super::GameState {
                 }
                 None => {
                     if let Some(group) = &def.group {
-                        data.debuffs.retain(|d| d.def.group.as_ref() != Some(group));
+                        replaced = data
+                            .debuffs
+                            .extract_if(.., |d| d.def.group.as_ref() == Some(group))
+                            .next()
+                            .map(|d| d.def);
                     }
                     data.debuffs.push(ActiveDebuff { def, until });
                     data.status_msgs(now).into()
@@ -205,7 +223,7 @@ impl super::GameState {
             self.send_direct_message(player_id, msg).await;
         }
         if def.lasting {
-            self.mark_dirty(player_id).await;
+            self.refresh_meal_stats(player_id, def, replaced).await;
         }
         // Mirrored here rather than at the call site: every way of applying
         // `wet` comes through this function, and the flag must not depend on
@@ -239,6 +257,22 @@ impl super::GameState {
         };
         let stage = ALCOHOL_STAGES[(total as usize).min(ALCOHOL_STAGES.len()) - 1];
         self.inflict_debuff(player_id, stage, Some(true)).await;
+    }
+
+    async fn refresh_meal_stats(
+        &self,
+        id: &PlayerId,
+        meal: &DebuffDef,
+        replaced: Option<&DebuffDef>,
+    ) {
+        self.mark_dirty(id).await;
+        if meal.max_mana_mult != 1.0 || replaced.is_some_and(|d| d.max_mana_mult != 1.0) {
+            self.refresh_player_mana(id).await;
+        }
+        if meal.guard_bonus != 0 || replaced.is_some_and(|d| d.guard_bonus != 0) {
+            self.send_direct_message(id, self.effective_stats(id).await.into())
+                .await;
+        }
     }
 
     /// Put a saved `lasting` buff back at login with the time it had left.
@@ -319,7 +353,7 @@ impl super::GameState {
         let mut dried: Vec<PlayerId> = Vec::new();
         let mut thawed: Vec<PlayerId> = Vec::new();
         let mut unsung: Vec<PlayerId> = Vec::new();
-        let mut expired_buffs: Vec<PlayerId> = Vec::new();
+        let mut expired_buffs = Vec::new();
         {
             let mut hunger = self.hunger.write().await;
             if due {
@@ -342,7 +376,7 @@ impl super::GameState {
                             thawed.push(*pid);
                         }
                         if spent.def.lasting {
-                            expired_buffs.push(*pid);
+                            expired_buffs.push((*pid, spent.def));
                         }
                         if let Some(dice) = &spent.def.end_damage {
                             let hurt = crate::game::combat::roll_dice(dice);
@@ -376,8 +410,8 @@ impl super::GameState {
         for pid in unsung {
             self.send_buff_update(&pid).await;
         }
-        if !expired_buffs.is_empty() {
-            self.dirty_players.write().await.extend(expired_buffs);
+        for (pid, meal) in expired_buffs {
+            self.refresh_meal_stats(&pid, meal, None).await;
         }
         self.clear_wet_flags(dried).await;
         for pid in thawed {

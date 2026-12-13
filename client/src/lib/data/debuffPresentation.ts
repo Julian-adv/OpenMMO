@@ -25,8 +25,23 @@ const DEFS: Record<
     armorWeightMult?: number
     staggerM?: number
     buff?: boolean
+    group?: string
   }
 > = debuffsJson
+
+function mealPresentation(
+  id: Extract<keyof typeof debuffsJson, `meal_${string}`>,
+  icon: string,
+  applied: string
+) {
+  return {
+    labelKey: `debuff.${id}.name`,
+    noteKey: `debuff.${id}.note`,
+    icon,
+    applied,
+    expired: 'The meal wears off.',
+  } as const
+}
 
 const PRESENTATION: Record<
   string,
@@ -122,14 +137,48 @@ const PRESENTATION: Record<
     applied: 'Crystal creeps over you and you turn to stone!',
     expired: 'The stone cracks away and you can move again.',
   },
-  meal_insight: {
-    labelKey: 'debuff.meal_insight.name',
-    noteKey: 'debuff.meal_insight.note',
-    icon: '📖',
-    applied:
-      'The meal settles well — every kill teaches you more for the next hour.',
-    expired: 'The meal wears off.',
-  },
+  meal_hunt: mealPresentation(
+    'meal_hunt',
+    '🍖',
+    'Your weapon damage increases by 1 for an hour.'
+  ),
+  meal_guard: mealPresentation('meal_guard', '🍲', 'Guard +1 for one hour.'),
+  meal_swift: mealPresentation(
+    'meal_swift',
+    '🍛',
+    'Movement speed +10% for one hour.'
+  ),
+  meal_fervor: mealPresentation(
+    'meal_fervor',
+    '🍢',
+    'Attack speed +10% for one hour.'
+  ),
+  meal_depth: mealPresentation(
+    'meal_depth',
+    '🥧',
+    'Max mana +20% for one hour.'
+  ),
+  meal_flow: mealPresentation(
+    'meal_flow',
+    '🍯',
+    'Mana regeneration +50% for one hour.'
+  ),
+  meal_insight: mealPresentation(
+    'meal_insight',
+    '📖',
+    'The meal settles well — every kill teaches you more for the next hour.'
+  ),
+}
+
+export function replacedMealBuff(
+  next: string | undefined,
+  active: { id: string; until: number }[],
+  now: number
+) {
+  if (!next || DEFS[next]?.group !== 'meal') return
+  return active.find(
+    (d) => d.until > now && d.id !== next && DEFS[d.id]?.group === 'meal'
+  )
 }
 
 export function debuffPresentation(

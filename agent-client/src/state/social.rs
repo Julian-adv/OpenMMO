@@ -333,7 +333,7 @@ impl SharedState {
         }
     }
 
-    pub fn take_banquet_request(&mut self, name: &str) -> bool {
+    pub fn take_special_request(&mut self, name: &str) -> bool {
         self.resolve_nearby_player(name)
             .is_some_and(|(id, npc)| !npc && self.seated_speakers.remove(&id))
     }

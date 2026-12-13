@@ -30,11 +30,12 @@
 | `hitMod` | 플레이어 히트 롤의 `attack_bonus`에 더하는 값 ([COMBAT.md](COMBAT.md)). 비어 있으면 0 |
 | `petrifies` | true면 지속 중 돌이 된다 (아래 석화 절) |
 | `endDamage` | 지속시간이 끝나 풀리는 순간 한 번 굴리는 피해 주사위(예: `2d8`). 비어 있으면 피해 없음. 정화 등으로 일찍 지워지면 입지 않는다 |
+| `weaponDamage` | 무기 피해 굴림에 더하는 값. 비어 있으면 0 |
 | `xpMult` | 몬스터 처치 경험치 배수(올림). 비어 있으면 1 |
 | `lasting` | true면 사망·접속 종료에도 남고 남은 시간이 캐릭터에 저장된다 |
 | `buff` | true면 클라이언트가 디버프가 아닌 버프로 표시한다 |
 
-[현자의 정식](BUFF_FOOD.md)은 `meal_insight` 효과를 적용한다.
+[여관의 특별 요리](BUFF_FOOD.md)는 모두 `meal` 그룹을 공유한다.
 
 현재 값:
 

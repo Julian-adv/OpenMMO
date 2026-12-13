@@ -252,8 +252,8 @@ pub(in crate::driver) async fn run_turn(
         agent_resp.actions.retain(|action| {
             if let AgentAction::Serve { player, dish } = action {
                 if crate::item_defs::resolve_dish(dish)
-                    == Some(onlinerpg_shared::meal::SAGES_BANQUET)
-                    && !s.take_banquet_request(player)
+                    .is_some_and(onlinerpg_shared::meal::is_inn_special)
+                    && !s.take_special_request(player)
                 {
                     rejected = true;
                     return false;

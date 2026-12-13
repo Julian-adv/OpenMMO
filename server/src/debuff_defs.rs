@@ -39,6 +39,14 @@ pub struct DebuffDef {
     /// Flat change to the player's attack bonus on the hit roll (doc/COMBAT.md).
     #[serde(rename = "hitMod", default)]
     pub hit_mod: i32,
+    #[serde(rename = "weaponDamage", default)]
+    pub weapon_damage: i32,
+    #[serde(rename = "guardBonus", default)]
+    pub guard_bonus: i32,
+    #[serde(rename = "maxManaMult", default = "one")]
+    pub max_mana_mult: f32,
+    #[serde(rename = "manaRegenMult", default = "one")]
+    pub mana_regen_mult: f32,
     /// Turns the player to stone while it lasts (`Player.petrified`).
     #[serde(default)]
     pub petrifies: bool,

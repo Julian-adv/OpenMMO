@@ -30,6 +30,7 @@
     displayName,
     itemDisplayName,
     getItemDef,
+    innSpecials,
     type ItemDefinition,
   } from '../data/itemDefs'
   import { getNpcCapabilities } from '../data/traderDefs'
@@ -70,23 +71,21 @@
   const merchant = $derived(
     session ? getMerchantByNpcName(session.merchantName) : undefined
   )
-  const banquet = $derived(
-    merchant?.id === 'miriel' || merchant?.id === 'cocoly'
-      ? getItemDef('sages_banquet')
-      : undefined
+  const specials = $derived(
+    merchant?.id === 'miriel' || merchant?.id === 'cocoly' ? innSpecials : []
   )
   let orderSentAt = $state(0)
 
   function confirmBill() {
-    if (watchMode || !session?.innBill || $playerGold < session.innBill) return
+    if (watchMode || !session?.innBill || $playerGold < session.innBill.amount)
+      return
     networkManager.sendPayInnBill(session.merchantPlayerId)
     shopSession.set(null)
   }
 
-  function orderBanquet() {
-    if (watchMode || !session || !banquet || Date.now() - orderSentAt < 1500)
-      return
-    networkManager.sendOrderInnMeal(session.merchantPlayerId)
+  function orderSpecial(itemDefId: string) {
+    if (watchMode || !session || Date.now() - orderSentAt < 1500) return
+    networkManager.sendOrderInnMeal(session.merchantPlayerId, itemDefId)
     orderSentAt = Date.now()
   }
 
@@ -563,8 +562,8 @@
 {/snippet}
 
 {#if session?.innBill}
-  {@const meal = getItemDef('sages_banquet')}
-  {@const balance = $playerGold - session.innBill}
+  {@const meal = getItemDef(session.innBill.itemDefId)}
+  {@const balance = $playerGold - session.innBill.amount}
   <div
     class="trade-window inn-bill"
     role="dialog"
@@ -587,9 +586,11 @@
         />
       {/if}
       <span class="item-name"
-        >{itemDisplayName('sages_banquet', 0, $locale)}</span
+        >{itemDisplayName(session.innBill.itemDefId, 0, $locale)}</span
       >
-      <span class="cart-total">−<GoldAmount copper={session.innBill} /></span>
+      <span class="cart-total"
+        >−<GoldAmount copper={session.innBill.amount} /></span
+      >
     </div>
     <div class="cart-footer">
       {#if balance < 0}
@@ -652,30 +653,30 @@
               : $t('trade.buy')}
         </div>
         <div class="item-list">
-          {#if banquet}
+          {#each specials as special (special.id)}
             <button
               class="item-row"
               disabled={watchMode || now - orderSentAt < 1500}
-              onclick={orderBanquet}
-              use:itemTooltip={{ def: banquet, side: 'left' }}
+              onclick={() => orderSpecial(special.id)}
+              use:itemTooltip={{ def: special, side: 'left' }}
             >
               <img
                 class="item-icon"
-                src="/items/{banquet.icon}"
+                src="/items/{special.icon}"
                 alt=""
                 draggable="false"
               />
-              <span class="item-name banquet">
-                {displayName(banquet, 0, $locale)}
+              <span class="item-name special">
+                {displayName(special, 0, $locale)}
                 <small>
                   {$t('trade.tableOrder')}
                 </small>
               </span>
               <span class="item-price">
-                <GoldAmount copper={banquet.basePrice ?? 0} />
+                <GoldAmount copper={special.basePrice ?? 0} />
               </span>
             </button>
-          {/if}
+          {/each}
           {#each buyCatalog as itemDefId (itemDefId)}
             {@const def = getItemDef(itemDefId)}
             {#if def}
@@ -1086,11 +1087,11 @@
     border-top: 1px solid rgba(255, 255, 255, 0.15);
   }
 
-  .item-name.banquet {
+  .item-name.special {
     white-space: normal;
   }
 
-  .banquet small {
+  .special small {
     display: block;
     color: #d9c38b;
   }

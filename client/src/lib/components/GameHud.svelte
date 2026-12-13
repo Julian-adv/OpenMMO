@@ -53,6 +53,7 @@
   import DragGhost from './DragGhost.svelte'
   import LoadingDialog from './LoadingDialog.svelte'
   import RespawnDialog from './RespawnDialog.svelte'
+  import MealSwapDialog from './MealSwapDialog.svelte'
   import TipHatDialog from './TipHatDialog.svelte'
   import CapeDyeDialog from './CapeDyeDialog.svelte'
   import LandClaimDialog from './LandClaimDialog.svelte'
@@ -613,6 +614,7 @@
     />
   {/if}
 
+  <MealSwapDialog />
   {#if $summonPicker !== null}
     <PartySummonDialog />
   {/if}

@@ -1,3 +1,4 @@
+import debuffsJson from '../../../../data/debuffs.json'
 import itemsJson from '../../../../data/items.json'
 import type { EquipSlot } from '../network/networkTypes'
 import { PLAYER_ATTACK_RANGE_METERS } from './combatTiming'
@@ -67,6 +68,7 @@ export interface ItemDefinition {
   untradeable?: boolean
   /** Satiation restored when eaten (doc/HUNGER.md). */
   nutrition?: number
+  useDebuff?: string
   /** Phoenix talisman: max-HP percentage restored by a revive. */
   reviveHpPercent?: number
   /** Cloth colour of the procedural cape, e.g. `#6d1720`. Its presence is what
@@ -87,6 +89,14 @@ export interface ItemDefinition {
 }
 
 const itemDefs = itemsJson as Record<string, ItemDefinition>
+
+const effects: Record<string, { group?: string; id: string }> = debuffsJson
+export const innSpecials = Object.values(itemDefs).filter(
+  (item) =>
+    item.category === 'food' &&
+    item.useDebuff &&
+    effects[item.useDebuff]?.group === 'meal'
+)
 
 export function getItemDef(itemDefId: string): ItemDefinition | undefined {
   return itemDefs[itemDefId]

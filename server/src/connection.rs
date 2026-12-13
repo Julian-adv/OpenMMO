@@ -1724,9 +1724,14 @@ async fn handle_item_and_duty_message(
                     .await;
             }
         }
-        ClientMessage::OrderInnMeal { npc_player_id } => {
+        ClientMessage::OrderInnMeal {
+            npc_player_id,
+            item_def_id,
+        } => {
             if let Some(id) = &state.player_id {
-                game_state.order_inn_meal(id, &npc_player_id).await;
+                game_state
+                    .order_inn_meal(id, &npc_player_id, &item_def_id)
+                    .await;
             }
         }
         ClientMessage::DeliverInnMeal { guest_id, order_id } => {

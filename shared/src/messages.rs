@@ -1624,6 +1624,7 @@ pub enum ClientMessage {
         stance: crate::mercenary::MercenaryStance,
     },
     OrderInnMeal {
+        item_def_id: String,
         npc_player_id: PlayerId,
     },
     DeliverInnMeal {
@@ -3319,10 +3320,12 @@ pub enum ServerMessage {
         record: Option<EstateTrophyRecord>,
     },
     InnBill {
+        item_def_id: String,
         npc_player_id: PlayerId,
         amount: i64,
     },
     InnMealOrdered {
+        item_def_id: String,
         guest_id: PlayerId,
         guest_name: String,
         seat_object_id: u32,

@@ -9,6 +9,11 @@ pub(super) struct ManaData {
     pub mana: u32,
     pub max_mana: u32,
     regen_after: Instant,
+    regen_fraction: f32,
+}
+
+fn scaled_mana(amount: u32, mult: f32) -> u32 {
+    (amount as f32 * mult).round() as u32
 }
 
 impl ManaData {
@@ -34,9 +39,9 @@ impl ManaData {
         self.regen_after = Instant::now() + Duration::from_millis(MANA_REGEN_DELAY_MS);
     }
 
-    fn recalculate(&mut self, player: &Player, wis: u8) -> bool {
+    fn recalculate(&mut self, player: &Player, wis: u8, max_mult: f32) -> bool {
         let previous = (self.mana, self.max_mana);
-        self.max_mana = max_mana(&player.class, wis, player.level);
+        self.max_mana = scaled_mana(max_mana(&player.class, wis, player.level), max_mult);
         self.mana = self.mana.min(self.max_mana);
         previous != (self.mana, self.max_mana)
     }
@@ -49,10 +54,12 @@ impl GameState {
         wis: u8,
         saved: Option<u32>,
     ) -> ServerMessage {
-        let maximum = max_mana(&player.class, wis, player.level);
+        let max_mult = self.hunger_max_mana_mult(&player.id).await;
+        let maximum = scaled_mana(max_mana(&player.class, wis, player.level), max_mult);
         let data = ManaData {
             mana: saved.unwrap_or(maximum).min(maximum),
             max_mana: maximum,
+            regen_fraction: 0.0,
             regen_after: Instant::now() + Duration::from_millis(MANA_REGEN_DELAY_MS),
         };
         let message = data.message();
@@ -74,6 +81,7 @@ impl GameState {
     }
 
     pub(super) async fn refresh_player_mana(&self, player_id: &PlayerId) {
+        let max_mult = self.hunger_max_mana_mult(player_id).await;
         let changed = {
             let players = self.players.read().await;
             let chars = self.player_characters.read().await;
@@ -83,7 +91,9 @@ impl GameState {
                 chars.get(player_id),
                 mana.get_mut(player_id),
             ) {
-                (Some(player), Some((_, attrs)), Some(data)) => data.recalculate(player, attrs.wis),
+                (Some(player), Some((_, attrs)), Some(data)) => {
+                    data.recalculate(player, attrs.wis, max_mult)
+                }
                 _ => false,
             }
         };
@@ -95,6 +105,7 @@ impl GameState {
 
     pub(super) async fn tick_mana_regeneration(&self) {
         let mut changed = Vec::new();
+        let meal_mults = self.hunger_mana_mults().await;
         {
             let players = self.players.read().await;
             let chars = self.player_characters.read().await;
@@ -105,7 +116,8 @@ impl GameState {
                 let (Some(player), Some((_, attrs))) = (players.get(id), chars.get(id)) else {
                     continue;
                 };
-                let recalculated = data.recalculate(player, attrs.wis);
+                let (max_mult, regen_mult) = meal_mults.get(id).copied().unwrap_or((1.0, 1.0));
+                let recalculated = data.recalculate(player, attrs.wis, max_mult);
                 let before = data.mana;
                 if player.is_damageable(now_ms)
                     && now_ms.saturating_sub(player.last_combat_at) >= super::OUT_OF_COMBAT_MS
@@ -119,10 +131,15 @@ impl GameState {
                     } else {
                         1
                     };
-                    data.mana = data
-                        .mana
-                        .saturating_add(mana_regen_amount(attrs.wis, player.level) * multiplier)
-                        .min(data.max_mana);
+                    let regen = (mana_regen_amount(attrs.wis, player.level) * multiplier) as f32
+                        * regen_mult
+                        + data.regen_fraction;
+                    data.mana = data.mana.saturating_add(regen as u32).min(data.max_mana);
+                    data.regen_fraction = if data.mana == data.max_mana {
+                        0.0
+                    } else {
+                        regen.fract()
+                    };
                 }
                 if recalculated || before != data.mana {
                     changed.push(*id);

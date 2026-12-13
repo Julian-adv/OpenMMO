@@ -1428,10 +1428,10 @@ pub async fn llm_driver(
                             }
                             continue;
                         }
-                        let mut includes_banquet = false;
+                        let mut includes_special = false;
                         for dish in &req.dishes {
-                            if dish == onlinerpg_shared::meal::SAGES_BANQUET {
-                                includes_banquet = true;
+                            if onlinerpg_shared::meal::is_inn_special(dish) {
+                                includes_special = true;
                                 if s.nearby_players
                                     .get(&req.guest_id)
                                     .and_then(crate::state::seated_chair)
@@ -1448,7 +1448,7 @@ pub async fn llm_driver(
                                 error!("Failed to send serve: {e}");
                             }
                         }
-                        if includes_banquet {
+                        if includes_special {
                             continue;
                         }
                         s.push_ambient_event(format!(
@@ -3094,6 +3094,7 @@ mod tests {
         let guest_id = guest.id;
         s.nearby_players.insert(guest_id, guest);
         s.push_event(onlinerpg_shared::ServerMessage::InnMealOrdered {
+            item_def_id: "hunters_roast".into(),
             guest_id,
             guest_name: "Jake".into(),
             seat_object_id: 46,

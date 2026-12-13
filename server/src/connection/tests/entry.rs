@@ -614,6 +614,7 @@ async fn enter_game_restores_only_current_dungeon_visits() {
                 gold: 123,
                 satiation: character.satiation,
                 inn_bill: 0,
+                inn_bill_item: None,
                 lasting_buff: None,
                 active_ammo: None,
                 xp_recovery: Default::default(),

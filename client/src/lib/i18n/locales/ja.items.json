@@ -609,6 +609,18 @@
   "defense_purse_3.description": "領地防衛を守り抜いた分け前の硬貨。使うと所持金に入ります。",
   "defense_purse_4.name": "最上級守りの財布",
   "defense_purse_4.description": "領地防衛を守り抜いた分け前の硬貨。使うと所持金に入ります。",
+  "ironpot_stew.name": "鉄鍋シチュー",
+  "ironpot_stew.description": "宿屋のテーブルでメイドに注文します。1時間、防御 +1。食後にブリジッドに0.5ゴールドお支払いください。",
+  "swiftfoot_curry.name": "俊足カレー",
+  "swiftfoot_curry.description": "宿屋のテーブルでメイドに注文します。1時間、移動速度 +10%。食後にブリジッドに0.5ゴールドお支払いください。",
+  "firepepper_skewers.name": "火唐辛子の串焼き",
+  "firepepper_skewers.description": "宿屋のテーブルでメイドに注文します。1時間、攻撃速度 +10%。食後にブリジッドに0.5ゴールドお支払いください。",
+  "moonberry_tart.name": "月苺のタルト",
+  "moonberry_tart.description": "宿屋のテーブルでメイドに注文します。1時間、最大マナ +20%。食後にブリジッドに0.5ゴールドお支払いください。",
+  "honey_herb_porridge.name": "蜂蜜ハーブ粥",
+  "honey_herb_porridge.description": "宿屋のテーブルでメイドに注文します。1時間、マナ回復 +50%。食後にブリジッドに0.5ゴールドお支払いください。",
+  "hunters_roast.name": "狩人のロースト",
+  "hunters_roast.description": "宿屋のテーブルでメイドに注文します。1時間、武器ダメージが1増加します。食後にブリジッドに0.5ゴールドお支払いください。",
   "sages_banquet.name": "賢者の定食",
   "sages_banquet.description": "宿屋のテーブルでメイドに注文します。1時間モンスター討伐経験値が5%増加します。食後にブリジッドに0.5ゴールドお支払いください。"
 }

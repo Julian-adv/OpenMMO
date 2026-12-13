@@ -1,3 +1,4 @@
+import { writable } from 'svelte/store'
 import { SvelteMap } from 'svelte/reactivity'
 import { hmrSingleton } from '../utils/hmr'
 import { clearNameHover } from '../stores/gameStore'
@@ -5,6 +6,7 @@ import type { ServerMeal } from '../network/networkTypes'
 
 /** Served table plates by id. Surface-only, like tip hats and stalls. */
 class MealManager {
+  confirmation = writable<{ mealId: number; buffId: string } | null>(null)
   meals = new SvelteMap<number, ServerMeal>()
 
   spawn(meal: ServerMeal) {
@@ -22,6 +24,7 @@ class MealManager {
   }
 
   reset() {
+    this.confirmation.set(null)
     this.meals.clear()
   }
 }

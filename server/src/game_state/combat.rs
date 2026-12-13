@@ -611,6 +611,7 @@ impl super::GameState {
                 }
             }
         }
+        stats.guard += self.hunger_guard_bonus(player_id).await;
         stats.guard = self.abilities.read().await.guard(player_id, stats.guard);
         stats
     }
@@ -1259,7 +1260,12 @@ impl super::GameState {
                 .unwrap_or(0)
         };
 
-        let hit_mod = self.hunger_hit_mod(player_id).await + weapon.hit_mod;
+        let (hit_mod, damage_mod) = self.hunger_combat_mods(player_id).await;
+        let weapon_bonus = if weapon.weapon_type.is_some() {
+            damage_mod
+        } else {
+            0
+        };
         let (guaranteed, raging) = {
             let abilities = self.abilities.read().await;
             (
@@ -1286,14 +1292,17 @@ impl super::GameState {
         let (result, stare) = {
             let def = self.monster_defs.get(&monster_type);
             let target_guard = def.map(|d| i32::from(d.guard)).unwrap_or(10);
-            let attack_bonus =
-                combat::level_attack_bonus(player_level) + ability_mod + weapon.enchant + hit_mod;
+            let attack_bonus = combat::level_attack_bonus(player_level)
+                + ability_mod
+                + weapon.enchant
+                + weapon.hit_mod
+                + hit_mod;
             let mut result = combat::roll_attack_with_accuracy(
                 attack_bonus,
                 target_guard,
                 &weapon.dice,
                 ammo.as_ref().map(|round| round.dice.as_str()),
-                ability_mod + weapon.enchant + rage_bonus,
+                ability_mod + weapon.enchant + rage_bonus + weapon_bonus,
                 guaranteed,
             );
             if result.hit {

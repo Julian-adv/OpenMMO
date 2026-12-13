@@ -84,7 +84,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         id: "inn_kitchen",
         name: "Brigid's Kitchen",
         npc: "Brigid",
-        summary: "Sage's Banquet (+5% kill XP for 1 hour), order from a maid at a table, pay Brigid 0.5 gold after eating",
+        summary: "Inn specials grant one hour of bonus kill XP, weapon damage, guard, movement speed, attack speed, max mana or mana regeneration, order from a maid at a table, pay Brigid 0.5 gold after eating",
         x: -1452.3,
         z: 4748.7,
         entrance: Some((-1454.5, 4751.5)),

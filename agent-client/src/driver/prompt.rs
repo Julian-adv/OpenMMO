@@ -1288,7 +1288,7 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         ServerMessage::DebuffUpdate { debuffs } => {
             let (meals, ailments): (Vec<_>, Vec<_>) = debuffs
                 .iter()
-                .partition(|d| d.id == "meal_insight");
+                .partition(|d| d.id.starts_with("meal_"));
             let mut lines = vec![if ailments.is_empty() {
                 "[Debuff] You are free of ailments.".to_string()
             } else {
@@ -1311,7 +1311,17 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                 format!("[Debuff] Afflicted: {}.", list.join("; "))
             }];
             lines.extend(meals.iter().map(|d| {
-                format!("[Buff] Sage's Insight: 5% more XP from kills for {} more minutes.", d.remaining_ms.div_ceil(60_000))
+                let effect = match d.id.as_str() {
+                    "meal_insight" => "Sage's Insight gives 5% more XP from kills",
+                    "meal_hunt" => "Hunter's Roast gives +1 weapon damage",
+                    "meal_guard" => "Ironpot Stew gives +1 guard",
+                    "meal_swift" => "Swiftfoot Curry gives +10% movement speed",
+                    "meal_fervor" => "Firepepper Skewers give +10% attack speed",
+                    "meal_depth" => "Moonberry Tart gives +20% max mana",
+                    "meal_flow" => "Honey Herb Porridge gives +50% natural mana regeneration",
+                    other => other,
+                };
+                format!("[Buff] {effect} for {} more minutes.", d.remaining_ms.div_ceil(60_000))
             }));
             Some(lines.join("\n"))
         }

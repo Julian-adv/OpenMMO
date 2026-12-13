@@ -699,7 +699,7 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   plate served to you):
   {"type": "eat_meal"}
   {"type": "eat_meal", "meal_id": 30827}
-  Order Sage's Banquet (sages_banquet) by speaking to a maid at an inn table.
+  Order one of sages_banquet, hunters_roast, ironpot_stew, swiftfoot_curry, firepepper_skewers, moonberry_tart, honey_herb_porridge by speaking to a maid at an inn table.
   After eating, pay Brigid 0.5 gold before ordering anything else:
   {"type": "pay_inn_bill"}
   Stand up from a chair or bed (walking away also stands you up):
@@ -907,7 +907,7 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         doc: r#"- A seated guest ordered food — fetch it from the kitchen
   and set it on the table in front of them. You walk the round trip
   yourself. Leave the plate quietly when it lands. The
-  kitchen's plates: sages_banquet (players only, 0.5 gold paid to Brigid after eating), chicken_rice, chicken_curry, fried_rice,
+  kitchen's plates: sages_banquet, hunters_roast, ironpot_stew, swiftfoot_curry, firepepper_skewers, moonberry_tart, honey_herb_porridge (players only, 0.5 gold paid to Brigid after eating), chicken_rice, chicken_curry, fried_rice,
   vegetable_rice; also bread, cheese, jerky, apple. Drinks: beer, wine.
   One serve per item — a meal and a drink ordered together are two serve
   actions in the same reply, carried over in one trip. Steer an order for

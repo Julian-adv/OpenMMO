@@ -33,6 +33,21 @@ pub const TABLE_SURFACE_Y: f32 = 0.761;
 pub const MEAL_EDGE_INSET_M: f32 = 0.23;
 
 pub const SAGES_BANQUET: &str = "sages_banquet";
+pub const HUNTERS_ROAST: &str = "hunters_roast";
+
+pub fn is_inn_special(id: &str) -> bool {
+    matches!(
+        id,
+        SAGES_BANQUET
+            | HUNTERS_ROAST
+            | "ironpot_stew"
+            | "swiftfoot_curry"
+            | "firepepper_skewers"
+            | "moonberry_tart"
+            | "honey_herb_porridge"
+    )
+}
+
 pub const CHAIR: &str = "chair";
 pub const TABLE: &str = "table";
 pub const NIGHTSTAND: &str = "nightstand";
@@ -89,5 +104,5 @@ pub fn is_servable(
     matches!(category, Some("food" | "drink"))
         && world_model.is_some()
         && nutrition.is_some()
-        && (use_debuff.is_none() || id == SAGES_BANQUET)
+        && (use_debuff.is_none() || is_inn_special(id))
 }

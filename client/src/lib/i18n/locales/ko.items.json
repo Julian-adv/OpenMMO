@@ -609,6 +609,18 @@
   "defense_purse_3.description": "영지 수호전을 지켜낸 몫의 동전. 쓰면 지갑에 들어갑니다.",
   "defense_purse_4.name": "최상급 수호의 돈주머니",
   "defense_purse_4.description": "영지 수호전을 지켜낸 몫의 동전. 쓰면 지갑에 들어갑니다.",
+  "ironpot_stew.name": "무쇠솥 스튜",
+  "ironpot_stew.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 가드 +1. 식사 후 브리지드에게 0.5골드를 내세요.",
+  "swiftfoot_curry.name": "날랜발 카레",
+  "swiftfoot_curry.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 이동 속도 +10%. 식사 후 브리지드에게 0.5골드를 내세요.",
+  "firepepper_skewers.name": "불고추 꼬치",
+  "firepepper_skewers.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 공격 속도 +10%. 식사 후 브리지드에게 0.5골드를 내세요.",
+  "moonberry_tart.name": "달딸기 타르트",
+  "moonberry_tart.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 최대 마나 +20%. 식사 후 브리지드에게 0.5골드를 내세요.",
+  "honey_herb_porridge.name": "꿀 약초죽",
+  "honey_herb_porridge.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 마나 자연 회복량 +50%. 식사 후 브리지드에게 0.5골드를 내세요.",
+  "hunters_roast.name": "사냥꾼의 구이",
+  "hunters_roast.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 무기 피해가 1 증가합니다. 식사 후 브리지드에게 0.5골드를 내세요.",
   "sages_banquet.name": "현자의 정식",
   "sages_banquet.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 몬스터 처치 경험치가 5% 증가합니다. 식사 후 브리지드에게 0.5골드를 내세요."
 }

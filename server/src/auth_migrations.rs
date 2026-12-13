@@ -301,6 +301,7 @@ impl AuthService {
             ("recover_eat_by_ms", "INTEGER NOT NULL DEFAULT 0".into()),
             ("recover_buff_cap", "INTEGER NOT NULL DEFAULT 0".into()),
             ("inn_bill", "INTEGER NOT NULL DEFAULT 0".into()),
+            ("inn_bill_item", "TEXT".into()),
             ("lasting_buff", "TEXT".into()),
             ("lasting_buff_secs", "INTEGER NOT NULL DEFAULT 0".into()),
             (

@@ -23,7 +23,7 @@ export interface BuybackEntry {
  *  `wishlist`/`stock` instead and pay out of a finite wallet the server
  *  keeps hidden (like another player's gold). */
 export interface ShopSession {
-  innBill?: number
+  innBill?: { amount: number; itemDefId: string }
   merchantPlayerId: number
   merchantName: string
   catalog: string[]
