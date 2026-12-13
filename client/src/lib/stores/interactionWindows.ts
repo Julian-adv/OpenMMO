@@ -1,5 +1,10 @@
 import { writable } from 'svelte/store'
-import type { ShelterState } from '../network/networkTypes'
+import { SvelteMap } from 'svelte/reactivity'
+import {
+  PET_KINDS,
+  type PetKind,
+  type ShelterState,
+} from '../network/networkTypes'
 import { blessSession, bookmarkDialog } from './bookmarkStore'
 import { openEstateChest } from './estateStorageStore'
 import { shownTrophy } from './estateTrophyStore'
@@ -19,7 +24,32 @@ import { closeAllWatchAutoPanels } from './watchStore'
 
 export const petShelter = writable<ShelterState | null>(null)
 
+export const shelterHearts = new SvelteMap<PetKind, { ready: boolean }>()
+export const heartBurstMs = 1700
+
+export function receiveShelter(state: ShelterState) {
+  const kind = state.fed_kind
+  if (kind) {
+    const ready = state.affinity[PET_KINDS.indexOf(kind)] === 100
+    const effect = { ready }
+    shelterHearts.set(kind, effect)
+    setTimeout(
+      () => {
+        if (shelterHearts.get(kind) === effect) shelterHearts.delete(kind)
+      },
+      ready ? heartBurstMs : 1100
+    )
+    petShelter.update((open) => {
+      if (open) return { ...open, affinity: state.affinity }
+      return ready ? state : null
+    })
+    return
+  }
+  petShelter.set(state)
+}
+
 export function closeInteractionWindows() {
+  shelterHearts.clear()
   petShelter.set(null)
   shopSession.set(null)
   openEstateChest.set(null)

@@ -2497,7 +2497,19 @@ impl super::GameState {
                     claimed_by: None,
                 };
                 audit_actor.log_transfer("drop", &ground_item, quantity, Some(plan.instance_id));
+                let instance_id = ground_item.instance_id;
                 self.spawn_ground_item(ground_item).await;
+                if let Some(character) = audit_actor.character_id {
+                    self.offer_shelter_treat(
+                        player_id,
+                        character,
+                        &plan.item_def_id,
+                        instance_id,
+                        position,
+                        floor_level,
+                    )
+                    .await;
+                }
                 next_ground_id += 1;
             }
         }
@@ -2580,12 +2592,12 @@ impl super::GameState {
         instance_id: u64,
         max_distance: f32,
         party: &[PlayerId],
-    ) {
+    ) -> bool {
         let (player_pos, player_floor) = {
             let players = self.players.read().await;
             match players.get(player_id) {
                 Some(p) if p.health > 0 => (p.position, p.floor_level),
-                _ => return,
+                _ => return false,
             }
         };
 
@@ -2596,7 +2608,7 @@ impl super::GameState {
                     if let Some(claim) = sgi.claim_against(player_id, party) {
                         drop(ground_items);
                         self.send_loot_claimed_message(player_id, claim).await;
-                        return;
+                        return false;
                     }
                     sgi.item.clone()
                 }
@@ -2606,7 +2618,7 @@ impl super::GameState {
                         localized("server.itemGone", "Item no longer exists"),
                     )
                     .await;
-                    return;
+                    return false;
                 }
             }
         };
@@ -2614,7 +2626,7 @@ impl super::GameState {
         if ground_item.position.dist_xz_sq(&player_pos) > max_distance * max_distance {
             self.send_system_message(player_id, localized("server.tooFar", "Too far away"))
                 .await;
-            return;
+            return false;
         }
 
         if player_floor != ground_item.floor_level {
@@ -2623,15 +2635,15 @@ impl super::GameState {
                 localized("server.otherFloor", "Item is on a different floor"),
             )
             .await;
-            return;
+            return false;
         }
 
         // The dungeon coin pile is currency, not a bag item: picking it up
         // credits a few copper to the wallet instead of taking inventory space.
         if ground_item.item_def_id == super::COIN_PILE_ITEM_ID {
-            self.pickup_coin_pile(player_id, instance_id, &ground_item, player_floor, party)
+            return self
+                .pickup_coin_pile(player_id, instance_id, &ground_item, player_floor, party)
                 .await;
-            return;
         }
 
         let stackable = self.item_defs.stackable(&ground_item.item_def_id);
@@ -2653,12 +2665,12 @@ impl super::GameState {
                     localized("server.itemGone", "Item no longer exists"),
                 )
                 .await;
-                return;
+                return false;
             };
             if let Some(claim) = entry.claim_against(player_id, party) {
                 drop(ground_items);
                 self.send_loot_claimed_message(player_id, claim).await;
-                return;
+                return false;
             }
             // Re-read under the lock: another picker may have thinned the pile
             // since the distance check above read it. A non-stackable ground
@@ -2668,7 +2680,7 @@ impl super::GameState {
 
             let mut inventories = self.inventories.write().await;
             let Some(inv) = inventories.get_mut(player_id) else {
-                return;
+                return false;
             };
             // Carry what fits and leave the rest, so a heavy pile is never
             // stranded on the ground with no way to take any of it.
@@ -2688,7 +2700,7 @@ impl super::GameState {
                     localized("server.tooHeavy", "Too heavy to carry"),
                 )
                 .await;
-                return;
+                return false;
             }
 
             if take < available {
@@ -2750,6 +2762,7 @@ impl super::GameState {
         };
         self.publish_nearby(&item_position, player_floor, update, None)
             .await;
+        true
     }
 
     /// Names whose loot it is; an owner who has left goes unnamed.
@@ -2800,20 +2813,22 @@ impl super::GameState {
         .await;
     }
 
-    /// Credit loose copper to a player's wallet and tell them (`GoldUpdate` +
-    /// `GoldGained`). Shared by coin-pile pickups and fished-up coin catches.
-    pub(super) async fn award_copper(&self, player_id: &PlayerId, copper: i64) {
+    pub(super) async fn award_copper(&self, player_id: &PlayerId, copper: i64) -> bool {
         let new_gold = {
             let mut gold_map = self.player_gold.write().await;
             let wallet = gold_map.entry(*player_id).or_insert(0);
-            *wallet += copper;
-            *wallet
+            let Some(balance) = wallet.checked_add(copper) else {
+                return false;
+            };
+            *wallet = balance;
+            balance
         };
         self.mark_dirty(player_id).await;
         self.send_direct_message(player_id, ServerMessage::GoldUpdate { gold: new_gold })
             .await;
         self.send_direct_message(player_id, ServerMessage::GoldGained { amount: copper })
             .await;
+        true
     }
 
     /// `award_copper`'s debit twin: take `copper` if the wallet covers it and
@@ -2842,7 +2857,7 @@ impl super::GameState {
         ground_item: &GroundItem,
         player_floor: i8,
         party: &[PlayerId],
-    ) {
+    ) -> bool {
         // Claim the pile under the ground-items lock so two players racing for
         // the same pile can't both be paid.
         {
@@ -2853,7 +2868,7 @@ impl super::GameState {
             {
                 drop(ground_items);
                 self.send_loot_claimed_message(player_id, claim).await;
-                return;
+                return false;
             }
             if ground_items.remove(&instance_id).is_none() {
                 self.send_system_message(
@@ -2861,7 +2876,7 @@ impl super::GameState {
                     localized("server.itemGone", "Item no longer exists"),
                 )
                 .await;
-                return;
+                return false;
             }
         }
 
@@ -2894,6 +2909,7 @@ impl super::GameState {
             None,
         )
         .await;
+        true
     }
 
     fn ground_item_lifetime_ms(&self, item_def_id: &str) -> u64 {

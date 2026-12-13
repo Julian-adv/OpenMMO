@@ -682,12 +682,22 @@ export type MountKind = 'horse' | 'rowboat'
 /** Shared `PetKind` wire strings (`Player::pet`). */
 export const PET_KINDS = ['puppy', 'kitten', 'crow'] as const
 export type PetKind = (typeof PET_KINDS)[number]
-export type Pet = { kind: PetKind; name: string }
+export type Pet = {
+  kind: PetKind
+  name: string
+  satiety: number
+  hungry_seconds: number
+}
+export function petHungerKey(pet: Pet) {
+  if (pet.satiety === 0) return 'pet.starving'
+  return pet.satiety <= 60 ? 'pet.peckish' : null
+}
+
 export type ShelterState = {
   pet: Pet | null
   boarded: boolean
-  fed: boolean[]
-  petted: boolean[]
+  affinity: number[]
+  fed_kind: PetKind | null
 }
 
 /** Shared `FishingAction` wire strings (`ClientMessage::FishingRespond`).

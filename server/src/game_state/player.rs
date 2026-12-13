@@ -69,6 +69,7 @@ pub(super) fn build_save_data(
     xp_recovery: crate::auth::XpRecoverySave,
 ) -> CharacterSaveData {
     CharacterSaveData {
+        pet: player.pet.clone(),
         character_id,
         x: player.position.x,
         y: player.position.y,

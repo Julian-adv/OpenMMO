@@ -24,6 +24,7 @@ import { alwaysRun } from '../stores/movementSettings'
 import { DEFAULT_PICKUP_KEY, pickupKeyCode } from '../stores/pickupSettings'
 import { estateFurnitureInteractionData } from '../utils/estateFurnitureModels'
 import { getObjectDef } from '../data/objectCatalog'
+import { buildWoodenGate } from '../utils/woodenGate'
 import { KeyboardDirectionSender } from '../components/player-control/keyboard-direction'
 
 describe('movement keys', () => {
@@ -250,6 +251,33 @@ describe('processCanvasClick cast-vs-walk', () => {
     closeInstrumentPanel()
     inputHandler.clearTransientInput()
     alwaysRun.set(false)
+  })
+
+  it('clicks either gate leaf and leaves the open path clear', () => {
+    const gate = buildWoodenGate(new THREE.Group())
+    const leaves = getObjectDef('wooden_gate')!.swingDoor!.leaves
+    const context = contextWith({ objectMeshes: [gate] })
+    const click = () => inputHandler.processCanvasClick(centerClick(), context)
+    for (const { node } of leaves) {
+      const hinge = gate.getObjectByName(node)!
+      hinge.userData = {
+        objectId: 208,
+        objectDoor: 0,
+        clickPosition: gate.position,
+      }
+      gate.position.x = -hinge.position.x / 2
+      gate.updateMatrixWorld(true)
+      expect(click()).toMatchObject({
+        type: 'object_door',
+        objectId: 208,
+        door: 0,
+      })
+    }
+    gate.position.x = 0
+    for (const { node, openDeg } of leaves)
+      gate.getObjectByName(node)!.rotation.y = THREE.MathUtils.degToRad(openDeg)
+    gate.updateMatrixWorld(true)
+    expect(click()?.type).not.toBe('object_door')
   })
 
   it('clicks the field cot to request sleep at its placed rotation', () => {

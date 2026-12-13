@@ -1,6 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { hmrSingleton } from '../utils/hmr'
-import type { ServerGroundItem } from '../network/networkTypes'
+import type { PetKind, ServerGroundItem } from '../network/networkTypes'
 
 export interface GroundItemData {
   instanceId: number
@@ -11,6 +11,7 @@ export interface GroundItemData {
   floorLevel: number
   /** Who alone may pick it up for now. */
   claimedBy: number | null
+  feedingUntil?: number
   inHand?: boolean
   restingRotationY: number
   spawnAnimation?: GroundItemSpawnAnimation
@@ -92,6 +93,7 @@ function createSpawnAnimation(rotationY: number): GroundItemSpawnAnimation {
 }
 
 class GroundItemManager {
+  shelterMeals = new Map<PetKind, number>()
   items = new SvelteMap<number, GroundItemData>()
   private pickupInProgress = new Set<number>()
   private pendingRemoval = new Set<number>()
@@ -173,10 +175,15 @@ class GroundItemManager {
   }
 
   // A pile someone took only part of: it stays, holding fewer units.
+  activeTreat(id: number) {
+    const food = this.items.get(id)
+    return food?.feedingUntil && food.feedingUntil > nowMs() ? food : undefined
+  }
+
   setQuantity(instanceId: number, quantity: number) {
     const item = this.items.get(instanceId)
     if (!item) return
-    this.items.set(instanceId, { ...item, quantity })
+    this.items.set(instanceId, { ...item, quantity, feedingUntil: undefined })
   }
 
   endClaim(instanceId: number) {
@@ -186,6 +193,7 @@ class GroundItemManager {
   }
 
   reset() {
+    this.shelterMeals.clear()
     this.items.clear()
     this.pickupInProgress.clear()
     this.pendingRemoval.clear()

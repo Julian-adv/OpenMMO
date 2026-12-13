@@ -343,6 +343,18 @@
     "solid": true
   },
   {
+    "id": "wooden_gate",
+    "name": "Wooden Gate",
+    "model": "objects/wooden_fence.glb",
+    "perimeter": { "width": 2, "depth": 0, "height": 1, "entranceWidth": 2 },
+    "swingDoor": {
+      "leaves": [
+        { "node": "gate_left", "openDeg": 95 },
+        { "node": "gate_right", "openDeg": -95 }
+      ]
+    }
+  },
+  {
     "id": "rustic_bed",
     "name": "Rustic Bed",
     "model": "objects/rustic_bed.glb",

@@ -4,7 +4,7 @@ import { get } from 'svelte/store'
 import { watchMode } from '../../stores/watchStore'
 import { gameStore, updatePlayer } from '../../stores/gameStore'
 import { playPropSound } from '../../managers/sfxManager'
-import { groundItemManager } from '../../managers/groundItemManager'
+import { groundItemManager, nowMs } from '../../managers/groundItemManager'
 import { setInventory, playerGold } from '../../stores/inventoryStore'
 import { queueEnchantSuccess } from '../../stores/enchantSuccessStore'
 import { stallManager } from '../../managers/stallManager'
@@ -69,7 +69,7 @@ function sendPetAfter(
     state.currentPlayer?.id === pickerId
       ? state.currentPlayer
       : state.otherPlayers.get(pickerId)
-  if (!picker?.pet) return
+  if (!picker?.pet?.satiety) return
   updatePlayer(pickerId, {
     petFetch: { x: at.x, z: at.z, seq: ++petFetchSeq },
   })
@@ -124,6 +124,21 @@ export const economyHandlers: HandlerMap = {
   ...aliasHandlers(['InventoryState', 'InventoryUpdated'], (data) => {
     setInventory(data.inventory)
   }),
+  ShelterFeeding(data) {
+    const food = groundItemManager.items.get(data.instance_id)
+    if (!food) return
+    food.feedingUntil = nowMs() + 7000
+    if (data.owner != null) {
+      updatePlayer(data.owner, {
+        petFetch: {
+          x: food.position.x,
+          z: food.position.z,
+          seq: ++petFetchSeq,
+          treat: data.instance_id,
+        },
+      })
+    } else groundItemManager.shelterMeals.set(data.kind, data.instance_id)
+  },
   GroundItemSpawned(data) {
     const item = data.item as ServerGroundItem
     groundItemManager.spawn(item, { animateSpawn: true })

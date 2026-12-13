@@ -28,6 +28,7 @@
   import type { ObjectClickKind } from '../../managers/inputHandler'
   import { objectDefsById } from '../../data/objectCatalog'
   import { setShelterFootprints } from '../../utils/shelterFootprints'
+  import { buildWoodenGate } from '../../utils/woodenGate'
   import { monsterManager } from '../../managers/monsterManager'
   import { shortestWrappedDeltaX } from '../../terrain/world-wrap'
   import { worldView } from '../../network/worldView'
@@ -289,7 +290,10 @@
           bridgeManager.registerBridgeMesh(objectId, gltf.scene, def.bridge)
           buildGhostMaterials(gltf.scene)
         }
-        model = gltf.scene.clone()
+        model =
+          def.id === 'wooden_gate'
+            ? buildWoodenGate(gltf.scene)
+            : gltf.scene.clone()
         model.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             if (
@@ -298,7 +302,9 @@
             )
               child.material = mirrorPlateMaterial
             // The alpha=0 collision plane sits on the deck and would shadow it
-            const shadows = !isCollisionMaterial(child.material)
+            const shadows =
+              child.material.visible !== false &&
+              !isCollisionMaterial(child.material)
             child.castShadow = shadows
             child.receiveShadow = shadows
           }

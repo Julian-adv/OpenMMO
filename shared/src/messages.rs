@@ -3339,6 +3339,11 @@ pub enum ServerMessage {
         seat_object_id: u32,
         order_id: u64,
     },
+    ShelterFeeding {
+        owner: Option<PlayerId>,
+        kind: crate::pet::PetKind,
+        instance_id: u64,
+    },
 }
 
 pub use crate::entity::PlayerId;
@@ -3500,6 +3505,7 @@ impl ServerMessage {
             | Self::HouseUpdated { .. }
             | Self::HouseRemoved { .. }
             | Self::HousesInArea { .. }
+            | Self::ShelterFeeding { .. }
             | Self::GroundItemSpawned { .. }
             | Self::GroundItemAppeared { .. }
             | Self::GroundItemRemoved { .. }

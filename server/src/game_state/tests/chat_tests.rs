@@ -1002,6 +1002,42 @@ async fn give_command_supports_counts_and_defaults_to_one() {
 }
 
 #[tokio::test]
+async fn give_gold_credits_the_admin_wallet_in_whole_gold() {
+    let game = make_test_game_state("give_gold");
+    let auth = make_test_auth("give_gold");
+    let account = auth.login_google("give-gold").unwrap();
+    let record = add_db_player(&game, &auth, &account, "Keeper", 0.0, 0.0, 42).await;
+    let id = pid("Keeper");
+    let mut rx = game.register_direct_channel(&id).await;
+    for (command, amount) in [
+        ("/give gold 1000", 10_000_000),
+        ("/give gold", 10_000),
+        ("/give gold 10000", 100_000_000),
+    ] {
+        let balance = game.get_player_gold(&id).await + amount;
+        game.send_chat_message(&id, command.into(), &auth).await;
+        assert_eq!(game.get_player_gold(&id).await, balance);
+        let messages = drain(&mut rx);
+        assert!(messages
+            .iter()
+            .any(|m| matches!(m, ServerMessage::GoldUpdate { gold } if *gold == balance)));
+        assert!(messages.iter().any(
+            |m| matches!(m, ServerMessage::GoldGained { amount: gained } if *gained == amount)
+        ));
+    }
+    game.flush_dirty_saves(&auth).await;
+    let saved = auth.get_character_for_account(&account, record.id).unwrap();
+    assert_eq!(saved.gold, 110_010_042);
+    game.player_gold.write().await.insert(id, i64::MAX);
+    game.send_chat_message(&id, "/give gold 1".into(), &auth)
+        .await;
+    assert_eq!(game.get_player_gold(&id).await, i64::MAX);
+    assert!(
+        matches!(drain(&mut rx).as_slice(), [ServerMessage::SystemMessage {message,..}] if message=="Give: wallet is full.")
+    );
+}
+
+#[tokio::test]
 async fn give_command_rejects_bad_counts_and_unknown_items_without_granting() {
     let game_state = make_test_game_state("give_bad_counts");
     let auth = make_test_auth("give_bad_counts");
@@ -1015,8 +1051,9 @@ async fn give_command_rejects_bad_counts_and_unknown_items_without_granting() {
     let mut rx = game_state.register_direct_channel(&admin_id).await;
 
     for (command, error) in [
-        ("/give", "Give: /give <item_id> [count]"),
+        ("/give", "Give: /give <item_id|gold> [count]"),
         ("/give missing_item 100", "Unknown item: missing_item"),
+        ("/give gold 10001", "Give: count must be 1–10000."),
         ("/give iron_arrow 0", "Give: count must be 1–10000."),
         ("/give iron_arrow -1", "Give: count must be 1–10000."),
         ("/give iron_arrow 1.5", "Give: count must be 1–10000."),

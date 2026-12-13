@@ -3,24 +3,24 @@
     {
       "at": "day",
       "pos": [
-        -1469.5,
-        0.9,
-        4748.5
+        -1482.5,
+        1.0,
+        4810.5
       ],
-      "rotation": -41.9,
+      "rotation": 90.0,
       "floor_level": 0,
-      "label": "caring for the animals at the shelter on the Aldermark road"
+      "label": "caring for the animals at the shelter south of Moonthread Tailor"
     },
     {
       "at": "night",
       "pos": [
-        -1469.5,
-        0.9,
-        4748.5
+        -1482.5,
+        1.0,
+        4810.5
       ],
-      "rotation": -41.9,
+      "rotation": 90.0,
       "floor_level": 0,
-      "label": "caring for the animals at the shelter on the Aldermark road"
+      "label": "caring for the animals at the shelter south of Moonthread Tailor"
     }
   ]
 }

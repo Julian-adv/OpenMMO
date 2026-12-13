@@ -599,6 +599,7 @@ async fn enter_game_restores_only_current_dungeon_visits() {
         let epoch = GameState::night_epoch(game.current_total_game_seconds());
         auth.save_batch(
             &[crate::auth::CharacterSaveData {
+                pet: None,
                 character_id: character.id,
                 x: position.x,
                 y: position.y,

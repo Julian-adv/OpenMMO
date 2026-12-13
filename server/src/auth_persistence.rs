@@ -113,6 +113,7 @@ pub struct XpRecoverySave {
 
 #[derive(Clone)]
 pub struct CharacterSaveData {
+    pub pet: Option<onlinerpg_shared::pet::Pet>,
     pub character_id: i64,
     pub x: f32,
     pub y: f32,
@@ -167,6 +168,9 @@ impl AuthService {
         )?;
         let now = unix_now();
         for d in data {
+            if let Some(pet) = &d.pet {
+                conn.prepare_cached("UPDATE character_pets SET satiety=?1,hungry_seconds=?2 WHERE character_id=?3 AND kind=?4 AND name=?5 AND boarded=0")?.execute(params![pet.satiety,pet.hungry_seconds,d.character_id,pet.kind.label(),pet.name])?;
+            }
             stmt.execute(params![
                 f64::from(d.x),
                 f64::from(d.y),

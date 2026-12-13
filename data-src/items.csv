@@ -311,3 +311,6 @@ swiftfoot_curry,Swiftfoot Curry,Order from a maid at an inn table. Movement spee
 firepepper_skewers,Firepepper Skewers,Order from a maid at an inn table. Attack speed +10% for one hour. Pay Brigid 0.5 gold after eating.,0,,false,objects/grilled_trout.png,objects/jerky.glb,food,,,,5000,,,,,,,,true,300,,,meal_fervor,true,,,,,,,,,,
 moonberry_tart,Moonberry Tart,Order from a maid at an inn table. Max mana +20% for one hour. Pay Brigid 0.5 gold after eating.,0,,false,objects/cheese_wedge.png,objects/cheese_wedge.glb,food,,,,5000,,,,,,,,true,300,,,meal_depth,true,,,,,,,,,,
 honey_herb_porridge,Honey Herb Porridge,Order from a maid at an inn table. Mana regeneration +50% for one hour. Pay Brigid 0.5 gold after eating.,0,,false,objects/inn_soup.png,objects/inn_soup.glb,food,,,,5000,,,,,,,,true,300,,,meal_flow,true,,,,,,,,,,
+puppy_treat,Puppy Treat,Drop this to feed your companion or befriend the shelter puppy.,0.1,,true,objects/jerky.png,objects/jerky.glb,food,,,,5000,,,,,,,,,,,,,,,,,,,,,,,
+kitten_treat,Kitten Treat,Drop this to feed your companion or befriend the shelter kitten.,0.1,,true,objects/inn_soup.png,objects/inn_soup.glb,food,,,,5000,,,,,,,,,,,,,,,,,,,,,,,
+crow_treat,Crow Treat,Drop this to feed your companion or befriend the shelter crow.,0.1,,true,objects/chicken_rice.png,objects/chicken_rice.glb,food,,,,5000,,,,,,,,,,,,,,,,,,,,,,,

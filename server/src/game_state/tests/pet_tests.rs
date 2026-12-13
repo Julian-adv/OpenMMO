@@ -5,6 +5,8 @@ fn puppy() -> onlinerpg_shared::pet::Pet {
     onlinerpg_shared::pet::Pet {
         kind: PetKind::Puppy,
         name: "보리".into(),
+        satiety: 120,
+        hungry_seconds: 0,
     }
 }
 
@@ -58,6 +60,8 @@ async fn all_pets_wait_one_second_per_drop() {
         game.players.write().await.get_mut(&id).unwrap().pet = Some(onlinerpg_shared::pet::Pet {
             kind,
             name: "보리".into(),
+            satiety: 120,
+            hungry_seconds: 0,
         });
         let key = 41 + i as u64 * 2;
         game.spawn_ground_item(loot(key, "bread", 1, 3.0)).await;
@@ -236,7 +240,7 @@ async fn pet_shelter_requires_a_nearby_keeper_and_boarding_stops_fetching() {
     let game = make_test_game_state("pet_shelter");
     let (auth, _) = crate::test_util::temp_auth("pet_shelter");
     let account = auth.login_google("animal-lover").unwrap();
-    let record = add_db_player(&game, &auth, &account, "Keeper", 0.0, 0.0, 0).await;
+    let record = add_db_player(&game, &auth, &account, "Keeper", 0.0, 0.0, 5000).await;
     let id = pid("Keeper");
     let mut rx = game.register_direct_channel(&id).await;
     let mut pippa = make_player("Pippa", 8.0, 0.0);
@@ -244,7 +248,10 @@ async fn pet_shelter_requires_a_nearby_keeper_and_boarding_stops_fetching() {
     game.add_player(pippa).await;
     game.send_chat_message(&id, "/pet feed puppy".into(), &auth)
         .await;
-    assert!(!auth.pet_shelter(record.id, "").unwrap().fed[0]);
+    assert_eq!(
+        auth.pet_shelter(record.id, "", None).unwrap().affinity[0],
+        0
+    );
     game.players
         .write()
         .await
@@ -252,10 +259,81 @@ async fn pet_shelter_requires_a_nearby_keeper_and_boarding_stops_fetching() {
         .unwrap()
         .position
         .x = 1.0;
-    for action in ["feed puppy", "pet puppy", "adopt puppy 보리"] {
-        game.send_chat_message(&id, format!("/pet {action}"), &auth)
-            .await;
+    game.buy_item(&id, &pid("Pippa"), "puppy_treat").await;
+    assert_eq!(bag_count(&game, &id, "puppy_treat").await, 1);
+    assert_eq!(game.get_player_gold(&id).await, 0);
+    let instance_id = game.inventories.read().await[&id].bag[0].instance_id;
+    let origin = game.players.read().await[&id].position;
+    game.players.write().await.get_mut(&id).unwrap().position = Position {
+        x: -1485.0,
+        y: 1.0,
+        z: 4812.0,
+    };
+    game.drop_items(
+        &id,
+        vec![BagLineItem {
+            instance_id,
+            qty: 1,
+        }],
+    )
+    .await;
+    let now = GameState::now_ms();
+    game.finish_shelter_meals(&auth, now + 1000).await;
+    assert!(auth
+        .pet_shelter(record.id, "adopt puppy 보리", None)
+        .is_err());
+    assert_eq!(game.ground_items.read().await.len(), 1);
+    game.finish_shelter_meals(&auth, now + 5000).await;
+    assert!(game.ground_items.read().await.is_empty());
+    let score = || auth.pet_shelter(record.id, "", None).unwrap().affinity[0];
+    assert!((10..=40).contains(&score()));
+    assert!(drain(&mut rx).iter().any(|msg| matches!(msg,
+        ServerMessage::PetShelter{state} if state.fed_kind==Some(PetKind::Puppy) && state.affinity[0]==score()
+    )));
+    assert!(auth
+        .pet_shelter(record.id, "adopt puppy 보리", None)
+        .is_err());
+    give(&game, &id, bag_item(100, "puppy_treat", 10)).await;
+    game.drop_items(
+        &id,
+        vec![BagLineItem {
+            instance_id: 100,
+            qty: 10,
+        }],
+    )
+    .await;
+    let mut remaining = 10;
+    while score() < 100 {
+        let before = score();
+        game.finish_shelter_meals(&auth, u64::MAX).await;
+        assert!(score() > before);
+        remaining -= 1;
     }
+    game.finish_shelter_meals(&auth, u64::MAX).await;
+    assert_eq!(
+        game.ground_items
+            .read()
+            .await
+            .values()
+            .next()
+            .unwrap()
+            .item
+            .quantity,
+        remaining
+    );
+    let offers = drain(&mut rx).into_iter().filter(|msg| matches!(msg,
+        ServerMessage::PetShelter { state } if state.fed_kind == Some(PetKind::Puppy) && state.affinity[0] == 100
+    )).count();
+    assert_eq!(offers, 1);
+    game.players.write().await.get_mut(&id).unwrap().position = origin;
+    drain(&mut rx);
+    game.send_chat_message(&id, "입양할게요!".into(), &auth)
+        .await;
+    assert!(drain(&mut rx)
+        .iter()
+        .any(|msg| matches!(msg,ServerMessage::PetShelter{state} if state.affinity[0]==100)));
+    game.send_chat_message(&id, "/pet adopt puppy 보리".into(), &auth)
+        .await;
     assert_eq!(game.players.read().await[&id].pet, Some(puppy()));
     assert!(drain(&mut rx)
         .iter()
@@ -269,6 +347,93 @@ async fn pet_shelter_requires_a_nearby_keeper_and_boarding_stops_fetching() {
         .await;
     tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 1);
+    let status = || async { game.players.read().await[&id].pet.clone().unwrap() };
+    assert_eq!(status().await.satiety, 119);
+    game.spawn_ground_item(loot(201, "apple", 2, 1.0)).await;
+    game.pickup_item(&id, 201).await;
+    assert_eq!(status().await.satiety, 119);
+    game.players
+        .write()
+        .await
+        .get_mut(&id)
+        .unwrap()
+        .pet
+        .as_mut()
+        .unwrap()
+        .satiety = 1;
+    game.spawn_ground_item(loot(202, "coin_pile", 1, 1.0)).await;
+    tick_after_delay(&game).await;
+    assert_eq!(status().await.satiety, 0);
+    game.spawn_ground_item(loot(203, "apple", 1, 1.0)).await;
+    tick_after_delay(&game).await;
+    assert!(game.ground_items.read().await.contains_key(&203));
+    game.debug_set_game_seconds(0);
+    game.tick_pets(&auth).await;
+    game.debug_set_game_seconds(86400);
+    game.tick_pets(&auth).await;
+    assert_eq!(status().await.hungry_seconds, 86400);
+    game.send_chat_message(&id, "/pet board".into(), &auth)
+        .await;
+    game.debug_set_game_seconds(400000);
+    game.tick_pets(&auth).await;
+    game.send_chat_message(&id, "/pet collect".into(), &auth)
+        .await;
+    assert_eq!(status().await.hungry_seconds, 86400);
+    give(&game, &id, bag_item(301, "puppy_treat", 3)).await;
+    game.drop_items(
+        &id,
+        vec![BagLineItem {
+            instance_id: 301,
+            qty: 3,
+        }],
+    )
+    .await;
+    game.finish_shelter_meals(&auth, u64::MAX).await;
+    assert_eq!(
+        (status().await.satiety, status().await.hungry_seconds),
+        (60, 0)
+    );
+    game.finish_shelter_meals(&auth, u64::MAX).await;
+    assert_eq!(status().await.satiety, 120);
+    assert!(game.shelter_meals.lock().await.is_empty());
+    assert!(game
+        .ground_items
+        .read()
+        .await
+        .values()
+        .any(|g| g.item.position.dist_xz_sq(&origin) < 4.0
+            && g.item.item_def_id == "puppy_treat"
+            && g.item.quantity == 1));
+    tick_after_delay(&game).await;
+    assert!(!game.ground_items.read().await.contains_key(&203));
+    assert_eq!(status().await.satiety, 119);
+    game.debug_set_game_seconds(700000);
+    game.tick_pets(&auth).await;
+    assert_eq!(status().await.satiety, 119);
+    game.flush_dirty_saves(&auth).await;
+    assert_eq!(
+        auth.load_active_pet(record.id).unwrap().unwrap().satiety,
+        119
+    );
+    game.players
+        .write()
+        .await
+        .get_mut(&id)
+        .unwrap()
+        .pet
+        .as_mut()
+        .unwrap()
+        .satiety = 0;
+    game.debug_set_game_seconds(872790);
+    game.tick_pets(&auth).await;
+    assert!(game.players.read().await[&id].pet.is_some());
+    game.debug_set_game_seconds(872800);
+    game.tick_pets(&auth).await;
+    assert!(game.players.read().await[&id].pet.is_none());
+    assert_eq!(
+        auth.pet_shelter(record.id, "", None).unwrap(),
+        Default::default()
+    );
 }
 
 #[tokio::test]
@@ -290,4 +455,61 @@ async fn pet_fetches_across_the_world_seam() {
     .await;
     tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 1);
+}
+
+#[tokio::test]
+async fn shelter_eats_one_treat_at_a_time_until_reclaimed() {
+    let game = make_test_game_state("pet_treat");
+    let (auth, _) = crate::test_util::temp_auth("pet_treat");
+    let account = auth.login_google("cat-lover").unwrap();
+    let record = add_db_player(&game, &auth, &account, "Keeper", -1485.0, 4812.0, 0).await;
+    let id = pid("Keeper");
+    give(&game, &id, bag_item(101, "crow_treat", 1)).await;
+    give(&game, &id, bag_item(102, "kitten_treat", 3)).await;
+    game.drop_items(
+        &id,
+        vec![
+            BagLineItem {
+                instance_id: 101,
+                qty: 1,
+            },
+            BagLineItem {
+                instance_id: 102,
+                qty: 3,
+            },
+        ],
+    )
+    .await;
+    let crow = game
+        .ground_items
+        .read()
+        .await
+        .values()
+        .find(|g| g.item.item_def_id == "crow_treat")
+        .unwrap()
+        .item
+        .instance_id;
+    game.pickup_item_with_range(&id, crow, 4.0, &[]).await;
+    let now = GameState::now_ms() + 6000;
+    game.finish_shelter_meals(&auth, now).await;
+    game.finish_shelter_meals(&auth, now + 1999).await;
+    let [puppy, kitten, crow] = auth.pet_shelter(record.id, "", None).unwrap().affinity;
+    assert_eq!((puppy, crow), (0, 0));
+    assert!((10..=40).contains(&kitten));
+    assert_eq!(bag_count(&game, &id, "crow_treat").await, 1);
+    let treat = {
+        let ground = game.ground_items.read().await;
+        assert_eq!(ground.len(), 1);
+        assert_eq!(ground.values().next().unwrap().item.quantity, 2);
+        ground.values().next().unwrap().item.instance_id
+    };
+    game.finish_shelter_meals(&auth, now + 2000).await;
+    let score = || auth.pet_shelter(record.id, "", None).unwrap().affinity[1];
+    let second = score();
+    assert!((10..=40).contains(&(second - kitten)));
+    assert_eq!(game.ground_items.read().await[&treat].item.quantity, 1);
+    game.pickup_item_with_range(&id, treat, 4.0, &[]).await;
+    game.finish_shelter_meals(&auth, now + 4000).await;
+    assert_eq!(score(), second);
+    assert_eq!(bag_count(&game, &id, "kitten_treat").await, 1);
 }

@@ -12,6 +12,7 @@
   import { warHornBlown } from '../../stores/estateDefenseStore'
   import { SvelteMap } from 'svelte/reactivity'
   import PlayerModel from '../PlayerModel.svelte'
+  import ShelterAnimals, { shelterYard } from '../ShelterAnimals.svelte'
   import GameSceneAbilitiesLayer from './GameSceneAbilitiesLayer.svelte'
   import GameSceneEnchantSuccessLayer from './GameSceneEnchantSuccessLayer.svelte'
   import GameSceneLevelUpLayer from './GameSceneLevelUpLayer.svelte'
@@ -135,8 +136,8 @@
     hearthFirePositions?: () => THREE.Vector3[]
     /** Flame world-positions of wall torches placed in houses. */
     houseTorchPositions?: () => THREE.Vector3[]
-    /** Flame world-positions of outdoor dungeon entrance braziers. */
-    surfaceTorchPositions?: () => THREE.Vector3[]
+    /** Outdoor wall torches and dungeon entrance braziers. */
+    surfaceTorchPositions?: (rangeSq: number) => THREE.Vector3[]
   }
 
   let {
@@ -232,6 +233,7 @@
   let localHouseId = $derived($playerInsideHouseId)
   let localDungeonDepth = $derived($currentDungeonDepth)
   let isUnderground = $derived(localDungeonDepth >= 1)
+  let nearShelter = $state(false)
 
   function isRemotePlayerVisible(
     remoteFloorLevel: number,
@@ -680,14 +682,18 @@
   const STATUE_NAME_RANGE = 5
   let statueModels = $state<(PlayerModel | undefined)[]>([])
   let nearStatues = $state<number[]>([])
-  let statueFrame = 0
+  let proximityFrame = 0
 
-  /** Statues never move: a sparse pass turns late-loading gear to stone
-   *  and shows who each was from close by. */
-  export function updateStatues() {
-    if (statueFrame++ % 10 !== 0) return
+  // Refresh nearby scenery and late-loading statue gear.
+  export function updateNearbyModels() {
+    if (proximityFrame++ % 10 !== 0) return
     for (const model of statueModels) model?.update(0)
     const here = currentPlayer?.position
+    nearShelter =
+      !!here &&
+      !isUnderground &&
+      Math.abs(here.x - shelterYard.x) < 60 &&
+      Math.abs(here.z - shelterYard.z) < 60
     const near = (here ? ($floorStatues?.statues ?? []) : [])
       .filter(
         (statue) =>
@@ -719,7 +725,9 @@
       : localHouseId != null
         ? houseTorchPositions
         : surfaceTorchPositions
-    const wallPositions = torchEffectsDisabled ? [] : (torchSource?.() ?? [])
+    const wallPositions = torchEffectsDisabled
+      ? NO_POSITIONS
+      : (torchSource?.(WALL_TORCH_POOL_RANGE_SQ) ?? NO_POSITIONS)
     let occupiedWallIdx = -1
     if (
       unifiedTorchLight &&
@@ -792,6 +800,9 @@
   {otherPlayers}
   getAnchor={(id, target) => getAbilityAnchor(id, false, target)}
 />
+{#if nearShelter}
+  <ShelterAnimals />
+{/if}
 <GameSceneAbilitiesLayer
   {currentPlayer}
   getAnchor={getAbilityAnchor}

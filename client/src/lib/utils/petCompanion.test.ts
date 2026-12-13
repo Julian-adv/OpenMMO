@@ -26,6 +26,25 @@ describe('pet companion', () => {
   vi.spyOn(cache, 'loadGLB').mockImplementation(async (url) =>
     loadHeadlessGlb(url)
   )
+  it.each(KINDS)(
+    '%s approaches a dropped treat and resumes wandering',
+    async (kind) => {
+      const pet = new PetCompanion(kind)
+      await pet.ready
+      pet.wander(0.1, 0)
+      const start = pet.root.position.clone()
+      const treat = { x: -4, z: -1 }
+      for (let frame = 0; frame < 560; frame++) {
+        pet.approachTreat(1 / 60, 99, treat.x, treat.z)
+      }
+      expect(gap(pet, treat)).toBeCloseTo(pet.height * 0.62)
+      expect(pet.root.position.y).toBeCloseTo(0)
+      const frames = Math.ceil(start.distanceTo(pet.root.position) * 30) + 1
+      for (let frame = 0; frame < frames; frame++) pet.wander(1 / 60, 0)
+      expect(pet.root.position.distanceTo(start)).toBeLessThan(0.1)
+      pet.dispose()
+    }
+  )
   it('uses the intended height of each species', async () => {
     for (const kind of KINDS) {
       const pet = new PetCompanion(kind)
@@ -63,6 +82,28 @@ describe('pet companion', () => {
     )
   }
 
+  it('keeps shelter animals in the front yard and returns the crow to its perch', () => {
+    const pets = KINDS.map((kind) => new PetCompanion(kind))
+    const [dog, cat, crow] = pets.map((pet) => pet.root.position)
+    const bounds = new THREE.Box3()
+    let closest = Infinity
+    for (let frame = 0; frame < 54 * 30; frame++) {
+      pets.forEach((pet, index) => {
+        pet.wander(1 / 30, index * Math.PI)
+        bounds.expandByPoint(pet.root.position)
+      })
+      closest = Math.min(closest, dog.distanceTo(cat))
+    }
+    expect(closest).toBeGreaterThan(1)
+    expect(bounds.min.x).toBeGreaterThan(-6)
+    expect(bounds.max.x).toBeLessThan(6)
+    expect(bounds.min.z).toBeGreaterThan(-3)
+    expect(bounds.max.z).toBeLessThan(3)
+    expect(bounds.max.y).toBeGreaterThan(2)
+    expect(crow.y).toBeCloseTo(0.92)
+    pets.forEach((pet) => pet.dispose())
+  })
+
   it('appears at its rest point behind the owner', () => {
     const pet = new PetCompanion('puppy')
     const owner = new THREE.Vector3(10, 2, 10)
@@ -72,6 +113,37 @@ describe('pet companion', () => {
     expect(rest.z).toBeLessThan(owner.z)
     expect(pet.root.position.y).toBe(2)
   })
+
+  it.each(GROUND_KINDS)(
+    '%s follows its own ground height and faces along the slope',
+    async (kind) => {
+      const pet = new PetCompanion(kind)
+      await pet.ready
+      const owner = new THREE.Vector3(0, 2, 0)
+      const hill = (x: number, z: number) => 2 + 0.2 * x - 0.35 * z
+      const checkSlope = () => {
+        pet.alignToGround(hill)
+        const { x, y, z } = pet.root.position
+        expect(y).toBeCloseTo(hill(x, z))
+        const forward = pet.root.getWorldDirection(new THREE.Vector3())
+        expect(y + forward.y).toBeCloseTo(hill(x + forward.x, z + forward.z))
+      }
+      pet.update(1 / 60, owner, 0, true)
+      checkSlope()
+      expect(pet.root.position.y).toBeGreaterThan(owner.y)
+      pet.fetch(0, 3)
+      for (let frame = 0; frame < 240; frame++) {
+        pet.update(1 / 60, owner, 0, true)
+        checkSlope()
+      }
+      pet.approachTreat(2, 42, 1, 2, owner.y)
+      checkSlope()
+      pet.alignToGround(() => 5)
+      expect(pet.root.position.y).toBe(5)
+      expect(pet.root.rotation.x).toBeCloseTo(0)
+      pet.dispose()
+    }
+  )
 
   it('stays put for small steps and trails a walking owner', () => {
     const pet = new PetCompanion('kitten')
@@ -101,22 +173,28 @@ describe('pet companion', () => {
   })
 
   it.each(GROUND_KINDS)(
-    '%s dashes to fetched loot and returns',
+    '%s approaches loot and returns at walking speed',
     async (kind) => {
       const pet = new PetCompanion(kind)
       await pet.ready
       const owner = new THREE.Vector3(0, 0, 0)
       pet.update(1 / 60, owner, 0, true)
-      pet.fetch(5, 0)
+      const start = pet.root.position.clone()
+      const loot = { x: 0, z: 4 }
+      pet.fetch(loot.x, loot.z)
       let nearest = Infinity
-      for (let i = 0; i < 120 && pet.fetching; i++) {
+      const previous = start.clone()
+      for (let i = 0; i < 300; i++) {
         pet.update(1 / 60, owner, 0, true)
-        nearest = Math.min(nearest, gap(pet, { x: 5, z: 0 }))
+        expect(gap(pet, previous)).toBeLessThanOrEqual(3 / 60 + 1e-6)
+        previous.copy(pet.root.position)
+        nearest = Math.min(nearest, gap(pet, loot))
+        if (i === 59) expect(gap(pet, start)).toBeCloseTo(3)
       }
       expect(nearest).toBeLessThan(0.3)
       expect(pet.fetching).toBe(false)
-      run(pet, owner, 3)
-      expect(gap(pet, owner)).toBeLessThan(1.8)
+      expect(gap(pet, start)).toBeLessThan(0.06)
+      pet.dispose()
     }
   )
 

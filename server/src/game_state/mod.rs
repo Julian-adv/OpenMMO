@@ -552,7 +552,8 @@ pub struct GameState {
     no_spawn_zones: Vec<NoSpawnZone>,
     /// Player inventories (bag + equipment), keyed by player_id.
     inventories: Arc<RwLock<HashMap<PlayerId, PlayerInventory>>>,
-    /// Items dropped on the ground, keyed by instance_id.
+    pet_clock: Arc<std::sync::atomic::AtomicI64>,
+    shelter_meals: Arc<Mutex<HashMap<pets::Diner, pets::ShelterMeal>>>,
     ground_items: Arc<RwLock<HashMap<u64, ServerGroundItem>>>,
     /// The next lasting item id (doc/ITEM_IDS.md).
     next_item_instance_id: Arc<RwLock<u64>>,
@@ -928,6 +929,8 @@ impl GameState {
             dining: Arc::new(std::sync::RwLock::new(HashMap::new())),
             no_spawn_zones,
             inventories: Arc::new(RwLock::new(HashMap::new())),
+            pet_clock: Arc::new(std::sync::atomic::AtomicI64::new(-1)),
+            shelter_meals: Default::default(),
             ground_items: Arc::new(RwLock::new(HashMap::new())),
             next_item_instance_id: Arc::new(RwLock::new(1)),
             deals: Arc::new(RwLock::new(HashMap::new())),

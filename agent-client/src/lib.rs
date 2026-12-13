@@ -306,6 +306,7 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::TipHatRemoved { .. } => "TipHatRemoved",
         ServerMessage::SongRequested { .. } => "SongRequested",
         ServerMessage::PetShelter { .. } => "PetShelter",
+        ServerMessage::ShelterFeeding { .. } => "ShelterFeeding",
         ServerMessage::InnBill { .. } => "InnBill",
         ServerMessage::InnMealOrdered { .. } => "InnMealOrdered",
         ServerMessage::MealPlaced { .. } => "MealPlaced",

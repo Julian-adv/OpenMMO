@@ -366,7 +366,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v207: Brigid has a dedicated face.
 /// v208: Inn orders and bills identify the selected dish.
 /// v209: companion pets.
-pub const PROTOCOL_VERSION: u32 = 209;
+/// v210: shelter meals, affinity and pet hunger.
+pub const PROTOCOL_VERSION: u32 = 210;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

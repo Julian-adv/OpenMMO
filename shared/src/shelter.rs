@@ -205,8 +205,10 @@ fn world_aabb(placement: &FurniturePlacement, x: [f32; 2], z: [f32; 2]) -> (f32,
 
 fn grid(placement: &FurniturePlacement, perimeter: &Perimeter) -> Option<RuntimeFloorGrid> {
     let (hw, hd) = (perimeter.width / 2.0, perimeter.depth / 2.0);
+    // A freestanding gate has an entrance but no enclosing walls.
+    let gate = hd == 0.0 && perimeter.door;
     if !(hw > 0.0
-        && hd > 0.0
+        && (hd > 0.0 || gate)
         && perimeter.height > 0.0
         && perimeter.entrance_width > 0.0
         && perimeter.entrance_width <= perimeter.width)
@@ -228,8 +230,12 @@ fn grid(placement: &FurniturePlacement, perimeter: &Perimeter) -> Option<Runtime
         z1 = z1.max(z[1]);
     }
     let wall = perimeter.wall;
-    let (wx0, wx1, wz0, wz1) =
-        world_aabb(placement, [x0 - wall, x1 + wall], [z0 - wall, z1 + wall]);
+    let padding = if gate { 1.0 } else { wall };
+    let (wx0, wx1, wz0, wz1) = world_aabb(
+        placement,
+        [x0 - padding, x1 + padding],
+        [z0 - padding, z1 + padding],
+    );
     let min_x = wx0.floor() as i32 - 1;
     let min_z = wz0.floor() as i32 - 1;
     let width = wx1.ceil() as i32 + 1 - min_x;
@@ -306,6 +312,20 @@ fn grid(placement: &FurniturePlacement, perimeter: &Perimeter) -> Option<Runtime
     for z in 1..depth - 1 {
         for x in 1..width - 1 {
             let (lx, lz) = local(min_x + x, min_z + z);
+            if gate {
+                if lz < 0.0 {
+                    for (dx, dz, edge, opposite) in NEIGHBOURS {
+                        let (nx, nz) = local(min_x + x + dx, min_z + z + dz);
+                        if nz >= 0.0 && (lx - lz * (nx - lx) / (nz - lz)).abs() < half_entrance {
+                            let mask =
+                                (1 << DOORWAY_SHIFT) | u8::from(placement.open_doors & 1 == 0);
+                            cells[(x + z * width) as usize] |= edge * mask;
+                            cells[(x + dx + (z + dz) * width) as usize] |= opposite * mask;
+                        }
+                    }
+                }
+                continue;
+            }
             let in_nave = inside(lx, lz);
             let in_annex = if in_nave { None } else { annex(lx, lz) };
             let in_porch = porch(lx, lz);
@@ -573,6 +593,29 @@ mod tests {
         let mut cache = PassabilityCache::new();
         furniture::sync_passability(&mut cache, "furniture:test", std::slice::from_ref(p));
         cache
+    }
+
+    #[test]
+    fn gate_blocks_only_its_span_until_opened() {
+        for yaw in [0.0, 90.0, 180.0, 270.0] {
+            let mut gate = tent(-1479.0, 4810.0, yaw);
+            gate.type_id = "wooden_gate".into();
+            assert_eq!(doorways(&gate).len(), 1);
+            for open in [false, true] {
+                gate.open_doors = u8::from(open);
+                let cache = cache(&gate);
+                for along in [-1.5_f32, -0.5, 0.5, 1.5] {
+                    for side in [-0.5, 0.5] {
+                        let (x, z) = world(&gate, along, side);
+                        let (tx, tz) = world(&gate, along, -side);
+                        assert_eq!(
+                            is_movement_blocked(&cache, x, z, tx, tz, 0, Some(gate.y)),
+                            !open && along.abs() < 1.0
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

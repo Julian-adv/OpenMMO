@@ -336,6 +336,23 @@
   let stallsLayerRef = $state<GameSceneStallsLayer | undefined>(undefined)
   let mealsLayerRef = $state<GameSceneMealsLayer | undefined>(undefined)
   let objectOverlayRef = $state<ObjectOverlay | undefined>(undefined)
+  const outdoorTorches: THREE.Vector3[] = []
+  function surfaceTorchPositions(rangeSq: number) {
+    outdoorTorches.length = 0
+    const braziers = dungeonLayerRef?.getEntranceBrazierPositions()
+    if (braziers?.length) outdoorTorches.push(...braziers)
+    const here = currentPlayer?.position
+    const torches = objectOverlayRef?.getTorchPositions()
+    if (here && torches) {
+      for (const torch of torches) {
+        const dx = torch.x - here.x
+        const dz = torch.z - here.z
+        if (dx * dx + dz * dz <= rangeSq) outdoorTorches.push(torch)
+      }
+    }
+    return outdoorTorches
+  }
+
   let estateFurnitureRef = $state<GameSceneEstateChestsLayer | undefined>(
     undefined
   )
@@ -788,7 +805,7 @@
       for (const playerModel of otherPlayerModels) {
         playerModel?.update(dt, windState)
       }
-      playersLayer?.updateStatues()
+      playersLayer?.updateNearbyModels()
       loopProfiler.record(
         'otherPlayerAnimation',
         performance.now() - otherPlayerAnimationStart
@@ -1724,8 +1741,7 @@
       ...(objectOverlayRef?.getTorchPositions() ?? []),
       ...(estateFurnitureRef?.getTorchPositions() ?? []),
     ]}
-    surfaceTorchPositions={() =>
-      dungeonLayerRef?.getEntranceBrazierPositions() ?? []}
+    {surfaceTorchPositions}
     heightManager={terrainHeightManager}
     {waterSurfaceAt}
     waterFoamMap={graphicsPreset.enableWaterEffects ? waterFoamMap : null}

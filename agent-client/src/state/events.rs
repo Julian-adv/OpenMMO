@@ -323,6 +323,7 @@ impl SharedState {
             // sink to the idle queue behind everything else.
             ServerMessage::InteractionRejected { .. }
             | ServerMessage::PetShelter { .. }
+            | ServerMessage::ShelterFeeding { .. }
             | ServerMessage::PlayerAttackRejected { .. } => EventUrgency::Routine,
 
             // Campfire churn and the grill-cast start are world-state, not

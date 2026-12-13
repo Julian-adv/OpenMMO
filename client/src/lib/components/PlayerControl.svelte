@@ -2519,10 +2519,6 @@
           return
         }
         const caps = getNpcCapabilities(npc.name)
-        if (npc.name === npcNameById('pet_keeper')) {
-          visitShelter(intent)
-          return
-        }
         if (npc.name === npcNameById('chef')) {
           viewInnBill(intent)
           return

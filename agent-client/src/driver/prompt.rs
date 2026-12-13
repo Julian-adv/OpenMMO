@@ -414,17 +414,18 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         }
         ServerMessage::PetShelter { state: shelter } => {
             Some(match &shelter.pet {
-                Some(p) => format!("[Shelter] {} ({}) {}. /pet board, /pet collect, /pet rename NAME, /pet release {}",p.name,p.kind.label(), if shelter.boarded {"boarded"} else {"with you"},p.name),
-                None => format!("[Shelter] /pet feed KIND, /pet pet KIND, /pet adopt KIND NAME. Puppy, kitten, crow in order: fed {:?}, petted {:?}.",shelter.fed,shelter.petted),
+                Some(p) => format!("[Shelter] {} ({}) {}. Drop a matching treat when hungry. A starving pet may run away for good. /pet board, /pet collect, /pet rename NAME, /pet release {}",p.name,p.kind.label(), if shelter.boarded {"boarded"} else {"with you"},p.name),
+                None => format!("[Shelter] Buy KIND_treat from Pippa and drop it in the yard. At 100%: /pet adopt KIND NAME. Affinity (puppy, kitten, crow): {:?}.",shelter.affinity),
             })
         }
         ServerMessage::PlayerPetChanged { player_id, pet }
             if state.self_player_id.as_ref() == Some(player_id) =>
         {
             Some(match pet {
+                Some(p) if p.satiety == 0 => format!("[Pet] {} is too hungry to fetch loot. Drop a {}_treat nearby before your companion runs away.",p.name,p.kind.label()),
                 Some(p) => format!(
-                    "[Pet] {} ({}) is out; it fetches loot dropped within {:.0}m into your bag.",
-                    p.name, p.kind.label(),
+                    "[Pet] {} ({}) is {} and picks up loot within {:.0}m.",
+                    p.name, p.kind.label(), if p.satiety <= onlinerpg_shared::pet::PET_MEAL { "hungry" } else { "well fed" },
                     onlinerpg_shared::pet::PET_FETCH_RADIUS
                 ),
                 None => "[Pet] Your pet went away.".to_string(),

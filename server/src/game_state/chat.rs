@@ -523,7 +523,7 @@ impl super::GameState {
                 self.send_system_message(player_id, "Say: /s <message>")
                     .await;
             } else {
-                self.speak_locally(player_id, said.to_string()).await;
+                self.speak_locally(player_id, said.to_string(), auth).await;
             }
             return;
         }
@@ -533,7 +533,7 @@ impl super::GameState {
             return;
         }
 
-        self.speak_locally(player_id, message).await;
+        self.speak_locally(player_id, message, auth).await;
     }
 
     /// `/play_music [title]` — an emote with no object to claim, so object_id
@@ -664,7 +664,24 @@ impl super::GameState {
     /// lets `/s` hand it the remainder without re-dispatching: `/s /give x` is
     /// spoken, never run behind `requires_admin`'s back, and `/s /p x` is
     /// spoken, never rerouted to the party.
-    async fn speak_locally(&self, player_id: &PlayerId, message: String) {
+    async fn speak_locally(&self, player_id: &PlayerId, message: String, auth: &AuthService) {
+        let phrase = message.trim().trim_end_matches(['!', '.', '。', '！']);
+        if phrase.eq_ignore_ascii_case("adopt")
+            || matches!(
+                phrase,
+                "입양"
+                    | "입양할게"
+                    | "입양할게요"
+                    | "입양할래"
+                    | "입양할래요"
+                    | "입양하고 싶어요"
+                    | "引き取る"
+                    | "领养"
+                    | "領養"
+            )
+        {
+            self.visit_pet_shelter(player_id, "adoption", auth).await;
+        }
         let len = message.len();
         let msg = ServerMessage::ChatMessage {
             player_id: *player_id,
@@ -1183,12 +1200,20 @@ impl super::GameState {
         raw_count: Option<&str>,
     ) -> Result<String, String> {
         if item_def_id.is_empty() {
-            return Err("Give: /give <item_id> [count]".to_string());
+            return Err("Give: /give <item_id|gold> [count]".to_string());
         }
         let count = raw_count
             .map(|raw| parse_bounded(raw, 1..=GIVE_MAX_COUNT, "Give: count"))
             .transpose()?
             .unwrap_or(1);
+        if item_def_id == "gold" {
+            let copper = i64::from(count) * super::localization::COPPER_PER_GOLD;
+            if !self.award_copper(admin_id, copper).await {
+                return Err("Give: wallet is full.".to_string());
+            }
+            info!(player = ?admin_id, gold = count, "gold granted via /give");
+            return Ok(format!("Gave {count}g"));
+        }
         self.give_items(admin_id, item_def_id, count).await?;
         info!(player = ?admin_id, item = item_def_id, count, "items granted via /give");
         Ok(format!("Gave item: {item_def_id} x{count}"))

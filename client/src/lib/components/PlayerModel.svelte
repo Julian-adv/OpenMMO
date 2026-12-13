@@ -107,11 +107,14 @@
   import { BoatWaterEffects } from '../effects/boat-water'
   import { seatedFishingClip } from '../utils/seatedFishing'
   import { createSitSequenceState, stepSitSequence } from '../utils/sitSequence'
-  import type { MountKind, Pet } from '../network/networkTypes'
+  import {
+    petHungerKey,
+    type MountKind,
+    type Pet,
+  } from '../network/networkTypes'
   import { shoulderPerch } from '../utils/crowFlight'
+  import { groundItemManager } from '../managers/groundItemManager'
   import { PetCompanion } from '../utils/petCompanion'
-  import ShelterAnimals from './ShelterAnimals.svelte'
-  import { npcNameById } from '../data/traderDefs'
   import { SvelteMap } from 'svelte/reactivity'
   import { get } from 'svelte/store'
   import { timeScale } from '../stores/timeStore'
@@ -232,7 +235,7 @@
     type CapeRig,
   } from '../effects/cape-rig'
   import { OFFSCREEN_Y } from '../utils/house-geo-utils'
-  import { localPlayerRenderY } from '../managers/entity-ground'
+  import { entityGroundY, localPlayerRenderY } from '../managers/entity-ground'
 
   import type {
     VisibleEquipment,
@@ -285,7 +288,7 @@
     danceBeatId?: number
     mount?: MountKind | null
     pet?: Pet | null
-    petFetch?: { x: number; z: number; seq: number }
+    petFetch?: { x: number; z: number; seq: number; treat?: number }
     interactOffsetY?: number
     attackCounter?: number
     hitCounter?: number
@@ -491,11 +494,13 @@
     }
   })
 
+  let treatId: number | undefined
   let lastPetFetchSeq = untrack(() => petFetch?.seq)
   $effect(() => {
     if (!petFetch || petFetch.seq === lastPetFetchSeq) return
     lastPetFetchSeq = petFetch.seq
-    untrack(() => petCompanion)?.fetch(petFetch.x, petFetch.z)
+    if (petFetch.treat != null) treatId = petFetch.treat
+    else untrack(() => petCompanion)?.fetch(petFetch.x, petFetch.z)
   })
   const seatPosition = new THREE.Vector3()
   // Boats remain visible during combat and interactions.
@@ -2149,6 +2154,11 @@
     }
   })
 
+  function petGroundY(x: number, z: number) {
+    const y = modelGroup?.position.y ?? position.y
+    return boating ? y : entityGroundY(heightManager, floorLevel, x, z, y, y)
+  }
+
   // Step the cape after the mixer and pose corrections.
   export function update(deltaTime: number, wind: WindState | null = null) {
     fishingReel?.restore()
@@ -2169,14 +2179,39 @@
       perch = shoulderPerch(shoulder, perchPosition)
       modelGroup?.parent?.worldToLocal(perch)
     }
-    petCompanion?.update(
-      deltaTime,
-      modelGroup?.position ?? position,
-      modelGroup?.rotation.y ?? rotation,
-      onScreen,
-      perch,
-      playerState === 'attack'
-    )
+    const food =
+      treatId != null ? groundItemManager.activeTreat(treatId) : undefined
+    const petOwnerPosition = modelGroup?.position ?? position
+    if (
+      onScreen &&
+      food &&
+      petCompanion &&
+      Math.hypot(
+        food.position.x - petOwnerPosition.x,
+        food.position.z - petOwnerPosition.z
+      ) <= 4
+    ) {
+      petCompanion.approachTreat(
+        deltaTime,
+        food.instanceId,
+        food.position.x,
+        food.position.z,
+        petOwnerPosition.y
+      )
+      petCompanion.root.visible = true
+    } else {
+      treatId = undefined
+      petCompanion?.update(
+        deltaTime,
+        modelGroup?.position ?? position,
+        modelGroup?.rotation.y ?? rotation,
+        onScreen,
+        perch,
+        playerState === 'attack'
+      )
+    }
+    if (onScreen && petCompanion && !petCompanion.crow)
+      petCompanion.alignToGround(petGroundY)
     if (petLabel && petCompanion && camera) {
       petLabel.visible = petCompanion.root.visible
       petLabel.position.copy(petCompanion.root.position)
@@ -2538,22 +2573,24 @@
 </script>
 
 <T.Group visible={!teleportHidden}>
-  {#if npcPlayerId !== undefined && name === npcNameById('pet_keeper') && position.y > OFFSCREEN_Y / 2}
-    <ShelterAnimals {position} />
-  {/if}
   {#if petCompanion}
     <T is={petCompanion.root} />
-    {#if pet}<T.Group bind:ref={petLabel}
-        ><TextLabel
+    {#if pet}
+      {@const hunger = isCurrentPlayer && petHungerKey(pet)}
+      <T.Group bind:ref={petLabel}>
+        <TextLabel
           text={pet.name}
+          suffix={hunger ? $t(hunger) : null}
+          suffixColor={pet.satiety === 0 ? '#ff7369' : '#ffcd7e'}
           fontSize={0.17}
           color="#ffe4a3"
           outlineColor="#16110b"
           outlineWidth={6}
           anchorX="center"
           anchorY="middle"
-        /></T.Group
-      >{/if}
+        />
+      </T.Group>
+    {/if}
   {/if}
   <!-- Character Model -->
   {#if boatWater}

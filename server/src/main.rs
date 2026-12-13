@@ -924,6 +924,7 @@ async fn main() -> ExitCode {
     // Hunger (doc/HUNGER.md): grills every 250ms; campfires, debuffs and
     // food regeneration every second. Activity drain rides movement/kills.
     let game_state_for_hunger = Arc::clone(&game_state);
+    let shelter_auth = Arc::clone(&auth_service);
     let mut hunger_tick_count = 0u64;
     background.spawn(run_ticks(
         "hunger",
@@ -935,6 +936,7 @@ async fn main() -> ExitCode {
             hunger_tick_count = hunger_tick_count.wrapping_add(1);
             let game_state = Arc::clone(&game_state_for_hunger);
             let count = hunger_tick_count;
+            let auth = Arc::clone(&shelter_auth);
             async move {
                 game_state.tick_inn_bills().await;
                 game_state.tick_grills().await;
@@ -950,7 +952,7 @@ async fn main() -> ExitCode {
                         .await;
                     game_state.tick_debuffs().await;
                     game_state.tick_buffs().await;
-                    game_state.tick_pets().await;
+                    game_state.tick_pets(&auth).await;
                     game_state.tick_food_regeneration().await;
                 }
                 // Every minute: maids again for guests still owed soup.

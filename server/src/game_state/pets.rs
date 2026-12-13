@@ -1,11 +1,39 @@
+use super::localization::localized;
 use super::trading::MAX_TRADE_DISTANCE;
 use super::{auth_db, GameState};
 use crate::auth::AuthService;
 use crate::types::{PlayerId, Position, ServerMessage};
-use onlinerpg_shared::{pet::PET_FETCH_RADIUS, wrap_world_x, WORLD_WIDTH_X};
+use onlinerpg_shared::{
+    pet::{Pet, PetKind, PET_CAPACITY, PET_FETCH_RADIUS, PET_MEAL},
+    wrap_world_x, WORLD_WIDTH_X,
+};
 use std::collections::HashMap;
 
+const RUNAWAY_SECONDS: u32 = 2 * super::time::GAME_SECONDS_PER_DAY as u32;
 const PET_FETCH_DELAY_MS: u64 = 1_000;
+const MEAL_THRESHOLD: u16 = PET_CAPACITY - PET_MEAL;
+
+#[derive(Hash, PartialEq, Eq)]
+pub(super) enum Diner {
+    Shelter(PetKind),
+    Companion(PlayerId),
+}
+
+fn in_yard(position: Position, floor: i8) -> bool {
+    floor == 0
+        && (-1491.5..=-1479.5).contains(&position.x)
+        && (4809.6..=4815.5).contains(&position.z)
+}
+
+pub(super) struct ShelterMeal {
+    kind: PetKind,
+    position: Position,
+    floor: i8,
+    player: PlayerId,
+    character: i64,
+    instance_id: u64,
+    finish: u64,
+}
 
 fn cell(pos: Position) -> (i32, i32) {
     (
@@ -33,18 +61,33 @@ impl GameState {
                     k.is_official_npc
                         && k.health > 0
                         && k.floor_level == p.floor_level
-                        && k.position.dist_xz_sq(&p.position)
+                        && (k.position.dist_xz_sq(&p.position)
                             <= MAX_TRADE_DISTANCE * MAX_TRADE_DISTANCE
+                            || (in_yard(p.position, p.floor_level)
+                                && in_yard(k.position, k.floor_level)))
                 })
         };
         if !nearby {
-            self.send_system_message(id, "Visit Pippa at the animal shelter to do that.")
-                .await;
+            if args != "adoption" {
+                self.send_system_message(id, "Visit Pippa at the animal shelter to do that.")
+                    .await;
+            }
             return;
         }
         let auth = auth.clone();
-        let command = args.to_owned();
-        let state = match auth_db(move || auth.pet_shelter(character, &command)).await {
+        let command = if args == "adoption" {
+            String::new()
+        } else {
+            args.to_owned()
+        };
+        let guard = self.persistence_lock.lock().await;
+        let active = self
+            .players
+            .read()
+            .await
+            .get(id)
+            .and_then(|p| p.pet.clone());
+        let state = match auth_db(move || auth.pet_shelter(character, &command, active)).await {
             Ok(state) => state,
             Err(e) => {
                 self.send_system_message(id, e.client_message()).await;
@@ -52,6 +95,13 @@ impl GameState {
             }
         };
         let pet = state.pet.clone().filter(|_| !state.boarded);
+        self.set_companion(id, pet).await;
+        drop(guard);
+        self.send_direct_message(id, ServerMessage::PetShelter { state })
+            .await;
+    }
+
+    async fn set_companion(&self, id: &PlayerId, pet: Option<Pet>) {
         let changed = {
             let mut players = self.players.write().await;
             let Some(p) = players.get_mut(id) else { return };
@@ -74,12 +124,352 @@ impl GameState {
             )
             .await;
         }
-        self.send_direct_message(id, ServerMessage::PetShelter { state })
-            .await;
     }
 
-    pub async fn tick_pets(&self) {
-        self.tick_pets_at(Self::now_ms()).await;
+    pub(super) async fn offer_shelter_treat(
+        &self,
+        player: &PlayerId,
+        character: i64,
+        item: &str,
+        instance_id: u64,
+        position: Position,
+        floor: i8,
+    ) {
+        let kind = match item {
+            "puppy_treat" => PetKind::Puppy,
+            "kitten_treat" => PetKind::Kitten,
+            "crow_treat" => PetKind::Crow,
+            _ => return,
+        };
+        let diner = {
+            let players = self.players.read().await;
+            let Some(p) = players.get(player) else { return };
+            if p.health == 0 || p.petrified || p.is_official_npc {
+                return;
+            }
+            if let Some(pet) = &p.pet {
+                if pet.kind != kind {
+                    return;
+                }
+                if pet.satiety > MEAL_THRESHOLD {
+                    drop(players);
+                    self.send_system_message(
+                        player,
+                        localized("pet.full", "Your pet is full. Pick the food back up."),
+                    )
+                    .await;
+                    return;
+                }
+                Diner::Companion(*player)
+            } else if in_yard(position, floor) {
+                Diner::Shelter(kind)
+            } else {
+                return;
+            }
+        };
+        let meal = ShelterMeal {
+            kind,
+            position,
+            floor,
+            player: *player,
+            character,
+            instance_id,
+            finish: Self::now_ms() + 5000,
+        };
+        self.schedule_meal(diner, meal, false).await;
+    }
+
+    async fn schedule_meal(&self, diner: Diner, meal: ShelterMeal, continuing: bool) {
+        let ShelterMeal {
+            kind,
+            position,
+            floor,
+            instance_id,
+            player,
+            ..
+        } = meal;
+        let owner = match diner {
+            Diner::Companion(id) => Some(id),
+            Diner::Shelter(_) => None,
+        };
+        {
+            let mut meals = self.shelter_meals.lock().await;
+            if let Some(current) = meals.get(&diner) {
+                if continuing {
+                    return;
+                }
+                if self
+                    .ground_items
+                    .read()
+                    .await
+                    .contains_key(&current.instance_id)
+                {
+                    drop(meals);
+                    self.send_system_message(
+                        &player,
+                        localized(
+                            "pet.busy",
+                            "This animal is eating. Pick your treat back up and try again shortly.",
+                        ),
+                    )
+                    .await;
+                    return;
+                }
+            }
+            meals.insert(diner, meal);
+        }
+        self.publish_nearby(
+            &position,
+            floor,
+            ServerMessage::ShelterFeeding {
+                kind,
+                instance_id,
+                owner,
+            },
+            None,
+        )
+        .await;
+    }
+
+    pub(super) async fn finish_shelter_meals(&self, auth: &AuthService, now: u64) {
+        let due: Vec<_> = self
+            .shelter_meals
+            .lock()
+            .await
+            .extract_if(|_, meal| meal.finish <= now)
+            .collect();
+        for (diner, mut meal) in due {
+            if self.character_id_of(&meal.player).await != Some(meal.character) {
+                continue;
+            }
+            let kind = meal.kind;
+            let owned = matches!(diner, Diner::Companion(_));
+            if owned {
+                let players = self.players.read().await;
+                let Some(p) = players.get(&meal.player) else {
+                    continue;
+                };
+                if p.pet.as_ref().map(|pet| pet.kind) != Some(kind)
+                    || p.health == 0
+                    || p.petrified
+                    || p.floor_level != meal.floor
+                    || p.position.dist_xz_sq(&meal.position) > PET_FETCH_RADIUS * PET_FETCH_RADIUS
+                {
+                    continue;
+                }
+            }
+            let id = meal.instance_id;
+            let (mut food, update) = {
+                let mut ground = self.ground_items.write().await;
+                let Some(entry) = ground.get_mut(&id) else {
+                    continue;
+                };
+                let food = entry.item.clone();
+                let update = if food.quantity == 1 {
+                    ground.remove(&id);
+                    ServerMessage::GroundItemRemoved {
+                        instance_id: id,
+                        picked_up_by: None,
+                    }
+                } else {
+                    entry.item.quantity -= 1;
+                    ServerMessage::GroundItemQuantityChanged {
+                        instance_id: id,
+                        quantity: entry.item.quantity,
+                        picked_up_by: None,
+                    }
+                };
+                (food, update)
+            };
+            self.publish_nearby(&food.position, food.floor_level, update, None)
+                .await;
+            let keep_eating = if owned {
+                self.change_satiety(&meal.player, Some(kind))
+                    .await
+                    .map(|satiety| satiety <= MEAL_THRESHOLD)
+            } else {
+                let service = auth.clone();
+                match auth_db(move || service.feed_shelter_animal(meal.character, kind)).await {
+                    Ok(Some(state)) => {
+                        if self.character_id_of(&meal.player).await != Some(meal.character) {
+                            continue;
+                        }
+                        let more = state.affinity[kind as usize] < 100;
+                        self.send_direct_message(&meal.player, ServerMessage::PetShelter { state })
+                            .await;
+                        Some(more)
+                    }
+                    Ok(None) => None,
+                    Err(e) => {
+                        tracing::warn!(%e, "Could not record feeding");
+                        None
+                    }
+                }
+            };
+            match keep_eating {
+                Some(true) if food.quantity > 1 => {
+                    meal.finish = now.saturating_add(2000);
+                    self.schedule_meal(diner, meal, true).await;
+                }
+                None => {
+                    food.instance_id = self.next_instance_id().await;
+                    food.quantity = 1;
+                    self.spawn_ground_item(food).await;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn change_satiety(&self, id: &PlayerId, meal: Option<PetKind>) -> Option<u16> {
+        let pet = {
+            let mut players = self.players.write().await;
+            let pet = players.get_mut(id)?.pet.as_mut()?;
+            if let Some(kind) = meal {
+                if pet.kind != kind || pet.satiety > MEAL_THRESHOLD {
+                    return None;
+                }
+                pet.satiety += PET_MEAL;
+                pet.hungry_seconds = 0;
+            } else {
+                if pet.satiety == 0 {
+                    return None;
+                }
+                pet.satiety -= 1;
+            }
+            pet.clone()
+        };
+        self.mark_dirty(id).await;
+        let count = pet.satiety;
+        self.send_direct_message(
+            id,
+            ServerMessage::PlayerPetChanged {
+                player_id: *id,
+                pet: Some(pet),
+            },
+        )
+        .await;
+        if meal.is_some() {
+            self.send_system_message(
+                id,
+                localized(
+                    "pet.fed",
+                    "Your companion finishes the last bite and looks up at you.",
+                ),
+            )
+            .await;
+        } else if count == 0 {
+            self.send_system_message(
+                id,
+                localized(
+                    "pet.hungry",
+                    "Your companion is too hungry to fetch anything. Put some food down nearby.",
+                ),
+            )
+            .await;
+        } else if count == MEAL_THRESHOLD || count == 10 {
+            let warning = localized(
+                "pet.low",
+                "Your companion is sniffing around your bag. Time for a meal.",
+            );
+            self.send_system_message(id, warning).await;
+        }
+        Some(count)
+    }
+
+    async fn advance_pet_hunger(&self, auth: &AuthService) {
+        let now = self.current_total_game_seconds();
+        let last = self
+            .pet_clock
+            .swap(now, std::sync::atomic::Ordering::Relaxed);
+        if last < 0 || last >= now {
+            return;
+        }
+        let elapsed = (now - last).min(RUNAWAY_SECONDS as i64) as u32;
+        let hungry: Vec<_> = {
+            let lingering = self.lingering_bodies.read().await;
+            self.players
+                .read()
+                .await
+                .values()
+                .filter(|p| {
+                    p.pet.as_ref().is_some_and(|pet| pet.satiety == 0)
+                        && !lingering.contains_key(&p.id)
+                })
+                .map(|p| p.id)
+                .collect()
+        };
+        for id in hungry {
+            let pet = {
+                let mut players = self.players.write().await;
+                let Some(pet) = players.get_mut(&id).and_then(|p| p.pet.as_mut()) else {
+                    continue;
+                };
+                if pet.satiety != 0 {
+                    continue;
+                }
+                let previous = pet.hungry_seconds;
+                pet.hungry_seconds = previous.saturating_add(elapsed).min(RUNAWAY_SECONDS);
+                let checkpoint = previous / 3600 != pet.hungry_seconds / 3600;
+                if !checkpoint && pet.hungry_seconds < RUNAWAY_SECONDS {
+                    continue;
+                }
+                pet.clone()
+            };
+            if pet.hungry_seconds < RUNAWAY_SECONDS {
+                self.mark_dirty(&id).await;
+                if matches!(pet.hungry_seconds / 3600, 24 | 47) {
+                    self.send_system_message(
+                        &id,
+                        localized(
+                            "pet.urgent",
+                            "Your starving pet may leave soon. Drop food now!",
+                        ),
+                    )
+                    .await;
+                }
+                continue;
+            }
+            let _guard = self.persistence_lock.lock().await;
+            let Some(character) = self.character_id_of(&id).await else {
+                continue;
+            };
+            if self
+                .players
+                .read()
+                .await
+                .get(&id)
+                .and_then(|p| p.pet.as_ref())
+                != Some(&pet)
+            {
+                continue;
+            }
+            let service = auth.clone();
+            let name = pet.name.clone();
+            match auth_db(move || service.remove_runaway_pet(character, &pet)).await {
+                Ok(true) => {
+                    self.set_companion(&id, None).await;
+                    self.send_system_message(
+                        &id,
+                        localized(
+                            "pet.gone",
+                            format!("{name} ran away from hunger and will not return."),
+                        )
+                        .with_param("name", name),
+                    )
+                    .await;
+                }
+                Ok(false) => {}
+                Err(e) => tracing::warn!(%e,"Failed to remove runaway pet"),
+            }
+        }
+    }
+
+    pub async fn tick_pets(&self, auth: &AuthService) {
+        let now = Self::now_ms();
+        self.finish_shelter_meals(auth, now).await;
+        self.advance_pet_hunger(auth).await;
+        self.tick_pets_at(now).await;
     }
 
     pub(super) async fn tick_pets_at(&self, now_ms: u64) {
@@ -90,7 +480,7 @@ impl GameState {
                 .await
                 .values()
                 .filter(|p| {
-                    p.pet.is_some()
+                    p.pet.as_ref().is_some_and(|pet| pet.satiety > 0)
                         && p.health > 0
                         && !p.petrified
                         && !lingering.contains_key(&p.id)
@@ -160,8 +550,12 @@ impl GameState {
                     .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             };
             if let Some((_, key)) = target {
-                self.pickup_item_with_range(&id, key, PET_FETCH_RADIUS, &party)
-                    .await;
+                if self
+                    .pickup_item_with_range(&id, key, PET_FETCH_RADIUS, &party)
+                    .await
+                {
+                    self.change_satiety(&id, None).await;
+                }
             }
         }
     }

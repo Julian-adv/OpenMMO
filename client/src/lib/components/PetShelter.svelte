@@ -1,20 +1,32 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import './hudDialog.css'
+  import { onMount, untrack } from 'svelte'
   import { t } from '../i18n'
-  import { PET_KINDS, type ShelterState } from '../network/networkTypes'
+  import {
+    PET_KINDS,
+    petHungerKey,
+    type ShelterState,
+  } from '../network/networkTypes'
   import { networkManager } from '../network/socket'
-  import { petShelter } from '../stores/interactionWindows'
+  import { petShelter, heartBurstMs } from '../stores/interactionWindows'
   import { mountOverlay } from '../stores/overlayStack'
 
   let { shelter }: { shelter: ShelterState } = $props()
-  let selected = $state(0)
+  let selected = $state(
+    untrack(() =>
+      shelter.fed_kind
+        ? PET_KINDS.indexOf(shelter.fed_kind)
+        : Math.max(0, shelter.affinity.indexOf(100))
+    )
+  )
+  let naming = $state(false)
   let name = $state('')
   let submittedName = $state('')
   let confirming = $state(false)
   let dialog: HTMLDialogElement
   const pet = $derived(shelter.pet)
   const kind = $derived(pet?.kind ?? PET_KINDS[selected])
-  const ready = $derived(shelter.fed[selected] && shelter.petted[selected])
+  const ready = $derived(shelter.affinity[selected] === 100)
   const close = () => petShelter.set(null)
   $effect(() => {
     if (submittedName && pet?.name === submittedName) close()
@@ -24,8 +36,14 @@
   }
   onMount(() => {
     const unregister = mountOverlay('petShelter', close)
-    dialog.showModal()
+    const show = () => {
+      dialog.showModal()
+      dialog.focus()
+    }
+    const timer = shelter.fed_kind ? setTimeout(show, heartBurstMs) : undefined
+    if (!shelter.fed_kind) show()
     return () => {
+      clearTimeout(timer)
       dialog.close()
       unregister()
     }
@@ -33,6 +51,7 @@
 </script>
 
 <dialog
+  class="hud-dialog"
   bind:this={dialog}
   aria-label={$t('pet.title')}
   oncancel={close}
@@ -41,55 +60,75 @@
   onclick={(e) => e.stopPropagation()}
   ondblclick={(e) => e.stopPropagation()}
 >
-  <header>
-    <h2>{$t('pet.title')}</h2>
-    <button aria-label={$t('pet.close')} onclick={close}>×</button>
+  <header class="panel-header">
+    <h2 class="panel-title">{$t('pet.title')}</h2>
+    <button class="close-btn" aria-label={$t('pet.close')} onclick={close}
+      >×</button
+    >
   </header>
   {#if !pet}
-    <div class="choices">
-      {#each PET_KINDS as animal, i (animal)}
-        <button
-          aria-pressed={selected === i}
-          onclick={() => {
-            selected = i
-            name = ''
-          }}
+    {#if !shelter.fed_kind && !naming}
+      <div class="choices">
+        {#each PET_KINDS as animal, i (animal)}
+          <button
+            class="btn animal"
+            class:primary={selected === i}
+            aria-pressed={selected === i}
+            onclick={() => {
+              selected = i
+              name = ''
+            }}
+          >
+            <img src="/items/objects/pet_{animal}.png" alt="" />
+            {$t(`pet.${animal}`)}<br /><span class="heart">♥</span>
+            {shelter.affinity[i]}%
+          </button>
+        {/each}
+      </div>
+      <p>{$t(`pet.${kind}Story`)}</p>
+    {:else}
+      <div class="portrait">
+        <img src="/items/objects/pet_{kind}.png" alt="" />
+        <strong>{$t(`pet.${kind}`)}</strong>
+      </div>
+    {/if}
+    {#if !ready}
+      <p class="hint">{$t('pet.hint')}</p>
+    {:else if !naming}
+      <p>{$t('pet.offer')}</p>
+      <p class="hint">{$t('pet.care')}</p>
+      <div class="choices">
+        <button class="btn large primary" onclick={() => (naming = true)}
+          >{$t('pet.adopt')}</button
         >
-          <img src="/items/objects/pet_{animal}.png" alt="" />
-          {$t(`pet.${animal}`)}
-        </button>
-      {/each}
-    </div>
-    <p>{$t(`pet.${kind}Story`)}</p>
-    <div class="choices">
-      <button
-        disabled={shelter.fed[selected]}
-        onclick={() => act('feed ' + kind)}
-        >{shelter.fed[selected] ? '✓ ' : ''}{$t('pet.feed')}</button
-      >
-      <button
-        disabled={shelter.petted[selected]}
-        onclick={() => act('pet ' + kind)}
-        >{shelter.petted[selected] ? '✓ ' : ''}{$t('pet.pat')}</button
-      >
-    </div>
-    <p>{ready ? $t('pet.ready') : $t('pet.hint')}</p>
+        <button class="btn large" onclick={close}>{$t('pet.cancel')}</button>
+      </div>
+    {:else}
+      <p>{$t('pet.ready')}</p>
+    {/if}
   {:else}
     <div class="portrait">
-      <img src="/items/objects/pet_{kind}.png" alt={$t(`pet.${kind}`)} /><strong
-        >{pet.name}</strong
-      >
+      <img src="/items/objects/pet_{kind}.png" alt={$t(`pet.${kind}`)} />
+      <div>
+        <strong>{pet.name}</strong>
+        <p class:warning={pet.satiety === 0}>
+          {$t(petHungerKey(pet) ?? 'pet.content')}
+        </p>
+        <p>
+          {$t(shelter.boarded ? 'pet.waiting' : 'pet.welcome', {
+            name: pet.name,
+          })}
+        </p>
+      </div>
     </div>
-    <p>
-      {$t(shelter.boarded ? 'pet.waiting' : 'pet.welcome', { name: pet.name })}
-    </p>
+    <p class="hint">{$t('pet.care')}</p>
     <button
-      class="main"
+      class="btn large primary"
       onclick={() => act(shelter.boarded ? 'collect' : 'board')}
       >{$t(shelter.boarded ? 'pet.collect' : 'pet.board')}</button
     >
   {/if}
-  {#if pet || ready}
+  {#if pet || naming}
     <form
       onsubmit={(e) => {
         e.preventDefault()
@@ -106,126 +145,130 @@
         placeholder={$t('pet.name')}
         aria-label={$t('pet.name')}
       />
-      <button disabled={!name.trim() || name.trim() === pet?.name}
+      <button
+        class="btn large primary"
+        disabled={!name.trim() || name.trim() === pet?.name}
         >{$t(pet ? 'pet.rename' : 'pet.adopt')}</button
       >
     </form>
   {/if}
   {#if pet}
-    {#if confirming}
-      <p>{$t('pet.confirm', { name: pet.name })}</p>
-      <div class="choices">
-        <button onclick={() => (confirming = false)}>{$t('pet.cancel')}</button>
-        <button
-          class="release"
-          onclick={() => {
-            act('release ' + pet.name)
-            confirming = false
-            name = ''
-          }}>{$t('pet.release')}</button
+    <footer>
+      {#if confirming}
+        <p class="error">{$t('pet.confirm', { name: pet.name })}</p>
+        <div class="choices">
+          <button class="btn large" onclick={() => (confirming = false)}
+            >{$t('pet.cancel')}</button
+          >
+          <button
+            class="btn large release"
+            onclick={() => {
+              act('release ' + pet.name)
+              confirming = false
+              name = ''
+            }}>{$t('pet.release')}</button
+          >
+        </div>
+      {:else}
+        <button class="btn large release" onclick={() => (confirming = true)}
+          >{$t('pet.release')}</button
         >
-      </div>
-    {:else}
-      <button class="release" onclick={() => (confirming = true)}
-        >{$t('pet.release')}</button
-      >
-    {/if}
+      {/if}
+    </footer>
   {/if}
 </dialog>
 
 <style>
   dialog {
-    box-sizing: border-box;
-    width: min(420px, 94vw);
+    width: 360px;
     max-height: 90dvh;
     overflow: auto;
-    border: 1px solid #ae8852;
-    border-radius: 12px;
-    padding: 20px;
-    background: linear-gradient(145deg, #302820, #1b1816);
-    color: #f2e8d4;
-    box-shadow: 0 15px 60px #0009;
-    pointer-events: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+  }
+  dialog:not([open]) {
+    display: none;
   }
   dialog::backdrop {
-    background: #09070469;
+    background: rgba(6, 10, 14, 0.35);
   }
-  header,
   form,
   .choices,
   .portrait {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 14px;
+    gap: 6px;
   }
-  header {
-    justify-content: space-between;
+  .choices button,
+  input {
+    flex: 1;
+    min-width: 0;
   }
-  h2,
-  strong {
-    font-size: 1.2rem;
-    color: #ffe0a3;
-    margin: 0;
+  .choices .btn {
+    padding: 6px;
+    white-space: normal;
   }
-  p {
-    line-height: 1.6;
-    font-size: 0.94rem;
+  .animal[aria-pressed='true'] {
+    background: rgba(240, 192, 64, 0.1);
+  }
+  .warning {
+    color: #ff7369;
+  }
+  .heart {
+    color: #ff8594;
+  }
+  .animal:hover {
+    background: rgba(255, 255, 255, 0.08);
   }
   img {
     display: block;
-    height: 84px;
+    width: 64px;
     max-width: 100%;
+    height: 64px;
     object-fit: contain;
     margin: auto;
   }
   .portrait {
     justify-content: center;
+    align-items: center;
+    gap: 10px;
   }
   .portrait img {
     margin: 0;
+    flex: none;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.25);
   }
-  button,
+  strong {
+    font-size: 14px;
+  }
   input {
-    font: inherit;
-    padding: 9px;
-    border-radius: 6px;
-    border: 1px solid #856b47;
-    background: #483924;
+    padding: 4px 6px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.35);
     color: inherit;
-    cursor: pointer;
+    font: inherit;
   }
-  input {
-    background: #15110e;
-    min-width: 0;
-    cursor: text;
+  dialog:focus {
+    outline: none;
   }
-  button:hover:not(:disabled),
-  button[aria-pressed='true'] {
-    border-color: #ffd694;
-    background: #71532f;
+  :is(input, button):focus-visible {
+    outline: 2px solid #f0c040;
+    outline-offset: 1px;
   }
-  button:disabled {
-    opacity: 0.6;
-    cursor: default;
+  footer {
+    display: grid;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.15);
   }
-  .choices button,
-  input {
-    flex: 1;
+  footer .btn.release {
+    color: #f0a08c;
+    border-color: rgba(240, 160, 140, 0.4);
   }
-  .main {
-    width: 100%;
-    margin-bottom: 16px;
-  }
-  .release {
-    background: transparent;
-    color: #eaa997;
-    border-color: transparent;
-  }
-  header button {
-    background: none;
-    border: 0;
-    font-size: 1.4rem;
-    padding: 0 6px;
+  footer > .release {
+    justify-self: end;
   }
 </style>

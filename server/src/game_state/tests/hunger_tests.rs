@@ -876,6 +876,7 @@ fn satiation_survives_a_save_and_reload() {
     assert_eq!(record.satiation, SATIATION_START);
 
     let save = crate::auth::CharacterSaveData {
+        pet: None,
         character_id: record.id,
         x: 1.0,
         y: 2.0,

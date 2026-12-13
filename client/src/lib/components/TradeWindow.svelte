@@ -185,7 +185,7 @@
   })
 
   const portraitSrc = $derived.by(() => {
-    if (!session) return null
+    if (!session || merchant?.id === 'pet_keeper') return null
     const traderId = session.innBill
       ? 'chef'
       : getNpcCapabilities(session.merchantName).traderId
@@ -353,7 +353,7 @@
       stockMax !== undefined
         ? Math.max(1, stockMax - reservedBuyQty(itemDefId))
         : affordableQty(unitPrice)
-    if (!def.stackable || max <= 1) {
+    if (!def.stackable || max <= 1 || merchant?.id === 'pet_keeper') {
       addBuyUnits(itemDefId, unitPrice, 1)
       return
     }
