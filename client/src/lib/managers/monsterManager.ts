@@ -213,17 +213,18 @@ class MonsterManager {
   }
 
   spawnWithId(monster: ServerMonster) {
-    if (this.monsters.has(monster.id)) return
-
-    const type = monster.monster_type as MonsterData['type']
-    // Corpses stay in the server's AOI, so re-entering a floor respawns
-    // them dead; anything else transient collapses to idle.
+    const { id, monster_type: type } = monster
     const spawnDead = monster.state === 'dead'
+    const existing = this.monsters.get(id)
+    if (existing) {
+      // A corpse can re-enter before the previous movement finishes.
+      if (!spawnDead || existing.isDeadPending || this.isGone(id)) return
+      this.drop(id)
+    }
+
     const def = getMonsterDef(type)
-    // Server is authoritative for HP and always sends health/max_health on
-    // spawn; the constant is only a defensive fallback.
     const record: MonsterData = {
-      id: monster.id,
+      id,
       type,
       position: monster.position,
       rotation: def?.footprint ? monster.rotation : 0,
@@ -237,22 +238,15 @@ class MonsterManager {
       dormant: !spawnDead && !!monster.dormant,
       scale: monster.scale ?? undefined,
     }
-    this.monsters.set(monster.id, record)
+    this.monsters.set(id, record)
     const { x, y, z } = monster.position
     if (
       def?.footprint &&
       !spawnDead &&
       record.floorLevel === 0 &&
-      passability_set_monster_body(
-        monster.id,
-        def.footprint,
-        x,
-        y,
-        z,
-        monster.rotation
-      )
+      passability_set_monster_body(id, def.footprint, x, y, z, monster.rotation)
     )
-      this.bodies.add(monster.id)
+      this.bodies.add(id)
   }
 
   /** A sleeping boss outlives its removal until its sink ends. */

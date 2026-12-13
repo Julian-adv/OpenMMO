@@ -15,17 +15,17 @@ vi.mock('./sfxManager', () => ({
 
 const { monsterManager } = await import('./monsterManager')
 
-function spawn(id: string, type: string) {
+function spawn(id: string, type: string, state: 'idle' | 'dead' = 'idle') {
   monsterManager.spawnWithId({
     id,
     monster_type: type,
     position: { x: 0, y: 0, z: 0 },
     rotation: 0,
-    state: 'idle',
-    health: 100,
+    state,
+    health: state === 'dead' ? 0 : 100,
     max_health: 100,
     floor_level: 0,
-  } as never)
+  })
   return monsterManager.monsters.get(id)!
 }
 
@@ -38,6 +38,35 @@ function landHit(id: string) {
   ).applyMonsterPose(monster, { state: 'hit' })
   return monster.state
 }
+
+describe('monster re-entry', () => {
+  it('replaces a moving monster awaiting removal with its corpse', () => {
+    const id = 'returning_serpent'
+    const monster = spawn(id, 'garden_serpent')
+    monster.state = 'run'
+    monster.targetPosition = { x: 3, y: 0, z: 0 }
+    monster.impactDelay = 200
+
+    const corpse = spawn(id, monster.type, 'dead')
+    expect(monsterManager.isGone(id)).toBe(true)
+    expect(corpse.health).toBe(0)
+    expect(corpse.targetPosition).toBeUndefined()
+    expect(corpse.impactDelay).toBeUndefined()
+    expect(spawn(id, monster.type)).toBe(corpse)
+  })
+
+  it('preserves a pending death and its dropped weapon', () => {
+    const id = 'dying_hobgoblin'
+    const monster = spawn(id, 'hobgoblin')
+    monster.impactDelay = 200
+    monsterManager.handleMonsterDead(id, 'small_sword')
+
+    expect(spawn(id, monster.type, 'dead')).toMatchObject({
+      isDeadPending: true,
+      droppedWeaponItemDefId: 'small_sword',
+    })
+  })
+})
 
 describe('hit flinch', () => {
   it('flinches an ordinary monster but not a raid boss', () => {
