@@ -42,6 +42,7 @@ pub mod mount_movement;
 pub mod notice_board;
 pub mod occupancy;
 pub mod pathfinding;
+pub mod pet;
 pub mod pricing;
 pub mod reach;
 pub mod respawn;
@@ -364,7 +365,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v206: preview the inn bill before payment.
 /// v207: Brigid has a dedicated face.
 /// v208: Inn orders and bills identify the selected dish.
-pub const PROTOCOL_VERSION: u32 = 208;
+/// v209: companion pets.
+pub const PROTOCOL_VERSION: u32 = 209;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from
@@ -718,6 +720,7 @@ mod tests {
             drank_at: 0,
             client_kind: Default::default(),
             mount: None,
+            pet: None,
             ready_at: 0,
             invulnerable: false,
             invisible: false,

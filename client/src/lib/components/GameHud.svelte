@@ -50,6 +50,8 @@
   import EmotePanel from './EmotePanel.svelte'
   import InstrumentPanel from './InstrumentPanel.svelte'
   import NpcContextMenu from './NpcContextMenu.svelte'
+  import PetShelter from './PetShelter.svelte'
+  import { petShelter } from '../stores/interactionWindows'
   import DragGhost from './DragGhost.svelte'
   import LoadingDialog from './LoadingDialog.svelte'
   import RespawnDialog from './RespawnDialog.svelte'
@@ -307,6 +309,7 @@
     <EmotePanel />
     <InstrumentPanel />
     <NpcContextMenu />
+    {#if $petShelter}<PetShelter shelter={$petShelter} />{/if}
     <WatchDutyChip />
     <MaidDutyChip />
     <MercenaryDutyChip />

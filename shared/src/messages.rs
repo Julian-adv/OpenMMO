@@ -2452,6 +2452,11 @@ pub enum ServerMessage {
         player_id: PlayerId,
         mount: Option<crate::mount::MountKind>,
     },
+    /// A companion pet came out or went away (doc/PETS.md).
+    PlayerPetChanged {
+        player_id: PlayerId,
+        pet: Option<crate::pet::Pet>,
+    },
     /// The `wet` soaking went up or came off this player (doc/DEBUFF.md).
     /// Cosmetic — only the footprint trail reads it.
     PlayerWetToggled {
@@ -3319,6 +3324,9 @@ pub enum ServerMessage {
         item_id: u64,
         record: Option<EstateTrophyRecord>,
     },
+    PetShelter {
+        state: crate::pet::ShelterState,
+    },
     InnBill {
         item_def_id: String,
         npc_player_id: PlayerId,
@@ -3475,6 +3483,7 @@ impl ServerMessage {
             | Self::FishingFight { .. }
             | Self::FishingEnded { .. }
             | Self::PlayerMountChanged { .. }
+            | Self::PlayerPetChanged { .. }
             | Self::PlayerWetToggled { .. }
             | Self::PlayerPetrifiedToggled { .. }
             | Self::PlayerTitleChanged { .. }
@@ -3656,6 +3665,7 @@ impl ServerMessage {
             | Self::HouseDemolitionResult { .. }
             | Self::InventoryState { .. }
             | Self::InventoryUpdated { .. }
+            | Self::PetShelter { .. }
             | Self::InnBill { .. }
             | Self::InnMealOrdered { .. }
             | Self::ShopState { .. }

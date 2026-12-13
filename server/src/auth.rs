@@ -14,6 +14,8 @@ mod login;
 mod migrations;
 #[path = "auth_persistence.rs"]
 mod persistence;
+#[path = "auth_pets.rs"]
+mod pets;
 #[path = "auth_pricing.rs"]
 mod pricing;
 #[path = "auth_starter_items.rs"]
@@ -240,6 +242,7 @@ impl AuthService {
         Self::ensure_dungeon_chest_schema(&conn)?;
         Self::ensure_dungeon_discovery_schema(&conn)?;
         Self::ensure_titles_schema(&conn)?;
+        Self::ensure_pets_schema(&conn)?;
         Self::ensure_trade_ledger_schema(&conn)?;
         Self::ensure_item_id_schema(&conn)?;
         Self::ensure_gold_snapshots_schema(&conn)?;

@@ -255,6 +255,7 @@ impl SharedState {
                 }
             }
             ServerMessage::PlayerMountChanged { player_id, .. }
+            | ServerMessage::PlayerPetChanged { player_id, .. }
             | ServerMessage::PlayerCharged { player_id, .. } => {
                 if self_id == Some(player_id) {
                     EventUrgency::Routine
@@ -321,6 +322,7 @@ impl SharedState {
             // A refused interaction should reach the LLM at poll priority, not
             // sink to the idle queue behind everything else.
             ServerMessage::InteractionRejected { .. }
+            | ServerMessage::PetShelter { .. }
             | ServerMessage::PlayerAttackRejected { .. } => EventUrgency::Routine,
 
             // Campfire churn and the grill-cast start are world-state, not
@@ -1149,6 +1151,14 @@ impl SharedState {
                 if let Some(me) = self.self_player.as_mut().filter(|me| me.id == *player_id) {
                     me.mount = *mount;
                     self.mount_replies += 1;
+                }
+            }
+            ServerMessage::PlayerPetChanged { player_id, pet } => {
+                if let Some(p) = self.nearby_players.get_mut(player_id) {
+                    p.pet = pet.clone();
+                }
+                if let Some(me) = self.self_player.as_mut().filter(|me| me.id == *player_id) {
+                    me.pet = pet.clone();
                 }
             }
             ServerMessage::PlayerPetrifiedToggled {
@@ -2498,6 +2508,7 @@ impl SharedState {
             // would turn an otherwise-skipped poll into a blank LLM call.
             ServerMessage::FishingEnded { player_id, .. }
             | ServerMessage::PlayerMountChanged { player_id, .. }
+            | ServerMessage::PlayerPetChanged { player_id, .. }
                 if self.self_player_id.as_ref() != Some(player_id) =>
             {
                 return urgency;

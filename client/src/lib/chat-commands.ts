@@ -115,6 +115,7 @@ const COMMANDS: Record<string, Command> = {
     desc: 'command.help.friend',
   },
   '/f': { desc: 'command.help.f' },
+  '/pet': { desc: 'pet.title' },
   '/party': { desc: 'command.help.party' },
   '/trade': { desc: 'command.help.trade' },
   '/p': {

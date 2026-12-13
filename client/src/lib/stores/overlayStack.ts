@@ -22,6 +22,7 @@ export type OverlayId =
   | 'instrument'
   | 'inventory'
   | 'trade'
+  | 'petShelter'
   | 'estateStorage'
   | 'playerTrade'
   | 'stall'
@@ -108,6 +109,7 @@ const OVERLAYS: Record<OverlayId, { layer: number; close?: () => void }> = {
   chatChannelMenu: { layer: 6 },
   socialMenu: { layer: 6 },
   itemUnlock: { layer: 7 },
+  petShelter: { layer: 7 },
   inspection: { layer: 0 },
   inspectionTarget: { layer: 7 },
   fishingTarget: { layer: 7 },

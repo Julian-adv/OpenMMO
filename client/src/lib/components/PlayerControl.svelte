@@ -1821,6 +1821,14 @@
     )
   }
 
+  function visitShelter(
+    intent: Extract<ClickIntent, { type: 'interact_npc' }>
+  ) {
+    approachAndAct({ position: intent.position, ...NPC_TRADE_APPROACH }, () =>
+      networkManager.sendChatMessage('/pet')
+    )
+  }
+
   function viewInnBill(intent: Extract<ClickIntent, { type: 'interact_npc' }>) {
     approachAndAct({ position: intent.position, ...NPC_TRADE_APPROACH }, () =>
       networkManager.sendViewInnBill(intent.playerId)
@@ -2235,6 +2243,11 @@
         const entries = [
           { label: translate('menu.talk'), action: () => requestChatFocus() },
         ]
+        if (npc.name === npcNameById('pet_keeper'))
+          entries.push({
+            label: translate('pet.title'),
+            action: () => visitShelter(intent),
+          })
         if (npc.name === npcNameById('chef')) {
           entries.push({
             label: translate('trade.payInnBill'),
@@ -2506,6 +2519,10 @@
           return
         }
         const caps = getNpcCapabilities(npc.name)
+        if (npc.name === npcNameById('pet_keeper')) {
+          visitShelter(intent)
+          return
+        }
         if (npc.name === npcNameById('chef')) {
           viewInnBill(intent)
           return

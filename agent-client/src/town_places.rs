@@ -101,6 +101,18 @@ static TOWN_PLACES: &[TownPlace] = &[
         ],
     },
     TownPlace {
+        id: "pet_shelter",
+        entrance: None,
+        name: "Pippa's Animal Shelter",
+        npc: "Pippa",
+        summary: "Free adoption. Use /pet near Pippa. Feed and pet a puppy, kitten or bunny, then adopt and name it.",
+        x: -1469.5,
+        z: 4748.5,
+        floor: 0,
+        hours: "24h",
+        aliases: &["Animal Shelter", "Pets", "Pippa", "피파", "동물 보호소", "애완동물"],
+    },
+    TownPlace {
         id: "moonthread_tailor",
         name: "Moonthread Tailor",
         npc: "Linnea",
@@ -398,6 +410,10 @@ mod tests {
             (
                 "inn_kitchen",
                 include_str!("../data/npcs/chef/schedule.json"),
+            ),
+            (
+                "pet_shelter",
+                include_str!("../data/npcs/pet_keeper/schedule.json"),
             ),
             (
                 "moonthread_tailor",

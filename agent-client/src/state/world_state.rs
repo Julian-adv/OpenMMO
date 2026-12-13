@@ -293,8 +293,13 @@ impl SharedState {
             let mount = p
                 .mount
                 .map_or("", onlinerpg_shared::mount::MountKind::status_tag);
+            let pet = p
+                .pet
+                .as_ref()
+                .map(|p| format!(" [pet: {} ({})]", p.name, p.kind.label()))
+                .unwrap_or_default();
             lines.push(format!(
-                "You: {} Lv.{} {:?} HP {}/{} at ({:.1}, {:.1}, {:.1}){mount}",
+                "You: {} Lv.{} {:?} HP {}/{} at ({:.1}, {:.1}, {:.1}){mount}{pet}",
                 p.name,
                 p.level,
                 p.class,

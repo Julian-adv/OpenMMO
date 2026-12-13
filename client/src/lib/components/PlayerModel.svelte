@@ -107,7 +107,10 @@
   import { BoatWaterEffects } from '../effects/boat-water'
   import { seatedFishingClip } from '../utils/seatedFishing'
   import { createSitSequenceState, stepSitSequence } from '../utils/sitSequence'
-  import type { MountKind } from '../network/networkTypes'
+  import type { MountKind, Pet } from '../network/networkTypes'
+  import { PetCompanion } from '../utils/petCompanion'
+  import ShelterAnimals from './ShelterAnimals.svelte'
+  import { npcNameById } from '../data/traderDefs'
   import { SvelteMap } from 'svelte/reactivity'
   import { get } from 'svelte/store'
   import { timeScale } from '../stores/timeStore'
@@ -280,6 +283,8 @@
     /** Key into `danceAnchors`. */
     danceBeatId?: number
     mount?: MountKind | null
+    pet?: Pet | null
+    petFetch?: { x: number; z: number; seq: number }
     interactOffsetY?: number
     attackCounter?: number
     hitCounter?: number
@@ -336,6 +341,8 @@
     interactionCounter,
     danceBeatId,
     mount = null,
+    pet = null,
+    petFetch,
     interactOffsetY = 0,
     attackCounter,
     hitCounter,
@@ -463,6 +470,23 @@
   let riderMotion: RiderMotion | null = null
   let rowingMotion: RiderMotion | null = null
   let horseReins: HorseReins | null = null
+  let petCompanion = $state<PetCompanion | null>(null)
+  let petLabel = $state<THREE.Group>()
+  const petKind = $derived(pet?.kind)
+
+  $effect(() => {
+    if (!petKind) return
+    const companion = new PetCompanion(petKind)
+    petCompanion = companion
+    return () => {
+      petCompanion = null
+      companion.dispose()
+    }
+  })
+
+  $effect(() => {
+    if (petFetch) untrack(() => petCompanion)?.fetch(petFetch.x, petFetch.z)
+  })
   const seatPosition = new THREE.Vector3()
   // Boats remain visible during combat and interactions.
   const riding = $derived(
@@ -2122,6 +2146,18 @@
     riderMotion?.restore()
     rowingMotion?.restore()
     updatePose(deltaTime)
+    petCompanion?.update(
+      deltaTime,
+      modelGroup?.position ?? position,
+      modelGroup?.rotation.y ?? rotation,
+      !teleportHidden && position.y > OFFSCREEN_Y / 2
+    )
+    if (petLabel && petCompanion && camera) {
+      petLabel.visible = petCompanion.root.visible
+      petLabel.position.copy(petCompanion.root.position)
+      petLabel.position.y += 1.04
+      petLabel.quaternion.copy(camera.quaternion)
+    }
     if (boatWater && camera) {
       boatWater.update(deltaTime, camera, rowing, waterSunDirection?.y ?? 1)
     }
@@ -2472,6 +2508,23 @@
 </script>
 
 <T.Group visible={!teleportHidden}>
+  {#if npcPlayerId !== undefined && name === npcNameById('pet_keeper') && position.y > OFFSCREEN_Y / 2}
+    <ShelterAnimals {position} />
+  {/if}
+  {#if petCompanion}
+    <T is={petCompanion.root} />
+    {#if pet}<T.Group bind:ref={petLabel}
+        ><TextLabel
+          text={pet.name}
+          fontSize={0.17}
+          color="#ffe4a3"
+          outlineColor="#16110b"
+          outlineWidth={6}
+          anchorX="center"
+          anchorY="middle"
+        /></T.Group
+      >{/if}
+  {/if}
   <!-- Character Model -->
   {#if boatWater}
     <T is={boatWater.group} />

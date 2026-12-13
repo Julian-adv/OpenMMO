@@ -1,3 +1,5 @@
+import { writable } from 'svelte/store'
+import type { ShelterState } from '../network/networkTypes'
 import { blessSession, bookmarkDialog } from './bookmarkStore'
 import { openEstateChest } from './estateStorageStore'
 import { shownTrophy } from './estateTrophyStore'
@@ -15,7 +17,10 @@ import { shopSession } from './tradeStore'
 import { watchOffer, watchRack } from './watchDutyStore'
 import { closeAllWatchAutoPanels } from './watchStore'
 
+export const petShelter = writable<ShelterState | null>(null)
+
 export function closeInteractionWindows() {
+  petShelter.set(null)
   shopSession.set(null)
   openEstateChest.set(null)
   uniformWardrobe.set(null)

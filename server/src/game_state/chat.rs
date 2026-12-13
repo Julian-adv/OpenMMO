@@ -365,6 +365,10 @@ impl super::GameState {
             return;
         }
 
+        if let Some(args) = strip_command(&message, "/pet") {
+            self.visit_pet_shelter(player_id, args, auth).await;
+            return;
+        }
         if message.trim() == "/escape" {
             self.escape_to_spawn(player_id).await;
             return;

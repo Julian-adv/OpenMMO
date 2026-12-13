@@ -1,3 +1,4 @@
+import { petShelter } from '../../stores/interactionWindows'
 import { manaState } from '../../stores/manaStore'
 import { respawnOptions } from '../../stores/respawnStore'
 import { tempHealth } from '../../stores/playerHealthDisplay'
@@ -397,6 +398,12 @@ export const playerHandlers: HandlerMap = {
   },
   PlayerMountChanged(data) {
     updatePlayer(data.player_id, { mount: data.mount })
+  },
+  PetShelter(data) {
+    if (!watchMode) petShelter.set(data.state)
+  },
+  PlayerPetChanged(data) {
+    updatePlayer(data.player_id, { pet: data.pet })
   },
   PlayerWetToggled(data) {
     if (!isSelfPlayer(data.player_id))

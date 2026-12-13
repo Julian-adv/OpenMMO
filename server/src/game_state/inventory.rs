@@ -2572,7 +2572,7 @@ impl super::GameState {
         }
     }
 
-    async fn pickup_item_with_range(
+    pub(super) async fn pickup_item_with_range(
         &self,
         player_id: &PlayerId,
         instance_id: u64,

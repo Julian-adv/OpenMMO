@@ -258,6 +258,7 @@ mod party;
 mod passability;
 mod passability_snapshot;
 mod path_search;
+mod pets;
 mod player;
 mod player_interaction;
 mod player_trade;

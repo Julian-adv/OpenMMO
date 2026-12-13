@@ -231,7 +231,7 @@ pub(super) async fn enter_game(
     // Skills and dungeon history load before any registration: a failed
     // read must refuse the session, or an empty fallback would overwrite
     // trained skills on save and re-grant already-opened chest rewards.
-    let (skill_rows, chest_opens, discovered_dungeons, titles, family) = {
+    let (skill_rows, chest_opens, discovered_dungeons, titles, family, pet) = {
         let auth = Arc::clone(auth_service);
         let loaded = crate::game_state::auth_db(move || {
             Ok((
@@ -239,11 +239,14 @@ pub(super) async fn enter_game(
                 auth.load_dungeon_history(character_id)?,
                 auth.load_titles(character_id)?,
                 auth.family_of(character_id)?,
+                auth.load_active_pet(character_id)?,
             ))
         })
         .await;
         match loaded {
-            Ok((rows, (opens, ids), titles, family)) => (rows, opens, ids, titles, family),
+            Ok((rows, (opens, ids), titles, family, pet)) => {
+                (rows, opens, ids, titles, family, pet)
+            }
             Err(err) => {
                 warn!(
                     "Failed to load required state for character {}: {} — refusing session",
@@ -469,6 +472,7 @@ pub(super) async fn enter_game(
         player.invisible = game_state.wears_invisibility(&inv);
         game_state.sync_health_viewer(&id, &inv);
     }
+    player.pet = pet;
     player.set_base_max_health(max_hp);
     player.health = selected_character
         .health

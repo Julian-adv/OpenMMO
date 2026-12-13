@@ -17,6 +17,7 @@ import type {
   CharacterAppearance,
   Gender,
   MountKind,
+  Pet,
 } from '../network/networkTypes'
 import type { HoverTarget } from '../managers/inputHandler'
 import { resetInventoryStore } from './inventoryStore'
@@ -72,6 +73,9 @@ interface PlayerBase {
   appearance?: CharacterAppearance
   gender: Gender
   mount?: MountKind | null
+  pet?: Pet | null
+  /** Where the pet last fetched loot; `seq` retriggers the dash. */
+  petFetch?: { x: number; z: number; seq: number }
   radianceOn?: boolean
   raging?: boolean
   /** Soaked, so nearby clients draw wet footprints (doc/DEBUFF.md). */
