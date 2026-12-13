@@ -69,14 +69,13 @@ impl GameState {
                         Outside
                     } else if p.floor_level != 0 || p.health == 0 {
                         return None;
-                    } else if d.inn_visit == Outside {
-                        Reminded
-                    } else if d.inn_visit == Dining
-                        && p.object_type.is_none()
-                        && (p.position.dist_xz_sq(&entrance) <= BILL_RANGE_M.powi(2)
-                            || chef.is_some_and(|c| {
-                                p.position.dist_xz_sq(&c.position) <= BILL_RANGE_M.powi(2)
-                            }))
+                    } else if d.inn_visit == Outside
+                        || (d.inn_visit == Dining
+                            && p.object_type.is_none()
+                            && (p.position.dist_xz_sq(&entrance) <= BILL_RANGE_M.powi(2)
+                                || chef.is_some_and(|c| {
+                                    p.position.dist_xz_sq(&c.position) <= BILL_RANGE_M.powi(2)
+                                })))
                     {
                         Reminded
                     } else {
