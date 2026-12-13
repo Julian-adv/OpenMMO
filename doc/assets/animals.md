@@ -74,21 +74,34 @@ OnlineRPG용으로 크기·재질을 조정하고, 애니메이션을 분할하�
 - 동물 보호소와 동행에 쓰는 스패니얼 믹스. 원화 `assets/pets/puppy/concept.png`는 2026-12-13 ChatGPT Pro 20x의 ImageGen으로 생성했다. 갈색 귀, 이마에서 주둥이로 이어지는 흰 무늬, 청록색 목줄과 황동 별 장식을 기준으로 삼았다.
 - 메시, 털 텍스처, 리그, 애니메이션은 프로젝트에서 자체 제작했다. 외부 모델이나 모션은 쓰지 않았다. 저장소 라이선스를 따른다.
 - Blender 5.2 LTS 원본 `assets/pets/puppy/puppy.blend`에 1024² 털 텍스처를 포함했다. 리그를 다시 만들 때는 같은 폴더의 메시·UV 데이터 `coat.npz`와 털 텍스처 `coat.png`를 함께 쓴다.
-- 게임 모델 `client/public/models/pets/puppy.glb`는 폭 0.276m, 높이 0.642m, 길이 0.740m다. 원점은 지면, 전방은 +Z, 스케일은 1이다. WebP 털 텍스처와 눈·코·장식의 정점 색상을 쓴다.
-- 메시 2개, 본 19개, 삼각형 총 11,484개. 몸과 털 8,170개, 표정과 장식 3,314개다. 얼굴 앞쪽 영역(삼각형 중심의 높이 0.4m 초과, Z 0.2m 초과, 좌우 0.09m 이내)에 3,651개를 배정했다.
+- 게임 모델 `client/public/models/pets/puppy.glb`는 폭 0.249m, 높이 0.617m, 길이 0.719m다. 원점은 지면, 전방은 +Z, 스케일은 1이다. WebP 털 텍스처와 눈·코·장식의 정점 색상을 쓴다.
+- 메시 2개, 본 19개, 삼각형 총 11,484개. 몸과 털 8,170개, 표정과 장식 3,314개다. 얼굴 앞쪽 영역(삼각형 중심의 높이 0.4m 초과, Z 0.2m 초과, 좌우 0.09m 이내)에 3,869개를 배정했다.
 - 30fps 기준 `idle` 96프레임, `walk` 24프레임, `run` 14프레임, `fetch` 18프레임이다. 클라이언트는 하나의 GLB를 캐시하고 개체별로 골격과 동작을 제어한다.
 - 세 방향 원화와 Blender 렌더를 비교해 눈과 목줄 위치를 수정했다. 앞발과 주둥이가 겹치던 줍기 자세를 조정했다. 브라우저에서 게임 로더로 GLB를 불러와 네 동작과 전환을 확인했다.
 
-저장소 루트에서 다음 순서로 재생성한다.
+## 고양이
+
+고양이 모델링용 원화 `assets/pets/kitten/concept.png`는 2026-12-13 ChatGPT Pro 20x의 ImageGen으로 생성했다. 강아지 원화를 참고해 청록색 목줄과 황동 별 장식을 맞췄다. 회색 줄무늬, 흰 발과 꼬리 끝, 초록 눈이 특징이다. 저장소 라이선스를 따른다.
+
+- 2026-12-13 Blender 5.2 LTS에서 메시·리그·동작을 자체 제작했다. 외부 모델이나 모션은 쓰지 않았다. `assets/pets/kitten/kitten.blend`에 1024² 털 텍스처를 포함했다. `coat.npz`는 메시와 UV, `coat.png`는 털 텍스처다.
+- `client/public/models/pets/kitten.glb`는 폭 0.213m, 높이 0.550m, 길이 0.628m다. 원점은 지면, 전방은 +Z, 스케일은 1이다.
+- 본 20개, 메시 2개, 삼각형 10,156개다. 몸과 털에 8,002개, 눈·수염·장식에 2,154개를 썼다. 얼굴 앞쪽(삼각형 중심의 높이 0.34m 초과, Z 0.2m 초과, 좌우 0.09m 이내)은 2,839개다.
+- 30fps 기준 `idle` 96프레임, `walk` 24프레임, `run` 14프레임, `fetch` 18프레임이다. 양쪽 귀와 꼬리 세 마디를 독립적으로 움직인다. 줍기 동작에서 앞다리가 지면을 통과해 앞발 위치와 가슴 각도를 조정했고 게임 로더에서 동작 전환을 확인했다.
+
+## 강아지와 고양이 재생성
+
+머리 관절을 중심으로 귀와 얼굴을 포함한 머리 크기를 강아지는 90%, 고양이는 85%로 조정했다. 이 비율은 Blender에서 메시와 귀 관절 위치에 반영한다.
+
+저장소 루트에서 실행한다. 강아지를 만들 때는 두 명령의 `kitten`을 `puppy`로 바꾼다.
 
 ```sh
 uv pip install --python .venv/bin/python numpy scipy scikit-image fast-simplification xatlas Pillow
-.venv/bin/python tools/blender-scripts/puppy_mesh.py
-blender -b --python-exit-code 1 -P tools/blender-scripts/puppy_rig.py
+.venv/bin/python tools/blender-scripts/pet_mesh.py kitten
+blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 ```
 
-## 고양이와 토끼
+## 토끼와 대체 모델
 
-`client/src/lib/utils/petCompanion.ts`가 Three.js 기본 도형으로 0.85m 높이의 모델을 만든다. 걷기와 꼬리 움직임, 뜀뛰기는 코드로 제어한다. 2026-12-11 자체 제작했으며 저장소 라이선스를 따른다. 강아지의 이전 도형 모델은 GLB 로드 실패 시에만 표시한다.
+`client/src/lib/utils/petCompanion.ts`가 Three.js 기본 도형으로 0.85m 높이의 토끼를 만든다. 강아지와 고양이는 GLB 로드가 실패할 때만 도형 모델을 쓴다. 도형 모델은 2026-12-11 자체 제작했으며 저장소 라이선스를 따른다.
 
 [게임 규칙](../PETS.md)과 [보호소 아이콘](items.md)도 참고한다.

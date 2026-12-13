@@ -3,10 +3,15 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { disposeObjectTree } from './disposeObjectTree'
 
-export const PUPPY_PATH = '/models/pets/puppy.glb'
-export const PUPPY_HEIGHT = 0.64
+const RUN_RATE = 0.68
 
-export class PuppyModel {
+export const PET_MODELS = {
+  puppy: { path: '/models/pets/puppy.glb', height: 0.62 },
+  kitten: { path: '/models/pets/kitten.glb', height: 0.55 },
+  bunny: null,
+}
+
+export class PetModel {
   readonly root: THREE.Object3D
   private readonly mixer: THREE.AnimationMixer
   private current?: THREE.AnimationAction
@@ -42,7 +47,7 @@ export class PuppyModel {
     this.pickup = Math.max(0, this.pickup - dt)
     if (this.pickingUp) this.play('fetch', 1.15)
     else if (speed > 1.8)
-      this.play('run', THREE.MathUtils.clamp(speed / 1.45, 1, 2.3))
+      this.play('run', Math.max(1.1, Math.min(speed / 1.45, 2.3) * RUN_RATE))
     else if (speed > 0.01)
       this.play('walk', THREE.MathUtils.clamp(speed / 0.34, 0.7, 1.9))
     else this.play('idle')

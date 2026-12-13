@@ -1,5 +1,6 @@
-"""Build the coat mesh and paint its UV atlas before running puppy_rig.py."""
+"""Build the coat mesh and paint its UV atlas before running pet_rig.py."""
 
+import argparse
 from pathlib import Path
 
 import fast_simplification
@@ -9,7 +10,10 @@ from PIL import Image
 from scipy.ndimage import distance_transform_edt
 from skimage.measure import marching_cubes
 
-OUT = Path("assets/pets/puppy")
+parser = argparse.ArgumentParser()
+parser.add_argument("species", choices=["puppy", "kitten"])
+species = parser.parse_args().species
+OUT = Path("assets/pets") / species
 OUT.mkdir(parents=True, exist_ok=True)
 parts = []
 
@@ -104,11 +108,27 @@ def tail(o):
 
 
 sculpt(0, 4170, [-16, -31, -2], [16, 33, 55], 0.36, body)
-sculpt(1, 2200, [-16, 10, 33], [16, 48, 66], 0.29, head)
-sculpt(2, 680, [4, 10, 29], [23, 36, 61], 0.27, ear)
+if species == "kitten":
+    import kitten
+
+    torso = parts[0][1]
+    torso[:, 0] *= 0.9
+    torso[:, 2] -= (
+        np.clip((torso[:, 2] - 32) / 9, 0, 1)
+        * np.clip((12 - torso[:, 1]) / 9, 0, 1)
+        * 1.9
+    )
+    sculpt(1, 2100, [-16, 10, 33], [16, 42, 63], 0.26, kitten.head)
+    parts.append((2, *kitten.ear()))
+else:
+    sculpt(1, 2200, [-16, 10, 33], [16, 48, 66], 0.29, head)
+    sculpt(2, 680, [4, 10, 29], [23, 36, 61], 0.27, ear)
 _, v, f = parts[-1]
 parts.append((3, v * [-1, 1, 1], f[:, ::-1]))
-sculpt(4, 440, [-6, -49, 22], [6, -16, 64], 0.3, tail)
+if species == "kitten":
+    sculpt(4, 700, [-6, -43, 24], [6, -15, 70], 0.26, kitten.tail)
+else:
+    sculpt(4, 440, [-6, -49, 22], [6, -16, 64], 0.3, tail)
 
 verts, faces, tags = [], [], []
 for tag, v, f in parts:
@@ -132,7 +152,6 @@ np.savez(OUT / "coat.npz", vertices=verts, triangles=faces, uv=uv, tags=tags)
 
 def paint(points, tag):
     x, y, z = points.T
-    a = np.abs(x)
     sin = np.sin
     streak = (
         x
@@ -150,6 +169,9 @@ def paint(points, tag):
         + 0.3 * sin(12 * u + z)
     )
     edge = 0.4 * sin(x * 1.3 + 0.78 * z) + 0.12 * fiber + 0.26 * sin(0.94 * y + z * 1.8)
+    if species == "kitten":
+        return kitten.paint(points, tag, edge, fiber)
+    a = np.abs(x)
     col = np.zeros_like(points) + [159, 85, 39]
 
     def glaze(mask, color):

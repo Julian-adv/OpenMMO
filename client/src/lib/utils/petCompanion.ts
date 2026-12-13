@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { loadGLB } from './gltfCache'
-import { PuppyModel, PUPPY_HEIGHT, PUPPY_PATH } from './puppyModel'
+import { PetModel, PET_MODELS } from './petModel'
 import type { PetKind } from '../network/networkTypes'
 
 export const PET_HEIGHT = 0.85
@@ -84,7 +84,7 @@ export class PetCompanion {
   private fetchTime = 0
   private returning = false
 
-  private puppy?: PuppyModel
+  private model?: PetModel
   private disposed = false
   readonly height: number
   readonly ready: Promise<void>
@@ -92,27 +92,28 @@ export class PetCompanion {
   constructor(kind: PetKind) {
     this.look = LOOKS[kind]
     this.root.name = `Pet:${kind}`
-    this.height = kind === 'puppy' ? PUPPY_HEIGHT : PET_HEIGHT
+    this.height = PET_MODELS[kind]?.height ?? PET_HEIGHT
     this.ready = this.buildModel(kind)
   }
 
   private async buildModel(kind: PetKind) {
-    if (kind === 'puppy') {
+    const spec = PET_MODELS[kind]
+    if (spec) {
       try {
-        const gltf = await loadGLB(PUPPY_PATH)
+        const gltf = await loadGLB(spec.path)
         if (this.disposed) return
-        this.puppy = new PuppyModel(gltf)
-        this.root.add(this.puppy.root)
+        this.model = new PetModel(gltf)
+        this.root.add(this.model.root)
       } catch {
         if (this.disposed) return
       }
     }
-    if (!this.puppy) this.build()
+    if (!this.model) this.build()
     this.root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return
       object.raycast = ignoreRaycast
       object.castShadow = true
-      object.receiveShadow = !!this.puppy
+      object.receiveShadow = !!this.model
     })
   }
 
@@ -155,8 +156,8 @@ export class PetCompanion {
     let targetX = position.x
     let targetZ = position.z
     let speed = 0
-    if (this.puppy?.pickingUp) {
-      this.puppy.update(deltaTime, 0)
+    if (this.model?.pickingUp) {
+      this.model.update(deltaTime, 0)
       position.y = owner.y
       return
     }
@@ -166,10 +167,10 @@ export class PetCompanion {
       targetZ = this.fetchTarget.z
       speed = FETCH_SPEED
       const remaining = Math.hypot(targetX - position.x, targetZ - position.z)
-      const reached = remaining < (this.puppy ? 0.3 : 0.25)
+      const reached = remaining < (this.model ? 0.3 : 0.25)
       if (reached || this.fetchTime > FETCH_TIMEOUT) {
-        if (this.puppy && reached) {
-          this.puppy.pickUp()
+        if (this.model && reached) {
+          this.model.pickUp()
           speed = 0
         }
         this.fetchTarget = null
@@ -200,8 +201,8 @@ export class PetCompanion {
       this.turnToward(Math.atan2(ownerDx, ownerDz), deltaTime * 0.4)
     }
     position.y += (owner.y - position.y) * Math.min(1, deltaTime * 8)
-    if (this.puppy)
-      this.puppy.update(deltaTime, step / Math.max(deltaTime, 0.001))
+    if (this.model)
+      this.model.update(deltaTime, step / Math.max(deltaTime, 0.001))
     else this.animate(moving)
   }
 
@@ -213,13 +214,13 @@ export class PetCompanion {
     this.root.position.set(x, 0, z)
     this.turnToward(Math.atan2(0.55 * Math.cos(t), 0.76 * Math.cos(t * 2)), dt)
     this.stride += dt * 6
-    if (this.puppy) this.puppy.update(dt, 0.38)
+    if (this.model) this.model.update(dt, 0.38)
     else this.animate(true)
   }
 
   dispose() {
     this.disposed = true
-    this.puppy?.dispose()
+    this.model?.dispose()
     this.root.removeFromParent()
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()
