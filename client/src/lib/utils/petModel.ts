@@ -6,9 +6,9 @@ import { disposeObjectTree } from './disposeObjectTree'
 const RUN_RATE = 0.68
 
 export const PET_MODELS = {
-  puppy: { path: '/models/pets/puppy.glb', height: 0.62 },
-  kitten: { path: '/models/pets/kitten.glb', height: 0.55 },
-  bunny: null,
+  puppy: { path: '/models/pets/puppy.glb', height: 0.62, scale: 1 },
+  kitten: { path: '/models/pets/kitten.glb', height: 0.55, scale: 1 },
+  crow: { path: '/models/pets/crow.glb', height: 0.41, scale: 0.85 },
 }
 
 export class PetModel {
@@ -32,6 +32,15 @@ export class PetModel {
       this.current = next.reset().setEffectiveWeight(1).fadeIn(0.1).play()
     }
     this.current.timeScale = rate
+  }
+
+  animate(name: string, dt: number, progress?: number) {
+    this.play(name, progress === undefined ? 1 : 0)
+    if (this.current && progress !== undefined) {
+      this.current.time =
+        this.current.getClip().duration * Math.min(progress, 0.9999)
+    }
+    this.mixer.update(dt)
   }
 
   get pickingUp() {

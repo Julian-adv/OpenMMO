@@ -37,6 +37,10 @@ fn loot(instance_id: u64, item_def_id: &str, quantity: u32, x: f32) -> GroundIte
     }
 }
 
+async fn tick_after_delay(game: &GameState) {
+    game.tick_pets_at(GameState::now_ms() + 1_000).await;
+}
+
 async fn bag_count(game: &GameState, id: &PlayerId, item_def_id: &str) -> u32 {
     game.inventories.read().await[id]
         .bag
@@ -44,6 +48,35 @@ async fn bag_count(game: &GameState, id: &PlayerId, item_def_id: &str) -> u32 {
         .filter(|item| item.item_def_id == item_def_id)
         .map(|item| item.quantity)
         .sum()
+}
+
+#[tokio::test]
+async fn all_pets_wait_one_second_per_drop() {
+    let game = make_test_game_state("pet_delay");
+    let id = owner(&game, "keeper", vec![]).await;
+    for (i, kind) in PetKind::ALL.into_iter().enumerate() {
+        game.players.write().await.get_mut(&id).unwrap().pet = Some(onlinerpg_shared::pet::Pet {
+            kind,
+            name: "보리".into(),
+        });
+        let key = 41 + i as u64 * 2;
+        game.spawn_ground_item(loot(key, "bread", 1, 3.0)).await;
+        let start = game.ground_items.read().await[&key].spawned_at_ms;
+        game.tick_pets_at(start + 999).await;
+        assert!(game.ground_items.read().await.contains_key(&key));
+        game.spawn_ground_item(loot(key + 1, "apple", 1, 1.0)).await;
+        game.ground_items
+            .write()
+            .await
+            .get_mut(&(key + 1))
+            .unwrap()
+            .spawned_at_ms = start + 500;
+        game.tick_pets_at(start + 1_000).await;
+        assert_eq!(bag_count(&game, &id, "bread").await, i as u32 + 1);
+        assert!(game.ground_items.read().await.contains_key(&(key + 1)));
+        game.tick_pets_at(start + 2_000).await;
+        assert_eq!(bag_count(&game, &id, "apple").await, i as u32 + 1);
+    }
 }
 
 #[tokio::test]
@@ -56,12 +89,12 @@ async fn pet_fetches_the_nearest_loot_one_item_a_tick() {
     game.spawn_ground_item(loot(43, "apple", 1, PET_FETCH_RADIUS + 1.0))
         .await;
 
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 2);
     assert_eq!(bag_count(&game, &id, "bread").await, 0);
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "bread").await, 1);
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert!(game.ground_items.read().await.contains_key(&43));
 }
 
@@ -70,7 +103,7 @@ async fn no_pet_out_means_nothing_is_fetched() {
     let game = make_test_game_state("pet_not_out");
     let id = owner(&game, "keeper", vec![]).await;
     game.spawn_ground_item(loot(41, "apple", 1, 1.0)).await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 0);
 }
 
@@ -85,12 +118,12 @@ async fn pet_respects_the_loot_claim_until_it_ends() {
     game.spawn_ground_item(claimed).await;
     let mut rx = game.register_direct_channel(&id).await;
 
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert!(game.ground_items.read().await.contains_key(&41));
     assert!(drain(&mut rx).is_empty());
 
     game.end_loot_claim(41).await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 1);
 }
 
@@ -107,7 +140,7 @@ async fn pet_fetches_loot_its_owner_claimed_past_a_rivals_nearer_claim() {
     mine.claimed_by = Some(id);
     game.spawn_ground_item(mine).await;
 
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "bread").await, 1);
     assert!(game.ground_items.read().await.contains_key(&41));
 }
@@ -120,7 +153,7 @@ async fn pet_leaves_what_a_player_set_down() {
     let mut dropped = loot(41, "apple", 1, 1.0);
     dropped.dropped_by = Some(id);
     game.spawn_ground_item(dropped).await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert!(game.ground_items.read().await.contains_key(&41));
 }
 
@@ -140,10 +173,10 @@ async fn pet_skips_loot_too_heavy_for_its_owner_without_a_message() {
         .await;
     let mut rx = game.register_direct_channel(&id).await;
 
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(game.ground_items.read().await[&41].item.quantity, 3);
     drain(&mut rx);
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(game.ground_items.read().await[&41].item.quantity, 3);
     assert!(drain(&mut rx).is_empty());
 }
@@ -158,7 +191,7 @@ async fn pet_does_not_fetch_across_floors_or_for_a_defeated_or_petrified_owner()
     game.spawn_ground_item(below).await;
     game.spawn_ground_item(loot(42, "apple", 1, 1.0)).await;
     game.players.write().await.get_mut(&id).unwrap().health = 0;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(game.ground_items.read().await.len(), 2);
     assert_eq!(game.players.read().await[&id].pet, Some(puppy()));
 
@@ -168,12 +201,12 @@ async fn pet_does_not_fetch_across_floors_or_for_a_defeated_or_petrified_owner()
         player.health = 10;
         player.petrified = true;
     }
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(game.ground_items.read().await.len(), 2);
 
     game.players.write().await.get_mut(&id).unwrap().petrified = false;
-    game.tick_pets().await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
+    tick_after_delay(&game).await;
     let ground_items = game.ground_items.read().await;
     assert!(ground_items.contains_key(&41));
     assert!(!ground_items.contains_key(&42));
@@ -191,10 +224,10 @@ async fn pet_fetches_loot_a_sharing_party_mate_claimed() {
     claimed.claimed_by = Some(mate);
     game.spawn_ground_item(claimed).await;
 
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert!(game.ground_items.read().await.contains_key(&41));
     game.set_party_loot(&id, Some(true)).await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 1);
 }
 
@@ -230,11 +263,11 @@ async fn pet_shelter_requires_a_nearby_keeper_and_boarding_stops_fetching() {
     game.send_chat_message(&id, "/pet board".into(), &auth)
         .await;
     game.spawn_ground_item(loot(88, "apple", 1, 1.0)).await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 0);
     game.send_chat_message(&id, "/pet collect".into(), &auth)
         .await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 1);
 }
 
@@ -255,6 +288,6 @@ async fn pet_fetches_across_the_world_seam() {
         onlinerpg_shared::WORLD_MIN_X + onlinerpg_shared::WORLD_WIDTH_X - 1.0,
     ))
     .await;
-    game.tick_pets().await;
+    tick_after_delay(&game).await;
     assert_eq!(bag_count(&game, &id, "apple").await, 1);
 }

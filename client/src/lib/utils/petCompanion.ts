@@ -1,9 +1,9 @@
 import * as THREE from 'three'
+import { CrowFlight } from './crowFlight'
 import { loadGLB } from './gltfCache'
 import { PetModel, PET_MODELS } from './petModel'
 import type { PetKind } from '../network/networkTypes'
 
-export const PET_HEIGHT = 0.85
 const REST_DISTANCE = 1.1
 const LEASH_DISTANCE = 1.7
 const TELEPORT_DISTANCE = 18
@@ -18,21 +18,19 @@ interface PetLook {
   fur: string
   accent: string
   earInner: string
-  ears: 'floppy' | 'pointed' | 'long'
-  tail: 'wag' | 'long' | 'pom'
-  hops: boolean
+  ears: 'floppy' | 'pointed'
+  tail: 'wag' | 'long'
   /** Unscaled height of the tallest point. */
   top: number
 }
 
-const LOOKS: Record<PetKind, PetLook> = {
+const LOOKS: Record<Exclude<PetKind, 'crow'>, PetLook> = {
   puppy: {
     fur: '#c58a4c',
     accent: '#f2e3c6',
     earInner: '#8a5a2c',
     ears: 'floppy',
     tail: 'wag',
-    hops: false,
     top: 0.74,
   },
   kitten: {
@@ -41,17 +39,7 @@ const LOOKS: Record<PetKind, PetLook> = {
     earInner: '#e7a9b0',
     ears: 'pointed',
     tail: 'long',
-    hops: false,
     top: 0.84,
-  },
-  bunny: {
-    fur: '#efe9df',
-    accent: '#ffffff',
-    earInner: '#eeb3bb',
-    ears: 'long',
-    tail: 'pom',
-    hops: true,
-    top: 1.01,
   },
 }
 
@@ -75,8 +63,9 @@ export class PetCompanion {
   private readonly tail = new THREE.Group()
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly materials: THREE.Material[] = []
-  private readonly look: PetLook
+  readonly crow?: CrowFlight
   private readonly rest = { x: 0, z: 0 }
+  private wag = 9
   private placed = false
   private stride = 0
   private clock = 0
@@ -90,39 +79,46 @@ export class PetCompanion {
   readonly ready: Promise<void>
 
   constructor(kind: PetKind) {
-    this.look = LOOKS[kind]
+    if (kind === 'crow') this.crow = new CrowFlight(this.root)
     this.root.name = `Pet:${kind}`
-    this.height = PET_MODELS[kind]?.height ?? PET_HEIGHT
+    const { height, scale } = PET_MODELS[kind]
+    this.root.scale.setScalar(scale)
+    this.height = height * scale
     this.ready = this.buildModel(kind)
   }
 
   private async buildModel(kind: PetKind) {
     const spec = PET_MODELS[kind]
-    if (spec) {
-      try {
-        const gltf = await loadGLB(spec.path)
-        if (this.disposed) return
-        this.model = new PetModel(gltf)
-        this.root.add(this.model.root)
-      } catch {
-        if (this.disposed) return
-      }
+    try {
+      const gltf = await loadGLB(spec.path)
+      if (this.disposed) return
+      this.model = new PetModel(gltf)
+      this.root.add(this.model.root)
+    } catch {
+      if (this.disposed) return
+      if (kind === 'crow') this.buildCrow()
+      else this.build(LOOKS[kind])
     }
-    if (!this.model) this.build()
     this.root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return
       object.raycast = ignoreRaycast
+      if (this.crow && object instanceof THREE.SkinnedMesh)
+        object.boundingSphere = new THREE.Sphere(
+          new THREE.Vector3(0, 0.62, 0),
+          0.9
+        )
       object.castShadow = true
       object.receiveShadow = !!this.model
     })
   }
 
   get fetching() {
-    return this.fetchTarget !== null
+    return this.crow?.fetching ?? this.fetchTarget !== null
   }
 
   /** Dash to a spot where loot just left the ground, then come back. */
   fetch(x: number, z: number) {
+    if (this.crow) return this.crow.fetch(x, z)
     this.fetchTarget = { x, z }
     this.fetchTime = 0
   }
@@ -131,9 +127,25 @@ export class PetCompanion {
     deltaTime: number,
     owner: { x: number; y: number; z: number },
     ownerYaw: number,
-    visible: boolean
+    visible: boolean,
+    shoulder: THREE.Vector3 | null = null,
+    attacking = false
   ) {
     this.root.visible = visible
+    if (this.crow) {
+      this.crow.update(
+        deltaTime,
+        owner,
+        ownerYaw,
+        visible,
+        shoulder,
+        attacking,
+        this.model
+      )
+      if (!this.model)
+        this.body.position.y = this.crow.elevation / this.root.scale.y
+      return
+    }
     if (!visible) {
       this.placed = false
       return
@@ -208,6 +220,13 @@ export class PetCompanion {
 
   wander(dt: number, phase: number) {
     this.clock += dt
+    if (this.crow) {
+      this.root.position.set(0, 0.92, -1.55)
+      this.root.rotation.y = 0.4
+      const time = this.clock % 12
+      this.model?.animate(time > 8 && time < 10.2 ? 'preen' : 'idle', dt)
+      return
+    }
     const t = this.clock * 0.65 + phase
     const x = Math.cos(phase) * 1.35 + 0.55 * Math.sin(t)
     const z = Math.sin(phase) * 1.35 + 0.38 * Math.sin(t * 2)
@@ -234,21 +253,14 @@ export class PetCompanion {
 
   private animate(moving: boolean) {
     const swing = moving ? Math.sin(this.stride) : 0
-    if (this.look.hops) {
-      this.body.position.y = moving ? Math.abs(swing) * 0.16 : 0
-      this.body.rotation.x = moving ? -swing * 0.12 : 0
-    } else {
-      this.body.position.y = moving
-        ? Math.abs(swing) * 0.03
-        : Math.sin(this.clock * 2) * 0.006
-    }
+    this.body.position.y = moving
+      ? Math.abs(swing) * 0.03
+      : Math.sin(this.clock * 2) * 0.006
     this.legs.forEach((leg, index) => {
       const phase = index === 0 || index === 3 ? 1 : -1
       leg.rotation.x = swing * 0.7 * phase
     })
-    const wag = this.look.tail === 'wag' ? 9 : 2.2
-    const reach = this.look.tail === 'pom' ? 0.05 : 0.45
-    this.tail.rotation.y = Math.sin(this.clock * wag) * reach
+    this.tail.rotation.y = Math.sin(this.clock * this.wag) * 0.45
   }
 
   private material(color: string) {
@@ -272,8 +284,38 @@ export class PetCompanion {
     return mesh
   }
 
-  private build() {
-    const { look } = this
+  private buildCrow() {
+    const feather = this.material('#282937')
+    this.root.add(this.body)
+    this.part(
+      this.body,
+      new THREE.SphereGeometry(1, 12, 8),
+      feather,
+      [0, 0.2, 0],
+      [0.09, 0.1, 0.16]
+    )
+    this.part(
+      this.body,
+      new THREE.SphereGeometry(0.075, 12, 8),
+      feather,
+      [0, 0.33, 0.1]
+    )
+    this.part(
+      this.body,
+      new THREE.ConeGeometry(0.035, 0.12, 6),
+      feather,
+      [0, 0.33, 0.2]
+    ).rotation.x = Math.PI / 2
+    for (const side of [-1, 1])
+      this.part(
+        this.body,
+        new THREE.CylinderGeometry(0.008, 0.008, 0.14, 6),
+        feather,
+        [side * 0.045, 0.07, 0]
+      )
+  }
+
+  private build(look: PetLook) {
     const fur = this.material(look.fur)
     const accent = this.material(look.accent)
     const inner = this.material(look.earInner)
@@ -305,7 +347,7 @@ export class PetCompanion {
         [side * 0.085, 0.04, 0.155],
         [0.027, 0.03, 0.018]
       )
-      this.buildEar(head, side, fur, inner)
+      this.buildEar(head, side, look.ears, fur, inner)
     }
 
     for (const [x, z] of [
@@ -323,15 +365,12 @@ export class PetCompanion {
 
     this.tail.position.set(0, 0.42, -0.32)
     this.body.add(this.tail)
-    if (look.tail === 'pom') {
-      this.part(this.tail, sphere(), accent, [0, 0, -0.02], [0.07, 0.07, 0.07])
-    } else {
-      const length = look.tail === 'long' ? 0.36 : 0.2
-      const geometry = new THREE.CylinderGeometry(0.02, 0.035, length, 8)
-      geometry.translate(0, length / 2, 0)
-      const tail = this.part(this.tail, geometry, fur, [0, 0, 0])
-      tail.rotation.x = look.tail === 'long' ? -0.5 : -0.9
-    }
+    this.wag = look.tail === 'wag' ? 9 : 2.2
+    const length = look.tail === 'long' ? 0.36 : 0.2
+    const geometry = new THREE.CylinderGeometry(0.02, 0.035, length, 8)
+    geometry.translate(0, length / 2, 0)
+    const tail = this.part(this.tail, geometry, fur, [0, 0, 0])
+    tail.rotation.x = look.tail === 'long' ? -0.5 : -0.9
 
     this.root.scale.setScalar(this.height / look.top)
   }
@@ -339,11 +378,12 @@ export class PetCompanion {
   private buildEar(
     head: THREE.Object3D,
     side: number,
+    ears: PetLook['ears'],
     fur: THREE.Material,
     inner: THREE.Material
   ) {
     const sphere = () => new THREE.SphereGeometry(1, 12, 8)
-    if (this.look.ears === 'floppy') {
+    if (ears === 'floppy') {
       const ear = this.part(
         head,
         sphere(),
@@ -352,7 +392,7 @@ export class PetCompanion {
         [0.05, 0.13, 0.085]
       )
       ear.rotation.z = side * 0.25
-    } else if (this.look.ears === 'pointed') {
+    } else {
       const geometry = new THREE.ConeGeometry(0.075, 0.15, 4)
       const ear = this.part(head, geometry, fur, [side * 0.11, 0.2, -0.01])
       ear.rotation.z = -side * 0.2
@@ -362,16 +402,6 @@ export class PetCompanion {
         inner,
         [0, -0.01, 0.025]
       )
-    } else {
-      const ear = this.part(
-        head,
-        sphere(),
-        fur,
-        [side * 0.075, 0.28, -0.03],
-        [0.05, 0.17, 0.035]
-      )
-      ear.rotation.z = -side * 0.12
-      this.part(ear, sphere(), inner, [0, 0, 0.55], [0.6, 0.8, 0.5])
     }
   }
 }

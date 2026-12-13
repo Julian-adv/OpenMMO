@@ -4,12 +4,14 @@ import { PET_MODELS, PetModel } from './petModel'
 import * as cache from './gltfCache'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { WORLD_MAX_X, WORLD_MIN_X } from '../terrain/world-wrap'
+import { shoulderPerch } from './crowFlight'
 import { PetCompanion, petRestPoint } from './petCompanion'
 
-const RIGGED_KINDS = ['puppy', 'kitten'] as const
-const KINDS = [...RIGGED_KINDS, 'bunny'] as const
+const GROUND_KINDS = ['puppy', 'kitten'] as const
+const KINDS = [...GROUND_KINDS, 'crow'] as const
 
-const hasModel = (kind: (typeof RIGGED_KINDS)[number]) =>
+const hasModel = (kind: (typeof KINDS)[number]) =>
   existsSync('public' + PET_MODELS[kind].path)
 
 function run(pet: PetCompanion, owner: THREE.Vector3, seconds: number) {
@@ -28,7 +30,7 @@ describe('pet companion', () => {
     for (const kind of KINDS) {
       const pet = new PetCompanion(kind)
       await pet.ready
-      if (kind !== 'bunny' && hasModel(kind))
+      if (hasModel(kind))
         expect(pet.root.getObjectByName('Head')).toBeInstanceOf(THREE.Bone)
       pet.root.updateMatrixWorld(true)
       const box = new THREE.Box3().setFromObject(pet.root)
@@ -66,17 +68,17 @@ describe('pet companion', () => {
     expect(gap(pet, owner)).toBeLessThan(1.8)
   })
 
-  it('snaps back after a teleport', () => {
-    const pet = new PetCompanion('bunny')
+  it.each(KINDS)('%s snaps back after a teleport', (kind) => {
+    const pet = new PetCompanion(kind)
     const owner = new THREE.Vector3(0, 0, 0)
     pet.update(1 / 60, owner, 0, true)
     owner.set(500, 30, -200)
     pet.update(1 / 60, owner, 0, true)
     expect(gap(pet, owner)).toBeLessThan(1.5)
-    expect(pet.root.position.y).toBe(30)
+    expect(pet.root.position.y).toBeCloseTo(kind === 'crow' ? 30.76 : 30)
   })
 
-  it.each(RIGGED_KINDS)(
+  it.each(GROUND_KINDS)(
     '%s dashes to fetched loot and returns',
     async (kind) => {
       const pet = new PetCompanion(kind)
@@ -107,6 +109,165 @@ describe('pet companion', () => {
     expect(gap(pet, start)).toBeLessThan(0.06)
   })
 
+  it('leaves the shoulder in a low arc while the owner runs', async () => {
+    const pet = new PetCompanion('crow')
+    await pet.ready
+    const owner = new THREE.Vector3()
+    const shoulder = new THREE.Vector3(0.2, 1.55, 0)
+    pet.update(1 / 60, owner, 0, true, shoulder)
+    let gapBehind = 0
+    for (let i = 0; i < 27; i++) {
+      owner.z += 5 / 60
+      if (i === 16) pet.fetch(2, 3)
+      pet.update(1 / 60, owner, 0, true)
+      const nextGap = owner.z - pet.root.position.z
+      expect(nextGap - gapBehind).toBeGreaterThanOrEqual(0)
+      expect(nextGap - gapBehind).toBeLessThan(0.06)
+      gapBehind = nextGap
+      const height = pet.root.position.y + (pet.crow?.elevation ?? 0)
+      expect(height).toBeLessThan(shoulder.y + 0.12)
+    }
+    expect(pet.root.position.z).toBeCloseTo(owner.z - 1)
+    expect(pet.fetching).toBe(true)
+    pet.dispose()
+  })
+
+  it('slows down onto the shoulder without rising above it when the owner stops', async () => {
+    const pet = new PetCompanion('crow')
+    await pet.ready
+    const owner = new THREE.Vector3()
+    const shoulder = new THREE.Vector3(0.2, 1.55, 0)
+    pet.update(1 / 60, owner, 0, true)
+    const previous = pet.root.position.clone()
+    previous.y += pet.crow?.elevation ?? 0
+    for (let i = 0; i < 60; i++) {
+      pet.update(1 / 60, owner, 0, true, shoulder)
+      const position = pet.root.position.clone()
+      position.y += pet.crow?.elevation ?? 0
+      expect(position.y).toBeLessThan(shoulder.y + 0.03)
+      expect(previous.distanceTo(position)).toBeLessThan(0.09)
+      if (pet.crow?.perched)
+        expect(previous.distanceTo(position)).toBeLessThan(0.01)
+      previous.copy(position)
+    }
+    expect(pet.crow?.perched).toBe(true)
+    expect(previous.distanceTo(shoulder)).toBeLessThan(0.001)
+    pet.dispose()
+  })
+
+  it('circles through changes in attack direction, retrieves loot and lands after combat', async () => {
+    const pet = new PetCompanion('crow')
+    await pet.ready
+    const owner = new THREE.Vector3(3, 0, 4)
+    const shoulder = new THREE.Vector3(3.2, 1.55, 4)
+    pet.update(1 / 60, owner, 0, true, shoulder)
+    const attack = (yaw: number) =>
+      pet.update(1 / 60, owner, yaw, true, null, true)
+    for (let i = 0; i < 60; i++) attack(0)
+    const pos = pet.root.position
+    const opposite = pos.clone()
+    for (let i = 0; i < 135; i++) {
+      const previous = pos.clone()
+      attack(Math.PI)
+      expect(pos.distanceTo(previous)).toBeLessThan(0.08)
+      expect(gap(pet, owner)).toBeGreaterThan(1.3)
+      expect(gap(pet, owner)).toBeLessThan(1.9)
+    }
+    expect(gap(pet, opposite)).toBeGreaterThan(2.7)
+    pet.fetch(5, 4)
+    for (let i = 0; i < 36; i++) attack(0)
+    expect(gap(pet, { x: 5, z: 4 })).toBeLessThan(0.05)
+    for (let i = 0; i < 90; i++) attack(0)
+    expect(pet.fetching).toBe(false)
+    expect(gap(pet, owner)).toBeGreaterThan(1.3)
+    for (let i = 0; i < 60; i++) pet.update(1 / 60, owner, 0, true, shoulder)
+    expect(pos.distanceTo(shoulder)).toBeLessThan(0.001)
+    pet.dispose()
+  })
+
+  it('takes the short route to nearby loot across the world seam', async () => {
+    const pet = new PetCompanion('crow')
+    await pet.ready
+    const owner = new THREE.Vector3(WORLD_MAX_X - 1, 0, 0)
+    pet.update(1 / 60, owner, 0, true)
+    pet.fetch(WORLD_MIN_X + 1, 0)
+    run(pet, owner, 0.5)
+    expect(pet.fetching).toBe(true)
+    expect(pet.root.position.x).toBeCloseTo(WORLD_MAX_X + 1)
+    pet.dispose()
+  })
+
+  it('ignores a late pickup from the previous fight', async () => {
+    const pet = new PetCompanion('crow')
+    await pet.ready
+    const owner = new THREE.Vector3(50, 0, 80)
+    const shoulder = new THREE.Vector3(50.2, 1.55, 80)
+    pet.update(1 / 60, owner, 0, true, shoulder)
+    pet.fetch(0, 0)
+    for (let i = 0; i < 120; i++) pet.update(1 / 60, owner, 0, true, shoulder)
+    expect(pet.fetching).toBe(false)
+    expect(pet.root.position.distanceTo(shoulder)).toBeLessThan(0.001)
+    pet.dispose()
+  })
+
+  it.each([0.1, 0.6])(
+    'breaks off a pickup when leaving combat after %ss',
+    async (delay) => {
+      const pet = new PetCompanion('crow')
+      await pet.ready
+      const owner = new THREE.Vector3()
+      pet.update(1 / 60, owner, 0, true, null, true)
+      pet.fetch(0, -4)
+      run(pet, owner, delay)
+      expect(pet.fetching).toBe(true)
+      for (let i = 0; i < 90; i++) {
+        owner.z += 5 / 60
+        pet.update(1 / 60, owner, 0, true)
+        expect(gap(pet, owner)).toBeLessThan(4.1)
+      }
+      expect(pet.fetching).toBe(false)
+      pet.dispose()
+    }
+  )
+
+  it('tracks the animated shoulder, flies after the owner and returns after a dive', async () => {
+    const pet = new PetCompanion('crow')
+    await pet.ready
+    const owner = new THREE.Vector3()
+    const arm = new THREE.Bone()
+    arm.position.set(0.2, 1.5, 0)
+    const anchor = new THREE.Vector3()
+    function step(frames: number, idle = true) {
+      for (let i = 0; i < frames; i++)
+        pet.update(
+          1 / 60,
+          owner,
+          0,
+          true,
+          idle ? shoulderPerch(arm, anchor) : null
+        )
+    }
+    step(1)
+    expect(pet.root.position.distanceTo(anchor)).toBeLessThan(0.001)
+    arm.position.y += 0.025
+    step(1)
+    expect(pet.root.position.y).toBeCloseTo(1.6)
+    step(60, false)
+    expect(pet.crow?.perched).toBe(false)
+    expect(pet.root.position.z).toBeLessThan(-0.5)
+    step(90)
+    expect(pet.crow?.perched).toBe(true)
+    pet.fetch(3, 0)
+    step(75)
+    expect(pet.fetching).toBe(true)
+    expect(gap(pet, { x: 3, z: 0 })).toBeLessThan(0.05)
+    step(135)
+    expect(pet.fetching).toBe(false)
+    expect(pet.crow?.perched).toBe(true)
+    expect(pet.root.position.distanceTo(anchor)).toBeLessThan(0.001)
+    pet.dispose()
+  })
+
   it('hides with its owner', () => {
     const pet = new PetCompanion('puppy')
     pet.update(1 / 60, new THREE.Vector3(), 0, false)
@@ -114,7 +275,7 @@ describe('pet companion', () => {
   })
 })
 
-for (const kind of RIGGED_KINDS)
+for (const kind of GROUND_KINDS)
   it.skipIf(!hasModel(kind))(
     `loads an independently posed ${kind} from the cached rig`,
     async () => {

@@ -304,10 +304,8 @@
 
 - pet_puppy.png / pet_kitten.png (보호소 강아지와 고양이) — 2026-12-13 자체 제작한 [강아지와 고양이 모델](animals.md)을 Blender Cycles에서 약간 위쪽 3/4 구도로 렌더했다. 원화는 같은 날 ChatGPT Pro 20x ImageGen으로 생성했다. 저장소 라이선스를 따른다.
   `tools/blender-scripts/pet_rig.py`가 768² 투명 렌더를 128² RGBA로 줄인다. **[미사용]** 이전 Pillow 강아지와 고양이 아이콘은 2026-12-11 자체 제작했다.
-- pet_bunny.png (동물 보호소 아이콘) — Pillow로 절차적으로 자체 제작, 2026-12-11.
-  외부 이미지·AI 생성물 없음. 프로젝트 자체 에셋으로 저장소 라이선스를 따른다.
-  512²로 그려 128² RGBA로 줄인 앉은 모습의 3/4 구도 아이콘이며 색은 게임 안 펫 모델과 같다.
-    - 재현: `python tools/build_pet_icons.py`. 보호소에서 동물을 고를 때 쓴다. 규칙은 [PETS.md](../PETS.md).
+- pet_crow.png (보호소 까마귀) — 2026-12-14 자체 제작한 [까마귀 모델](animals.md)을 Blender Cycles에서 768²로 렌더하고 128² RGBA로 줄였다. 원화 두 장은 같은 날 ChatGPT Pro 20x ImageGen으로 생성했다. 저장소 라이선스를 따른다.
+- **[미사용]** 기존 토끼 아이콘 `pet_bunny.png`는 2026-12-11 Pillow로 자체 제작했다. 2026-12-14 까마귀로 교체했다. 저장소 라이선스를 따른다.
 
 - 대물 물고기 5종(`trophy_*`)은 위 Fishing icons의 같은 어종 아이콘을 재사용한다. 새 이미지 생성 없음 (2026-09-09).
 - peddler_stall.png (Peddler's Stall 아이콘) — 새 에셋 없음. `client/public/models/objects/black_market_table.glb`를 그대로 렌더한 것이며, 원본 출처·라이선스는 [props.md](props.md)의 `black_market_table.glb` 항목을 따른다 (Meshy AI "Bottles and Scrolls", Pro 요금제, 2026-08-09 생성, 완전 소유권·상업 OK).

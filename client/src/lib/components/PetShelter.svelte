@@ -1,21 +1,24 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { t } from '../i18n'
-  import type { ShelterState } from '../network/networkTypes'
+  import { PET_KINDS, type ShelterState } from '../network/networkTypes'
   import { networkManager } from '../network/socket'
   import { petShelter } from '../stores/interactionWindows'
   import { mountOverlay } from '../stores/overlayStack'
 
   let { shelter }: { shelter: ShelterState } = $props()
-  const kinds = ['puppy', 'kitten', 'bunny'] as const
   let selected = $state(0)
   let name = $state('')
+  let submittedName = $state('')
   let confirming = $state(false)
   let dialog: HTMLDialogElement
   const pet = $derived(shelter.pet)
-  const kind = $derived(pet?.kind ?? kinds[selected])
+  const kind = $derived(pet?.kind ?? PET_KINDS[selected])
   const ready = $derived(shelter.fed[selected] && shelter.petted[selected])
   const close = () => petShelter.set(null)
+  $effect(() => {
+    if (submittedName && pet?.name === submittedName) close()
+  })
   function act(command: string) {
     networkManager.sendChatMessage('/pet ' + command)
   }
@@ -44,7 +47,7 @@
   </header>
   {#if !pet}
     <div class="choices">
-      {#each kinds as animal, i (animal)}
+      {#each PET_KINDS as animal, i (animal)}
         <button
           aria-pressed={selected === i}
           onclick={() => {
@@ -90,8 +93,8 @@
     <form
       onsubmit={(e) => {
         e.preventDefault()
-        act((pet ? 'rename ' : 'adopt ' + kind + ' ') + name.trim())
-        name = ''
+        submittedName = name.trim()
+        act((pet ? 'rename ' : 'adopt ' + kind + ' ') + submittedName)
         confirming = false
       }}
     >

@@ -105,7 +105,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         entrance: None,
         name: "Pippa's Animal Shelter",
         npc: "Pippa",
-        summary: "Free adoption. Use /pet near Pippa. Feed and pet a puppy, kitten or bunny, then adopt and name it.",
+        summary: "Free adoption. Use /pet near Pippa. Feed and pet a puppy, kitten or crow, then adopt and name it.",
         x: -1469.5,
         z: 4748.5,
         floor: 0,

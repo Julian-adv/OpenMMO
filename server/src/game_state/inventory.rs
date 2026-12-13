@@ -2164,14 +2164,16 @@ impl super::GameState {
         let floor_level = ground_item.floor_level;
         let instance_id = ground_item.instance_id;
         let claimed = ground_item.claimed_by.is_some();
+        let spawned_at_ms = Self::now_ms();
         let despawn_at_ms =
-            Self::now_ms().saturating_add(self.ground_item_lifetime_ms(&ground_item.item_def_id));
+            spawned_at_ms.saturating_add(self.ground_item_lifetime_ms(&ground_item.item_def_id));
         {
             let mut ground_items = self.ground_items.write().await;
             ground_items.insert(
                 instance_id,
                 ServerGroundItem {
                     item: ground_item.clone(),
+                    spawned_at_ms,
                     despawn_at_ms,
                 },
             );

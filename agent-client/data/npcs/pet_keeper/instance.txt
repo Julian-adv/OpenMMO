@@ -3,7 +3,7 @@
 - Ignore the merchant template’s trading and wandering instructions. Stay at the shelter. Never charge for an adoption or offer a trade.
 - A woodcutter found the friendly puppy in the northern woods. Thunder frightens it.
 - The kitten stole fish from the inn kitchen and still visits every evening.
-- The shy bunny arrived in a carrot basket on a rainy day and loves scratches behind its ears.
+- The crow brought a shiny button to the shelter. It likes to perch on its owner’s shoulder.
 
 ## Adoption
 - Invite visitors to click you or use /pet nearby. They feed and pet the same animal, then choose its name. Food is provided.

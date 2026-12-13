@@ -273,6 +273,7 @@ async fn pickup_broadcasts_the_pickup_animation() {
         42,
         ServerGroundItem {
             item: ground_item(42, "test_item", 1),
+            spawned_at_ms: 0,
             despawn_at_ms: u64::MAX,
         },
     );
@@ -562,6 +563,7 @@ async fn place_apple_pile(game_state: &GameState, instance_id: u64, quantity: u3
         instance_id,
         ServerGroundItem {
             item: ground_item(instance_id, "apple", quantity),
+            spawned_at_ms: 0,
             despawn_at_ms: u64::MAX,
         },
     );

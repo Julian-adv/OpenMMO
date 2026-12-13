@@ -415,7 +415,7 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         ServerMessage::PetShelter { state: shelter } => {
             Some(match &shelter.pet {
                 Some(p) => format!("[Shelter] {} ({}) {}. /pet board, /pet collect, /pet rename NAME, /pet release {}",p.name,p.kind.label(), if shelter.boarded {"boarded"} else {"with you"},p.name),
-                None => format!("[Shelter] /pet feed KIND, /pet pet KIND, /pet adopt KIND NAME. Puppy, kitten, bunny in order: fed {:?}, petted {:?}.",shelter.fed,shelter.petted),
+                None => format!("[Shelter] /pet feed KIND, /pet pet KIND, /pet adopt KIND NAME. Puppy, kitten, crow in order: fed {:?}, petted {:?}.",shelter.fed,shelter.petted),
             })
         }
         ServerMessage::PlayerPetChanged { player_id, pet }

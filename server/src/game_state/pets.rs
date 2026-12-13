@@ -5,6 +5,8 @@ use crate::types::{PlayerId, Position, ServerMessage};
 use onlinerpg_shared::{pet::PET_FETCH_RADIUS, wrap_world_x, WORLD_WIDTH_X};
 use std::collections::HashMap;
 
+const PET_FETCH_DELAY_MS: u64 = 1_000;
+
 fn cell(pos: Position) -> (i32, i32) {
     (
         (wrap_world_x(pos.x) / PET_FETCH_RADIUS).floor() as i32,
@@ -77,6 +79,10 @@ impl GameState {
     }
 
     pub async fn tick_pets(&self) {
+        self.tick_pets_at(Self::now_ms()).await;
+    }
+
+    pub(super) async fn tick_pets_at(&self, now_ms: u64) {
         let owners: Vec<_> = {
             let lingering = self.lingering_bodies.read().await;
             self.players
@@ -99,7 +105,9 @@ impl GameState {
         let mut grid: HashMap<_, Vec<u64>> = HashMap::new();
         for entry in self.ground_items.read().await.values() {
             let item = &entry.item;
-            if item.dropped_by.is_none() {
+            if item.dropped_by.is_none()
+                && now_ms.saturating_sub(entry.spawned_at_ms) >= PET_FETCH_DELAY_MS
+            {
                 let (x, z) = cell(item.position);
                 grid.entry((item.floor_level, x.rem_euclid(width), z))
                     .or_default()

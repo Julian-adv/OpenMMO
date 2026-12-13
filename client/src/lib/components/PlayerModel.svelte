@@ -108,6 +108,7 @@
   import { seatedFishingClip } from '../utils/seatedFishing'
   import { createSitSequenceState, stepSitSequence } from '../utils/sitSequence'
   import type { MountKind, Pet } from '../network/networkTypes'
+  import { shoulderPerch } from '../utils/crowFlight'
   import { PetCompanion } from '../utils/petCompanion'
   import ShelterAnimals from './ShelterAnimals.svelte'
   import { npcNameById } from '../data/traderDefs'
@@ -473,6 +474,12 @@
   let petCompanion = $state<PetCompanion | null>(null)
   let petLabel = $state<THREE.Group>()
   const petKind = $derived(pet?.kind)
+  const shoulder = $derived(
+    petKind === 'crow' && modelRoot
+      ? findBoneByName(modelRoot, 'LeftArm')
+      : undefined
+  )
+  const perchPosition = new THREE.Vector3()
 
   $effect(() => {
     if (!petKind) return
@@ -484,8 +491,11 @@
     }
   })
 
+  let lastPetFetchSeq = untrack(() => petFetch?.seq)
   $effect(() => {
-    if (petFetch) untrack(() => petCompanion)?.fetch(petFetch.x, petFetch.z)
+    if (!petFetch || petFetch.seq === lastPetFetchSeq) return
+    lastPetFetchSeq = petFetch.seq
+    untrack(() => petCompanion)?.fetch(petFetch.x, petFetch.z)
   })
   const seatPosition = new THREE.Vector3()
   // Boats remain visible during combat and interactions.
@@ -2146,16 +2156,37 @@
     riderMotion?.restore()
     rowingMotion?.restore()
     updatePose(deltaTime)
+    const onScreen = !teleportHidden && position.y > OFFSCREEN_Y / 2
+    let perch = null
+    if (
+      onScreen &&
+      shoulder &&
+      playerState === 'idle' &&
+      !riding &&
+      !boating &&
+      !petrified
+    ) {
+      perch = shoulderPerch(shoulder, perchPosition)
+      modelGroup?.parent?.worldToLocal(perch)
+    }
     petCompanion?.update(
       deltaTime,
       modelGroup?.position ?? position,
       modelGroup?.rotation.y ?? rotation,
-      !teleportHidden && position.y > OFFSCREEN_Y / 2
+      onScreen,
+      perch,
+      playerState === 'attack'
     )
     if (petLabel && petCompanion && camera) {
       petLabel.visible = petCompanion.root.visible
       petLabel.position.copy(petCompanion.root.position)
-      petLabel.position.y += petCompanion.height + 0.19
+      petLabel.position.y +=
+        petCompanion.height + 0.19 + (petCompanion.crow?.elevation ?? 0)
+      if (petCompanion.crow?.perched) {
+        const yaw = modelGroup?.rotation.y ?? rotation
+        petLabel.position.x += 0.42 * Math.cos(yaw)
+        petLabel.position.z -= 0.42 * Math.sin(yaw)
+      }
       petLabel.quaternion.copy(camera.quaternion)
     }
     if (boatWater && camera) {
@@ -2219,7 +2250,6 @@
       dropWarHorn()
       updateHeldPropVisibility()
     }
-    const onScreen = !teleportHidden && position.y > OFFSCREEN_Y / 2
     if (capeRig) capeRig.root.visible = onScreen
     if (isCurrentPlayer) seeThrough.update(modelGroup, $localInvisible)
     petrify.update(modelGroup, petrified)

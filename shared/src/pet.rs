@@ -10,17 +10,17 @@ pub const PET_FETCH_RADIUS: f32 = 4.0;
 pub enum PetKind {
     Puppy,
     Kitten,
-    Bunny,
+    Crow,
 }
 
 impl PetKind {
-    pub const ALL: [Self; 3] = [Self::Puppy, Self::Kitten, Self::Bunny];
+    pub const ALL: [Self; 3] = [Self::Puppy, Self::Kitten, Self::Crow];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Puppy => "puppy",
             Self::Kitten => "kitten",
-            Self::Bunny => "bunny",
+            Self::Crow => "crow",
         }
     }
 }

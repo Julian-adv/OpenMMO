@@ -100,8 +100,23 @@ uv pip install --python .venv/bin/python numpy scipy scikit-image fast-simplific
 blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 ```
 
-## 토끼와 대체 모델
+## 까마귀
 
-`client/src/lib/utils/petCompanion.ts`가 Three.js 기본 도형으로 0.85m 높이의 토끼를 만든다. 강아지와 고양이는 GLB 로드가 실패할 때만 도형 모델을 쓴다. 도형 모델은 2026-12-11 자체 제작했으며 저장소 라이선스를 따른다.
+토끼를 대체할 보호소 펫의 원화 `assets/pets/crow/concept.png`는 2026-12-14 ChatGPT Pro 20x ImageGen으로 생성했다. 날개를 접은 성체 까마귀를 사선·정면·측면에서 그렸다. 검은 깃털에 청자색 광택을 넣고 오른쪽 발목의 청록색 띠에 황동 별 장식을 달았다. 저장소 라이선스를 따른다.
+
+비행 원화 `assets/pets/crow/flight.png`는 2026-12-14 ChatGPT Pro 20x ImageGen으로 위 원화를 참고해 생성했다. 날개를 활짝 펼친 모습을 위에서 본 등 쪽과 아래에서 본 배 쪽으로 나눠 그렸다. 저장소 라이선스를 따른다.
+
+- 2026-12-14 Blender 5.2 LTS에서 메시, 깃털 질감, 리그와 동작을 자체 제작했다. 저장소 라이선스를 따른다. 원본 `assets/pets/crow/crow.blend`에 512² 깃털 텍스처를 포함했다. 외부 모델과 모션은 쓰지 않았다.
+- `client/public/models/pets/crow.glb`는 날개를 접었을 때 폭 0.200m, 높이 0.409m, 길이 0.550m다. 활공 시 양쪽 날개 끝 사이는 약 0.92m다. 지면 원점, 전방 +Z, 원본 스케일 1이다. 게임에서는 85% 크기(높이 약 0.35m)로 표시한다.
+- 메시와 재질 각 1개, 본 49개, 삼각형 9,694개다. 얼굴 앞쪽(삼각형 중심 높이 0.31m 초과, Z 0.09m 초과)에 2,664개를 썼다. 정점 색상에 WebP 깃털 질감을 곱한다.
+- 30fps 기준 지상 동작은 `idle` 108프레임, `preen` 66프레임, `fetch` 24프레임이다. `takeoff` 18프레임으로 이륙한 뒤 `fly` 10프레임, `glide` 42프레임, `dive` 36프레임을 이어 재생한다. `dive`는 급강하해 부리로 줍고 다시 상승한다. `land` 18프레임으로 착지한다. 비행 높이 0.62m는 동작에 포함되며 수평 이동은 호출 측에서 처리한다.
+- 첫 모델에서 바깥 날개깃이 벌어져 폭과 겹침을 조정했다. 게임 로더에서 접힌 자세, 양쪽 날개와 꼬리의 펼침, 지상 줍기와 급강하를 확인했다. 보호소에서는 횃대에, 주인이 대기하면 왼쪽 어깨에 앉는다.
+- 저장소 루트에서 `blender -b --python-exit-code 1 -P tools/blender-scripts/crow.py`로 원본과 GLB, 보호소 아이콘을 다시 만든다.
+
+## 이전 원화와 대체 모델
+
+**[미사용]** 토끼 모델링용 원화 `assets/pets/bunny/concept.png`는 2026-12-14 ChatGPT Pro 20x ImageGen으로 생성했다. 고양이 원화의 구도와 목줄을 참고해 크림색 성체 토끼를 사선·정면·측면에서 실사풍으로 그렸다. 저장소 라이선스를 따른다.
+
+`client/src/lib/utils/petCompanion.ts`는 GLB 로드에 실패할 때만 Three.js 기본 도형으로 대체 모델을 만든다. 강아지와 고양이는 2026-12-11, 까마귀는 2026-12-14 자체 제작했으며 저장소 라이선스를 따른다.
 
 [게임 규칙](../PETS.md)과 [보호소 아이콘](items.md)도 참고한다.

@@ -680,7 +680,8 @@ export type SkillId = 'fishing' | 'telepathy'
 export type MountKind = 'horse' | 'rowboat'
 
 /** Shared `PetKind` wire strings (`Player::pet`). */
-export type PetKind = 'puppy' | 'kitten' | 'bunny'
+export const PET_KINDS = ['puppy', 'kitten', 'crow'] as const
+export type PetKind = (typeof PET_KINDS)[number]
 export type Pet = { kind: PetKind; name: string }
 export type ShelterState = {
   pet: Pet | null

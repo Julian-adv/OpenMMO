@@ -3,17 +3,36 @@ use onlinerpg_shared::pet::{Pet, PetKind, ShelterState};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 fn read(conn: &Connection, id: i64) -> Result<ShelterState, AuthError> {
-    let row: Option<String> = conn
+    let state = conn
         .query_row(
-            "SELECT state FROM character_pets WHERE character_id=?1",
+            "SELECT kind, name, boarded, puppy_fed, kitten_fed, crow_fed,
+                puppy_petted, kitten_petted, crow_petted
+         FROM character_pets WHERE character_id=?1",
             [id],
-            |r| r.get(0),
+            |r| {
+                let pet = match r.get::<_, Option<String>>(0)? {
+                    Some(label) => {
+                        let kind = PetKind::ALL
+                            .into_iter()
+                            .find(|kind| kind.label() == label)
+                            .ok_or(rusqlite::Error::InvalidQuery)?;
+                        Some(Pet {
+                            kind,
+                            name: r.get(1)?,
+                        })
+                    }
+                    None => None,
+                };
+                Ok(ShelterState {
+                    pet,
+                    boarded: r.get(2)?,
+                    fed: [r.get(3)?, r.get(4)?, r.get(5)?],
+                    petted: [r.get(6)?, r.get(7)?, r.get(8)?],
+                })
+            },
         )
         .optional()?;
-    match row {
-        None => Ok(ShelterState::default()),
-        Some(json) => serde_json::from_str(&json).map_err(|e| AuthError::Database(e.to_string())),
-    }
+    Ok(state.unwrap_or_default())
 }
 
 impl AuthService {
@@ -21,7 +40,17 @@ impl AuthService {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS character_pets (
             character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
-            state TEXT NOT NULL
+            kind TEXT CHECK(kind IN ('puppy','kitten','crow')),
+            name TEXT,
+            boarded INTEGER NOT NULL DEFAULT 0,
+            puppy_fed INTEGER NOT NULL DEFAULT 0,
+            kitten_fed INTEGER NOT NULL DEFAULT 0,
+            crow_fed INTEGER NOT NULL DEFAULT 0,
+            puppy_petted INTEGER NOT NULL DEFAULT 0,
+            kitten_petted INTEGER NOT NULL DEFAULT 0,
+            crow_petted INTEGER NOT NULL DEFAULT 0,
+            CHECK ((kind IS NULL) = (name IS NULL)),
+            CHECK (kind IS NOT NULL OR boarded = 0)
         )",
             [],
         )?;
@@ -68,7 +97,7 @@ impl AuthService {
                 let i = PetKind::ALL
                     .iter()
                     .position(|kind| kind.label() == *species)
-                    .ok_or(AuthError::InvalidInput("Choose puppy, kitten or bunny."))?;
+                    .ok_or(AuthError::InvalidInput("Choose puppy, kitten or crow."))?;
                 match (*action, rest) {
                     ("feed", []) => state.fed[i] = true,
                     ("pet", []) => state.petted[i] = true,
@@ -86,11 +115,23 @@ impl AuthService {
             }
             _ => return Err(AuthError::InvalidInput("Use /pet to check your adoption.")),
         }
-        let json = serde_json::to_string(&state).map_err(|e| AuthError::Database(e.to_string()))?;
+        let pet = state.pet.as_ref();
         tx.execute(
-            "INSERT INTO character_pets(character_id,state) VALUES (?1,?2)
-            ON CONFLICT(character_id) DO UPDATE SET state=excluded.state",
-            params![id, json],
+            "INSERT INTO character_pets(character_id,kind,name,boarded,
+                puppy_fed,kitten_fed,crow_fed,puppy_petted,kitten_petted,crow_petted)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+             ON CONFLICT(character_id) DO UPDATE SET
+                kind=excluded.kind, name=excluded.name, boarded=excluded.boarded,
+                puppy_fed=excluded.puppy_fed, kitten_fed=excluded.kitten_fed, crow_fed=excluded.crow_fed,
+                puppy_petted=excluded.puppy_petted, kitten_petted=excluded.kitten_petted, crow_petted=excluded.crow_petted",
+            params![
+                id,
+                pet.map(|p| p.kind.label()),
+                pet.map(|p| &p.name),
+                state.boarded,
+                state.fed[0], state.fed[1], state.fed[2],
+                state.petted[0], state.petted[1], state.petted[2],
+            ],
         )?;
         tx.commit()?;
         Ok(state)
@@ -101,6 +142,25 @@ impl AuthService {
 mod tests {
     use crate::auth::tests::create;
     use crate::test_util::temp_auth;
+    #[test]
+    fn crow_uses_the_third_slot_and_survives_boarding() {
+        let (auth, _) = temp_auth("crow_adoption");
+        let player = auth.login_google("crow-owner").unwrap();
+        let id = create(&auth, &player, "Keeper").unwrap().id;
+        assert!(auth.pet_shelter(id, "feed bunny").is_err());
+        auth.pet_shelter(id, "feed crow").unwrap();
+        auth.pet_shelter(id, "pet crow").unwrap();
+        let state = auth.pet_shelter(id, "adopt crow 까망이").unwrap();
+        assert_eq!(state.fed, [false, false, true]);
+        assert_eq!(state.petted, state.fed);
+        assert_eq!(state.pet.as_ref().unwrap().kind.label(), "crow");
+        assert_eq!(auth.pet_shelter(id, "").unwrap(), state);
+        auth.pet_shelter(id, "board").unwrap();
+        assert!(auth.load_active_pet(id).unwrap().is_none());
+        auth.pet_shelter(id, "collect").unwrap();
+        assert_eq!(auth.load_active_pet(id).unwrap(), state.pet);
+    }
+
     #[test]
     fn pet_adoption_is_per_character_and_survives_boarding() {
         let (auth, _) = temp_auth("pet_adoption");
@@ -115,7 +175,7 @@ mod tests {
             visit("pet puppy").unwrap();
             assert!(visit("adopt puppy 123").is_err());
             visit("adopt puppy 보리").unwrap();
-            assert!(visit("adopt bunny 새싹").is_err());
+            assert!(visit("adopt crow 새싹").is_err());
         }
         auth.pet_shelter(id, "board").unwrap();
         assert_eq!(auth.load_active_pet(id).unwrap(), None);
