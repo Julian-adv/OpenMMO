@@ -586,7 +586,6 @@ impl super::GameState {
                     1,
                 ))
         };
-        stats.guard += self.hunger_guard_bonus(player_id).await;
         if let Some(inv) = self.inventories.read().await.get(player_id) {
             stats.guard += self.equipped_guard(inv);
             stats.critical_chance_percent = self.equipped_critical_chance_percent(inv);
@@ -1263,7 +1262,6 @@ impl super::GameState {
         };
 
         let hit_mod = self.hunger_hit_mod(player_id).await + weapon.hit_mod;
-        let meal_damage = self.hunger_damage_bonus(player_id).await;
         let (guaranteed, raging) = {
             let abilities = self.abilities.read().await;
             (
@@ -1297,7 +1295,7 @@ impl super::GameState {
                 target_guard,
                 &weapon.dice,
                 ammo.as_ref().map(|round| round.dice.as_str()),
-                ability_mod + weapon.enchant + rage_bonus + meal_damage,
+                ability_mod + weapon.enchant + rage_bonus,
                 guaranteed,
             );
             if result.hit {

@@ -45,15 +45,6 @@ pub struct DebuffDef {
     /// Dice rolled for damage once as it runs out.
     #[serde(rename = "endDamage", default)]
     pub end_damage: Option<String>,
-    /// Added to the damage of a landed weapon hit.
-    #[serde(rename = "damageBonus", default)]
-    pub damage_bonus: i32,
-    #[serde(rename = "guardBonus", default)]
-    pub guard_bonus: i32,
-    #[serde(rename = "maxManaMult", default = "one")]
-    pub max_mana_mult: f32,
-    #[serde(rename = "manaRegenMult", default = "one")]
-    pub mana_regen_mult: f32,
     /// Multiplier on monster-kill XP.
     #[serde(rename = "xpMult", default = "one")]
     pub xp_mult: f32,
@@ -85,29 +76,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn meal_buffs_last_an_hour_and_exclude_each_other() {
-        let meals: Vec<_> = DEFS
-            .values()
-            .filter(|d| d.id.starts_with("meal_"))
-            .collect();
-        assert_eq!(meals.len(), 7);
-        for meal in meals {
-            assert_eq!(
-                (meal.chance, meal.duration_secs),
-                (100, 3600),
-                "{}",
-                meal.id
-            );
-            assert_eq!(meal.group.as_deref(), Some("meal"), "{}", meal.id);
-            assert!(meal.lasting && meal.dps == 0 && !meal.blocks_regen);
-        }
-        assert_eq!(debuff_def("meal_might").unwrap().damage_bonus, 2);
-        assert_eq!(debuff_def("meal_guard").unwrap().guard_bonus, 2);
-        assert_eq!(debuff_def("meal_swift").unwrap().move_mult, 1.1);
-        assert_eq!(debuff_def("meal_fervor").unwrap().attack_mult, 1.1);
-        assert_eq!(debuff_def("meal_depth").unwrap().max_mana_mult, 1.2);
-        assert_eq!(debuff_def("meal_flow").unwrap().mana_regen_mult, 1.5);
-        assert_eq!(debuff_def("meal_insight").unwrap().xp_mult, 1.1);
+    fn sages_insight_lasts_an_hour() {
+        let meal = debuff_def("meal_insight").unwrap();
+        assert_eq!((meal.chance, meal.duration_secs), (100, 3600));
+        assert!(meal.lasting && meal.dps == 0 && !meal.blocks_regen);
+        assert_eq!(meal.xp_mult, 1.05);
         assert!(!debuff_def("wet").unwrap().lasting);
     }
 

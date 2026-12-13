@@ -9,7 +9,7 @@
       ],
       "rotation": -110.0,
       "floor_level": 0,
-      "label": "cooking and selling dishes on the inn's ground floor"
+      "label": "cooking and settling bills on the inn's ground floor"
     },
     {
       "at": "night",
@@ -20,7 +20,7 @@
       ],
       "rotation": -110.0,
       "floor_level": 0,
-      "label": "cooking and selling dishes on the inn's ground floor"
+      "label": "cooking and settling bills on the inn's ground floor"
     }
   ]
 }

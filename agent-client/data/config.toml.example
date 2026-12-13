@@ -292,7 +292,7 @@ account = "npc_hairdresser"
 gender = "female"
 llm = "codex"
 
-# Inn cook; sells the buff dishes (doc/BUFF_FOOD.md).
+# Inn cook; collects payment for Sage's Banquet (doc/BUFF_FOOD.md).
 [[npcs]]
 id = "chef"
 account = "npc_chef"

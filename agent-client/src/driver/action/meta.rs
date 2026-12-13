@@ -28,6 +28,7 @@ impl AgentAction {
             | Self::StorageChestWithdraw { .. }
             | Self::Sell { .. }
             | Self::BlessScrolls { .. }
+            | Self::PayInnBill
             | Self::Buy { .. }
             | Self::Buyback { .. }
             | Self::Fish { .. }
@@ -281,6 +282,7 @@ impl AgentAction {
             | Self::StopFishing
             | Self::Sit { .. }
             | Self::Stand
+            | Self::PayInnBill
             | Self::EatMeal { .. }
             | Self::Respawn { .. }
             | Self::OfferDeal { .. }
@@ -370,6 +372,7 @@ impl AgentAction {
             Self::StopFishing => "stop_fishing",
             Self::Sit { .. } => "sit",
             Self::Stand => "stand",
+            Self::PayInnBill => "pay_inn_bill",
             Self::EatMeal { .. } => "eat_meal",
             Self::OfferDeal { .. } => "offer_deal",
             Self::OpenTrade { .. } => "open_trade",

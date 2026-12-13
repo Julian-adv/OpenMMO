@@ -335,9 +335,9 @@ describe('message rendering', () => {
   })
 
   it('lists a buff dish with the buffs and keeps it out of the debuffs', () => {
-    expect(debuffPresentation('meal_might', 'ko')).toMatchObject({
-      label: '사냥꾼의 기운',
-      note: '피해 +2',
+    expect(debuffPresentation('meal_insight', 'ko')).toMatchObject({
+      label: '현자의 통찰',
+      note: '처치 경험치 +5%',
       buff: true,
     })
     expect(debuffPresentation('wet', 'en').buff).toBe(false)
@@ -352,7 +352,12 @@ describe('message rendering', () => {
     try {
       expect(get(visibleDebuffs).map((d) => d.id)).toEqual(['bleed'])
       expect(get(visibleMealBuffs)).toMatchObject([
-        { id: 'meal_insight', label: "Sage's Insight", remaining: '60m' },
+        {
+          id: 'meal_insight',
+          label: "Sage's Insight",
+          note: 'Kill XP +5%',
+          remaining: '60m',
+        },
       ])
     } finally {
       stop.forEach((unsubscribe) => unsubscribe())

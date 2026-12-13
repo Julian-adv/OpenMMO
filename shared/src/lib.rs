@@ -358,7 +358,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v200: hiring office mercenaries (`Mercenary*` messages, doc/MERCENARY_HIRE.md).
 /// v201: `PartyMember.level`.
 /// v202: `PlayerAttacked.effective` for weapon weakness bonus hits.
-pub const PROTOCOL_VERSION: u32 = 202;
+/// v204: PayInnBill settles table service with the inn cook.
+pub const PROTOCOL_VERSION: u32 = 204;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

@@ -146,6 +146,8 @@ pub(in crate::driver) enum AgentAction {
         #[serde(default, alias = "id", alias = "meal")]
         meal_id: Option<u64>,
     },
+    #[serde(rename = "pay_inn_bill")]
+    PayInnBill,
     /// Get up from a chair or bed.
     #[serde(rename = "stand", alias = "stand_up", alias = "get_up")]
     Stand,

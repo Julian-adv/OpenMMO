@@ -14,7 +14,6 @@ export interface ActiveDebuff {
 
 export const activeDebuffs = writable<ActiveDebuff[]>([])
 
-/** Every active effect, buff dishes included; ticks once a second. */
 const presentedEffects = derived<
   [typeof activeDebuffs, typeof locale],
   PresentedDebuff[]

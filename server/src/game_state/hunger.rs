@@ -19,6 +19,8 @@ use tokio::time::Instant;
 
 pub(crate) struct HungerData {
     pub satiation: u32,
+    pub inn_bill: i64,
+    pub(super) inn_visit: super::inn_bill::InnVisit,
     pub debuffs: Vec<super::debuff::ActiveDebuff>,
     pub rain_exposure_secs: f32,
     pub cold_exposure_secs: f32,
@@ -97,6 +99,8 @@ impl super::GameState {
             *player_id,
             HungerData {
                 satiation,
+                inn_bill: 0,
+                inn_visit: super::inn_bill::InnVisit::Outside,
                 debuffs: Vec::new(),
                 rain_exposure_secs: 0.0,
                 cold_exposure_secs: 0.0,
@@ -188,45 +192,6 @@ impl super::GameState {
         hunger
             .get(player_id)
             .map_or(0, |data| data.debuff_hit_mod(Instant::now()))
-    }
-
-    pub(super) async fn hunger_damage_bonus(&self, player_id: &PlayerId) -> i32 {
-        let hunger = self.hunger.read().await;
-        hunger
-            .get(player_id)
-            .map_or(0, |data| data.damage_bonus(Instant::now()))
-    }
-
-    pub(super) async fn hunger_guard_bonus(&self, player_id: &PlayerId) -> i32 {
-        let hunger = self.hunger.read().await;
-        hunger
-            .get(player_id)
-            .map_or(0, |data| data.guard_bonus(Instant::now()))
-    }
-
-    pub(super) async fn hunger_max_mana_mult(&self, player_id: &PlayerId) -> f32 {
-        let now = Instant::now();
-        self.hunger
-            .read()
-            .await
-            .get(player_id)
-            .map_or(1.0, |d| d.mana_mults(now).0)
-    }
-
-    /// Off-baseline (max mana, mana regen) multipliers; an absent id means (1, 1).
-    pub(super) async fn hunger_mana_mults(
-        &self,
-    ) -> std::collections::HashMap<PlayerId, (f32, f32)> {
-        let now = Instant::now();
-        let hunger = self.hunger.read().await;
-        hunger
-            .iter()
-            .filter(|(_, d)| !d.debuffs.is_empty())
-            .filter_map(|(pid, d)| {
-                let mults = d.mana_mults(now);
-                (mults != (1.0, 1.0)).then_some((*pid, mults))
-            })
-            .collect()
     }
 
     /// Kill XP after the recipient's own `xpMult` buffs.

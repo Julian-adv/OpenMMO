@@ -274,6 +274,7 @@ mod teleport_departure;
 mod teleport_scroll;
 pub(crate) use skills::skills_from_rows;
 mod cart;
+mod inn_bill;
 mod inn_recovery;
 mod maid;
 mod meal;

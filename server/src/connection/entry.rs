@@ -366,6 +366,11 @@ pub(super) async fn enter_game(
         )
         .await;
     if !state.is_official_npc {
+        if selected_character.inn_bill > 0 {
+            game_state
+                .restore_inn_bill(&id, selected_character.inn_bill)
+                .await;
+        }
         if let Some((buff, secs)) = &selected_character.lasting_buff {
             game_state.restore_lasting_buff(&id, buff, *secs).await;
         }

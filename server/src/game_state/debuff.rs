@@ -97,21 +97,6 @@ impl HungerData {
         self.active(now).map(|d| d.def.drain_mult).product()
     }
 
-    pub(super) fn damage_bonus(&self, now: Instant) -> i32 {
-        self.active(now).map(|d| d.def.damage_bonus).sum()
-    }
-
-    pub(super) fn guard_bonus(&self, now: Instant) -> i32 {
-        self.active(now).map(|d| d.def.guard_bonus).sum()
-    }
-
-    /// (max mana, mana regen) multipliers.
-    pub(super) fn mana_mults(&self, now: Instant) -> (f32, f32) {
-        self.active(now).fold((1.0, 1.0), |(max, regen), d| {
-            (max * d.def.max_mana_mult, regen * d.def.mana_regen_mult)
-        })
-    }
-
     pub(super) fn xp_mult(&self, now: Instant) -> f32 {
         self.active(now).map(|d| d.def.xp_mult).product()
     }
@@ -219,11 +204,7 @@ impl super::GameState {
         for msg in msgs {
             self.send_direct_message(player_id, msg).await;
         }
-        // A meal may have displaced another, so both sides are re-read.
         if def.lasting {
-            self.refresh_player_mana(player_id).await;
-            self.send_direct_message(player_id, self.effective_stats(player_id).await.into())
-                .await;
             self.mark_dirty(player_id).await;
         }
         // Mirrored here rather than at the call site: every way of applying
@@ -338,7 +319,7 @@ impl super::GameState {
         let mut dried: Vec<PlayerId> = Vec::new();
         let mut thawed: Vec<PlayerId> = Vec::new();
         let mut unsung: Vec<PlayerId> = Vec::new();
-        let mut restat: Vec<PlayerId> = Vec::new();
+        let mut expired_buffs: Vec<PlayerId> = Vec::new();
         {
             let mut hunger = self.hunger.write().await;
             if due {
@@ -360,8 +341,8 @@ impl super::GameState {
                         if spent.def.petrifies {
                             thawed.push(*pid);
                         }
-                        if spent.def.guard_bonus != 0 || spent.def.max_mana_mult != 1.0 {
-                            restat.push(*pid);
+                        if spent.def.lasting {
+                            expired_buffs.push(*pid);
                         }
                         if let Some(dice) = &spent.def.end_damage {
                             let hurt = crate::game::combat::roll_dice(dice);
@@ -395,11 +376,8 @@ impl super::GameState {
         for pid in unsung {
             self.send_buff_update(&pid).await;
         }
-        for pid in restat {
-            self.refresh_player_mana(&pid).await;
-            self.send_direct_message(&pid, self.effective_stats(&pid).await.into())
-                .await;
-            self.mark_dirty(&pid).await;
+        if !expired_buffs.is_empty() {
+            self.dirty_players.write().await.extend(expired_buffs);
         }
         self.clear_wet_flags(dried).await;
         for pid in thawed {

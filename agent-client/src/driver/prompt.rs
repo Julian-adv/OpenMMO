@@ -1262,7 +1262,7 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
         ServerMessage::DebuffUpdate { debuffs } => {
             let (meals, ailments): (Vec<_>, Vec<_>) = debuffs
                 .iter()
-                .partition(|d| meal_buff_note(&d.id).is_some());
+                .partition(|d| d.id == "meal_insight");
             let mut lines = vec![if ailments.is_empty() {
                 "[Debuff] You are free of ailments.".to_string()
             } else {
@@ -1284,12 +1284,8 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                     .collect();
                 format!("[Debuff] Afflicted: {}.", list.join("; "))
             }];
-            lines.extend(meals.iter().filter_map(|d| {
-                Some(format!(
-                    "[Buff] Meal buff: {} for {} more minutes. Another buff dish would replace it.",
-                    meal_buff_note(&d.id)?,
-                    d.remaining_ms.div_ceil(60_000)
-                ))
+            lines.extend(meals.iter().map(|d| {
+                format!("[Buff] Sage's Insight: 5% more XP from kills for {} more minutes.", d.remaining_ms.div_ceil(60_000))
             }));
             Some(lines.join("\n"))
         }
@@ -1307,20 +1303,6 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
 /// The `[Fishing]` line for a landed catch, with category-aware next steps.
 /// Keep the phrasing in sync with the browser client's `catchMessage`
 /// (client/src/lib/network/fishingMessages.ts).
-/// What a meal buff does, for the ids of doc/BUFF_FOOD.md.
-fn meal_buff_note(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "meal_might" => "+2 damage on every hit",
-        "meal_guard" => "+2 guard",
-        "meal_swift" => "10% faster movement",
-        "meal_fervor" => "10% faster attacks",
-        "meal_depth" => "20% more maximum mana",
-        "meal_flow" => "50% faster mana regeneration",
-        "meal_insight" => "10% more XP from kills",
-        _ => return None,
-    })
-}
-
 fn caught_line(item_def_id: &str, size_cm: u16, trophy: bool) -> String {
     match crate::item_defs::get(item_def_id).and_then(|d| d.category.as_deref()) {
         Some("coin_catch") => format!(

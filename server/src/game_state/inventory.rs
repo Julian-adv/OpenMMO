@@ -1651,6 +1651,9 @@ impl super::GameState {
             (def_id, p.position, p.floor_level)
         };
 
+        if def_id == onlinerpg_shared::meal::SAGES_BANQUET {
+            return;
+        }
         if raw_fish
             && self
                 .try_start_grill(player_id, instance_id, &def_id, &position, floor_level)
@@ -1661,12 +1664,8 @@ impl super::GameState {
 
         let (outcome, gained) = self.apply_eat(player_id, nutrition).await;
         // A meal that adds no satiation (already full) is refused outright —
-        // nothing has been consumed yet. A buff dish is eaten for its buff.
-        let buff_dish = debuff
-            .as_deref()
-            .and_then(crate::debuff_defs::debuff_def)
-            .is_some_and(|def| def.lasting);
-        if gained == 0 && !buff_dish {
+        // nothing has been consumed yet.
+        if gained == 0 {
             self.send_system_message(
                 player_id,
                 localized("server.tooFull", "You are too full to eat another bite"),

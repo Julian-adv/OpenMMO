@@ -32,6 +32,7 @@ pub const TABLE_SURFACE_Y: f32 = 0.761;
 /// Plate radius plus a little margin, kept inside the table edge.
 pub const MEAL_EDGE_INSET_M: f32 = 0.23;
 
+pub const SAGES_BANQUET: &str = "sages_banquet";
 pub const CHAIR: &str = "chair";
 pub const TABLE: &str = "table";
 pub const NIGHTSTAND: &str = "nightstand";
@@ -78,9 +79,8 @@ impl MealSlot {
     }
 }
 
-/// What a maid may put on a table: food or drink that has a world model and
-/// no use effect of its own. Everything else is refused server-side.
 pub fn is_servable(
+    id: &str,
     category: Option<&str>,
     world_model: Option<&str>,
     nutrition: Option<u32>,
@@ -89,5 +89,5 @@ pub fn is_servable(
     matches!(category, Some("food" | "drink"))
         && world_model.is_some()
         && nutrition.is_some()
-        && use_debuff.is_none()
+        && (use_debuff.is_none() || id == SAGES_BANQUET)
 }
