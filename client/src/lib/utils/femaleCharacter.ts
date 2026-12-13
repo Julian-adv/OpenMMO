@@ -176,14 +176,19 @@ const pairedBaseClips = new WeakMap<GLTF, THREE.AnimationClip[]>()
 // The close-up face parts and the assembled scenes holding their own copies of their geometry.
 const closeupFaceParts = new Map<string, GLTF>()
 const closeupScenes: THREE.Object3D[] = []
-export const FEMALE_FACES = ['ranger', 'chic', 'elegant', 'mature'] as const
+export const FEMALE_FACES = [
+  'ranger',
+  'chic',
+  'elegant',
+  'mature',
+  'brigid',
+] as const
 export type FemaleFace = (typeof FEMALE_FACES)[number]
 export const isFemaleFace = (face?: string | null): face is FemaleFace =>
   !!face && (FEMALE_FACES as readonly string[]).includes(face)
-/** A saved `custom` shows the chic face, `elegant` and `mature` their own, and every other value the ranger face. */
 export const femaleFace = (face?: string): FemaleFace => {
   if (face === 'custom') return 'chic'
-  if (face === 'elegant' || face === 'mature') return face
+  if (face === 'elegant' || face === 'mature' || face === 'brigid') return face
   return 'ranger'
 }
 // Body triangles the face part replaces, and the body triangle each neck strip triangle stands in for.

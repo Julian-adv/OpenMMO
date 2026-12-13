@@ -187,7 +187,9 @@
 
   const portraitSrc = $derived.by(() => {
     if (!session) return null
-    const traderId = getNpcCapabilities(session.merchantName).traderId
+    const traderId = session.innBill
+      ? 'chef'
+      : getNpcCapabilities(session.merchantName).traderId
     return traderId ? assetUrl(`/portraits/${traderId}.webp`) : null
   })
 
@@ -541,6 +543,15 @@
 </script>
 
 {#snippet panelHeader(title: string)}
+  {#if portraitSrc && !portraitFailed}
+    <img
+      class="merchant-portrait"
+      src={portraitSrc}
+      alt={traderName}
+      draggable="false"
+      onerror={() => (portraitFailed = true)}
+    />
+  {/if}
   <div class="panel-header" data-drag-handle>
     <span class="panel-title">{title}</span>
     <button
@@ -621,15 +632,6 @@
     data-panel="trade"
     use:draggablePanel={'trade'}
   >
-    {#if portraitSrc && !portraitFailed}
-      <img
-        class="merchant-portrait"
-        src={portraitSrc}
-        alt={traderName}
-        draggable="false"
-        onerror={() => (portraitFailed = true)}
-      />
-    {/if}
     {@render panelHeader(
       isRegistrar
         ? $t('trade.estateTitle', { name: traderName })
@@ -987,7 +989,12 @@
 <style>
   .inn-bill {
     width: 280px;
-    overflow-y: auto;
+  }
+
+  @media (max-height: 400px) {
+    .inn-bill {
+      overflow-y: auto;
+    }
   }
 
   .bill-actions {

@@ -373,6 +373,60 @@ async fn official_npcs_get_no_meal_buff() {
 }
 
 #[tokio::test]
+async fn nearby_diners_see_each_meal_once() {
+    let game = make_test_game_state("meal_messages");
+    let (guest, mut guest_rx) = make_diner(&game, "guest", 100).await;
+    let (_, mut near_rx) = make_diner(&game, "near", 100).await;
+    game.add_player(make_player("far", 0., 0.)).await;
+    let mut far_rx = game.register_direct_channel(&pid("far")).await;
+    assert!(
+        game.set_player_interaction(&guest, Some("chair".into()), Some(43))
+            .await
+    );
+    let announcements = |rx: &mut DirectRx| {
+        drain(rx)
+            .into_iter()
+            .filter_map(|msg| match msg {
+                ServerMessage::SystemMessage {
+                    localization: Some(l),
+                    ..
+                } if matches!(l.code.as_str(), "server.playerAte" | "server.playerDrank") => {
+                    Some(l)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (dish, code) in [
+        ("bread", "server.playerAte"),
+        ("beer", "server.playerDrank"),
+        ("sages_banquet", "server.playerAte"),
+    ] {
+        game.serve_meal(&pid("Miriel"), 43, dish).await;
+        let plate = game
+            .meals
+            .read()
+            .await
+            .values()
+            .find(|e| e.meal.item_def_id == dish)
+            .unwrap()
+            .meal
+            .id;
+        assert!(announcements(&mut near_rx).is_empty());
+        game.eat_meal(&guest, plate).await;
+        game.eat_meal(&guest, plate).await;
+        for rx in [&mut guest_rx, &mut near_rx] {
+            let lines = announcements(rx);
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].code, code);
+            assert_eq!(lines[0].params["item"], dish);
+            assert_eq!(lines[0].params["name"], "guest");
+        }
+        assert!(announcements(&mut far_rx).is_empty());
+    }
+}
+
+#[tokio::test]
 async fn inn_menu_order_goes_to_one_maid_and_is_charged_only_on_eating() {
     let game = make_test_game_state("inn_menu");
     let (guest, mut guest_rx) = make_diner(&game, "guest", 100).await;

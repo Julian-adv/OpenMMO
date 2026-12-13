@@ -32,7 +32,14 @@ export type CharacterClass =
 export type Gender = 'male' | 'female'
 
 export type CharacterAppearance = {
-  face: 'default' | 'rugged' | 'ranger' | 'custom' | 'elegant' | 'mature'
+  face:
+    | 'default'
+    | 'rugged'
+    | 'ranger'
+    | 'custom'
+    | 'elegant'
+    | 'mature'
+    | 'brigid'
   hair:
     | 'crop'
     | 'wavy_bone'

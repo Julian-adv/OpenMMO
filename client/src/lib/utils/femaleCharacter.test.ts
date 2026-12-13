@@ -72,7 +72,7 @@ const hasAssets = existsSync(
 )
 
 describe.skipIf(!hasAssets)('female face selection', () => {
-  it('shows the chic face for a saved custom face, the elegant face for its own and the ranger face otherwise, on the canonical rig', async () => {
+  it('binds each female face to the canonical rig', async () => {
     const original = await loadCharacterModel(MODULAR_FEMALE_MODEL_PATH)
     for (const face of ['default', 'ranger'] as const)
       expect(
@@ -89,12 +89,17 @@ describe.skipIf(!hasAssets)('female face selection', () => {
     const mature = await loadCharacterModel(MODULAR_FEMALE_MODEL_PATH, {
       face: 'mature',
     })
+    const brigid = await loadCharacterModel(MODULAR_FEMALE_MODEL_PATH, {
+      face: 'brigid',
+    })
+    expect(brigid).not.toBe(mature)
     expect(mature).not.toBe(elegant)
     for (const [model, face] of [
       [original, 'ranger'],
       [chic, 'chic'],
       [elegant, 'elegant'],
       [mature, 'mature'],
+      [brigid, 'brigid'],
     ] as const) {
       expect(model.scene.userData.modular_face).toBe(face)
       const head = skinnedParts(model.scene).find(
@@ -151,6 +156,7 @@ describe.skipIf(!hasAssets)('female face selection', () => {
     ['custom', 'face_chic'],
     ['elegant', 'face_elegant'],
     ['mature', 'face_mature'],
+    ['brigid', 'face_brigid'],
   ] as const)(
     'releases the close-up %s face part and loads it again on the next close-up',
     async (face, part) => {

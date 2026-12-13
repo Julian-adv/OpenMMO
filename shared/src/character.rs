@@ -30,6 +30,7 @@ pub enum FaceStyle {
     Custom,
     Elegant,
     Mature,
+    Brigid,
 }
 
 impl FaceStyle {
@@ -41,6 +42,7 @@ impl FaceStyle {
             Self::Custom => "custom",
             Self::Elegant => "elegant",
             Self::Mature => "mature",
+            Self::Brigid => "brigid",
         }
     }
 
@@ -222,7 +224,10 @@ impl CharacterAppearance {
         ) || (gender == Gender::Female && *class == CharacterClass::Valkyrie)
     }
 
-    pub fn for_character(self, class: &CharacterClass, gender: Gender) -> Self {
+    pub fn for_character(mut self, class: &CharacterClass, gender: Gender) -> Self {
+        if self.face == FaceStyle::Brigid {
+            self.face = FaceStyle::Default;
+        }
         if gender == Gender::Male && Self::is_styled(class, gender) {
             let hair = if self.hair.is_female() {
                 HairStyle::Crop
@@ -446,6 +451,27 @@ mod appearance_tests {
             appearance.for_character(&CharacterClass::Merchant, Gender::Female),
             CharacterAppearance::default()
         );
+    }
+
+    #[test]
+    fn brigid_face_is_reserved_for_the_innkeeper() {
+        let appearance: CharacterAppearance =
+            serde_json::from_str(r#"{"face":"brigid","hair":"bob"}"#).unwrap();
+        let bytes = rmp_serde::to_vec(&appearance).unwrap();
+        assert_eq!(
+            rmp_serde::from_slice::<CharacterAppearance>(&bytes)
+                .unwrap()
+                .face,
+            FaceStyle::Brigid
+        );
+        for gender in [Gender::Female, Gender::Male] {
+            assert_eq!(
+                appearance
+                    .for_character(&CharacterClass::Knight, gender)
+                    .face,
+                FaceStyle::Default
+            );
+        }
     }
 
     #[test]

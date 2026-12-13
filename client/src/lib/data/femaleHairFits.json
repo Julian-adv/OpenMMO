@@ -309,5 +309,19 @@
       "rotate-y": 0,
       "rotate-z": 0
     }
+  },
+  "brigid": {
+    "bob": {
+      "move-x": 0,
+      "move-y": 0,
+      "move-z": 0.25,
+      "scale": 100,
+      "scale-x": 104,
+      "scale-y": 100,
+      "scale-z": 100,
+      "rotate-x": 0,
+      "rotate-y": 0,
+      "rotate-z": 0
+    }
   }
 }

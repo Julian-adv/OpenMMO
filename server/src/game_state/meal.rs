@@ -645,7 +645,7 @@ impl GameState {
         let Some(eater) = self.players.read().await.get(player_id).cloned() else {
             return;
         };
-        let (meal, banquet) = {
+        let (meal, slot, banquet) = {
             let mut meals = self.meals.write().await;
             let Some(e) = meals.get_mut(&meal_id) else {
                 self.send_system_message(player_id, "That plate is gone.")
@@ -701,7 +701,7 @@ impl GameState {
                 }
             }
             e.meal.eaten = true;
-            (e.meal.clone(), banquet)
+            (e.meal.clone(), e.slot, banquet)
         };
         self.publish_nearby(
             &meal.position,
@@ -710,28 +710,21 @@ impl GameState {
             None,
         )
         .await;
-        if let Some((_, nutrition, buff)) = banquet {
-            let (outcome, gained) = self.apply_eat(player_id, nutrition).await;
-            self.settle_meal(player_id, outcome, gained).await;
+        let (nutrition, alcohol) = match (banquet, slot) {
+            (Some((_, nutrition, _)), _) => (nutrition, None),
+            (None, MealSlot::Drink) => self
+                .item_defs
+                .get(&meal.item_def_id)
+                .map_or((0, None), |d| (d.nutrition.unwrap_or(0), d.alcohol)),
+            (None, MealSlot::Dish) => (onlinerpg_shared::hunger::SATIATION_MAX, None),
+        };
+        let (outcome, gained) = self.apply_eat(player_id, nutrition).await;
+        self.settle_meal(player_id, &meal.item_def_id, outcome, gained)
+            .await;
+        if let Some((_, _, buff)) = banquet {
             self.inflict_debuff(player_id, buff, None).await;
             return;
         }
-        let name = self.item_name(&meal.item_def_id);
-        let (amount, said, alcohol) = match self.item_defs.get(&meal.item_def_id) {
-            Some(d) if MealSlot::for_category(d.category.as_deref()) == MealSlot::Drink => (
-                d.nutrition.unwrap_or(0),
-                format!("You drink the {name}."),
-                d.alcohol,
-            ),
-            _ => (
-                onlinerpg_shared::hunger::SATIATION_MAX,
-                format!("You eat the {name}. You couldn't eat another bite."),
-                None,
-            ),
-        };
-        let (outcome, gained) = self.apply_eat(player_id, amount).await;
-        self.send_system_message(player_id, said).await;
-        self.settle_meal(player_id, outcome, gained).await;
         if let Some(units) = alcohol {
             self.apply_alcohol(player_id, units).await;
         }

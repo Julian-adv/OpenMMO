@@ -96,7 +96,7 @@ export async function showFemaleBase(
         <option value="ranger">기본 얼굴</option>
         <option value="chic">새 얼굴 (custom)</option>
         <option value="elegant">우아한 얼굴 (elegant)</option>
-        <option value="mature">성숙한 얼굴 (mature)</option>
+        <option value="brigid">브리기드</option><option value="mature">성숙한 얼굴 (mature)</option>
       </select>
       <label for="female-hair">헤어</label>
       <select id="female-hair">

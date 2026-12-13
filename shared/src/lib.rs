@@ -362,7 +362,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v204: PayInnBill settles table service with the inn cook.
 /// v205: direct table orders from the inn maids' shop.
 /// v206: preview the inn bill before payment.
-pub const PROTOCOL_VERSION: u32 = 206;
+/// v207: Brigid has a dedicated face.
+pub const PROTOCOL_VERSION: u32 = 207;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

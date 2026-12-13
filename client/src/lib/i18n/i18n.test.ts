@@ -269,6 +269,17 @@ describe('message rendering', () => {
     ).toBe(message)
   })
 
+  it.each([
+    ['server.playerAte', 'sages_banquet', '리카님이 현자의 정식을 먹었습니다.'],
+    ['server.playerAte', 'apple', '리카님이 사과를 먹었습니다.'],
+    ['server.playerDrank', 'beer', '리카님이 맥주를 마셨습니다.'],
+  ])('localizes %s with the particle for %s', (code, item, expected) => {
+    const localization = { code, params: { name: '리카', item } }
+    expect(translateServerMessage({ message: '', localization }, 'ko')).toBe(
+      expected
+    )
+  })
+
   it("names a found dungeon key in the reader's language", () => {
     const found = {
       message: 'You found a Crypt Key.',

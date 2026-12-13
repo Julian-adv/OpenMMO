@@ -90,6 +90,7 @@ fn one_meal_covers_the_active_day_budget() {
 async fn eating_feeds_and_consumes_the_food() {
     let game_state = make_test_game_state("eat_feeds");
     let (id, mut rx) = make_eater(&game_state, "eater", 200).await;
+    let (_, mut nearby) = make_eater(&game_state, "near", 100).await;
     put_in_bag(&game_state, &id, 1, "bread").await;
     drain(&mut rx);
 
@@ -97,12 +98,34 @@ async fn eating_feeds_and_consumes_the_food() {
 
     assert_eq!(game_state.hunger_satiation(&id).await, Some(740));
     assert!(bag_ids(&game_state, &id).await.is_empty(), "bread is eaten");
+    assert!(drain(&mut nearby).iter().any(|msg| matches!(msg,
+        ServerMessage::SystemMessage { localization: Some(l), .. }
+        if l.code == "server.playerAte" && l.params["name"] == "eater" && l.params["item"] == "bread"
+    )));
     let msgs = drain(&mut rx);
     let (satiation, state, move_mult) = last_hunger_update(&msgs).expect("HungerUpdate sent");
     assert_eq!(
         (satiation, state, move_mult),
         (740, HungerState::Normal, 1.0)
     );
+}
+
+#[tokio::test]
+async fn invisible_diners_only_announce_to_themselves() {
+    let game = make_test_game_state("invisible_diner");
+    let (id, mut own) = make_eater(&game, "eater", 200).await;
+    let (_, mut nearby) = make_eater(&game, "near", 100).await;
+    game.players.write().await.get_mut(&id).unwrap().invisible = true;
+    put_in_bag(&game, &id, 1, "bread").await;
+    game.use_item(&id, 1).await;
+
+    let announced = |rx: &mut DirectRx| {
+        drain(rx).iter().any(|msg| matches!(msg,
+            ServerMessage::SystemMessage { localization: Some(l), .. } if l.code == "server.playerAte"
+        ))
+    };
+    assert!(announced(&mut own));
+    assert!(!announced(&mut nearby));
 }
 
 #[tokio::test]

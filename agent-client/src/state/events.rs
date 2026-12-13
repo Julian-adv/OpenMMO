@@ -459,6 +459,19 @@ impl SharedState {
     }
 
     pub fn push_event(&mut self, msg: ServerMessage) -> EventUrgency {
+        if let ServerMessage::SystemMessage {
+            localization: Some(line),
+            ..
+        } = &msg
+        {
+            if matches!(
+                line.code.as_str(),
+                "server.playerAte" | "server.playerDrank"
+            ) && line.params.get("name") != self.self_player.as_ref().map(|p| &p.name)
+            {
+                return EventUrgency::Noise;
+            }
+        }
         if let ServerMessage::InnMealOrdered {
             guest_id,
             guest_name,

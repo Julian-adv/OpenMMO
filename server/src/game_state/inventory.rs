@@ -1674,10 +1674,7 @@ impl super::GameState {
             return;
         }
         self.consume_one_and_sync(player_id, instance_id).await;
-        let name = self.item_name(&def_id);
-        self.send_system_message(player_id, format!("You eat the {name}."))
-            .await;
-        self.settle_meal(player_id, outcome, gained).await;
+        self.settle_meal(player_id, &def_id, outcome, gained).await;
         if let Some(debuff) = debuff {
             self.inflict_debuff(player_id, debuff, force_debuff).await;
         }

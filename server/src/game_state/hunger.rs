@@ -368,19 +368,50 @@ impl super::GameState {
         outcome
     }
 
-    /// What follows any meal once its satiation is applied: HP regeneration
-    /// scaled to what was actually gained, and the hunger state pushed.
     pub(super) async fn settle_meal(
         &self,
         player_id: &PlayerId,
+        item: &str,
         outcome: Option<ServerMessage>,
         gained: u32,
     ) {
+        self.announce_meal(player_id, item).await;
         self.start_food_regeneration(player_id, onlinerpg_shared::hunger::food_healing(gained))
             .await;
         if let Some(msg) = outcome {
             self.mark_dirty(player_id).await;
             self.send_direct_message(player_id, msg).await;
+        }
+    }
+
+    async fn announce_meal(&self, id: &PlayerId, item: &str) {
+        use onlinerpg_shared::meal::MealSlot;
+        use onlinerpg_shared::messages::LocalizedMessage;
+
+        let (name, position, floor, invisible) = {
+            let players = self.players.read().await;
+            let Some(p) = players.get(id) else { return };
+            (p.name.clone(), p.position, p.floor_level, p.invisible)
+        };
+        let def = self.item_defs.get(item);
+        let (code, verb) = match MealSlot::for_category(def.and_then(|d| d.category.as_deref())) {
+            MealSlot::Drink => ("server.playerDrank", "drank"),
+            MealSlot::Dish => ("server.playerAte", "ate"),
+        };
+        let dish = def.map_or(item, |d| d.name.as_str());
+        let message = ServerMessage::SystemMessage {
+            message: format!("{name} {verb} {dish}."),
+            localization: Some(
+                LocalizedMessage::new(code)
+                    .with_param("name", name)
+                    .with_param("item", item),
+            ),
+        };
+        if invisible {
+            self.send_direct_message(id, message).await;
+        } else {
+            self.publish_effect_with_actor(id, &position, floor, message)
+                .await;
         }
     }
 

@@ -1,5 +1,25 @@
 use super::*;
 
+#[tokio::test]
+async fn nearby_meals_do_not_answer_our_actions() {
+    let (mut s, _rx) = test_state();
+    let mut me = test_player(0., 0.);
+    me.name = "Miriel".into();
+    s.self_player = Some(me);
+    let meal = |name: &str| ServerMessage::SystemMessage {
+        message: format!("{name} ate Bread."),
+        localization: Some(
+            onlinerpg_shared::messages::LocalizedMessage::new("server.playerAte")
+                .with_param("name", name)
+                .with_param("item", "bread"),
+        ),
+    };
+    assert_eq!(s.push_event(meal("Jake")), EventUrgency::Noise);
+    assert_eq!(s.system_message_replies, 0);
+    s.push_event(meal("Miriel"));
+    assert_eq!(s.system_message_replies, 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn schedule_combat_survives_event_drains_and_expires_when_fighting_stops() {
     let (mut s, _rx) = test_state();

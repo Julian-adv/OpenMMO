@@ -47,6 +47,8 @@ FACES = {
                 'lash_line': {'width': .003, 'fade': .003, 'amount': .85, 'colour': (.13, .08, .07)},
                 'brows': {'y': (.2, .25), 'from': .03, 'to': .2, 'amount': .8, 'colour': (.3, .2, .16),
                           'tail': {'length': .04, 'drop': .006, 'taper': .6, 'half_width': .0032}}},
+    'brigid': {'date': '2026-12-13', 'scale': .282, 'offset': [0, 1.513, .010],
+               'painted_eyes': True, 'neck_sample_min': 1.54, 'ease_seam_weights': True, 'metallic': .04, 'roughness_min': .62},
     'mature': {'date': '2026-12-04', 'folder': 'tripo_mature_v1', 'scale': 0.291, 'offset': [-0.002, 1.6556, 0.013],
                'iris': (4600, (640, 400), .1165, {'L': .097, 'R': -.1115}), 'retouched_irises': False,
                'lashes_on_lids': True, 'ease_seam_weights': True, 'metallic': .04, 'roughness_min': .62,
@@ -61,7 +63,8 @@ def configure(face):
     OUT = custom.OUT = ROOT / f"assets/modular_human_female_01/faces/{FACES[face].get('folder', f'tripo_{face}_v1')}"
     SOURCE, IRIS = OUT / 'model_url.glb', OUT / 'iris_cleanup_v1'
     SCALE, OFFSET = FACES[face]['scale'], np.array(FACES[face]['offset'])
-    IRIS_SCALE, IRIS_SIZE, IRIS_Y, IRIS_Z = FACES[face]['iris']
+    if 'iris' in FACES[face]:
+        IRIS_SCALE, IRIS_SIZE, IRIS_Y, IRIS_Z = FACES[face]['iris']
 
 
 NECK_Y = 1.552
@@ -396,12 +399,11 @@ def paint_lash_line(pixels, points, faces, uvs, ball, spec):
     return int((weight > .05).sum())
 
 
-def repair_irises(points, faces, uvs, image):
+def repair_irises(points, faces, uvs, pixels):
     """Paint the retouched irises onto the front of both eyeballs; the rest of the colour map is untouched.
 
     A face whose generated irises need no retouch only has them measured (tools/project-female-face-eyes.py).
     """
-    pixels = image.copy()
     height, width = pixels.shape[:2]
     balls, _, ball_faces = own_eye_parts(points, faces)
     record = {}
@@ -459,7 +461,6 @@ def repair_irises(points, faces, uvs, image):
         record[side] = iris_record(centre, radius, side, texels=painted)
     if 'brows' in FACES[FACE]:
         record['brows'] = paint_brows(pixels, points, faces, uvs, np.concatenate(list(ball_faces.values())), FACES[FACE]['brows'])
-    Image.fromarray(np.round(np.clip(pixels, 0, 1) * 255).astype(np.uint8)).save(OUT / 'face-eye-albedo.png')
     return record
 
 
@@ -489,7 +490,12 @@ def bake_body_neck(body, faces, source, source_faces, body_image, head_image, na
         coordinates.append(samples[inside][selected])
         positions.append(world[selected])
     coordinates, positions = np.concatenate(coordinates), np.concatenate(positions)
-    color = custom.texture_sample(head_image, custom.surface_sample(positions, source, source_faces, 'TEXCOORD_0'))
+    # Short busts end in a flat cap above the bottom of the blend band.
+    samples = positions
+    if 'neck_sample_min' in FACES[FACE]:
+        samples = positions.copy()
+        samples[:, 1] = np.maximum(samples[:, 1], FACES[FACE]['neck_sample_min'])
+    color = custom.texture_sample(head_image, custom.surface_sample(samples, source, source_faces, 'TEXCOORD_0'))
     fade = custom.smoothstep((positions[:, 1] - low_y) / BLEND_BAND)
     fade *= 1 - custom.smoothstep((np.abs(positions[:, 0]) - BLEND_HALF_WIDTH) / .03)
     x, y = coordinates.T
@@ -688,23 +694,29 @@ def main():
     original_body, body_faces = custom.geometry(base, base_raw, base['meshes'][0]['primitives'][0])
     source_attrs, source_faces = custom.geometry(source, source_raw, source['meshes'][0]['primitives'][0])
     source_attrs = {key: source_attrs[key].astype(np.float64) for key in ['POSITION', 'NORMAL', 'TEXCOORD_0']}
-    surface, lash, lash_faces, (donor, donor_raw), lash_record = transplant_lashes(source_attrs['POSITION'], source_faces)
-    own_lashes = FACES[FACE].get('own_lashes', False)
-    if own_lashes:
-        lash_record = {'method': 'The generated strand lashes are kept as part of the head'}
-    else:
-        source_faces = source_faces[surface]
-    head_color = source['materials'][0]['pbrMetallicRoughness']['baseColorTexture']
-    # UV1.x marks the eyeballs, so the game's eye colour tint cannot reach the eyelids in front of them.
+    face_cfg = FACES[FACE]
+    painted = face_cfg.get('painted_eyes', False)
+    head_maps = source['materials'][0]
+    pixels = material_image(source, source_raw, head_maps['pbrMetallicRoughness']['baseColorTexture'])
     eyeball = np.zeros((len(source_attrs['POSITION']), 2))
-    for group in own_eye_parts(source_attrs['POSITION'], source_faces)[2].values():
-        eyeball[np.unique(source_faces[group]), 0] = 1
     source_attrs['TEXCOORD_1'] = eyeball
-    irises = repair_irises(source_attrs['POSITION'], source_faces, source_attrs['TEXCOORD_0'],
-                                material_image(source, source_raw, head_color))
+    parts = [source_attrs]
+    if painted:
+        lash_record = irises = {'method': 'Baked into the head texture'}
+    else:
+        surface, lash, lash_faces, (donor, donor_raw), lash_record = transplant_lashes(source_attrs['POSITION'], source_faces)
+        parts.append(lash)
+        source_faces = source_faces[surface]
+        # UV1.x limits eye tint to the eyeballs.
+        for group in own_eye_parts(source_attrs['POSITION'], source_faces)[2].values():
+            eyeball[np.unique(source_faces[group]), 0] = 1
+        irises = repair_irises(source_attrs['POSITION'], source_faces, source_attrs['TEXCOORD_0'], pixels)
+    albedo = np.round(np.clip(pixels, 0, 1) * 255).astype(np.uint8)
+    del pixels
+    Image.fromarray(albedo).save(OUT / 'face-eye-albedo.png')
     # Tripo's face looks along +X; the rig looks along +Z.
     turn = lambda v: np.stack([-v[:, 2], v[:, 1], v[:, 0]], axis=1)
-    for part in (source_attrs, lash):
+    for part in parts:
         part['POSITION'] = turn(part['POSITION']) * SCALE + OFFSET
         part['NORMAL'] = turn(part['NORMAL'])
     source_attrs['reference'] = source_attrs['POSITION'].copy()
@@ -724,13 +736,12 @@ def main():
     affine_error = float(np.linalg.norm(head['POSITION'] - reference, axis=1)[untouched].max())
     assert affine_error < 1e-7
     body_material = base['meshes'][0]['primitives'][0]['material']
-    head_maps = source['materials'][0]
     recolored = bake_body_neck(
         body, kept_faces, source_attrs, source_faces,
         np.asarray(Image.open(BODY_SKIN / 'body-albedo.png'), dtype=np.float32) / 255,
-        np.asarray(Image.open(OUT / 'face-eye-albedo.png'), dtype=np.float32) / 255, 'body-neck-albedo.png')
+        albedo.astype(np.float32) / 255, 'body-neck-albedo.png')
     head_orm = material_image(source, source_raw, head_maps['pbrMetallicRoughness']['metallicRoughnessTexture'])
-    face_cfg = FACES[FACE]
+    del albedo
     orm_adjusted = 'metallic' in face_cfg or 'roughness_min' in face_cfg
     if orm_adjusted:
         if 'metallic' in face_cfg:
@@ -745,6 +756,9 @@ def main():
     doc, raw = copy.deepcopy(base), bytearray(base_raw)
     face_material = custom.add_material(doc, raw, source, source_raw)
     doc['materials'][face_material]['name'] = f'Female {FACE} face'
+    if painted:
+        doc['materials'][face_material].setdefault('extras', {})['appearance_color_fixed'] = True
+        doc['materials'][face_material]['normalTexture']['scale'] = .35
     image_data = (OUT / 'face-eye-albedo.png').read_bytes()
     raw.extend(b'\0' * (-len(raw) % 4))
     doc['bufferViews'].append({'buffer': 0, 'byteOffset': len(raw), 'byteLength': len(image_data)})
@@ -770,25 +784,26 @@ def main():
         doc['images'].append({'bufferView': len(doc['bufferViews']) - 1, 'mimeType': 'image/png', 'name': name})
         doc['textures'].append({'source': len(doc['images']) - 1})
         slot['index'] = len(doc['textures']) - 1
-    # The strands are a few dark texels each in the donor's 4096 atlas; one flat colour stands in for it.
-    donor_color = material_image(donor, donor_raw, donor['materials'][0]['pbrMetallicRoughness']['baseColorTexture'])
-    samples = custom.texture_sample(donor_color, lash['TEXCOORD_0'])
-    # Strand corners also catch skin texels, so only the darker half counts.
-    dark = samples.sum(1) <= np.median(samples.sum(1))
-    lash_color = samples[dark].mean(0) ** 2.2
-    lash_record['flat_linear_color'] = lash_color.tolist()
-    doc['materials'].append({'name': f'Female {FACE} eyelashes', 'doubleSided': True,
-                             'pbrMetallicRoughness': {'baseColorFactor': [*lash_color.tolist(), 1],
-                                                      'metallicFactor': 0, 'roughnessFactor': .9}})
-    lash_material = len(doc['materials']) - 1
-    del lash['TEXCOORD_0']
-    lash['dense'] = np.zeros((len(lash['POSITION']), head['dense'].shape[1]))
-    lash['dense'][:, head_joint] = 1
+    if not painted:
+        # The strands are a few dark texels each in the donor's 4096 atlas; one flat colour stands in for it.
+        donor_color = material_image(donor, donor_raw, donor['materials'][0]['pbrMetallicRoughness']['baseColorTexture'])
+        samples = custom.texture_sample(donor_color, lash['TEXCOORD_0'])
+        # Strand corners also catch skin texels, so only the darker half counts.
+        dark = samples.sum(1) <= np.median(samples.sum(1))
+        lash_color = samples[dark].mean(0) ** 2.2
+        lash_record['flat_linear_color'] = lash_color.tolist()
+        doc['materials'].append({'name': f'Female {FACE} eyelashes', 'doubleSided': True,
+                                 'pbrMetallicRoughness': {'baseColorFactor': [*lash_color.tolist(), 1],
+                                                          'metallicFactor': 0, 'roughnessFactor': .9}})
+        lash_material = len(doc['materials']) - 1
+        del lash['TEXCOORD_0']
+        lash['dense'] = np.zeros((len(lash['POSITION']), head['dense'].shape[1]))
+        lash['dense'][:, head_joint] = 1
     primitives = [custom.add_geometry(doc, raw, body, kept_faces, body_material),
                   custom.add_geometry(doc, raw, head, head_faces, face_material)]
     doc['meshes'] = [{'name': 'female_body', 'primitives': [primitives[0]]},
                      {'name': f'face_female_{FACE}', 'primitives': [primitives[1]]}]
-    if not own_lashes:
+    if not painted:
         doc['meshes'].append({'name': f'eyelashes_female_{FACE}',
                               'primitives': [custom.add_geometry(doc, raw, lash, lash_faces, lash_material)]})
         doc['nodes'].append({'name': f'eyelashes_female_{FACE}', 'mesh': 2, 'skin': 0,
@@ -814,12 +829,12 @@ def main():
               'body_neck_fit_maximum_mm': body_displacement, **({'seam_weight_eased_vertices': eased} if eased else {}), 'body_neck_recolored_pixels': recolored,
               **({'metallic_maximum': FACES[FACE]['metallic']} if 'metallic' in FACES[FACE] else {}),
               'rig_id': 'human_female_01_local_v1',
-              'irises': {**({'sources': str((IRIS / 'sources.json').relative_to(ROOT)),
+              'irises': irises if painted else {**({'sources': str((IRIS / 'sources.json').relative_to(ROOT)),
                              'method': 'Retouched frontal iris images painted onto the front of each eyeball; other texels unchanged'}
                             if FACES[FACE].get('retouched_irises', True) else
                             {'method': 'Generated irises kept; circles measured on the unlit front views in iris_cleanup_v1'}),
                          **irises},
-              'eyelashes': lash_record if own_lashes else {
+              'eyelashes': lash_record if painted else {
                   'source_path': str(LASH_SOURCE.relative_to(ROOT)), 'source_sha256': custom.digest(LASH_SOURCE),
                   'method': 'Strand lashes of the first head replace the bald head\'s lash plates'
                   + (', each strand moved onto the lid rim' if FACES[FACE].get('lashes_on_lids') else ''), **lash_record},
