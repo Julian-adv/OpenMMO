@@ -357,6 +357,27 @@ fn visit_entry(spot: &VisitSpot, label: &str) -> ScheduleEntry {
     }
 }
 
+async fn fetch_meal(state: &Arc<Mutex<SharedState>>) {
+    let kitchen = {
+        let s = state.lock().await;
+        if let Some(post) = &s.maid_posting {
+            let Some(entry) = posting::soup_pot(post) else {
+                return;
+            };
+            entry
+        } else {
+            ScheduleEntry {
+                pos: [-1446.5, 1.316, 4745.5],
+                rotation: -90.0,
+                label: Some("the inn kitchen prep table".into()),
+                ..Default::default()
+            }
+        }
+    };
+    movement::execute_schedule_move(state, &kitchen).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+}
+
 fn is_staff(
     s: &SharedState,
     pid: &onlinerpg_shared::PlayerId,
@@ -1274,23 +1295,15 @@ pub async fn llm_driver(
             pending_urgency = LlmPriority::Urgent;
             force_prompt = true;
             last_activity_at = Instant::now();
-            // Soup comes from the kitchen, the regular post, unless a
-            // sit or sleep entry is due.
-            let (kitchen, dwell) = if soup.is_some() {
-                let due = movement::resolve_due_schedule(&state, &schedule).await;
-                let kitchen = due
-                    .0
-                    .map(|i| &schedule[i])
-                    .filter(|e| e.action.is_none())
-                    .cloned();
-                (kitchen, SOUP_DWELL)
+            let dwell = if soup.is_some() {
+                SOUP_DWELL
             } else {
-                (None, VISIT_DWELL)
+                VISIT_DWELL
             };
             let walk_state = Arc::clone(&state);
             visit_walk = Some(Spawned::spawn(async move {
-                if let Some(kitchen) = kitchen {
-                    movement::execute_schedule_move(&walk_state, &kitchen).await;
+                if soup.is_some() {
+                    fetch_meal(&walk_state).await;
                 }
                 if let Some(furniture_id) = pot {
                     let cmd = onlinerpg_shared::ClientMessage::TakeMaidSoup { furniture_id };
@@ -1393,23 +1406,13 @@ pub async fn llm_driver(
                 }
             }
             if !trips.is_empty() {
-                // The kitchen is the regular post; a due sit or sleep entry
-                // is no kitchen, so the plates then come straight over.
-                let due = movement::resolve_due_schedule(&state, &schedule).await;
-                let kitchen = due
-                    .0
-                    .map(|i| &schedule[i])
-                    .filter(|e| e.action.is_none())
-                    .cloned();
                 drop(visit_walk.take());
                 unload_trip = None;
                 movement::stop_current_entry(&state, &schedule, active_schedule.0, &label).await;
                 let walk_state = Arc::clone(&state);
                 let log_label = label.clone();
                 visit_walk = Some(Spawned::spawn(async move {
-                    if let Some(kitchen) = kitchen {
-                        movement::execute_schedule_move(&walk_state, &kitchen).await;
-                    }
+                    fetch_meal(&walk_state).await;
                     for (req, table) in trips {
                         let order = req.dishes.join(" and ");
                         info!("[{log_label}] bringing {order} to {}", req.guest_name);
@@ -2599,7 +2602,8 @@ async fn fetch_announcements(api_base_url: &str) -> Vec<String> {
 mod tests {
 
     use super::*;
-    use crate::state::tests::{test_player, test_state};
+    use crate::state::tests::{progress_at, test_player, test_state};
+    use onlinerpg_shared::messages::MoveStatus;
 
     pub(super) fn test_driver_config(label: &str) -> DriverConfig {
         DriverConfig {
@@ -3105,16 +3109,33 @@ mod tests {
             }],
             ..test_driver_config("test_maid")
         };
+        let state = Arc::new(Mutex::new(s));
         let driver = tokio::spawn(llm_driver(
-            Arc::new(Mutex::new(s)),
+            Arc::clone(&state),
             Arc::new(Capture(Arc::default())),
             LlmScheduler::new(1, Duration::from_secs(5)),
             config,
         ));
         let delivery = tokio::time::timeout(Duration::from_secs(6), async {
+            let mut stops = Vec::new();
             while let Some(cmd) = rx.recv().await {
-                if let ClientMessage::DeliverInnMeal { guest_id, order_id } = cmd {
-                    return (guest_id, order_id);
+                match cmd {
+                    ClientMessage::PlayerMoveGoal {
+                        request_id, x, z, ..
+                    } => {
+                        stops.push((x, z));
+                        state.lock().await.push_event(progress_at(
+                            request_id,
+                            x,
+                            z,
+                            MoveStatus::Arrived,
+                        ));
+                    }
+                    ClientMessage::DeliverInnMeal { guest_id, order_id } => {
+                        assert_eq!(stops, [(-1446.5, 4745.5), (-1443.9, 4748.9)]);
+                        return (guest_id, order_id);
+                    }
+                    _ => {}
                 }
             }
             panic!("maid disconnected")

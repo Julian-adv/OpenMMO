@@ -19,28 +19,26 @@ pub(super) fn beside(spot: &MaidSpot, gap: f32, label: &str) -> ScheduleEntry {
     }
 }
 
+pub(super) fn soup_pot(post: &MaidPosting) -> Option<ScheduleEntry> {
+    let pot = post.pot.as_ref()?;
+    Some(beside(
+        pot,
+        0.9,
+        &format!("waiting by the soup pot at {}", post.estate_name),
+    ))
+}
+
 /// Stand by the soup pot day and night; without one, by the first aid cot.
 pub(super) fn schedule(post: &MaidPosting) -> Vec<ScheduleEntry> {
-    let Some(entry) = post
-        .pot
-        .as_ref()
-        .map(|pot| {
+    let Some(entry) = soup_pot(post).or_else(|| {
+        post.cots.first().map(|cot| {
             beside(
-                pot,
-                0.9,
-                &format!("waiting by the soup pot at {}", post.estate_name),
+                cot,
+                1.0,
+                &format!("waiting by the aid cots at {}", post.estate_name),
             )
         })
-        .or_else(|| {
-            post.cots.first().map(|cot| {
-                beside(
-                    cot,
-                    1.0,
-                    &format!("waiting by the aid cots at {}", post.estate_name),
-                )
-            })
-        })
-    else {
+    }) else {
         return Vec::new();
     };
     let mut entries: Vec<ScheduleEntry> = ["day", "night"]

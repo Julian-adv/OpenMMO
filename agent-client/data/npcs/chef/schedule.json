@@ -1,7 +1,7 @@
 {
   "schedule": [
     {
-      "at": "day",
+      "at": "05:00-23:00",
       "pos": [
         -1452.3,
         1.3,
@@ -12,15 +12,17 @@
       "label": "cooking and settling bills on the inn's ground floor"
     },
     {
-      "at": "night",
+      "at": "23:00-05:00",
       "pos": [
-        -1452.3,
-        1.3,
-        4748.7
+        -1443.6,
+        1.316,
+        4746.5
       ],
-      "rotation": 0.0,
+      "rotation": 90.0,
       "floor_level": 0,
-      "label": "cooking and settling bills on the inn's ground floor"
+      "label": "sleeping in the bedroom behind the inn kitchen",
+      "action": "bed",
+      "object_id": 185
     }
   ]
 }

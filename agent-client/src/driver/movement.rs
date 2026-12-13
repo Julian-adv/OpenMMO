@@ -971,6 +971,24 @@ mod tests {
     }
 
     #[test]
+    fn brigid_sleeps_in_her_bed_from_eleven_to_five() {
+        let schedule = npc_schedule(include_str!("../../data/npcs/chef/schedule.json"));
+        for (hour, minute, asleep) in [
+            (22, 59, false),
+            (23, 0, true),
+            (0, 0, true),
+            (4, 59, true),
+            (5, 0, false),
+        ] {
+            let (index, _) =
+                resolve_active_schedule(&schedule, None, Some(hour), Some(minute), None);
+            let entry = &schedule[index.unwrap()];
+            assert_eq!(entry.is_sleeping(), asleep);
+            assert_eq!(entry.object_id, asleep.then_some(185));
+        }
+    }
+
+    #[test]
     fn ysolde_patrol_yields_to_campfire_and_sleep_across_midnight() {
         let schedule = npc_schedule(include_str!("../../data/npcs/ysolde/schedule.json"));
         for (hour, minute, index, recurring) in [

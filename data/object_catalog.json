@@ -307,6 +307,36 @@
     "solid": true
   },
   {
+    "id": "bread",
+    "name": "Bread",
+    "model": "objects/bread.glb"
+  },
+  {
+    "id": "cheese_wedge",
+    "name": "Cheese Wedge",
+    "model": "objects/cheese_wedge.glb"
+  },
+  {
+    "id": "apple",
+    "name": "Apple",
+    "model": "objects/apple.glb"
+  },
+  {
+    "id": "empty_plate",
+    "name": "Empty Plate",
+    "model": "objects/empty_plate.glb"
+  },
+  {
+    "id": "inn_soup",
+    "name": "Inn Soup",
+    "model": "objects/inn_soup.glb"
+  },
+  {
+    "id": "beer",
+    "name": "Beer Mug",
+    "model": "objects/beer.glb"
+  },
+  {
     "id": "wooden_fence",
     "name": "Wooden Fence",
     "model": "objects/wooden_fence.glb",

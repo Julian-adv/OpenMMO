@@ -57,6 +57,24 @@ pub(crate) fn test_state() -> (SharedState, mpsc::Receiver<ClientMessage>) {
     (state, rx)
 }
 
+pub(crate) fn progress_at(
+    request_id: u32,
+    x: f32,
+    z: f32,
+    status: onlinerpg_shared::messages::MoveStatus,
+) -> ServerMessage {
+    ServerMessage::PlayerMoveProgress {
+        request_id,
+        server_time_ms: 1,
+        position: p(x, 1.3, z),
+        rotation: 0.0,
+        floor_level: 0,
+        next_waypoint: 1,
+        speed: 0.0,
+        status,
+    }
+}
+
 pub(crate) fn p(x: f32, y: f32, z: f32) -> Position {
     Position { x, y, z }
 }

@@ -89,7 +89,7 @@ static TOWN_PLACES: &[TownPlace] = &[
         z: 4748.7,
         entrance: Some((-1454.5, 4751.5)),
         floor: 0,
-        hours: "24h",
+        hours: "05:00-23:00",
         aliases: &[
             "Kitchen",
             "Cook",
