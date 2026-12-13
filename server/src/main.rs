@@ -936,6 +936,7 @@ async fn main() -> ExitCode {
             let game_state = Arc::clone(&game_state_for_hunger);
             let count = hunger_tick_count;
             async move {
+                game_state.tick_inn_bills().await;
                 game_state.tick_grills().await;
                 game_state.tick_mining().await;
                 game_state.tick_battle_hymns().await;

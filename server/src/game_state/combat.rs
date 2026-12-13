@@ -1634,10 +1634,11 @@ impl super::GameState {
     async fn grant_monster_kill_xp(&self, recipients: &[(PlayerId, u32)], monster_id: &str) {
         // Read-modify-write under one lock: a member can receive two kills'
         // shares concurrently, and a split read/write would lose one.
+        let recipients = self.boost_kill_xp(recipients).await;
         let mut grants = Vec::with_capacity(recipients.len());
         {
             let mut map = self.player_characters.write().await;
-            for &(player_id, xp_amount) in recipients {
+            for &(player_id, xp_amount) in &recipients {
                 if let Some(entry) = map.get_mut(&player_id) {
                     let old_xp = entry.0;
                     entry.0 += u64::from(xp_amount);

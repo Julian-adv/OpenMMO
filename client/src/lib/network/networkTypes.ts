@@ -475,6 +475,7 @@ export type ClientMessage =
     }
   | { WatchRackSettle: { object_id: number } }
   | 'WatchShiftQuit'
+  | { PayInnBill: { npc_player_id: number } }
   | { MaidDeskVisit: { npc_player_id: number } }
   | { MaidApply: { npc_player_id: number; intro: string } }
   | 'MaidWithdraw'

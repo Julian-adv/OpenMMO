@@ -602,5 +602,7 @@
   "defense_purse_3.name": "上级守护钱袋",
   "defense_purse_3.description": "守住领地防卫战所得的钱币。使用后存入钱包。",
   "defense_purse_4.name": "顶级守护钱袋",
-  "defense_purse_4.description": "守住领地防卫战所得的钱币。使用后存入钱包。"
+  "defense_purse_4.description": "守住领地防卫战所得的钱币。使用后存入钱包。",
+  "sages_banquet.name": "贤者套餐",
+  "sages_banquet.description": "在旅馆餐桌旁向女仆点餐。一小时内击杀怪物的经验值提高5%。餐后向布里吉德支付0.5金币。"
 }

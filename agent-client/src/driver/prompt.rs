@@ -1285,12 +1285,16 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
             };
             Some(line)
         }
-        ServerMessage::DebuffUpdate { debuffs } => Some(if debuffs.is_empty() {
-            "[Debuff] You are free of ailments.".to_string()
-        } else {
-            let list: Vec<String> = debuffs
+        ServerMessage::DebuffUpdate { debuffs } => {
+            let (meals, ailments): (Vec<_>, Vec<_>) = debuffs
                 .iter()
-                .map(|d| match d.id.as_str() {
+                .partition(|d| d.id == "meal_insight");
+            let mut lines = vec![if ailments.is_empty() {
+                "[Debuff] You are free of ailments.".to_string()
+            } else {
+                let list: Vec<String> = ailments
+                    .iter()
+                    .map(|d| match d.id.as_str() {
                     "food_poisoning" => format!(
                         "food poisoning for {} more minutes (heavy penalties — cooked food next time)",
                         d.remaining_ms.div_ceil(60_000)
@@ -1299,11 +1303,18 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                         "bleeding for {} more seconds (losing HP each second, no natural healing)",
                         d.remaining_ms.div_ceil(1_000)
                     ),
-                    other => format!("{other} for {} more seconds", d.remaining_ms.div_ceil(1_000)),
-                })
-                .collect();
-            format!("[Debuff] Afflicted: {}.", list.join("; "))
-        }),
+                        other => {
+                            format!("{other} for {} more seconds", d.remaining_ms.div_ceil(1_000))
+                        }
+                    })
+                    .collect();
+                format!("[Debuff] Afflicted: {}.", list.join("; "))
+            }];
+            lines.extend(meals.iter().map(|d| {
+                format!("[Buff] Sage's Insight: 5% more XP from kills for {} more minutes.", d.remaining_ms.div_ceil(60_000))
+            }));
+            Some(lines.join("\n"))
+        }
         ServerMessage::GrillEnded {
             grilled_item_def_id,
         } => Some(match grilled_item_def_id {

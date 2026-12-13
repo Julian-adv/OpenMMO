@@ -3,6 +3,7 @@
   import { skillTooltip } from '../actions/skillTooltip'
   import { formatRemaining } from '../data/debuffPresentation'
   import { visibleAbilityBuffs } from '../stores/abilityStore'
+  import { visibleMealBuffs } from '../stores/debuffStore'
   import {
     SOUP_EAT_WINDOW_MS,
     soupMsLeft,
@@ -31,6 +32,22 @@
   >
     <img src={buff.icon} alt="" width="20" height="20" />
     <span>{time}</span>
+  </button>
+{/each}
+
+{#each $visibleMealBuffs as meal (meal.id)}
+  <button
+    class="buff-badge meal"
+    aria-label={$t('status.openBuff', {
+      name: meal.label,
+      description: meal.note,
+      time: meal.remaining,
+    })}
+    use:skillTooltip={{ name: meal.label, description: meal.note }}
+    onclick={openStatus}
+  >
+    <span class="soup" aria-hidden="true">{meal.icon}</span>
+    <span>{meal.remaining}</span>
   </button>
 {/each}
 

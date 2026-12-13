@@ -184,6 +184,7 @@ maid_soup,Hearty Soup,A hot bowl an estate maid ladles from the soup pot for tho
 chicken_curry,Chicken Curry,A plate of chicken curry over rice with carrots and greens. Served at the inn table.,0.8,,true,objects/chicken_rice.png,objects/chicken_rice.glb,food,,,,80,,,,,,,,true,700,,,,,,,,,,,,,,
 fried_rice,Fried Rice,A heaped plate of fried rice with chicken and vegetables. Served at the inn table.,0.8,,true,objects/chicken_rice.png,objects/chicken_rice.glb,food,,,,70,,,,,,,,true,650,,,,,,,,,,,,,,
 vegetable_rice,Vegetable Rice,A plate of rice with steamed carrots and broccoli. Served at the inn table.,0.7,,true,objects/chicken_rice.png,objects/chicken_rice.glb,food,,,,50,,,,,,,,true,550,,,,,,,,,,,,,,
+sages_banquet,Sage's Banquet,Order from a maid at an inn table. Gain 5% more monster kill XP for one hour. Pay Brigid 0.5 gold after eating.,0,,false,objects/chicken_rice.png,objects/chicken_rice.glb,food,,,,5000,,,,,,,,true,300,,,meal_insight,true,,,,,,,,,,
 beer,Beer,A wooden tankard of foamy ale from the inn's cask. Served at the inn table.,0.6,,true,objects/beer.png,objects/beer.glb,drink,,,,20,,,,,,,,true,100,,,,,,,1,,,,,,,
 wine,Wine,A bronze chalice of dark red wine. Served at the inn table.,0.4,,true,objects/wine.png,objects/wine.glb,drink,,,,60,,,,,,,,true,120,,,,,,,2,,,,,,,
 grilled_minnow,Grilled Minnow,A tiny fish crisped whole over a campfire.,0.2,,true,objects/grilled_minnow.png,,food,,,,10,,,,,,,,true,90,,,,,,,,,,,,,,

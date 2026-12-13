@@ -2,7 +2,8 @@ import {
   showAnnouncement,
   showOperatorNotice,
 } from '../../stores/announcementStore'
-import { translate } from '../../i18n'
+import { translate, translateServerMessage } from '../../i18n'
+import { npcNameById } from '../../data/traderDefs'
 import { isCoinPileJackpot } from '../coinPileJackpot'
 import { handleAltarStatus } from '../altarMessages'
 import {
@@ -145,6 +146,20 @@ export const socialHandlers: HandlerMap = {
     addChatMessage(familyChatEntry(data.from, data.message))
   },
   SystemMessage(data) {
+    const code = data.localization?.code
+    if (code === 'server.innDue' || code === 'server.innBill') {
+      const chef = npcNameById('chef')
+      const line = translateServerMessage(data)
+      for (const [id, player] of getGameState().otherPlayers) {
+        if (player.isOfficialNpc && player.name === chef) {
+          addChatBubble(id, line)
+          logSpokenLine(id, line)
+          return
+        }
+      }
+      addSystemMessage(chef ? `${chef}: ${line}` : line)
+      return
+    }
     if (isCoinPileJackpot(data.localization)) playPropSound('coinJackpot')
     addSystemMessage(data.message, {
       localization: data.localization,

@@ -18,6 +18,7 @@ people = [
   { name="Wick", ko="위크", role="Night stall merchant", detail="He serves travellers after Rica closes the general store." },
   { name="Miriel", ko="미리엘", role="Inn maid", detail="She serves meals at the inn and brings hearty soup to recovering guests." },
   { name="Cocoly", ko="코콜리", role="Inn maid", detail="She works alongside Miriel serving meals and tending to guests at the inn." },
+  { name="Brigid", ko="브리지드", role="Inn cook", detail="She prepares Sage's Banquet and collects payment after the meal." },
   { name="Signe", ko="시그네", role="Bard in the town square", detail="She left a coastal village with a mandolin and played her way across Valdran." },
   { name="Aldwin", ko="알드윈", role="Land registrar", detail="He handles estate registration and directs builders to Rowan." },
   { name="Rowan", ko="로완", role="Estate architect", detail="He supplies landscaping materials and house scrolls based on Aldermark buildings." },

@@ -14,8 +14,7 @@ export interface ActiveDebuff {
 
 export const activeDebuffs = writable<ActiveDebuff[]>([])
 
-/** Tick once a second while debuffs are active. */
-export const visibleDebuffs = derived<
+const presentedEffects = derived<
   [typeof activeDebuffs, typeof locale],
   PresentedDebuff[]
 >(
@@ -39,6 +38,15 @@ export const visibleDebuffs = derived<
     return () => clearInterval(timer)
   },
   []
+)
+
+export const visibleDebuffs = derived(presentedEffects, ($effects) =>
+  $effects.filter((effect) => !effect.buff)
+)
+
+/** The running buff dish, if any (doc/BUFF_FOOD.md). */
+export const visibleMealBuffs = derived(presentedEffects, ($effects) =>
+  $effects.filter((effect) => effect.buff)
 )
 
 export function resetDebuffStore() {

@@ -7,6 +7,8 @@ export interface DebuffPresentation {
   note: string
   applied: string
   expired: string
+  /** A beneficial effect (buff dish), shown with the buffs. */
+  buff: boolean
 }
 
 export interface PresentedDebuff extends DebuffPresentation {
@@ -22,6 +24,7 @@ const DEFS: Record<
     durationSecs?: number
     armorWeightMult?: number
     staggerM?: number
+    buff?: boolean
   }
 > = debuffsJson
 
@@ -119,6 +122,14 @@ const PRESENTATION: Record<
     applied: 'Crystal creeps over you and you turn to stone!',
     expired: 'The stone cracks away and you can move again.',
   },
+  meal_insight: {
+    labelKey: 'debuff.meal_insight.name',
+    noteKey: 'debuff.meal_insight.note',
+    icon: '📖',
+    applied:
+      'The meal settles well — every kill teaches you more for the next hour.',
+    expired: 'The meal wears off.',
+  },
 }
 
 export function debuffPresentation(
@@ -135,6 +146,7 @@ export function debuffPresentation(
     note: presentation ? translate(presentation.noteKey, {}, language) : '',
     applied: presentation?.applied ?? `You are afflicted: ${label}.`,
     expired: presentation?.expired ?? `${label} wears off.`,
+    buff: DEFS[id]?.buff === true,
   }
 }
 

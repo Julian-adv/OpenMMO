@@ -283,6 +283,17 @@ pub(super) async fn try_handle(
                 }
             }
         }
+        AgentAction::PayInnBill => {
+            if let Some((npc_player_id, _)) = reach_merchant(state, action).await {
+                let mut s = state.lock().await;
+                send_or_log(
+                    &mut s,
+                    onlinerpg_shared::ClientMessage::PayInnBill { npc_player_id },
+                    "pay inn bill",
+                )
+                .await;
+            }
+        }
         AgentAction::EatMeal { meal_id } => {
             let resolved = {
                 let mut s = state.lock().await;

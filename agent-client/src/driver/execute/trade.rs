@@ -419,6 +419,7 @@ pub(super) async fn reach_merchant(
     action: &AgentAction,
 ) -> Option<(onlinerpg_shared::PlayerId, String)> {
     let (tag, merchant, sprint) = match action {
+        AgentAction::PayInnBill => ("InnBill", Some("Brigid"), None),
         AgentAction::Buy {
             merchant, sprint, ..
         } => ("BuyFailed", merchant.as_deref(), *sprint),

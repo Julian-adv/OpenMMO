@@ -261,6 +261,7 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::BreakProp { .. }
         | AgentAction::Sit { .. }
         | AgentAction::Stand
+        | AgentAction::PayInnBill
         | AgentAction::EatMeal { .. }
         | AgentAction::OpenBoard { .. }
         | AgentAction::ReadPost { .. }

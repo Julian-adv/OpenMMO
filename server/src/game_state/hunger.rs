@@ -19,6 +19,8 @@ use tokio::time::Instant;
 
 pub(crate) struct HungerData {
     pub satiation: u32,
+    pub inn_bill: i64,
+    pub(super) inn_visit: super::inn_bill::InnVisit,
     pub debuffs: Vec<super::debuff::ActiveDebuff>,
     pub rain_exposure_secs: f32,
     pub cold_exposure_secs: f32,
@@ -63,6 +65,15 @@ pub(super) fn satiation_for_save(
         .unwrap_or(onlinerpg_shared::hunger::SATIATION_START)
 }
 
+pub(super) fn lasting_buff_for_save(
+    hunger: &std::collections::HashMap<PlayerId, HungerData>,
+    player_id: &PlayerId,
+) -> Option<(String, u32)> {
+    hunger
+        .get(player_id)
+        .and_then(|d| d.lasting_for_save(Instant::now()))
+}
+
 pub(crate) fn hunger_update_msg(satiation: u32, debuff_mults: (f32, f32, f32)) -> ServerMessage {
     let (move_mult, attack_mult, carry_mult) = effective_multipliers(satiation, debuff_mults);
     ServerMessage::HungerUpdate {
@@ -88,6 +99,8 @@ impl super::GameState {
             *player_id,
             HungerData {
                 satiation,
+                inn_bill: 0,
+                inn_visit: super::inn_bill::InnVisit::Outside,
                 debuffs: Vec::new(),
                 rain_exposure_secs: 0.0,
                 cold_exposure_secs: 0.0,
@@ -179,6 +192,22 @@ impl super::GameState {
         hunger
             .get(player_id)
             .map_or(0, |data| data.debuff_hit_mod(Instant::now()))
+    }
+
+    /// Kill XP after the recipient's own `xpMult` buffs.
+    pub(super) async fn boost_kill_xp(
+        &self,
+        recipients: &[(PlayerId, u32)],
+    ) -> Vec<(PlayerId, u32)> {
+        let now = Instant::now();
+        let hunger = self.hunger.read().await;
+        recipients
+            .iter()
+            .map(|&(pid, xp)| {
+                let mult = hunger.get(&pid).map_or(1.0, |d| d.xp_mult(now));
+                (pid, onlinerpg_shared::xp::boosted_xp(xp, mult))
+            })
+            .collect()
     }
 
     /// Weak and `blocksRegen`-debuffed players never regen; Hungry players

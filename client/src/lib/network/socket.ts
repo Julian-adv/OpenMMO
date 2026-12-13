@@ -1151,6 +1151,10 @@ class NetworkManager {
     this.sendMessage({ ImpoundReclaim: { npc_player_id: npcPlayerId } })
   }
 
+  sendPayInnBill(npcPlayerId: number) {
+    this.sendMessage({ PayInnBill: { npc_player_id: npcPlayerId } })
+  }
+
   sendMaidDeskVisit(npcPlayerId: number) {
     this.sendMessage({ MaidDeskVisit: { npc_player_id: npcPlayerId } })
   }

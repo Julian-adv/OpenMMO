@@ -359,7 +359,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v201: `PartyMember.level`.
 /// v202: `PlayerAttacked.effective` for weapon weakness bonus hits.
 /// v203: FishingCasted includes the angler position and Escaped carries a reason.
-pub const PROTOCOL_VERSION: u32 = 203;
+/// v204: PayInnBill settles table service with the inn cook.
+pub const PROTOCOL_VERSION: u32 = 204;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

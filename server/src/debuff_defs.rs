@@ -45,6 +45,13 @@ pub struct DebuffDef {
     /// Dice rolled for damage once as it runs out.
     #[serde(rename = "endDamage", default)]
     pub end_damage: Option<String>,
+    /// Multiplier on monster-kill XP.
+    #[serde(rename = "xpMult", default = "one")]
+    pub xp_mult: f32,
+    /// Survives death and logout; the remaining time is saved with the
+    /// character (doc/BUFF_FOOD.md).
+    #[serde(default)]
+    pub lasting: bool,
 }
 
 static DEFS: LazyLock<HashMap<String, DebuffDef>> = LazyLock::new(|| {
@@ -67,6 +74,15 @@ pub fn assert_debuff_exists(id: &str, referrer: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sages_insight_lasts_an_hour() {
+        let meal = debuff_def("meal_insight").unwrap();
+        assert_eq!((meal.chance, meal.duration_secs), (100, 3600));
+        assert!(meal.lasting && meal.dps == 0 && !meal.blocks_regen);
+        assert_eq!(meal.xp_mult, 1.05);
+        assert!(!debuff_def("wet").unwrap().lasting);
+    }
 
     #[test]
     fn the_shipped_debuffs_parse_with_defaults() {

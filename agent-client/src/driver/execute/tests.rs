@@ -1488,6 +1488,26 @@ async fn maid_hire_resolves_roster_name_and_shift() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn pay_inn_bill_targets_brigid() {
+    use onlinerpg_shared::{ClientMessage, PlayerId};
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0., 0.);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let mut chef = test_player(1., 0.);
+    chef.id = PlayerId::from(9);
+    chef.name = "Brigid".into();
+    chef.is_official_npc = true;
+    s.nearby_players.insert(chef.id, chef);
+    let state = Arc::new(Mutex::new(s));
+    let response = serde_json::json!({"actions":[{"type":"pay_inn_bill"}]}).to_string();
+    handle_response(&state, &response, &None, &None, false).await;
+    assert!(
+        matches!(rx.try_recv(),Ok(ClientMessage::PayInnBill{npc_player_id}) if npc_player_id==PlayerId::from(9))
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn eat_meal_picks_served_plate_and_sends_eat_meal() {
     use onlinerpg_shared::meal::Meal;
     use onlinerpg_shared::ClientMessage;
