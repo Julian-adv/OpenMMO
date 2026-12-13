@@ -11,6 +11,7 @@ import {
   parseModularHandProfile,
   modularSwordTracks,
   poseModularSword,
+  prepareCharacterPart,
   showModularOutfit,
   skinnedParts,
   type ModularHandProfile,
@@ -51,6 +52,22 @@ const profile: ModularHandProfile = {
   iron_sword: { position: [0, 0.05, -0.03], quaternion: [0, 0, 0, 1] },
   finger_pose_sources: { walk: { RightHandPinky1: 'RightHandRing1' } },
 }
+
+it('culls character parts outside a shadow face while allowing animated poses', () => {
+  const { root, mesh } = rig()
+  prepareCharacterPart(mesh)
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 25)
+  const face = new THREE.Frustum().setFromProjectionMatrix(
+    camera.projectionMatrix
+  )
+  expect(mesh.frustumCulled).toBe(true)
+  root.position.set(6, 0, -5)
+  root.updateMatrixWorld(true)
+  expect(face.intersectsObject(mesh)).toBe(true)
+  root.position.set(0, 0, 5)
+  root.updateMatrixWorld(true)
+  expect(face.intersectsObject(mesh)).toBe(false)
+})
 
 describe('modular outfit coverage', () => {
   it('restores shorts independently for characters sharing the skin material', () => {

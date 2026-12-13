@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { normalWorld, positionWorld } from 'three/tsl'
 import { CrowFlight } from './crowFlight'
 import { loadGLB } from './gltfCache'
 import { PetModel, PET_MODELS } from './petModel'
@@ -11,6 +12,8 @@ const MAX_SPEED = 9
 const FETCH_SPEED = 11
 const FETCH_TIMEOUT = 1.6
 const SIDE_OFFSET = 0.55
+// Avoid self-shadowing on the coat.
+const coatShadowPosition = positionWorld.add(normalWorld.mul(0.025))
 
 function ignoreRaycast() {}
 
@@ -109,6 +112,12 @@ export class PetCompanion {
         )
       object.castShadow = true
       object.receiveShadow = !!this.model
+      if (!this.model || this.crow) return
+      const materials = Array.isArray(object.material)
+        ? object.material
+        : [object.material]
+      for (const material of materials)
+        material.receivedShadowPositionNode = coatShadowPosition
     })
   }
 

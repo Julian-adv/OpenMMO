@@ -469,12 +469,9 @@ function setGeometry(mesh: THREE.SkinnedMesh, geometry: THREE.BufferGeometry) {
   mesh.geometry = geometry
   // Pipelines are keyed by attribute names; rebuild only when they change.
   if (Object.keys(geometry.attributes).join() !== layout) mesh.dispose()
-  const bounds: {
-    boundingBox: THREE.Box3 | null
-    boundingSphere: THREE.Sphere | null
-  } = mesh
+  // Outfit cuts stay inside the full character sphere.
+  const bounds: { boundingBox: THREE.Box3 | null } = mesh
   bounds.boundingBox = null
-  bounds.boundingSphere = null
 }
 
 export function trimModularClothing(

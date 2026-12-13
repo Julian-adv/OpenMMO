@@ -55,15 +55,12 @@ function visibleRaycast(
     THREE.SkinnedMesh.prototype.raycast.call(this, raycaster, hits)
 }
 
-/** Character parts are never frustum culled, so three would skin every vertex
- *  to find their bounds when first picked. Give them padded bind-pose bounds,
- *  and let hidden outfit parts skip picking. */
+// Keep animated parts together when culling each shadow cube face.
+const characterBounds = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2.25)
+
 export function prepareCharacterPart(mesh: THREE.SkinnedMesh) {
-  mesh.frustumCulled = false
-  const geometry = mesh.geometry
-  if (!geometry.boundingSphere) geometry.computeBoundingSphere()
-  mesh.boundingSphere = geometry.boundingSphere!.clone()
-  mesh.boundingSphere.radius *= 1.5
+  mesh.frustumCulled = true
+  mesh.boundingSphere = characterBounds.clone()
   mesh.raycast = visibleRaycast
 }
 

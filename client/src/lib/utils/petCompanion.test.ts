@@ -41,6 +41,28 @@ describe('pet companion', () => {
     }
   })
 
+  for (const kind of GROUND_KINDS) {
+    it.skipIf(!hasModel(kind))(
+      `${kind} uses default shadow sides and receives shadows`,
+      async () => {
+        const pet = new PetCompanion(kind)
+        await pet.ready
+        const meshes = pet.root.getObjectsByProperty('isMesh', true)
+        expect(meshes.length).toBeGreaterThan(0)
+        for (const mesh of meshes) {
+          expect(mesh.castShadow).toBe(true)
+          expect(mesh.receiveShadow).toBe(true)
+          if (!(mesh instanceof THREE.Mesh)) continue
+          for (const material of [mesh.material].flat()) {
+            expect(material.shadowSide).toBeNull()
+            expect(material.receivedShadowPositionNode?.isNode).toBe(true)
+          }
+        }
+        pet.dispose()
+      }
+    )
+  }
+
   it('appears at its rest point behind the owner', () => {
     const pet = new PetCompanion('puppy')
     const owner = new THREE.Vector3(10, 2, 10)

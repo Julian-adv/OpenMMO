@@ -1,7 +1,11 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { clipSkinnedGeometry, trimModularClothing } from './modularClothing'
-import { DEFAULT_MODULAR_OUTFIT, showModularOutfit } from './modularCharacter'
+import {
+  DEFAULT_MODULAR_OUTFIT,
+  prepareCharacterPart,
+  showModularOutfit,
+} from './modularCharacter'
 import { cavemanBootCuff, cavemanBootRim } from './cavemanBootCuff'
 
 it('disposes unchanged underwear geometry once', () => {
@@ -63,6 +67,8 @@ it('rebuilds render bindings when a clothing variant removes or restores tangent
   source.computeVertexNormals()
   source.computeTangents()
   const mesh = new THREE.SkinnedMesh(source, new THREE.MeshStandardMaterial())
+  prepareCharacterPart(mesh)
+  const bounds = mesh.boundingSphere
   const other = new THREE.SkinnedMesh(source, mesh.material)
   const releaseBindings = vi.fn()
   const releaseOtherBindings = vi.fn()
@@ -74,12 +80,14 @@ it('rebuilds render bindings when a clothing variant removes or restores tangent
   mesh.material.addEventListener('dispose', disposeMaterial)
 
   trimModularClothing(mesh, 'priest_fur')
+  expect(mesh.boundingSphere).toBe(bounds)
   expect(mesh.geometry.hasAttribute('tangent')).toBe(false)
   expect(releaseBindings).toHaveBeenCalledTimes(1)
   trimModularClothing(mesh, 'priest_fur')
   expect(releaseBindings).toHaveBeenCalledTimes(1)
 
   trimModularClothing(mesh)
+  expect(mesh.boundingSphere).toBe(bounds)
   expect(mesh.geometry).toBe(source)
   expect(mesh.geometry.hasAttribute('tangent')).toBe(true)
   expect(releaseBindings).toHaveBeenCalledTimes(2)
