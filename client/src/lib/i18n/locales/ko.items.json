@@ -602,5 +602,7 @@
   "defense_purse_3.name": "상급 수호의 돈주머니",
   "defense_purse_3.description": "영지 수호전을 지켜낸 몫의 동전. 쓰면 지갑에 들어갑니다.",
   "defense_purse_4.name": "최상급 수호의 돈주머니",
-  "defense_purse_4.description": "영지 수호전을 지켜낸 몫의 동전. 쓰면 지갑에 들어갑니다."
+  "defense_purse_4.description": "영지 수호전을 지켜낸 몫의 동전. 쓰면 지갑에 들어갑니다.",
+  "sages_banquet.name": "현자의 정식",
+  "sages_banquet.description": "여관 식탁에서 메이드에게 주문하세요. 한 시간 동안 몬스터 처치 경험치가 5% 증가합니다. 식사 후 브리지드에게 0.5골드를 내세요."
 }

@@ -890,19 +890,26 @@ pub fn snap_goal_into_floor(
     nearest.map_or((x, z), |(_, p)| p)
 }
 
+impl RuntimePassability {
+    pub fn contains_building_floor(&self, x: f32, z: f32, floor_level: u8) -> bool {
+        self.is_ground
+            && x >= self.min_x
+            && x <= self.max_x
+            && z >= self.min_z
+            && z <= self.max_z
+            && self.floors.iter().any(|floor| {
+                floor.floor_level == floor_level
+                    && grid_world_bounds(self, floor).contains(x, z, 0.0)
+            })
+    }
+}
+
 /// Whether a building storey covers the point. Furniture, fences and a
 /// dungeon's surface shell are collision hulls, not floors.
 pub fn is_on_building_floor(cache: &PassabilityCache, x: f32, z: f32, floor_level: u8) -> bool {
-    cache.values().any(|rp| {
-        rp.is_ground
-            && x >= rp.min_x
-            && x <= rp.max_x
-            && z >= rp.min_z
-            && z <= rp.max_z
-            && rp.floors.iter().any(|floor| {
-                floor.floor_level == floor_level && grid_world_bounds(rp, floor).contains(x, z, 0.0)
-            })
-    })
+    cache
+        .values()
+        .any(|rp| rp.contains_building_floor(x, z, floor_level))
 }
 
 /// Get the yBase for a given floor level at a world position.

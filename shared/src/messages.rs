@@ -1623,6 +1623,9 @@ pub enum ClientMessage {
         contract_id: i64,
         stance: crate::mercenary::MercenaryStance,
     },
+    PayInnBill {
+        npc_player_id: PlayerId,
+    },
 }
 
 impl ClientMessage {

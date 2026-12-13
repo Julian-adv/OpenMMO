@@ -33,6 +33,8 @@ pub struct ItemDef {
     pub world_model: Option<String>,
     #[serde(default)]
     pub nutrition: Option<u32>,
+    #[serde(rename = "useDebuff", default)]
+    pub use_debuff: Option<String>,
     #[serde(rename = "grillsInto", default)]
     pub grills_into: Option<String>,
     #[serde(default)]
@@ -94,11 +96,13 @@ impl ItemDef {
     }
 
     /// Food an inn maid can set on a table (the server's `meal::is_servable`).
-    pub fn is_dish(&self) -> bool {
+    pub fn is_dish(&self, id: &str) -> bool {
         onlinerpg_shared::meal::is_servable(
+            id,
             self.category.as_deref(),
             self.world_model.as_deref(),
             self.nutrition,
+            self.use_debuff.as_deref(),
         )
     }
 
@@ -156,7 +160,7 @@ pub fn get(item_def_id: &str) -> Option<&'static ItemDef> {
 pub fn dish_ids() -> Vec<&'static str> {
     let mut ids: Vec<&str> = defs()
         .iter()
-        .filter(|(_, d)| d.is_dish())
+        .filter(|(id, d)| d.is_dish(id))
         .map(|(id, _)| id.as_str())
         .collect();
     ids.sort_unstable();
@@ -169,6 +173,9 @@ pub fn menu_line() -> String {
 
 /// The dish id an LLM named — by id or display name — among servable food.
 pub fn resolve_dish(asked: &str) -> Option<&'static str> {
+    if asked.trim() == "현자의 정식" {
+        return Some(onlinerpg_shared::meal::SAGES_BANQUET);
+    }
     resolve_named(&dish_ids(), asked)
 }
 
@@ -198,6 +205,14 @@ pub fn resolve_named<'a>(candidates: &[&'a str], asked: &str) -> Option<&'a str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn banquet_orders_resolve_in_both_languages() {
+        for name in ["현자의 정식", "Sage's Banquet", "sages_banquet"] {
+            assert_eq!(resolve_dish(name), Some("sages_banquet"));
+        }
+        assert!(menu_line().contains("sages_banquet"));
+    }
 
     #[test]
     fn torch_is_off_hand_gear_not_a_consumable() {

@@ -710,6 +710,7 @@ async fn handle_client_message(
         | ClientMessage::WatchRackMove { .. }
         | ClientMessage::WatchRackSettle { .. }
         | ClientMessage::OfferMaidDesk { .. }
+        | ClientMessage::PayInnBill { .. }
         | ClientMessage::MaidDeskVisit { .. }
         | ClientMessage::MaidApply { .. }
         | ClientMessage::MaidWithdraw
@@ -1718,6 +1719,11 @@ async fn handle_item_and_duty_message(
                 game_state
                     .offer_maid_desk(id, &target_player_id, auth_service)
                     .await;
+            }
+        }
+        ClientMessage::PayInnBill { npc_player_id } => {
+            if let Some(id) = &state.player_id {
+                game_state.pay_inn_bill(id, &npc_player_id).await;
             }
         }
         ClientMessage::MaidDeskVisit { npc_player_id } => {

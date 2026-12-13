@@ -1651,6 +1651,9 @@ impl super::GameState {
             (def_id, p.position, p.floor_level)
         };
 
+        if def_id == onlinerpg_shared::meal::SAGES_BANQUET {
+            return;
+        }
         if raw_fish
             && self
                 .try_start_grill(player_id, instance_id, &def_id, &position, floor_level)

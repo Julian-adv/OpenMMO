@@ -867,6 +867,8 @@ fn satiation_survives_a_save_and_reload() {
         dungeon_epoch: None,
         gold: 0,
         satiation: 123,
+        inn_bill: 5000,
+        lasting_buff: Some(("meal_insight".to_string(), 1800)),
         active_ammo: None,
         xp_recovery: Default::default(),
     };
@@ -874,4 +876,9 @@ fn satiation_survives_a_save_and_reload() {
 
     let reloaded = auth.get_character_for_account(&account, record.id).unwrap();
     assert_eq!(reloaded.satiation, 123);
+    assert_eq!(reloaded.inn_bill, 5000);
+    assert_eq!(
+        reloaded.lasting_buff,
+        Some(("meal_insight".to_string(), 1800))
+    );
 }

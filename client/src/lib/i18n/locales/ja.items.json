@@ -602,5 +602,7 @@
   "defense_purse_3.name": "上級守りの財布",
   "defense_purse_3.description": "領地防衛を守り抜いた分け前の硬貨。使うと所持金に入ります。",
   "defense_purse_4.name": "最上級守りの財布",
-  "defense_purse_4.description": "領地防衛を守り抜いた分け前の硬貨。使うと所持金に入ります。"
+  "defense_purse_4.description": "領地防衛を守り抜いた分け前の硬貨。使うと所持金に入ります。",
+  "sages_banquet.name": "賢者の定食",
+  "sages_banquet.description": "宿屋のテーブルでメイドに注文します。1時間モンスター討伐経験値が5%増加します。食後にブリジッドに0.5ゴールドお支払いください。"
 }

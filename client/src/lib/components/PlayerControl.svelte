@@ -11,7 +11,7 @@
   import { translate } from '../i18n'
   import { onDestroy, onMount } from 'svelte'
   import { GUARD_CAPTAIN, openImpound } from '../stores/impoundStore'
-  import { isMaidManager } from '../data/traderDefs'
+  import { isMaidManager, npcNameById } from '../data/traderDefs'
   import { BLESSER } from '../stores/bookmarkStore'
   import {
     followTarget,
@@ -1819,6 +1819,12 @@
     )
   }
 
+  function payInnBill(intent: Extract<ClickIntent, { type: 'interact_npc' }>) {
+    approachAndAct({ position: intent.position, ...NPC_TRADE_APPROACH }, () =>
+      networkManager.sendPayInnBill(intent.playerId)
+    )
+  }
+
   function tradeWithNpc(
     intent: Extract<ClickIntent, { type: 'interact_npc' }>
   ) {
@@ -2218,6 +2224,12 @@
         const entries = [
           { label: translate('menu.talk'), action: () => requestChatFocus() },
         ]
+        if (npc.name === npcNameById('chef')) {
+          entries.push({
+            label: translate('trade.payInnBill'),
+            action: () => payInnBill(intent),
+          })
+        }
         if (caps.trade) {
           entries.push({
             label: translate('trade.title'),
@@ -2483,6 +2495,10 @@
           return
         }
         const caps = getNpcCapabilities(npc.name)
+        if (npc.name === npcNameById('chef')) {
+          payInnBill(intent)
+          return
+        }
         if (caps.defaultAction === 'trade') {
           tradeWithNpc(intent)
         } else {
