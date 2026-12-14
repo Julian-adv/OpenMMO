@@ -98,6 +98,7 @@
   import {
     inputHandler,
     hoverTargetKey,
+    pickNextMonsterTarget,
     type ClickIntent,
     type HoverTarget,
   } from '../managers/inputHandler'
@@ -2161,7 +2162,8 @@
 
   function processClickIntent(
     event: MouseEvent,
-    movementOnly = false
+    movementOnly = false,
+    options?: { skipMonsters?: boolean; rect?: DOMRect }
   ): ClickIntent {
     const groundOnly =
       get(landscapingMode) !== null || get(estateFurnitureEditorActive)
@@ -2173,7 +2175,7 @@
         movementOnly,
         fishingTargeting: targetingWater,
         camera,
-        monsterMeshes,
+        monsterMeshes: options?.skipMonsters ? [] : monsterMeshes,
         npcMeshes,
         doorMeshes,
         objectMeshes,
@@ -2198,7 +2200,7 @@
           currentPassabilityFloor() === 0,
         waterSurfaceAt,
       },
-      renderer.domElement.getBoundingClientRect()
+      options?.rect ?? renderer.domElement.getBoundingClientRect()
     )
     if (
       !movementOnly &&
@@ -2207,7 +2209,9 @@
       (intent.type === 'move_to_ground' || intent.type === 'none')
     ) {
       return (
-        hoveredMonsterAttackIntent() ?? hoveredNpcInteractIntent() ?? intent
+        (options?.skipMonsters ? null : hoveredMonsterAttackIntent()) ??
+        hoveredNpcInteractIntent() ??
+        intent
       )
     }
     return intent
@@ -2217,9 +2221,12 @@
    *  NPC's data supports (doc/ECONOMY.md "거래 진입 UI"). Right-click on a
    *  player offers to report the picture on their cape, which is the only
    *  brake on what people print (doc/CAPE_CUSTOMIZATION.md). */
-  function handleNpcContextMenu(event: MouseEvent) {
+  function handleNpcContextMenu(event: MouseEvent, rect?: DOMRect) {
     if (!currentPlayer || currentPlayer.health <= 0) return
-    const intent = processClickIntent(event)
+    const intent = processClickIntent(event, false, {
+      skipMonsters: true,
+      rect,
+    })
     if (intent.type === 'interact_object' && intent.objectType === AID_COT) {
       const cot = get(estateChests).get(intent.objectId)
       if (cot && get(accountCharacterIds).includes(cot.owner_id)) {
@@ -2337,7 +2344,7 @@
       }
     }
 
-    const playerId = inputHandler.pickPlayer(event, camera, playerMeshes)
+    const playerId = inputHandler.pickPlayer(event, camera, playerMeshes, rect)
     if (playerId === null) return
     const player = get(gameStore).otherPlayers.get(playerId)
     if (!player || player.isOfficialNpc) return
@@ -2401,6 +2408,46 @@
     setWatchMarker(x, y, z, floorLevel)
   }
 
+  function handleRightClickTargetSwitch(
+    event: MouseEvent,
+    rect: DOMRect
+  ): boolean {
+    if (
+      !currentPlayer ||
+      currentPlayer.health <= 0 ||
+      get(fishingTargeting) ||
+      (monsterMeshes.length === 0 && monsterHoverMeshes.length === 0)
+    )
+      return false
+    const candidates = inputHandler.pickMonsters(
+      event,
+      {
+        camera,
+        monsterMeshes,
+        monsterHoverMeshes,
+        playerPosition: currentPlayer.position,
+        isMonsterGone,
+      },
+      rect
+    )
+    const chosen = pickNextMonsterTarget(
+      candidates,
+      combatController.targetMonsterId
+    )
+    if (!chosen) return false
+
+    npcContextMenu.set(null)
+    cancelPendingHover()
+    lastHoverRaycast = performance.now()
+    setHoverTarget({ kind: 'monster', monsterId: chosen.monsterId })
+    enqueuePlayerControlEvent({
+      type: 'canvas_intent',
+      intent: chosen,
+      editorMode: false,
+    })
+    return true
+  }
+
   function handleCanvasClickIntent(event: MouseEvent) {
     if (serverHoldsPosition()) return
     if (get(inspectionTargeting)) {
@@ -2439,7 +2486,9 @@
       get(landscapingMode) !== null ||
       get(estateFurnitureEditorActive)
     if (event.button === 2 && !editorMode) {
-      handleNpcContextMenu(event)
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (handleRightClickTargetSwitch(event, rect)) return
+      handleNpcContextMenu(event, rect)
       return
     }
     const playerControlEvent = createCanvasIntentEvent({
@@ -2731,6 +2780,21 @@
     return state.otherPlayers.get(playerId)?.name ?? null
   }
 
+  function cancelPendingHover() {
+    if (hoverTrailing) {
+      clearTimeout(hoverTrailing)
+      hoverTrailing = null
+    }
+    pendingHoverEvent = null
+  }
+
+  function setHoverTarget(target: HoverTarget | null) {
+    const key = hoverTargetKey(target)
+    if (key === lastHoverKey) return
+    lastHoverKey = key
+    hoverTarget.set(target)
+  }
+
   function runHover(event: MouseEvent) {
     if (get(landscapingMode) || get(estateFurnitureEditorActive)) {
       clearHover()
@@ -2750,10 +2814,7 @@
       isHoverable,
       ownerName,
     })
-    const key = hoverTargetKey(target)
-    if (key === lastHoverKey) return
-    lastHoverKey = key
-    hoverTarget.set(target)
+    setHoverTarget(target)
   }
 
   function handlePointerHover(event: MouseEvent) {
@@ -2777,13 +2838,8 @@
   }
 
   function clearHover() {
-    if (hoverTrailing) {
-      clearTimeout(hoverTrailing)
-      hoverTrailing = null
-    }
-    if (lastHoverKey === null) return
-    lastHoverKey = null
-    hoverTarget.set(null)
+    cancelPendingHover()
+    setHoverTarget(null)
   }
 
   // Crossing a dungeon boundary swaps the visible entity layers wholesale;

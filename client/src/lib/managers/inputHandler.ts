@@ -13,6 +13,7 @@ import {
   min_fishable_depth_m,
 } from '../wasm/onlinerpg_shared'
 import type { Position } from '../utils/movementUtils'
+import { shortestWrappedDeltaX } from '../terrain/world-wrap'
 import type { WallDirection } from '../utils/house-geometry'
 
 function isObjectVisible(obj: THREE.Object3D): boolean {
@@ -219,6 +220,35 @@ export type ClickIntent =
     }
   | { type: 'none' }
 
+export type AttackMonsterIntent = Extract<
+  ClickIntent,
+  { type: 'attack_monster' }
+>
+
+export interface PickMonstersContext {
+  camera: THREE.Camera
+  monsterMeshes: THREE.Object3D[]
+  monsterHoverMeshes?: THREE.Object3D[]
+  playerPosition: Position
+  isMonsterGone: (monsterId: string) => boolean
+}
+
+export function pickNextMonsterTarget(
+  candidates: readonly AttackMonsterIntent[],
+  currentTargetId: string | null
+): AttackMonsterIntent | null {
+  if (candidates.length === 0) return null
+  if (!currentTargetId || candidates.length === 1) return candidates[0]
+  if (!candidates.some((c) => c.monsterId === currentTargetId)) {
+    return candidates[0]
+  }
+  const ordered = [...candidates].sort((a, b) =>
+    a.monsterId < b.monsterId ? -1 : a.monsterId > b.monsterId ? 1 : 0
+  )
+  const index = ordered.findIndex((c) => c.monsterId === currentTargetId)
+  return ordered[(index + 1) % ordered.length]
+}
+
 export interface RaycastContext {
   groundOnly?: boolean
   movementOnly?: boolean
@@ -327,9 +357,10 @@ class InputHandler {
   private keysPressed = new Set<string>()
   private _interactJustPressed = false
   private _pickupJustPressed = false
-  /** Dedicated raycaster reused across pointermove hover queries. */
   private _hoverRaycaster = new Raycaster()
-  private readonly _hoverNDC = new Vector2()
+  private _clickRaycaster = new Raycaster()
+  private readonly _rayNDC = new Vector2()
+  private readonly _pickHits: THREE.Intersection[] = []
   private readonly _hoverWorldPos = new THREE.Vector3()
   private readonly _fallbackGroundPlane = new THREE.Plane()
   private readonly _fallbackGroundPoint = new THREE.Vector3()
@@ -382,6 +413,21 @@ class InputHandler {
     return movementInput(this.keysPressed)
   }
 
+  private setRayFromEvent(
+    raycaster: Raycaster,
+    event: MouseEvent,
+    rect: DOMRect,
+    camera: THREE.Camera,
+    dx = 0,
+    dy = 0
+  ) {
+    this._rayNDC.set(
+      ((event.clientX - rect.left + dx) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top + dy) / rect.height) * 2 + 1
+    )
+    raycaster.setFromCamera(this._rayNDC, camera)
+  }
+
   /** Cast the click ray plus the 4 offset rays against `meshes`, returning the
    *  first non-null result of `resolve` over each ray's closest intersection. */
   private raycastWithOffsets<T>(
@@ -391,15 +437,16 @@ class InputHandler {
     meshes: THREE.Object3D[],
     resolve: (hit: THREE.Intersection) => T | null
   ): T | null {
-    const raycaster = new Raycaster()
     for (const offset of CLICK_RAY_OFFSETS) {
-      const mouseNDC = new Vector2(
-        ((event.clientX - rect.left + offset.dx) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top + offset.dy) / rect.height) * 2 + 1
+      this.setRayFromEvent(
+        this._clickRaycaster,
+        event,
+        rect,
+        camera,
+        offset.dx,
+        offset.dy
       )
-
-      raycaster.setFromCamera(mouseNDC, camera)
-      const hits = raycaster.intersectObjects(meshes, true)
+      const hits = this._clickRaycaster.intersectObjects(meshes, true)
       if (hits.length === 0) continue
 
       const result = resolve(hits[0])
@@ -414,14 +461,19 @@ class InputHandler {
     context: RaycastContext
   ): Position | null {
     if (!context.resolveHousingStairTarget) return null
-    const raycaster = new Raycaster()
     for (const offset of STAIR_CLICK_RAY_OFFSETS) {
-      const mouseNDC = new Vector2(
-        ((event.clientX - rect.left + offset.dx) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top + offset.dy) / rect.height) * 2 + 1
+      this.setRayFromEvent(
+        this._clickRaycaster,
+        event,
+        rect,
+        context.camera,
+        offset.dx,
+        offset.dy
       )
-      raycaster.setFromCamera(mouseNDC, context.camera)
-      const hits = raycaster.intersectObjects(context.groundMeshes, true)
+      const hits = this._clickRaycaster.intersectObjects(
+        context.groundMeshes,
+        true
+      )
       for (const hit of hits) {
         const stair = findAncestorWithUserData(hit.object, 'housingStairFloor')
         if (!stair) continue
@@ -445,10 +497,11 @@ class InputHandler {
   pickPlayer(
     event: MouseEvent,
     camera: THREE.Camera,
-    playerMeshes: THREE.Object3D[]
+    playerMeshes: THREE.Object3D[],
+    rect?: DOMRect
   ): number | null {
     if (playerMeshes.length === 0) return null
-    const rect = (event.target as HTMLCanvasElement).getBoundingClientRect()
+    rect ??= (event.target as HTMLCanvasElement).getBoundingClientRect()
     return this.raycastWithOffsets<number>(
       event,
       rect,
@@ -461,6 +514,96 @@ class InputHandler {
     )
   }
 
+  private toAttackMonsterIntent(
+    hit: THREE.Intersection,
+    context: PickMonstersContext,
+    monsterId?: string
+  ): AttackMonsterIntent | null {
+    if (!monsterId) {
+      const owner = findAncestorWithUserData(hit.object, 'monsterId')
+      if (!owner) return null
+      monsterId = owner.userData.monsterId as string
+    }
+    if (context.isMonsterGone(monsterId)) return null
+    const hitPoint = hit.point
+    const dx = shortestWrappedDeltaX(context.playerPosition.x, hitPoint.x)
+    const dz = hitPoint.z - context.playerPosition.z
+    return {
+      type: 'attack_monster',
+      monsterId,
+      hitPoint: { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z },
+      distance: Math.hypot(dx, dz),
+    }
+  }
+
+  /** Collect every alive monster under the click for right-click target cycling. */
+  pickMonsters(
+    event: MouseEvent,
+    context: PickMonstersContext,
+    rect?: DOMRect
+  ): AttackMonsterIntent[] {
+    if (get(instrumentPanelVisible)) return []
+    const hoverMeshes = context.monsterHoverMeshes ?? []
+    if (context.monsterMeshes.length === 0 && hoverMeshes.length === 0)
+      return []
+
+    rect ??= (event.target as HTMLCanvasElement).getBoundingClientRect()
+    const seen = new Set<string>()
+    const results: AttackMonsterIntent[] = []
+    const hits = this._pickHits
+    const collect = (meshes: THREE.Object3D[]) => {
+      hits.length = 0
+      this._clickRaycaster.intersectObjects(meshes, true, hits)
+      let lastObject: THREE.Object3D | null = null
+      for (const hit of hits) {
+        if (hit.object === lastObject) continue
+        lastObject = hit.object
+        const owner = findAncestorWithUserData(hit.object, 'monsterId')
+        if (!owner) continue
+        const monsterId = owner.userData.monsterId as string
+        if (seen.has(monsterId)) continue
+        const intent = this.toAttackMonsterIntent(hit, context, monsterId)
+        if (!intent) continue
+        seen.add(monsterId)
+        results.push(intent)
+      }
+    }
+
+    const filterUnseen = (meshes: THREE.Object3D[]) =>
+      meshes.filter((mesh) => {
+        const id = mesh.userData?.monsterId as string | undefined
+        return !id || (!seen.has(id) && !context.isMonsterGone(id))
+      })
+
+    if (context.monsterMeshes.length > 0) {
+      for (const offset of CLICK_RAY_OFFSETS) {
+        const remaining =
+          seen.size === 0
+            ? context.monsterMeshes
+            : filterUnseen(context.monsterMeshes)
+        if (remaining.length === 0) break
+        this.setRayFromEvent(
+          this._clickRaycaster,
+          event,
+          rect,
+          context.camera,
+          offset.dx,
+          offset.dy
+        )
+        collect(remaining)
+      }
+    }
+    if (hoverMeshes.length > 0) {
+      const remainingHover = filterUnseen(hoverMeshes)
+      if (remainingHover.length > 0) {
+        this.setRayFromEvent(this._clickRaycaster, event, rect, context.camera)
+        collect(remainingHover)
+      }
+    }
+    hits.length = 0
+    return results
+  }
+
   processCanvasClick(
     event: MouseEvent,
     context: RaycastContext,
@@ -469,11 +612,7 @@ class InputHandler {
     if (get(instrumentPanelVisible)) return { type: 'none' }
     rect ??= (event.target as HTMLCanvasElement).getBoundingClientRect()
     const raycaster = new Raycaster()
-    const centerNDC = new Vector2(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1
-    )
-    raycaster.setFromCamera(centerNDC, context.camera)
+    this.setRayFromEvent(raycaster, event, rect, context.camera)
     if (context.movementOnly)
       return this.processMovementClick(event, rect, context, raycaster)
     if (context.groundOnly || context.fishingTargeting)
@@ -486,26 +625,7 @@ class InputHandler {
         rect,
         context.camera,
         context.monsterMeshes,
-        (hit) => {
-          const owner = findAncestorWithUserData(hit.object, 'monsterId')
-          if (!owner) return null
-          const monsterId = owner.userData.monsterId as string
-          if (context.isMonsterGone(monsterId)) return null // Try other rays
-
-          const hitPoint = hit.point
-          const dist = new THREE.Vector3(
-            context.playerPosition.x,
-            0,
-            context.playerPosition.z
-          ).distanceTo(new THREE.Vector3(hitPoint.x, 0, hitPoint.z))
-
-          return {
-            type: 'attack_monster',
-            monsterId,
-            hitPoint: { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z },
-            distance: dist,
-          }
-        }
+        (hit) => this.toAttackMonsterIntent(hit, context)
       )
       if (monsterIntent) return monsterIntent
     }
@@ -887,11 +1007,7 @@ class InputHandler {
     ]
     if (targets.length === 0) return null
     const rect = (event.target as HTMLCanvasElement).getBoundingClientRect()
-    this._hoverNDC.set(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1
-    )
-    this._hoverRaycaster.setFromCamera(this._hoverNDC, context.camera)
+    this.setRayFromEvent(this._hoverRaycaster, event, rect, context.camera)
     const hits = this._hoverRaycaster.intersectObjects(targets, true)
 
     // A mesh yields one hit per intersected triangle; skip repeats.

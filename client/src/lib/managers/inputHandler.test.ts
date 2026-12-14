@@ -12,7 +12,9 @@ vi.mock('../wasm/onlinerpg_shared', () => ({
 import {
   inputHandler,
   movementInput,
+  pickNextMonsterTarget,
   shouldSuppressContextMenu,
+  type AttackMonsterIntent,
   type RaycastContext,
 } from './inputHandler'
 import { resetFishingStore } from '../stores/fishingStore'
@@ -752,5 +754,82 @@ describe('shouldSuppressContextMenu', () => {
         selectionAtPointer: true,
       })
     ).toBe(false)
+  })
+})
+
+describe('pickMonsters and pickNextMonsterTarget', () => {
+  function monsterBox(id: string, x: number, y: number, z: number) {
+    const group = new THREE.Group()
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2)))
+    group.position.set(x, y, z)
+    group.userData.monsterId = id
+    group.updateMatrixWorld(true)
+    return group
+  }
+
+  function attackIntent(monsterId: string): AttackMonsterIntent {
+    return {
+      type: 'attack_monster',
+      monsterId,
+      hitPoint: { x: 0, y: 1, z: 0 },
+      distance: 1,
+    }
+  }
+
+  it('collects overlapping monsters front-to-back, deduped and skipping gone ones', () => {
+    // Camera in groundScene looks straight down from y=20, so higher y is closer.
+    const front = monsterBox('m-front', 0, 6, 0)
+    const dead = monsterBox('m-dead', 0, 4, 0)
+    const back = monsterBox('m-back', 0, 1, 0)
+    const hoverOnly = monsterBox('m-hover', 0, -2, 0)
+
+    const hits = inputHandler.pickMonsters(centerClick(), {
+      ...contextWith({
+        monsterMeshes: [back, dead, front],
+        isMonsterGone: (id) => id === 'm-dead',
+      }),
+      monsterHoverMeshes: [front, hoverOnly],
+    })
+
+    expect(hits.map((h) => h.monsterId)).toEqual([
+      'm-front',
+      'm-back',
+      'm-hover',
+    ])
+  })
+
+  it('returns nothing while the instrument panel is open', () => {
+    openInstrumentPanel()
+    try {
+      const front = monsterBox('m-front', 0, 1, 0)
+      expect(
+        inputHandler.pickMonsters(
+          centerClick(),
+          contextWith({ monsterMeshes: [front] })
+        )
+      ).toEqual([])
+    } finally {
+      closeInstrumentPanel()
+    }
+  })
+
+  it('cycles through overlapping monsters without ping-ponging when hit order flips', () => {
+    const a = attackIntent('a')
+    const b = attackIntent('b')
+    const c = attackIntent('c')
+
+    expect(pickNextMonsterTarget([], null)).toBeNull()
+    expect(pickNextMonsterTarget([c, a, b], null)?.monsterId).toBe('c')
+    expect(pickNextMonsterTarget([c, a, b], 'other')?.monsterId).toBe('c')
+
+    // Even if sticky hover brings the chosen monster to index 0 on the next click,
+    // cycling visits every overlapping monster in stable id order.
+    const first = pickNextMonsterTarget([a, b, c], 'a')
+    expect(first?.monsterId).toBe('b')
+    const second = pickNextMonsterTarget([b, a, c], first!.monsterId)
+    expect(second?.monsterId).toBe('c')
+    const third = pickNextMonsterTarget([c, b, a], second!.monsterId)
+    expect(third?.monsterId).toBe('a')
+    expect(pickNextMonsterTarget([a], 'a')?.monsterId).toBe('a')
   })
 })
