@@ -273,6 +273,7 @@
     MUSIC_EMOTE_ANIM,
   } from '../stores/emoteStore'
   import { danceAnchors, danceBeatTime } from '../stores/danceBeatStore'
+  import { characterNameplatesVisible } from '../stores/nameplateSettings'
   import { billboardScale, billboardZoomT } from '../utils/billboardScale'
 
   interface Props {
@@ -625,6 +626,25 @@
   let hoverProxyGroup = $state<THREE.Group | undefined>(undefined)
   const isHoveredPlayer = $derived(
     remotePlayerId !== undefined && $hoveredPlayerId === remotePlayerId
+  )
+  const showNameplate = $derived(
+    $characterNameplatesVisible ||
+      isHoveredPlayer ||
+      (!isCurrentPlayer && remotePlayerId === undefined)
+  )
+  let nameplateMounted = $state(false)
+  let petLabelMounted = $state(false)
+  $effect(() => {
+    if (showNameplate) nameplateMounted = true
+  })
+  $effect(() => {
+    if (pet && $characterNameplatesVisible) petLabelMounted = true
+  })
+  const hasNametagContent = $derived(
+    showNameplate ||
+      isCurrentPlayer ||
+      (maxHealth > 0 && health > 0) ||
+      Boolean(animDebugInfo)
   )
   // Remote positions are mutated in place (see updatePose), so the ring
   // position is republished from the frame loop while hovered.
@@ -2213,16 +2233,20 @@
     if (onScreen && petCompanion && !petCompanion.crow)
       petCompanion.alignToGround(petGroundY)
     if (petLabel && petCompanion && camera) {
-      petLabel.visible = petCompanion.root.visible
-      petLabel.position.copy(petCompanion.root.position)
-      petLabel.position.y +=
-        petCompanion.height + 0.19 + (petCompanion.crow?.elevation ?? 0)
-      if (petCompanion.crow?.perched) {
-        const yaw = modelGroup?.rotation.y ?? rotation
-        petLabel.position.x += 0.42 * Math.cos(yaw)
-        petLabel.position.z -= 0.42 * Math.sin(yaw)
+      const petLabelVisible =
+        $characterNameplatesVisible && petCompanion.root.visible
+      petLabel.visible = petLabelVisible
+      if (petLabelVisible) {
+        petLabel.position.copy(petCompanion.root.position)
+        petLabel.position.y +=
+          petCompanion.height + 0.19 + (petCompanion.crow?.elevation ?? 0)
+        if (petCompanion.crow?.perched) {
+          const yaw = modelGroup?.rotation.y ?? rotation
+          petLabel.position.x += 0.42 * Math.cos(yaw)
+          petLabel.position.z -= 0.42 * Math.sin(yaw)
+        }
+        petLabel.quaternion.copy(camera.quaternion)
       }
-      petLabel.quaternion.copy(camera.quaternion)
     }
     if (boatWater && camera) {
       boatWater.update(deltaTime, camera, rowing, waterSunDirection?.y ?? 1)
@@ -2332,7 +2356,7 @@
       ringPos = null
     }
 
-    if (camera && nametagGroup) {
+    if (camera && nametagGroup && hasNametagContent) {
       _nametagPos.set(position.x, position.y + 2.2, position.z)
       const dist = camera.position.distanceTo(_nametagPos)
 
@@ -2575,9 +2599,9 @@
 <T.Group visible={!teleportHidden}>
   {#if petCompanion}
     <T is={petCompanion.root} />
-    {#if pet}
+    {#if pet && petLabelMounted}
       {@const hunger = isCurrentPlayer && petHungerKey(pet)}
-      <T.Group bind:ref={petLabel}>
+      <T.Group bind:ref={petLabel} visible={$characterNameplatesVisible}>
         <TextLabel
           text={pet.name}
           suffix={hunger ? $t(hunger) : null}
@@ -2654,32 +2678,36 @@
 
   <!-- Name tag (separate from character to avoid rotation inheritance) -->
   <T.Group bind:ref={nametagGroup} renderOrder={nametagRenderOrder}>
-    {#if title}
-      <TextLabel
-        text={$titleName(title)}
-        fontSize={0.19}
-        color={titleColor(title)}
-        outlineColor="#000000"
-        outlineWidth={7}
-        anchorX="center"
-        anchorY="middle"
-        position={[0, isCurrentPlayer ? 0.26 : 0.3, 0]}
-        depthTest={!nametagOnTop}
-      />
+    {#if nameplateMounted}
+      <T.Group visible={showNameplate}>
+        {#if title}
+          <TextLabel
+            text={$titleName(title)}
+            fontSize={0.19}
+            color={titleColor(title)}
+            outlineColor="#000000"
+            outlineWidth={7}
+            anchorX="center"
+            anchorY="middle"
+            position={[0, isCurrentPlayer ? 0.26 : 0.3, 0]}
+            depthTest={!nametagOnTop}
+          />
+        {/if}
+        <TextLabel
+          text={name}
+          suffix={family ?? (rank ? $t(`rank.${rank}` as MessageKey) : null)}
+          suffixColor={isCurrentPlayer ? '#56bfc4' : '#cdeec4'}
+          position={[0, isCurrentPlayer ? -0.04 : 0, 0]}
+          fontSize={0.3}
+          color={isCurrentPlayer ? '#4299e1' : '#ffffff'}
+          outlineColor="#000000"
+          outlineWidth={7}
+          anchorX="center"
+          anchorY="middle"
+          depthTest={!nametagOnTop}
+        />
+      </T.Group>
     {/if}
-    <TextLabel
-      text={name}
-      suffix={family ?? (rank ? $t(`rank.${rank}` as MessageKey) : null)}
-      suffixColor={isCurrentPlayer ? '#56bfc4' : '#cdeec4'}
-      position={[0, isCurrentPlayer ? -0.04 : 0, 0]}
-      fontSize={0.3}
-      color={isCurrentPlayer ? '#4299e1' : '#ffffff'}
-      outlineColor="#000000"
-      outlineWidth={7}
-      anchorX="center"
-      anchorY="middle"
-      depthTest={!nametagOnTop}
-    />
 
     {#if isCurrentPlayer}
       <ResourceBar

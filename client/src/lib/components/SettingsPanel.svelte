@@ -22,6 +22,15 @@
     pickupKeyCode,
     pickupKeyLabel,
   } from '../stores/pickupSettings'
+  import {
+    characterNameplatesVisible,
+    conflictsWithUnmodifiedKey,
+    DEFAULT_NAMEPLATE_SHORTCUT,
+    isModifierKeyCode,
+    nameplateShortcut,
+    nameplateShortcutLabel,
+    shortcutFromEvent,
+  } from '../stores/nameplateSettings'
   import { lightningEnabled } from '../stores/effectSettings'
   import ToggleSwitch from './ToggleSwitch.svelte'
   import { friendOnlineNoticeEnabled } from '../stores/friendStore'
@@ -38,10 +47,28 @@
 
   const qualityOptions: QualityLevel[] = ['high', 'medium', 'low']
 
-  let changingPickupKey = $state(false)
-  let pickupKeyError = $state(false)
+  type ShortcutId = 'pickup' | 'nameplate'
+  type CaptureResult = 'ignore' | 'error' | 'applied'
+  interface ShortcutRowConfig {
+    key: ShortcutId
+    id: string
+    label: string
+    displayValue: string
+    isDefault: boolean
+    hint: string
+    errorText: string
+    onCapture: (event: KeyboardEvent) => CaptureResult
+    onReset: () => void
+  }
 
-  function changePickupKey(event: KeyboardEvent) {
+  let editingShortcut = $state<ShortcutId | null>(null)
+  let errorShortcut = $state<ShortcutId | null>(null)
+
+  function handleShortcutKeydown(
+    key: ShortcutId,
+    event: KeyboardEvent,
+    onCapture: (event: KeyboardEvent) => CaptureResult
+  ) {
     if (event.key === 'Tab') return
     event.preventDefault()
     event.stopPropagation()
@@ -51,18 +78,53 @@
       return
     }
     if (event.repeat) return
+    const result = onCapture(event)
+    if (result === 'ignore') return
+    if (result === 'error') {
+      errorShortcut = key
+      return
+    }
+    errorShortcut = null
+    input.blur()
+  }
+
+  function capturePickupKey(event: KeyboardEvent): CaptureResult {
     if (
       event.ctrlKey ||
       event.altKey ||
       event.metaKey ||
       event.shiftKey ||
-      !isPickupKeyCode(event.code)
+      !isPickupKeyCode(event.code) ||
+      conflictsWithUnmodifiedKey($nameplateShortcut, event.code)
     ) {
-      pickupKeyError = true
-      return
+      return 'error'
     }
     pickupKeyCode.set(event.code)
-    input.blur()
+    return 'applied'
+  }
+
+  function captureNameplateKey(event: KeyboardEvent): CaptureResult {
+    if (isModifierKeyCode(event.code)) return 'ignore'
+    const shortcut = shortcutFromEvent(event)
+    if (!shortcut || conflictsWithUnmodifiedKey(shortcut, $pickupKeyCode)) {
+      return 'error'
+    }
+    nameplateShortcut.set(shortcut)
+    return 'applied'
+  }
+
+  function resetPickupKey() {
+    if (conflictsWithUnmodifiedKey($nameplateShortcut, DEFAULT_PICKUP_KEY)) {
+      errorShortcut = 'pickup'
+      return
+    }
+    errorShortcut = null
+    pickupKeyCode.set(DEFAULT_PICKUP_KEY)
+  }
+
+  function resetNameplateKey() {
+    errorShortcut = null
+    nameplateShortcut.set(DEFAULT_NAMEPLATE_SHORTCUT)
   }
 </script>
 
@@ -79,6 +141,43 @@
       <span class="setting-tooltip" id={hintId} role="tooltip">{hint}</span>
     {/if}
   </div>
+{/snippet}
+
+{#snippet shortcutRow(row: ShortcutRowConfig)}
+  {@const hintId = `${row.id}-hint`}
+  {@const hasError = errorShortcut === row.key}
+  <div class="setting-row has-hint" class:has-error={hasError}>
+    <label class="setting-label" for={row.id}>{row.label}</label>
+    <div class="shortcut-controls">
+      <input
+        id={row.id}
+        class="shortcut-input"
+        type="text"
+        readonly
+        aria-describedby={hintId}
+        value={editingShortcut === row.key
+          ? $t('settings.pickupPressKey')
+          : row.displayValue}
+        onfocus={() => {
+          editingShortcut = row.key
+          errorShortcut = null
+        }}
+        onblur={() => {
+          if (editingShortcut === row.key) editingShortcut = null
+          if (errorShortcut === row.key) errorShortcut = null
+        }}
+        onkeydown={(event) =>
+          handleShortcutKeydown(row.key, event, row.onCapture)}
+      />
+      <button class="action-btn" disabled={row.isDefault} onclick={row.onReset}
+        >{$t('common.reset')}</button
+      >
+    </div>
+    <span class="setting-tooltip" id={hintId} role="tooltip">{row.hint}</span>
+  </div>
+  {#if hasError}
+    <p class="shortcut-error" role="alert">{row.errorText}</p>
+  {/if}
 {/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -106,6 +205,12 @@
       </select>
     </div>
     {@render toggleRow($t('settings.minimap'), minimapEnabled)}
+    {@render toggleRow(
+      $t('settings.characterNameplates'),
+      characterNameplatesVisible,
+      $t('settings.characterNameplatesHint'),
+      'settings-nameplates-hint'
+    )}
     {@render toggleRow(
       $t('settings.alwaysRun'),
       alwaysRun,
@@ -143,46 +248,6 @@
           : $t('settings.relativeHint')}
       </span>
     </div>
-    <div class="setting-row">
-      <label class="setting-label" for="pickup-key">
-        {$t('settings.pickupNearby')}
-      </label>
-      <div class="pickup-key-controls">
-        <input
-          id="pickup-key"
-          class="pickup-key"
-          type="text"
-          readonly
-          aria-describedby="pickup-key-hint"
-          value={changingPickupKey
-            ? $t('settings.pickupPressKey')
-            : pickupKeyLabel($pickupKeyCode)}
-          onfocus={() => {
-            changingPickupKey = true
-            pickupKeyError = false
-          }}
-          onblur={() => {
-            changingPickupKey = false
-            pickupKeyError = false
-          }}
-          onkeydown={changePickupKey}
-        />
-        <button
-          class="action-btn"
-          disabled={$pickupKeyCode === DEFAULT_PICKUP_KEY}
-          onclick={() => pickupKeyCode.set(DEFAULT_PICKUP_KEY)}
-          >{$t('common.reset')}</button
-        >
-      </div>
-    </div>
-    <p id="pickup-key-hint" class="pickup-key-hint">
-      {$t('settings.pickupChangeHint')}
-    </p>
-    {#if pickupKeyError}
-      <p class="pickup-key-error" role="alert">
-        {$t('settings.pickupKeyUnavailable')}
-      </p>
-    {/if}
     {@render toggleRow($t('settings.friendNotice'), friendOnlineNoticeEnabled)}
     {@render toggleRow(
       $t('settings.lightning'),
@@ -225,6 +290,32 @@
         >{$t('settings.layoutHint')}</span
       >
     </div>
+
+    <div class="divider"></div>
+    <h3 class="section-title">{$t('settings.shortcuts')}</h3>
+
+    {@render shortcutRow({
+      key: 'pickup',
+      id: 'pickup-key',
+      label: $t('settings.pickupNearby'),
+      displayValue: pickupKeyLabel($pickupKeyCode),
+      isDefault: $pickupKeyCode === DEFAULT_PICKUP_KEY,
+      hint: $t('settings.pickupChangeHint'),
+      errorText: $t('settings.pickupKeyUnavailable'),
+      onCapture: capturePickupKey,
+      onReset: resetPickupKey,
+    })}
+    {@render shortcutRow({
+      key: 'nameplate',
+      id: 'nameplate-key',
+      label: $t('settings.nameplateShortcut'),
+      displayValue: nameplateShortcutLabel($nameplateShortcut),
+      isDefault: $nameplateShortcut === DEFAULT_NAMEPLATE_SHORTCUT,
+      hint: $t('settings.nameplateShortcutHint'),
+      errorText: $t('settings.nameplateShortcutUnavailable'),
+      onCapture: captureNameplateKey,
+      onReset: resetNameplateKey,
+    })}
 
     <div class="divider"></div>
 
@@ -318,8 +409,18 @@
 
   .setting-row + .setting-row,
   .reload-notice + .setting-row,
+  .shortcut-error + .setting-row,
   .volume-row + .setting-row {
     margin-top: 12px;
+  }
+
+  .section-title {
+    margin: 0 0 12px;
+    color: #cbd5e0;
+    font-size: 13px;
+    font-weight: 600;
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 
   .volume-row {
@@ -328,42 +429,38 @@
     gap: 8px;
   }
 
-  .pickup-key-controls {
+  .shortcut-controls {
     display: flex;
     align-items: center;
     gap: 6px;
   }
 
-  .pickup-key {
-    width: 94px;
+  .shortcut-input {
+    width: 112px;
     min-width: 0;
     box-sizing: border-box;
-    padding: 6px;
+    padding: 5px 6px;
     background: #2d3748;
     color: #edf2f7;
     border: 1px solid #4a5568;
     border-radius: 4px;
+    font-size: 12px;
     text-align: center;
     cursor: pointer;
   }
 
-  .pickup-key:focus {
+  .shortcut-input:focus {
     outline: 2px solid #bee3f8;
     outline-offset: 1px;
   }
 
-  .pickup-key-hint,
-  .pickup-key-error {
-    margin: 6px 0 12px;
+  .shortcut-error {
+    margin: 6px 0 0;
     font-size: 12px;
-    color: #a0aec0;
-  }
-
-  .pickup-key-error {
     color: #f6ad55;
   }
 
-  .pickup-key-controls .action-btn:disabled {
+  .shortcut-controls .action-btn:disabled {
     opacity: 0.5;
     cursor: default;
   }
@@ -413,8 +510,8 @@
     pointer-events: none;
   }
 
-  .has-hint:hover .setting-tooltip,
-  .has-hint:focus-within .setting-tooltip {
+  .has-hint:not(.has-error):hover .setting-tooltip,
+  .has-hint:not(.has-error):focus-within .setting-tooltip {
     opacity: 1;
     visibility: visible;
   }

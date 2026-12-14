@@ -1,6 +1,6 @@
-import { derived, writable } from 'svelte/store'
+import { writable } from 'svelte/store'
 import { bagItemCount } from './inventoryStore'
-import { pickupKeyCode } from './pickupSettings'
+import { panelHotkeyActive } from './nameplateSettings'
 import type { CharacterClass } from '../network/networkTypes'
 import type { Emblem } from '../utils/familyEmblem'
 import type { EstateDefenseOutcome } from './estateDefenseStore'
@@ -176,11 +176,7 @@ export const familyStorageLog = writable<FamilyStorageEntry[] | null>(null)
 export const familyStorageLogVisible = writable(false)
 export const familyStampCount = bagItemCount(FAMILY_STAMP_ITEM)
 
-/** H opens the family panel unless the player bound pickup to H. */
-export const familyHotkeyActive = derived(
-  pickupKeyCode,
-  (code) => code !== 'KeyH'
-)
+export const familyHotkeyActive = panelHotkeyActive('KeyH')
 
 export function applyFamilyState(family: FamilyInfo | null) {
   familyInfo.set(

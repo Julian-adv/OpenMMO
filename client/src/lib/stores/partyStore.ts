@@ -1,5 +1,5 @@
-import { derived, writable } from 'svelte/store'
-import { pickupKeyCode } from './pickupSettings'
+import { writable } from 'svelte/store'
+import { panelHotkeyActive } from './nameplateSettings'
 import type { CharacterClass } from '../network/networkTypes'
 
 /** One member as listed in ServerMessage::PartyState; hp is kept current
@@ -123,11 +123,7 @@ export function canInviteToParty(
   )
 }
 
-/** P opens the party panel unless the player bound pickup to P. */
-export const partyHotkeyActive = derived(
-  pickupKeyCode,
-  (code) => code !== 'KeyP'
-)
+export const partyHotkeyActive = panelHotkeyActive('KeyP')
 
 /** Classes with an icon in /icons/party/; others (agent-created classes,
  *  e.g. samurai) fall back to a letter badge. */

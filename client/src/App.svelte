@@ -11,7 +11,7 @@
   import type { CharacterSlotLayout } from './lib/utils/characterSelectLayout'
   import CharacterCreateScreen from './lib/components/CharacterCreateScreen.svelte'
   import RenameCharacterDialog from './lib/components/RenameCharacterDialog.svelte'
-  import { gameStore } from './lib/stores/gameStore'
+  import { addChatMessage, gameStore } from './lib/stores/gameStore'
   import { localStr } from './lib/stores/inventoryStore'
   import {
     networkManager,
@@ -29,6 +29,12 @@
     applyAutoQuality,
   } from './lib/stores/graphicsSettings'
   import { instrumentPanelVisible } from './lib/stores/instrumentStore'
+  import {
+    matchesNameplateShortcut,
+    nameplateShortcut,
+    toggleCharacterNameplates,
+  } from './lib/stores/nameplateSettings'
+  import { isTypingTarget } from './lib/utils/dom'
   import WatchOverlay from './lib/components/WatchOverlay.svelte'
   import { watchMode } from './lib/stores/watchStore'
 
@@ -101,9 +107,33 @@
   // Handle Ctrl+M before browser tab mute, including under the Korean IME.
   function handleKeydown(event: KeyboardEvent) {
     if ($instrumentPanelVisible) return
-    if (event.ctrlKey && !event.shiftKey && event.code === 'KeyM') {
+    if (
+      event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      event.code === 'KeyM'
+    ) {
       event.preventDefault()
       bgmMuted.update((m) => !m)
+      return
+    }
+    if (
+      screen === 'game' &&
+      !event.repeat &&
+      matchesNameplateShortcut(event, $nameplateShortcut) &&
+      !isTypingTarget(event.target)
+    ) {
+      event.preventDefault()
+      const visible = toggleCharacterNameplates()
+      addChatMessage({
+        text: $t(
+          visible
+            ? 'settings.nameplateNoticeShown'
+            : 'settings.nameplateNoticeHidden'
+        ),
+        sender: 'system',
+      })
     }
   }
 
