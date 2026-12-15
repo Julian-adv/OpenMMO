@@ -500,9 +500,17 @@ async fn walk_inner(
                 return Walked::Lost(LostReason::TargetGone);
             }
         } else if (!schedule || already_stopped)
-            && delta.dist <= tuning.arrive_range
             && on_target_floor
             && !(tuning.needs_clear_line && s.attack_line_blocked(target.x, target.z))
+            && {
+                let arrive_dist = if fixed {
+                    let clamped = s.clamp_goal_to_floor(target.x, target.z, server_floor);
+                    PlanarDelta::to_xz(&me.position, clamped.0, clamped.1).dist
+                } else {
+                    delta.dist
+                };
+                arrive_dist <= tuning.arrive_range
+            }
         {
             return Walked::Arrived;
         }
@@ -2062,6 +2070,105 @@ mod tests {
             s.clamp_goal_to_floor(down_entry.x, down_entry.z, floor),
             (down_entry.x, down_entry.z)
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn place_walk_to_shaft_step_arrives_at_clamped_landing() {
+        let (mut s, dungeon, mut rx) = dungeon_state();
+        let depth = 3u8;
+        let layout = &dungeon.layouts()[depth as usize - 1];
+        let floor = dungeon.passability_floor(depth);
+        let start = onlinerpg_shared::dungeon::cell_center(
+            &dungeon.entrance,
+            depth,
+            layout.rooms[0].center(),
+        );
+        let mut player = test_player(start.x, start.z);
+        player.position.y = start.y;
+        player.floor_level = -(depth as i8);
+        s.self_player = Some(player);
+        s.self_floor_level = -(depth as i8);
+
+        let up_top = onlinerpg_shared::dungeon::cell_center(
+            &dungeon.entrance,
+            depth,
+            layout.up_shaft.entry_cell(),
+        );
+        let landing = dungeon.arrival_position(depth).unwrap();
+        assert!(
+            PlanarDelta::between(&up_top, &landing).dist > PLACE_ARRIVE_RANGE,
+            "shaft step must be farther than arrive range from its landing"
+        );
+
+        let state = Arc::new(Mutex::new(s));
+        let driver = Arc::clone(&state);
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::PlayerMoveGoal {
+                request_id, x, z, ..
+            }) = rx.recv().await
+            else {
+                panic!("expected clamped PlayerMoveGoal");
+            };
+            assert!((x - landing.x).abs() < 0.01 && (z - landing.z).abs() < 0.01);
+            driver.lock().await.push_event(move_progress_at(
+                request_id,
+                landing,
+                -(depth as i8),
+                MoveStatus::Arrived,
+            ));
+        });
+
+        assert_eq!(
+            walk(
+                &state,
+                &WalkTo::Place {
+                    x: up_top.x,
+                    z: up_top.z,
+                    floor,
+                },
+                false,
+                None,
+            )
+            .await,
+            Walked::Arrived
+        );
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn place_walk_to_shaft_step_arrives_immediately_at_landing() {
+        let (mut s, dungeon, mut rx) = dungeon_state();
+        let depth = 3u8;
+        let layout = &dungeon.layouts()[depth as usize - 1];
+        let floor = dungeon.passability_floor(depth);
+        let landing = dungeon.arrival_position(depth).unwrap();
+        let mut player = test_player(landing.x, landing.z);
+        player.position.y = landing.y;
+        player.floor_level = -(depth as i8);
+        s.self_player = Some(player);
+        s.self_floor_level = -(depth as i8);
+
+        let up_top = onlinerpg_shared::dungeon::cell_center(
+            &dungeon.entrance,
+            depth,
+            layout.up_shaft.entry_cell(),
+        );
+        let state = Arc::new(Mutex::new(s));
+        assert_eq!(
+            walk(
+                &state,
+                &WalkTo::Place {
+                    x: up_top.x,
+                    z: up_top.z,
+                    floor,
+                },
+                false,
+                None,
+            )
+            .await,
+            Walked::Arrived
+        );
+        assert!(rx.try_recv().is_err(), "already at clamped landing");
     }
 
     fn monster_hit(monster_id: &str, player_id: PlayerId, hit: bool) -> ServerMessage {
