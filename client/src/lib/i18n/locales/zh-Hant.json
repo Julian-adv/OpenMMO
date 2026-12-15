@@ -1373,6 +1373,7 @@
   "server.estateDefense.notOutdoors": "請在室外的乾燥地面上吹響號角。",
   "server.estateDefense.notClear": "請先清出空地：10公尺內有擺放的物品。",
   "server.estateDefense.busy": "這片領地已經在遭受襲擊。",
+  "server.estateDefense.alreadyTonight": "今晚這片領地已經進行過守衛戰了。請等到下一個夜晚。",
   "server.estateDefense.noRoom": "周圍沒有能讓敵人聚集的空地。",
   "server.estateDefense.inCombat": "先喘口氣再吹響號角。",
   "server.estateDefense.started": "{{name}}吹響了號角。敵人將在30秒後到來。",

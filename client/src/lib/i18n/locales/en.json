@@ -1373,6 +1373,7 @@
   "server.estateDefense.notOutdoors": "Blow the war horn outdoors on dry ground.",
   "server.estateDefense.notClear": "Clear the ground first: something placed stands within 10 m.",
   "server.estateDefense.busy": "This estate is already under attack.",
+  "server.estateDefense.alreadyTonight": "This estate has already answered the war horn tonight. Wait for the next night.",
   "server.estateDefense.noRoom": "There is no open ground around you for the enemy to gather.",
   "server.estateDefense.inCombat": "Catch your breath before blowing the war horn.",
   "server.estateDefense.started": "{{name}} blew the war horn. The enemy arrives in 30 seconds.",

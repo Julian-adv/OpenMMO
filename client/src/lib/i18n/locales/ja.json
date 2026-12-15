@@ -1373,6 +1373,7 @@
   "server.estateDefense.notOutdoors": "角笛は水のない屋外の地面で吹いてください。",
   "server.estateDefense.notClear": "先に空き地を作ってください。10m以内に置かれた物があります。",
   "server.estateDefense.busy": "この領地はすでに襲撃を受けています。",
+  "server.estateDefense.alreadyTonight": "今夜はこの領地ですでに防衛戦を行いました。次の夜までお待ちください。",
   "server.estateDefense.noRoom": "敵が集まれる開けた地面が周りにありません。",
   "server.estateDefense.inCombat": "息を整えてから角笛を吹いてください。",
   "server.estateDefense.started": "{{name}}が角笛を吹きました。30秒後に敵が押し寄せます。",

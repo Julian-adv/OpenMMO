@@ -1373,6 +1373,7 @@
   "server.estateDefense.notOutdoors": "뿔나팔은 물이 없는 야외 땅에서 불어야 합니다.",
   "server.estateDefense.notClear": "먼저 빈 터를 만들어야 합니다. 10m 안에 놓인 것이 있습니다.",
   "server.estateDefense.busy": "이 영지는 이미 습격을 받고 있습니다.",
+  "server.estateDefense.alreadyTonight": "오늘 밤 이 영지에서는 이미 수호전을 치렀습니다. 다음 밤을 기다려 주세요.",
   "server.estateDefense.noRoom": "적이 몰려올 빈 땅이 주변에 없습니다.",
   "server.estateDefense.inCombat": "숨을 고른 뒤에 뿔나팔을 부세요.",
   "server.estateDefense.started": "{{name}} 님이 뿔나팔을 불었습니다. 30초 뒤 적이 몰려옵니다.",

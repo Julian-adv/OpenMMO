@@ -51,10 +51,8 @@ const DISGRACE_SECS: i64 = 10 * super::time::REAL_DAY_DURATION_SECONDS as i64;
 /// How often disgraces are matched against who is online.
 const DISGRACE_CHECK_SECS: i64 = 10;
 const DISGRACE_TITLE: &str = "estate_disgrace";
-/// A chest's tier-gear roll pays this share of a dungeon chest's chances.
-const TIER_CHANCE_SHARE: f32 = 1.0 / 3.0;
-/// Damage, in the grade's average raider HP, a defender must deal to earn a share.
-const SHARE_THRESHOLD_RAIDERS: u64 = 2;
+/// Damage, in the grade's average raider HP, a defender must deal to earn credit.
+const CREDIT_THRESHOLD_RAIDERS: u64 = 2;
 /// Screen up, right, down, left under the fixed -45° yaw, clockwise.
 const SIDE_ANGLES_DEG: [f32; 4] = [-45.0, 45.0, 135.0, 225.0];
 const SIDE_NAMES: [&str; 4] = ["up", "right", "down", "left"];
@@ -65,8 +63,8 @@ const RAIDER_SLIDE_DEG: [f32; 5] = [0.0, 5.0, -5.0, 10.0, -10.0];
 const RAIDER_SPACING_DEG: f32 = 9.0;
 /// A wave's summoning shows this long before its raiders stand.
 const RISE_SECS: u32 = 2;
-/// A held banner's chest rises this long before its lid opens; the shares
-/// spill as dungeon chests spill theirs, a lid swing later.
+/// A held banner's chest rises this long before its lid opens; its loot
+/// spills as dungeon chests spill theirs, a lid swing later.
 const CHEST_OPEN_LEAD: Duration = Duration::from_millis(1200);
 const LEADER_SCALE: f32 = 1.3;
 /// Raiders left at the end stand through the defeat sting, then vanish.
@@ -208,6 +206,9 @@ fn refusal(code: &'static str) -> PlayerMessage {
         "notOutdoors" => "Blow the war horn outdoors on dry ground.",
         "notClear" => "Clear the ground first: something placed stands within 10 m.",
         "busy" => "This estate is already under attack.",
+        "alreadyTonight" => {
+            "This estate has already answered the war horn tonight. Wait for the next night."
+        }
         "noRoom" => "There is no open ground around you for the enemy to gather.",
         "inCombat" => "Catch your breath before blowing the war horn.",
         _ => "You can't blow the war horn here.",
@@ -223,8 +224,8 @@ fn ring_point(banner: &Position, angle_deg: f32) -> (f32, f32) {
     )
 }
 
-/// One chest share: each line rolled once, one of its items `quantity` times.
-fn roll_share(
+/// One shared chest: each line rolled once, plus the matching dungeon tier pool.
+fn roll_chest(
     grade: &DefenseGrade,
     tier_rolls: &[(String, f32)],
     rng: &mut impl Rng,
@@ -241,7 +242,8 @@ fn roll_share(
     items.extend(crate::world_drop_defs::roll_independent(
         tier_rolls
             .iter()
-            .map(|(id, chance)| (id.as_str(), chance * TIER_CHANCE_SHARE)),
+            .filter(|(_, chance)| *chance > 0.0)
+            .map(|(id, chance)| (id.as_str(), *chance)),
         rng,
     ));
     items
@@ -335,6 +337,16 @@ impl GameState {
                 return Err("notOwnEstate");
             }
         };
+        if self.defenses().contains_key(&site.estate_id) {
+            return Err("busy");
+        }
+        let now_game_seconds = self.current_total_game_seconds();
+        if site
+            .last_defense_game_seconds
+            .is_some_and(|last| Self::night_epoch(last) >= Self::night_epoch(now_game_seconds))
+        {
+            return Err("alreadyTonight");
+        }
         let defense = self
             .prepare_defense(player_id, character_id, grade, banner, &site, false)
             .await?;
@@ -359,6 +371,13 @@ impl GameState {
             defenses.insert(site.estate_id, defense);
             inv.clone()
         };
+        let store = auth.clone();
+        let estate_id = site.estate_id;
+        if let Err(error) =
+            auth_db(move || store.record_estate_defense_started(estate_id, now_game_seconds)).await
+        {
+            warn!(%error, estate_id, "Failed to record nightly estate defense start");
+        }
         self.mark_inventory_dirty(player_id).await;
         self.send_inventory_snapshot(player_id, snapshot).await;
         self.log_consumed(player_id, [grade.horn.as_str()]).await;
@@ -393,6 +412,7 @@ impl GameState {
             estate_id: -character_id,
             family_id: None,
             members: vec![character_id],
+            last_defense_game_seconds: None,
         };
         let defense = self
             .prepare_defense(admin_id, character_id, grade, banner, &site, true)
@@ -1139,13 +1159,13 @@ impl GameState {
         }
     }
 
-    /// Pays each defender who earned a share and returns their names.
+    /// Credits each qualifying defender, spills one shared chest, and returns defender names.
     async fn reward_defenders(&self, defense: &EstateDefense, auth: &AuthService) -> Vec<String> {
-        let threshold = defense.spawned_health / defense.spawned.max(1) * SHARE_THRESHOLD_RAIDERS;
+        let threshold = defense.spawned_health / defense.spawned.max(1) * CREDIT_THRESHOLD_RAIDERS;
         let living = self
             .living_defenders(&defense.banner, &defense.eligible)
             .await;
-        let shares: Vec<(PlayerId, i64, u64)> = {
+        let credited: Vec<(PlayerId, i64, u64)> = {
             let characters = self.player_characters.read().await;
             living
                 .into_iter()
@@ -1157,37 +1177,51 @@ impl GameState {
                 })
                 .collect()
         };
-        let tier_rolls = self.item_defs.chest_roll_table(defense.grade.chest_tier);
-        let mut spills = Vec::new();
-        let mut names = Vec::with_capacity(shares.len());
-        for &(player_id, character_id, dealt) in &shares {
-            let items = roll_share(defense.grade, &tier_rolls, &mut rand::thread_rng());
+        let mut names = Vec::with_capacity(credited.len());
+        for &(player_id, character_id, dealt) in &credited {
             let name = self.player_name_of(&player_id).await;
             info!(
-                "Estate defense {}: {name} dealt {dealt} (threshold {threshold}), share {items:?}",
+                "Estate defense {}: {name} dealt {dealt} (threshold {threshold})",
                 defense.grade.id,
             );
             names.push(name);
-            self.record_item_drops(&items, false);
-            spills.push((player_id, items));
             if !defense.practice {
                 self.grant_title(character_id, &defense.grade.title, Some(auth))
                     .await;
             }
         }
-        let game = self.clone();
-        let banner = defense.banner;
-        tokio::spawn(async move {
-            tokio::time::sleep(CHEST_OPEN_LEAD + *super::combat::CHEST_LOOT_EJECT_DELAY).await;
-            for (player_id, items) in spills {
-                game.spawn_scattered_items(items, banner, 0, 1.0, 3.0, player_id)
+        let chest_owner = credited
+            .iter()
+            .enumerate()
+            .find(|(_, (_, character_id, _))| *character_id == defense.summoner)
+            .or_else(|| {
+                credited
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, (_, _, dealt))| *dealt)
+            })
+            .map(|(idx, (player_id, _, _))| (*player_id, names[idx].as_str()));
+        if let Some((owner, owner_name)) = chest_owner {
+            let tier_rolls = self.item_defs.chest_roll_table(defense.grade.chest_tier);
+            let items = roll_chest(defense.grade, &tier_rolls, &mut rand::thread_rng());
+            info!(
+                "Estate defense {}: shared chest ({} items) claimed by {owner_name}: {items:?}",
+                defense.grade.id,
+                items.len(),
+            );
+            self.record_item_drops(&items, false);
+            let game = self.clone();
+            let banner = defense.banner;
+            tokio::spawn(async move {
+                tokio::time::sleep(CHEST_OPEN_LEAD + *super::combat::CHEST_LOOT_EJECT_DELAY).await;
+                game.spawn_scattered_items(items, banner, 0, 1.0, 3.0, owner)
                     .await;
-            }
-        });
+            });
+        }
         info!(
-            "Estate defense {}: {} of {} eligible earned a share; summoner {}",
+            "Estate defense {}: {} of {} eligible earned credit; summoner {}",
             defense.grade.id,
-            shares.len(),
+            credited.len(),
             defense.eligible.len(),
             defense.summoner_name
         );
@@ -1392,13 +1426,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_share_rolls_every_sure_line_and_scales_tier_gear() {
+    fn a_chest_rolls_every_sure_line_and_tier_gear() {
         let grade = &crate::estate_defense_defs::estate_defense_grades()[1];
         let mut rng = rand::rngs::mock::StepRng::new(0, 0);
-        let share = roll_share(grade, &[("iron_sword".into(), 1.0)], &mut rng);
-        assert_eq!(share.iter().filter(|i| *i == "healing_potion").count(), 3);
-        assert_eq!(share.iter().filter(|i| *i == "defense_purse_2").count(), 1);
-        assert!(share.iter().any(|i| i.starts_with("scroll_of_")));
-        assert!(share.contains(&"iron_sword".to_string()));
+        let chest = roll_chest(grade, &[("iron_sword".into(), 1.0)], &mut rng);
+        assert_eq!(
+            chest
+                .iter()
+                .filter(|i| *i == "greater_healing_potion")
+                .count(),
+            5
+        );
+        assert_eq!(chest.iter().filter(|i| *i == "defense_purse_2").count(), 5);
+        assert!(chest.contains(&"chain_mail".to_string()));
+        assert!(chest.contains(&"steel_longsword".to_string()));
+        assert!(chest.iter().any(|i| i.starts_with("scroll_of_")));
+        assert!(chest.contains(&"iron_sword".to_string()));
     }
 }

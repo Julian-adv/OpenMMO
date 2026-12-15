@@ -17,6 +17,7 @@ pub struct DefenseSite {
     pub family_id: Option<i64>,
     /// Characters of the estate's family, the horn-blower included.
     pub members: Vec<i64>,
+    pub last_defense_game_seconds: Option<i64>,
 }
 
 /// Where a trophy's defense was held, kept beside its record for audits.
@@ -96,10 +97,14 @@ pub struct Disgraces {
 
 impl AuthService {
     pub(super) fn ensure_estate_defense_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
-        for table in ["characters", "families"] {
-            if !Self::table_columns(conn, table)?.contains("disgrace_until") {
+        for (table, column) in [
+            ("characters", "disgrace_until"),
+            ("families", "disgrace_until"),
+            ("land_estates", "last_defense_game_seconds"),
+        ] {
+            if !Self::table_columns(conn, table)?.contains(column) {
                 conn.execute(
-                    &format!("ALTER TABLE {table} ADD COLUMN disgrace_until INTEGER"),
+                    &format!("ALTER TABLE {table} ADD COLUMN {column} INTEGER"),
                     [],
                 )?;
             }
@@ -205,18 +210,28 @@ impl AuthService {
         banner: (i32, i32, u8),
     ) -> Verdict<DefenseSite> {
         let conn = self.open_connection()?;
-        let estate: Option<(i64, String, Option<i64>, i64)> = conn
+        let estate: Option<(i64, String, Option<i64>, i64, Option<i64>)> = conn
             .query_row(
-                "SELECT e.id, e.account_name, e.family_id, e.missed FROM land_plots p
+                "SELECT e.id, e.account_name, e.family_id, e.missed, e.last_defense_game_seconds
+                 FROM land_plots p
                  JOIN land_estates e ON e.id=p.estate_id
                  JOIN land_plots b ON b.estate_id=e.id
                  WHERE p.tile_x=?1 AND p.tile_z=?2 AND p.quadrant=?3
                    AND b.tile_x=?4 AND b.tile_z=?5 AND b.quadrant=?6",
                 params![origin.0, origin.1, origin.2, banner.0, banner.1, banner.2],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((estate_id, account, family_id, missed)) = estate else {
+        let Some((estate_id, account, family_id, missed, last_defense_game_seconds)) = estate
+        else {
             return Ok(Err("notOwnEstate"));
         };
         if missed > 0 {
@@ -233,6 +248,7 @@ impl AuthService {
                     estate_id,
                     family_id: None,
                     members: vec![character_id],
+                    last_defense_game_seconds,
                 })
             } else {
                 Err("notOwnEstate")
@@ -252,7 +268,21 @@ impl AuthService {
             estate_id,
             family_id: Some(family_id),
             members,
+            last_defense_game_seconds,
         }))
+    }
+
+    pub fn record_estate_defense_started(
+        &self,
+        estate_id: i64,
+        game_seconds: i64,
+    ) -> Result<(), AuthError> {
+        let conn = self.open_connection()?;
+        conn.execute(
+            "UPDATE land_estates SET last_defense_game_seconds=?2 WHERE id=?1",
+            params![estate_id, game_seconds],
+        )?;
+        Ok(())
     }
 
     /// Disgrace a family, or a lone horn-blower, until `until`; `None` lifts it.

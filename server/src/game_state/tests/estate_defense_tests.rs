@@ -16,6 +16,13 @@ fn night() -> GameDateTime {
     }
 }
 
+fn next_night() -> GameDateTime {
+    GameDateTime {
+        day: night().day + 1,
+        ..night()
+    }
+}
+
 fn noon() -> GameDateTime {
     GameDateTime {
         hour: 12,
@@ -63,11 +70,15 @@ async fn tick(game: &GameState, auth: &crate::auth::AuthService, times: u32) {
     }
 }
 
-async fn slay_raiders(game: &GameState, auth: &crate::auth::AuthService) {
-    for raider in raiders(game).await {
+async fn slay_raiders_as(game: &GameState, auth: &crate::auth::AuthService, name: &str) -> bool {
+    let alive = raiders(game).await;
+    if alive.is_empty() {
+        return false;
+    }
+    for raider in alive {
         game.damage_monster(
-            &pid("Lord"),
-            "Lord",
+            &pid(name),
+            name,
             super::super::combat::StruckMonster {
                 monster_id: &raider.id,
                 monster_type: &raider.monster_type,
@@ -81,6 +92,29 @@ async fn slay_raiders(game: &GameState, auth: &crate::auth::AuthService) {
         )
         .await;
     }
+    true
+}
+
+async fn slay_raiders(game: &GameState, auth: &crate::auth::AuthService) {
+    slay_raiders_as(game, auth, "Lord").await;
+}
+
+async fn banner_loot_counts(game: &GameState, owner: &str, ids: &[&str]) -> Vec<usize> {
+    let banner = pos3(BANNER.0, 0.0, BANNER.1);
+    let claimed = Some(pid(owner));
+    let ground = game.ground_items.read().await;
+    ids.iter()
+        .map(|id| {
+            ground
+                .values()
+                .filter(|g| {
+                    g.item.item_def_id == *id
+                        && g.item.claimed_by == claimed
+                        && g.item.position.dist_xz_sq(&banner) < 4.0 * 4.0
+                })
+                .count()
+        })
+        .collect()
 }
 
 fn notices(rx: &mut DirectRx) -> Vec<String> {
@@ -161,6 +195,10 @@ async fn holding_the_banner_through_five_waves_pays_the_defender() {
     assert!(game.in_estate_defense_circle(BANNER.0 + 5.0, BANNER.1));
     game.blow_war_horn(&pid("Lord"), 2, &auth).await;
     assert_eq!(horns(&game).await, 1, "one defense per estate");
+    assert!(
+        notices(&mut rx).contains(&"server.estateDefense.busy".to_string()),
+        "active defense reports busy, not alreadyTonight"
+    );
 
     tick(&game, &auth, 32).await;
     let first = raiders(&game).await;
@@ -191,18 +229,20 @@ async fn holding_the_banner_through_five_waves_pays_the_defender() {
     assert!(codes.contains(&"server.estateDefense.waveAll".to_string()));
 
     tokio::time::sleep(std::time::Duration::from_millis(1900)).await;
-    let potions = game
-        .ground_items
-        .read()
-        .await
-        .values()
-        .filter(|g| {
-            g.item.item_def_id == "healing_potion"
-                && g.item.claimed_by == Some(pid("Lord"))
-                && g.item.position.dist_xz_sq(&pos3(BANNER.0, 0.0, BANNER.1)) < 4.0 * 4.0
-        })
-        .count();
-    assert_eq!(potions, 3);
+    assert_eq!(
+        banner_loot_counts(
+            &game,
+            "Lord",
+            &[
+                "healing_potion",
+                "defense_purse_1",
+                "leather_armor",
+                "iron_sword",
+            ],
+        )
+        .await,
+        vec![5, 5, 1, 1]
+    );
     assert_eq!(bag_count(&game, &pid("Lord"), "trophy_orc_axes").await, 1);
     let trophy = trophy_id(&game).await;
     let record = auth.estate_trophy(trophy).unwrap().expect("trophy record");
@@ -366,6 +406,7 @@ async fn holding_the_banner_washes_a_disgrace_away() {
         .get_mut(&pid("Lord"))
         .unwrap()
         .health = 100;
+    game.debug_set_datetime(&next_night());
     game.blow_war_horn(&pid("Lord"), 2, &auth).await;
     for _ in 0..600 {
         slay_raiders(&game, &auth).await;
@@ -560,4 +601,94 @@ async fn clearing_a_wave_early_starts_the_next_after_ten_seconds() {
     );
     tick(&game, &auth, 5).await;
     assert!(wave_announced(&mut rx));
+}
+
+#[tokio::test]
+async fn an_estate_may_defend_only_once_per_night() {
+    let (game, auth, mut rx) = lord("defense_nightly").await;
+    game.blow_war_horn(&pid("Lord"), 2, &auth).await;
+    assert_eq!(horns(&game).await, 1);
+    tick(&game, &auth, 32).await;
+    game.players
+        .write()
+        .await
+        .get_mut(&pid("Lord"))
+        .unwrap()
+        .health = 0;
+    tick(&game, &auth, 10).await;
+    assert!(!game.in_estate_defense_circle(BANNER.0, BANNER.1));
+    drain(&mut rx);
+
+    game.players
+        .write()
+        .await
+        .get_mut(&pid("Lord"))
+        .unwrap()
+        .health = 100;
+    game.blow_war_horn(&pid("Lord"), 2, &auth).await;
+    assert_eq!(horns(&game).await, 1, "second horn same night stays in bag");
+    assert!(
+        notices(&mut rx).contains(&"server.estateDefense.alreadyTonight".to_string()),
+        "refused on the same night even after a loss"
+    );
+
+    game.debug_set_datetime(&next_night());
+    game.blow_war_horn(&pid("Lord"), 2, &auth).await;
+    assert_eq!(horns(&game).await, 0, "next night accepts the horn");
+    assert!(game.in_estate_defense_circle(BANNER.0, BANNER.1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_party_shares_one_chest_while_both_defenders_keep_credit() {
+    let (game, auth, _rx) = lord("defense_party_chest").await;
+    let ally_account = auth.login_google("defense_party_chest_ally").unwrap();
+    estate_owner(
+        &game,
+        &auth,
+        &ally_account,
+        "Ally",
+        pos3(BANNER.0 + 1.0, 5.0, BANNER.1),
+        vec![],
+    )
+    .await;
+    game.invite_to_party(&pid("Lord"), "Ally").await;
+    game.respond_to_party_invite(&pid("Ally"), &pid("Lord"), true)
+        .await;
+
+    game.blow_war_horn(&pid("Lord"), 2, &auth).await;
+    tick(&game, &auth, 32).await;
+
+    let mut turn = 0usize;
+    for _ in 0..400 {
+        let slayer = if turn % 2 == 0 { "Lord" } else { "Ally" };
+        if slay_raiders_as(&game, &auth, slayer).await {
+            turn += 1;
+        }
+        tick(&game, &auth, 1).await;
+        if !game.in_estate_defense_circle(BANNER.0, BANNER.1) {
+            break;
+        }
+    }
+    assert!(!game.in_estate_defense_circle(BANNER.0, BANNER.1));
+
+    tokio::time::sleep(std::time::Duration::from_millis(1900)).await;
+    assert_eq!(
+        banner_loot_counts(&game, "Lord", &["healing_potion", "defense_purse_1"]).await,
+        vec![5, 5],
+        "one shared chest claimed by the summoner, not doubled per defender"
+    );
+
+    let trophy = trophy_id(&game).await;
+    let record = auth.estate_trophy(trophy).unwrap().expect("trophy record");
+    assert_eq!(record.defenders.len(), 2);
+    assert!(record.defenders.contains(&"Lord".to_string()));
+    assert!(record.defenders.contains(&"Ally".to_string()));
+    for name in ["Lord", "Ally"] {
+        let character = game.character_id_of(&pid(name)).await.unwrap();
+        assert!(auth
+            .load_titles(character)
+            .unwrap()
+            .0
+            .contains(&"estate_defender_1".to_string()));
+    }
 }
