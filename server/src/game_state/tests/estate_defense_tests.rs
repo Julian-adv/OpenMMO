@@ -660,7 +660,11 @@ async fn a_party_shares_one_chest_while_both_defenders_keep_credit() {
 
     let mut turn = 0usize;
     for _ in 0..400 {
-        let slayer = if turn % 2 == 0 { "Lord" } else { "Ally" };
+        let slayer = if turn.is_multiple_of(2) {
+            "Lord"
+        } else {
+            "Ally"
+        };
         if slay_raiders_as(&game, &auth, slayer).await {
             turn += 1;
         }

@@ -210,7 +210,14 @@ impl AuthService {
         banner: (i32, i32, u8),
     ) -> Verdict<DefenseSite> {
         let conn = self.open_connection()?;
-        let estate: Option<(i64, String, Option<i64>, i64, Option<i64>)> = conn
+        struct EstateRow {
+            id: i64,
+            account: String,
+            family_id: Option<i64>,
+            missed: i64,
+            last_defense_game_seconds: Option<i64>,
+        }
+        let estate = conn
             .query_row(
                 "SELECT e.id, e.account_name, e.family_id, e.missed, e.last_defense_game_seconds
                  FROM land_plots p
@@ -220,17 +227,23 @@ impl AuthService {
                    AND b.tile_x=?4 AND b.tile_z=?5 AND b.quadrant=?6",
                 params![origin.0, origin.1, origin.2, banner.0, banner.1, banner.2],
                 |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
+                    Ok(EstateRow {
+                        id: row.get(0)?,
+                        account: row.get(1)?,
+                        family_id: row.get(2)?,
+                        missed: row.get(3)?,
+                        last_defense_game_seconds: row.get(4)?,
+                    })
                 },
             )
             .optional()?;
-        let Some((estate_id, account, family_id, missed, last_defense_game_seconds)) = estate
+        let Some(EstateRow {
+            id: estate_id,
+            account,
+            family_id,
+            missed,
+            last_defense_game_seconds,
+        }) = estate
         else {
             return Ok(Err("notOwnEstate"));
         };
