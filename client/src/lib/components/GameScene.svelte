@@ -184,6 +184,8 @@
     cameraOffsetAtYaw,
     ORTHOGRAPHIC_DEFAULT_ZOOM,
     ORTHOGRAPHIC_FRUSTUM_HEIGHT,
+    ORTHOGRAPHIC_MIN_ZOOM,
+    ORTHOGRAPHIC_MAX_ZOOM,
     calculateCameraOffset as getCameraOffsetFromScene,
     resetCameraRotation as resetCameraRotationToDefault,
     resetCameraToInitialState as resetCameraToDefaultState,
@@ -1482,8 +1484,10 @@
     enabled={!$instrumentPanelVisible &&
       ((!$mapEditorMode && !$housingEditorMode) || $cameraRotationEnabled)}
     target={cameraTarget}
-    minZoom={$debugSpeedMode ? 0.15 : 1}
-    maxZoom={2}
+    minZoom={$debugSpeedMode
+      ? ORTHOGRAPHIC_MIN_ZOOM
+      : ORTHOGRAPHIC_DEFAULT_ZOOM}
+    maxZoom={ORTHOGRAPHIC_MAX_ZOOM}
   />
 </T.OrthographicCamera>
 

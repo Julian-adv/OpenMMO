@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { get } from 'svelte/store'
 import * as THREE from 'three'
 
 const MIN_FISHABLE_DEPTH_M = 0.3
@@ -18,6 +19,7 @@ import {
   type RaycastContext,
 } from './inputHandler'
 import { resetFishingStore } from '../stores/fishingStore'
+import { showAllGroundItemLabels } from '../stores/gameStore'
 import {
   closeInstrumentPanel,
   openInstrumentPanel,
@@ -831,5 +833,92 @@ describe('pickMonsters and pickNextMonsterTarget', () => {
     const third = pickNextMonsterTarget([c, b, a], second!.monsterId)
     expect(third?.monsterId).toBe('a')
     expect(pickNextMonsterTarget([a], 'a')?.monsterId).toBe('a')
+  })
+})
+
+describe('Alt ground item labels', () => {
+  class FakeElement {
+    constructor(readonly tagName: string) {}
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('HTMLElement', FakeElement)
+    closeInstrumentPanel()
+    inputHandler.clearTransientInput()
+  })
+
+  afterEach(() => {
+    inputHandler.clearTransientInput()
+    vi.unstubAllGlobals()
+  })
+
+  function altEvent(
+    code: 'AltLeft' | 'AltRight',
+    overrides: Partial<KeyboardEvent> = {}
+  ): KeyboardEvent {
+    return {
+      code,
+      altKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      repeat: false,
+      target: null,
+      ...overrides,
+    } as KeyboardEvent
+  }
+
+  it('shows labels while Alt is held and hides once both Alt keys are released', () => {
+    expect(get(showAllGroundItemLabels)).toBe(false)
+
+    expect(inputHandler.handleKeyDown(altEvent('AltLeft'))).toBe(true)
+    expect(get(showAllGroundItemLabels)).toBe(true)
+
+    expect(inputHandler.handleKeyDown(altEvent('AltRight'))).toBe(true)
+    inputHandler.handleKeyUp(altEvent('AltLeft'))
+    expect(get(showAllGroundItemLabels)).toBe(true)
+
+    inputHandler.handleKeyUp(altEvent('AltRight', { altKey: false }))
+    expect(get(showAllGroundItemLabels)).toBe(false)
+  })
+
+  it('clears Alt label state on transient reset and ignores typing or Meta+Alt', () => {
+    const input = new FakeElement('INPUT') as unknown as EventTarget
+    expect(
+      inputHandler.handleKeyDown(altEvent('AltLeft', { target: input }))
+    ).toBe(false)
+    expect(get(showAllGroundItemLabels)).toBe(false)
+
+    expect(
+      inputHandler.handleKeyDown(altEvent('AltLeft', { metaKey: true }))
+    ).toBe(false)
+    expect(get(showAllGroundItemLabels)).toBe(false)
+
+    // Meta+AltLeft without keyup must not poison keysPressed for later AltRight.
+    inputHandler.handleKeyDown(altEvent('AltRight'))
+    expect(get(showAllGroundItemLabels)).toBe(true)
+    inputHandler.handleKeyUp(altEvent('AltRight', { altKey: false }))
+    expect(get(showAllGroundItemLabels)).toBe(false)
+
+    // Repeat Alt keydowns do not re-enable labels on their own.
+    inputHandler.handleKeyDown(altEvent('AltLeft', { repeat: true }))
+    expect(get(showAllGroundItemLabels)).toBe(false)
+
+    inputHandler.handleKeyDown(altEvent('AltLeft'))
+    expect(get(showAllGroundItemLabels)).toBe(true)
+    inputHandler.clearTransientInput()
+    expect(get(showAllGroundItemLabels)).toBe(false)
+  })
+
+  it('releases Alt labels on keyup even if focus moved to an input', () => {
+    const input = new FakeElement('INPUT') as unknown as EventTarget
+    inputHandler.handleKeyDown(altEvent('AltLeft'))
+    expect(get(showAllGroundItemLabels)).toBe(true)
+
+    expect(
+      inputHandler.handleKeyUp(
+        altEvent('AltLeft', { target: input, altKey: false })
+      )
+    ).toBe(false)
+    expect(get(showAllGroundItemLabels)).toBe(false)
   })
 })

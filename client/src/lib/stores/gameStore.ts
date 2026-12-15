@@ -192,6 +192,9 @@ export const hoveredGroundItemId = derived(hoverTarget, (target) =>
   target?.kind === 'groundItem' ? target.instanceId : null
 )
 
+/** True while Alt is held to reveal all nearby ground item names. */
+export const showAllGroundItemLabels = writable(false)
+
 /** Monster under the cursor, as a deduped plain id for the same reason. */
 export const hoveredMonsterId = derived(hoverTarget, (target) =>
   target?.kind === 'monster' ? target.monsterId : null

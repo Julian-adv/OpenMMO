@@ -61,7 +61,10 @@
   import { floorYBase, DEFAULT_WALL_HEIGHT } from '../../utils/house-geo-utils'
   import { isTypingTarget } from '../../utils/dom'
   import { TERRAIN_TILE_SIZE } from '../game-scene/terrain-utils'
-  import { ORTHOGRAPHIC_FRUSTUM_HEIGHT } from '../game-scene/camera-utils'
+  import {
+    applyWheelZoom,
+    ORTHOGRAPHIC_FRUSTUM_HEIGHT,
+  } from '../game-scene/camera-utils'
   import { get } from 'svelte/store'
   import { cameraRotationEnabled } from '../../stores/debugStore'
   import type { TerrainTile } from '../game-scene/terrain-utils'
@@ -942,11 +945,7 @@
       )
       brushSize.set(newSize)
     } else {
-      if (!camera) return
-      event.preventDefault()
-      const factor = event.deltaY > 0 ? 0.95 : 1 / 0.95
-      camera.zoom = Math.max(0.15, Math.min(2, camera.zoom * factor))
-      camera.updateProjectionMatrix()
+      applyWheelZoom(camera, event)
     }
   }
 

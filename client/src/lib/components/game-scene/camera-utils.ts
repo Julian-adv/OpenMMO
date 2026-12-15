@@ -23,6 +23,9 @@ export const INITIAL_PITCH = Math.atan(1 / Math.sqrt(2))
 export const ORTHOGRAPHIC_FRUSTUM_HEIGHT = 20
 export const ORTHOGRAPHIC_FRUSTUM_VERTICAL_OFFSET = 0
 export const ORTHOGRAPHIC_DEFAULT_ZOOM = 1
+export const ORTHOGRAPHIC_MIN_ZOOM = 0.15
+export const ORTHOGRAPHIC_MAX_ZOOM = 3
+const WHEEL_ZOOM_STEP = 0.95
 
 const ORTHOGRAPHIC_NEAR = 0.1
 const ORTHOGRAPHIC_FAR = 500
@@ -117,6 +120,20 @@ export function updateCameraWithOffset(
   camera.lookAt(playerPos.x, playerPos.y, playerPos.z)
 
   return [playerPos.x, playerPos.y, playerPos.z]
+}
+
+export function applyWheelZoom(
+  camera: THREE.OrthographicCamera | undefined,
+  event: WheelEvent
+) {
+  if (!camera) return
+  event.preventDefault()
+  const factor = event.deltaY > 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP
+  camera.zoom = Math.max(
+    ORTHOGRAPHIC_MIN_ZOOM,
+    Math.min(ORTHOGRAPHIC_MAX_ZOOM, camera.zoom * factor)
+  )
+  camera.updateProjectionMatrix()
 }
 
 export function resetCameraToInitialState(

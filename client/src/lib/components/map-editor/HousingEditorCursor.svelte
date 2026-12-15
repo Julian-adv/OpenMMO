@@ -45,7 +45,10 @@
     floorYBase,
   } from '../../utils/house-geometry'
   import { editorPanOffset } from '../../stores/editorStore'
-  import { ORTHOGRAPHIC_FRUSTUM_HEIGHT } from '../game-scene/camera-utils'
+  import {
+    applyWheelZoom,
+    ORTHOGRAPHIC_FRUSTUM_HEIGHT,
+  } from '../game-scene/camera-utils'
   import type { TerrainHeightManager } from '../../managers/terrainHeightManager'
   import type { TerrainGrassDataManager } from '../../managers/terrainGrassDataManager'
   import { worldRectToTileBounds } from '../game-scene/terrain-utils'
@@ -1100,11 +1103,7 @@
   }
 
   function handleWheel(event: WheelEvent) {
-    if (!camera) return
-    event.preventDefault()
-    const factor = event.deltaY > 0 ? 0.95 : 1 / 0.95
-    camera.zoom = Math.max(0.15, Math.min(2, camera.zoom * factor))
-    camera.updateProjectionMatrix()
+    applyWheelZoom(camera, event)
   }
 
   canvas.addEventListener('mousemove', handleMouseMove)

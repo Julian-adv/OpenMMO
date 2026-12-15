@@ -2,6 +2,7 @@ import { Vector2, Raycaster } from 'three'
 import * as THREE from 'three'
 import { get } from 'svelte/store'
 import { myFishing } from '../stores/fishingStore'
+import { showAllGroundItemLabels } from '../stores/gameStore'
 import { instrumentPanelVisible } from '../stores/instrumentStore'
 import { pointInRect } from '../stores/dragStore'
 import { sprintRequested } from '../stores/movementSettings'
@@ -15,6 +16,10 @@ import {
 import type { Position } from '../utils/movementUtils'
 import { shortestWrappedDeltaX } from '../terrain/world-wrap'
 import type { WallDirection } from '../utils/house-geometry'
+
+function isAltKeyCode(code: string): boolean {
+  return code === 'AltLeft' || code === 'AltRight'
+}
 
 function isObjectVisible(obj: THREE.Object3D): boolean {
   for (let node: THREE.Object3D | null = obj; node; node = node.parent) {
@@ -392,6 +397,7 @@ class InputHandler {
     this.keysPressed.clear()
     this._interactJustPressed = false
     this._pickupJustPressed = false
+    showAllGroundItemLabels.set(false)
   }
 
   consumePickup(): boolean {
@@ -1116,6 +1122,12 @@ class InputHandler {
     ) {
       this._pickupJustPressed = true
     }
+    if (isAltKeyCode(event.code)) {
+      if (event.metaKey) return false
+      this.keysPressed.add(event.code)
+      if (!event.repeat) showAllGroundItemLabels.set(true)
+      return true
+    }
     this.keysPressed.add(event.code)
     return true
   }
@@ -1125,6 +1137,20 @@ class InputHandler {
     // especially when focus changes (e.g. Enter to open chat)
     if (this.keysPressed.has(event.code)) {
       this.keysPressed.delete(event.code)
+    }
+    if (
+      event.altKey === false &&
+      (this.keysPressed.has('AltLeft') || this.keysPressed.has('AltRight'))
+    ) {
+      this.keysPressed.delete('AltLeft')
+      this.keysPressed.delete('AltRight')
+      showAllGroundItemLabels.set(false)
+    } else if (
+      isAltKeyCode(event.code) &&
+      !this.keysPressed.has('AltLeft') &&
+      !this.keysPressed.has('AltRight')
+    ) {
+      showAllGroundItemLabels.set(false)
     }
 
     if (isTypingTarget(event.target)) {
@@ -1186,6 +1212,7 @@ class InputHandler {
     document.addEventListener('contextmenu', onContextMenu, true)
 
     return () => {
+      this.clearTransientInput()
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onWindowBlur)

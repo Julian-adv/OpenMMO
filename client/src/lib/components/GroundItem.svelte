@@ -35,7 +35,10 @@
   import Sparkles from './Sparkles.svelte'
   import { reparentGroundItem } from '../utils/groundItemAttachment'
   import { localPlayerRightHand } from '../stores/playerHandRegistry'
-  import { hoveredGroundItemId } from '../stores/gameStore'
+  import {
+    hoveredGroundItemId,
+    showAllGroundItemLabels,
+  } from '../stores/gameStore'
   import { billboardScale } from '../utils/billboardScale'
   import { makeTextBadge, NAME_BADGE_STYLE } from '../utils/textBadge'
   import { itemDisplayName } from '../data/itemDefs'
@@ -380,20 +383,22 @@
     worldModelScene ? 'model' : iconTexture ? 'icon' : 'box'
   )
 
-  // Hover name label. The placeholder box already carries a permanent name
-  // sprite, so it is the one mode that skips this.
-  const hoveredName = $derived.by(() => {
-    if ($hoveredGroundItemId !== data.instanceId) return null
-    if (data.inHand || displayMode === 'box') return null
-    return label
+  // Show the pad, sparkles, and name badge once a self-animating pile settles.
+  const showPad = $derived(!data.inHand && (!selfAnimated || poured))
+  const isHovered = $derived($hoveredGroundItemId === data.instanceId)
+  // Hover or Alt-held name label. The placeholder box already carries a
+  // permanent name sprite, so it is the one mode that skips this.
+  const showNameBadge = $derived(
+    (isHovered || $showAllGroundItemLabels) && showPad && displayMode !== 'box'
+  )
+  let nameBadgeMounted = $state(false)
+  $effect(() => {
+    if (showNameBadge) nameBadgeMounted = true
   })
   const nameBadge = $derived(
-    hoveredName ? makeTextBadge(hoveredName, NAME_BADGE_STYLE) : null
+    nameBadgeMounted ? makeTextBadge(label, NAME_BADGE_STYLE) : null
   )
-  // Same zoom falloff the nametags use, so the label holds a steady on-screen
-  // size. Read only while hovering, so resting items never recompute it.
   const nameScale = $derived.by(() => {
-    void animationTimeMs
     if (!camera) return 1
     return billboardScale(
       camera.position.distanceTo(
@@ -498,11 +503,6 @@
       shouldTiltToTerrain
     )
   )
-  // Show the pad and sparkles once a self-animating pile has settled, so they
-  // sit under/around the resting coins rather than the ones still pouring
-  // through the air.
-  const showPad = $derived(!data.inHand && (!selfAnimated || poured))
-
   // Per-spark emission seeds: a fixed point sampled across the model's box
   // (yawed to match the rendered model), a phase offset so they don't pulse in
   // unison, and horizontal drift. Deterministic per item, recomputed only when
@@ -594,13 +594,14 @@
   {/if}
 
   {#if nameBadge}
-    <!-- Hover name: billboards at the root group, above the count badge. -->
     <T.Sprite
+      visible={showNameBadge}
       position.x={groundPadOffset.x}
       position.y={nameBadgeY}
       position.z={groundPadOffset.z}
-      scale={[nameBadge.width * nameScale, nameBadge.height * nameScale, 1]}
-      renderOrder={4}
+      scale.x={nameBadge.width * nameScale}
+      scale.y={nameBadge.height * nameScale}
+      renderOrder={isHovered ? 5 : 4}
       raycast={NO_RAYCAST}
     >
       <T.SpriteMaterial
@@ -656,7 +657,7 @@
   </T.Group>
 </T.Group>
 
-{#if $hoveredGroundItemId === data.instanceId && !data.inHand}
+{#if isHovered && !data.inHand}
   <TargetRing
     heightManager={heightManager ?? null}
     x={displayX + groundPadOffset.x}

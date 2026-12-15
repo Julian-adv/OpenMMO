@@ -45,13 +45,15 @@
   /** A leader's rising shakes the ground this far around it. */
   const LEADER_ROAR_REACH = 5
   const LEADER_FOOTPRINT = { halfWidth: 0.8, front: 0.8, back: 0.8 }
+  const BANNER_SCALE = 1.5
   const BANNER_SHAKE_MS = 500
   /** A lost banner tips over, then sinks out of sight. */
   const BANNER_TIP_MS = 600
   const BANNER_SINK_MS = 900
-  const BANNER_SINK_M = 1.5
+  const BANNER_SINK_M = 1.5 * BANNER_SCALE
   const group = new THREE.Group()
   const banner = new THREE.Group()
+  banner.scale.setScalar(BANNER_SCALE)
   /** Scratch for placing a server position near the player. */
   const dummy = new THREE.Object3D()
   const slots: { system: TeleportEffectSystem; event: DefensePillar | null }[] =
