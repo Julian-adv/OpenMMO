@@ -113,3 +113,27 @@ fn the_logged_head_stops_at_24_bytes() {
     assert_eq!(head.len(), 48);
     assert!(head.chars().all(|c| c == 'a' || c == 'b'));
 }
+
+#[test]
+fn peer_disconnect_classification_separates_normal_drops_from_protocol_errors() {
+    assert!(is_peer_disconnect(&WsError::Protocol(
+        ProtocolError::ResetWithoutClosingHandshake
+    )));
+    assert!(is_peer_disconnect(&WsError::ConnectionClosed));
+    assert!(is_peer_disconnect(&WsError::AlreadyClosed));
+    for kind in [
+        std::io::ErrorKind::ConnectionReset,
+        std::io::ErrorKind::BrokenPipe,
+        std::io::ErrorKind::UnexpectedEof,
+        std::io::ErrorKind::ConnectionAborted,
+    ] {
+        assert!(is_peer_disconnect(&WsError::Io(std::io::Error::from(kind))));
+    }
+
+    assert!(!is_peer_disconnect(&WsError::Protocol(
+        ProtocolError::InvalidOpcode(0xff)
+    )));
+    assert!(!is_peer_disconnect(&WsError::Io(std::io::Error::from(
+        std::io::ErrorKind::TimedOut
+    ))));
+}

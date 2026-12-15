@@ -19,8 +19,9 @@ use tokio::sync::{broadcast, watch};
 use tokio_tungstenite::{
     accept_async_with_config,
     tungstenite::{
+        error::ProtocolError,
         protocol::{frame::coding::CloseCode, CloseFrame, WebSocketConfig},
-        Message,
+        Error as WsError, Message,
     },
 };
 use tracing::{debug, error, info, warn};
@@ -77,6 +78,42 @@ pub struct ServerContext {
     pub connect_limiter: ConnectLimiter,
     /// See doc/IP_NOTICES.md.
     pub ip_notices: Option<std::path::PathBuf>,
+}
+
+fn is_peer_disconnect(error: &WsError) -> bool {
+    match error {
+        WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake)
+        | WsError::ConnectionClosed
+        | WsError::AlreadyClosed => true,
+        WsError::Io(io) => matches!(
+            io.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::ConnectionAborted
+        ),
+        _ => false,
+    }
+}
+
+fn log_ws_send_error(state: &ConnectionState, error: &WsError, context: &'static str) {
+    if is_peer_disconnect(error) {
+        info!(
+            ip = %state.client_ip,
+            account = state.account_name.as_deref(),
+            player_id = state.player_id.map(PlayerId::get),
+            error = %error,
+            "Client disconnected while sending {context}"
+        );
+    } else {
+        error!(
+            ip = %state.client_ip,
+            account = state.account_name.as_deref(),
+            player_id = state.player_id.map(PlayerId::get),
+            error = %error,
+            "Failed to send {context} to client"
+        );
+    }
 }
 
 pub async fn handle_connection(
@@ -258,16 +295,20 @@ pub async fn handle_connection(
                         .await
                         {
                             Ok(responses) => {
-                                // Send all direct responses to this client
+                                let mut send_failed = false;
                                 for response in responses {
                                     let Some(bytes) = encode_server_msg(&response) else {
                                         continue;
                                     };
                                     state.tee_owner(&bytes);
                                     if let Err(e) = ws_sender.send(Message::Binary(bytes)).await {
-                                        error!(ip = %state.client_ip, account = state.account_name.as_deref(),
-                                            error = %e, "Failed to send direct response to client");
+                                        log_ws_send_error(&state, &e, "direct response");
+                                        send_failed = true;
+                                        break;
                                     }
+                                }
+                                if send_failed {
+                                    break;
                                 }
                                 send_due_ip_notices(&mut ws_sender, ip_notices.as_deref(), &mut state).await;
                                 if state.must_close {
@@ -306,8 +347,15 @@ pub async fn handle_connection(
                         break;
                     }
                     Some(Err(e)) => {
-                        error!(ip = %state.client_ip, account = state.account_name.as_deref(),
-                            player_id = state.player_id.map(PlayerId::get), error = %e, "WebSocket error");
+                        if is_peer_disconnect(&e) {
+                            info!(ip = %state.client_ip, account = state.account_name.as_deref(),
+                                player_id = state.player_id.map(PlayerId::get), error = %e,
+                                "Client disconnected");
+                        } else {
+                            warn!(ip = %state.client_ip, account = state.account_name.as_deref(),
+                                player_id = state.player_id.map(PlayerId::get), error = %e,
+                                "WebSocket error");
+                        }
                         break;
                     }
                     None => {
@@ -326,9 +374,7 @@ pub async fn handle_connection(
                     Ok(_) if state.account_name.is_none() => {}
                     Ok(msg) => {
                         if let Err(e) = ws_sender.send(Message::Binary(msg.bytes.clone())).await {
-                            error!(ip = %state.client_ip, account = state.account_name.as_deref(),
-                                player_id = state.player_id.map(PlayerId::get), error = %e,
-                                "Failed to send message to client");
+                            log_ws_send_error(&state, &e, "message");
                             break;
                         }
                     }
