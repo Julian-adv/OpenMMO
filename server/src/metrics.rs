@@ -26,6 +26,8 @@ mod heroic_tales;
 mod maids;
 #[path = "metrics_mercenaries.rs"]
 mod mercenaries;
+#[path = "metrics_pets.rs"]
+mod pets;
 #[path = "metrics_rare_drops.rs"]
 mod rare_drops;
 
@@ -36,6 +38,7 @@ pub use field_raids::{
 };
 pub use maids::{MaidContractSummary, MaidHireMetrics};
 pub use mercenaries::{MercenaryContractSummary, MercenaryHireMetrics};
+pub use pets::{PetCounts, PetMetrics};
 pub use rare_drops::LootTally;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -636,6 +639,7 @@ fn metrics_routes(game: Arc<GameState>, auth: Arc<AuthService>) -> Router {
         .route("/api/metrics/families", get(families::families))
         .route("/api/metrics/maids", get(maids::maids))
         .route("/api/metrics/mercenaries", get(mercenaries::mercenaries))
+        .route("/api/metrics/pets", get(pets::pets))
         .route(
             "/api/metrics/dungeon-population",
             get(dungeon_population::dungeon_population),

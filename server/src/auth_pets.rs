@@ -1,4 +1,5 @@
-use super::{valid_character_name, AuthError, AuthService};
+use super::{unix_now, valid_character_name, AuthError, AuthService, NPC_ACCOUNT_PREFIX};
+use crate::metrics::{PetCounts, PetMetrics};
 use onlinerpg_shared::pet::{Pet, PetKind, ShelterState, PET_CAPACITY};
 use rand::Rng;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -38,6 +39,40 @@ fn read(conn: &Connection, id: i64) -> Result<ShelterState, AuthError> {
 }
 
 impl AuthService {
+    pub(crate) fn pet_metrics(&self) -> Result<PetMetrics, AuthError> {
+        let conn = self.open_connection()?;
+        Ok(conn.query_row(
+            "SELECT COUNT(DISTINCT c.account_name),
+                    COUNT(*) FILTER (WHERE p.kind = 'puppy'),
+                    COUNT(*) FILTER (WHERE p.kind = 'puppy' AND p.boarded),
+                    COUNT(*) FILTER (WHERE p.kind = 'kitten'),
+                    COUNT(*) FILTER (WHERE p.kind = 'kitten' AND p.boarded),
+                    COUNT(*) FILTER (WHERE p.kind = 'crow'),
+                    COUNT(*) FILTER (WHERE p.kind = 'crow' AND p.boarded)
+             FROM character_pets p JOIN characters c ON c.id = p.character_id
+             WHERE p.kind IS NOT NULL AND c.account_name NOT GLOB ?1",
+            [format!("{NPC_ACCOUNT_PREFIX}*")],
+            |row| {
+                Ok(PetMetrics {
+                    until: unix_now(),
+                    accounts: row.get(0)?,
+                    puppy: PetCounts {
+                        total: row.get(1)?,
+                        boarded: row.get(2)?,
+                    },
+                    kitten: PetCounts {
+                        total: row.get(3)?,
+                        boarded: row.get(4)?,
+                    },
+                    crow: PetCounts {
+                        total: row.get(5)?,
+                        boarded: row.get(6)?,
+                    },
+                })
+            },
+        )?)
+    }
+
     pub(super) fn ensure_pets_schema(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS character_pets (

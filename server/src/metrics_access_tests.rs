@@ -22,6 +22,7 @@ const ENDPOINTS: &[&str] = &[
     "families",
     "maids",
     "mercenaries",
+    "pets",
     "combat-audit-targets",
     "network",
     "asset-traffic",

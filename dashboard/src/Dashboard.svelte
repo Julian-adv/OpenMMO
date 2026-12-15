@@ -21,6 +21,8 @@
   import { parseMaidHires } from './lib/maids'
   import MercenariesPanel from './lib/MercenariesPanel.svelte'
   import { parseMercenaryHires } from './lib/mercenaries'
+  import PetsPanel from './lib/PetsPanel.svelte'
+  import { parsePetMetrics } from './lib/pets'
   import FieldRaidsPanel from './lib/FieldRaidsPanel.svelte'
   import { parseFieldRaids } from './lib/fieldRaids'
   import HeroicTalesPanel from './lib/HeroicTalesPanel.svelte'
@@ -115,6 +117,7 @@
   const families = sectionResource('families', () => undefined, parseFamilies, '가문 현황')
   const maids = sectionResource('maids', () => undefined, parseMaidHires, '메이드 고용 현황')
   const mercenaries = sectionResource('mercenaries', () => undefined, parseMercenaryHires, '용병 고용 현황')
+  const pets = sectionResource('pets', () => undefined, parsePetMetrics, '펫 입양 현황')
   const heroicTales = sectionResource('heroic-tales', () => undefined, parseHeroicTales, '영웅담 원장')
   let countryHours = $state<UniqueHours>(24)
   const countries = sectionResource('countries', () => countryHours, parseCountryStats, '국가별 접속 계정')
@@ -147,6 +150,7 @@
     families,
     maids,
     mercenaries,
+    pets,
     'heroic-tales': heroicTales,
     'combat-audit-targets': combatAuditTargets,
   }
@@ -391,6 +395,8 @@
         <MaidsPanel resource={maids} />
       {:else if activeSection === 'mercenaries'}
         <MercenariesPanel resource={mercenaries} />
+      {:else if activeSection === 'pets'}
+        <PetsPanel resource={pets} />
       {:else if activeSection === 'heroic-tales'}
         <HeroicTalesPanel resource={heroicTales} />
       {:else if activeSection === 'combat-audit-targets'}
