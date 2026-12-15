@@ -378,14 +378,43 @@ describe('CombatController', () => {
       controller.attackConfirmed('m1')
       const dying = { state: 'hit', isDeadPending: true }
       expect(
-        controller.update(16, player, dying, monster, false, 1533, 'attack', false, 2)
+        controller.update(
+          16,
+          player,
+          dying,
+          monster,
+          false,
+          1533,
+          'attack',
+          false,
+          2
+        )
       ).toEqual({ action: 'attack_cycle', rotation: Math.PI / 2 })
       expect(
-        controller.update(1000, player, dying, monster, false, 1533, 'attack', false, 2)
-          .action
+        controller.update(
+          1000,
+          player,
+          dying,
+          monster,
+          false,
+          1533,
+          'attack',
+          false,
+          2
+        ).action
       ).toBe('attacking')
       expect(
-        controller.update(600, player, dying, monster, false, 1533, 'attack', false, 2)
+        controller.update(
+          600,
+          player,
+          dying,
+          monster,
+          false,
+          1533,
+          'attack',
+          false,
+          2
+        )
       ).toEqual({ action: 'idle' })
       expect(controller.isInCombat).toBe(false)
     })
