@@ -2680,3 +2680,82 @@ async fn failed_move_still_blocks_buying_at_the_wrong_location() {
     );
     assert!(rx.try_recv().is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn instant_target_gone_attack_does_not_abort_next_attack() {
+    use onlinerpg_shared::ClientMessage;
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0., 0.);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let mut live = crate::state::tests::monster("m_live");
+    live.position.x = 1.0;
+    s.nearby_monsters.insert(live.id.clone(), live);
+    let state = Arc::new(Mutex::new(s));
+    let request = r#"{"actions":[{"type":"attack","monster_id":"m_gone"},{"type":"attack","monster_id":"m_live"}]}"#;
+
+    let target = handle_response(&state, request, &None, &None, false).await;
+    assert_eq!(target.as_ref().map(|(id, _)| id.as_str()), Some("m_live"));
+
+    let mut sent = Vec::new();
+    while let Ok(msg) = rx.try_recv() {
+        sent.push(msg);
+    }
+    assert!(
+        sent.iter().any(|m| {
+            matches!(m, ClientMessage::StartPlayerAttack { monster_id, .. } if monster_id == "m_live")
+        }),
+        "expected StartPlayerAttack for m_live, got {sent:?}"
+    );
+    let events = state.lock().await.drain_agent_events();
+    assert!(events.iter().any(|e| e.starts_with("[Unreachable]")));
+    assert!(!events.iter().any(|e| e.starts_with("[Aborted]")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn hired_official_mercenary_skips_llm_attack_without_cancelling_follow() {
+    use onlinerpg_shared::{
+        mercenary::{MercenaryPosting, MercenaryStance},
+        ClientMessage, PlayerId,
+    };
+    let (mut s, mut rx) = test_state();
+    let mut me = test_player(0., 0.);
+    me.is_official_npc = true;
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    s.mercenary_posting = Some(MercenaryPosting {
+        contract_id: 1,
+        employer_id: PlayerId::from(42),
+        employer_name: "한잔할래".into(),
+        stance: MercenaryStance::Guard,
+    });
+    let follow_handle = tokio::spawn(std::future::pending::<()>());
+    s.follow_task = Some(("한잔할래".into(), follow_handle));
+    let state = Arc::new(Mutex::new(s));
+    let request = r#"{"actions":[{"type":"attack","monster_id":"m_gone"},{"type":"party_say","message":"뒤를 맡겨."}]}"#;
+
+    let target = handle_response(&state, request, &None, &None, false).await;
+    assert!(target.is_none());
+
+    let msg = rx.try_recv().expect("expected party_say to still send");
+    assert!(
+        matches!(msg, ClientMessage::PartyChat { ref message } if message == "뒤를 맡겨."),
+        "expected party chat message, got {msg:?}"
+    );
+    assert!(rx.try_recv().is_err());
+
+    let mut s = state.lock().await;
+    assert!(
+        s.follow_task
+            .as_ref()
+            .is_some_and(|(_, handle)| !handle.is_finished()),
+        "follow task must stay active when mercenary LLM attack is skipped"
+    );
+    if let Some((_, handle)) = s.follow_task.take() {
+        handle.abort();
+    }
+    let events = s.drain_agent_events();
+    assert!(events.iter().any(|e| e.starts_with("[ActionSkipped]")));
+    assert!(!events.iter().any(|e| e.starts_with("[Unreachable]")));
+    assert!(!events.iter().any(|e| e.starts_with("[Aborted]")));
+}

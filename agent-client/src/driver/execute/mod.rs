@@ -315,15 +315,17 @@ pub(in crate::driver) async fn run_turn(
                 && prev.takes_over_movement()
             {
                 let s = state.lock().await;
-                // Each purchase resolves its merchant from the current position.
-                let can_resume = matches!(prev, AgentAction::Buy { .. })
-                    && !s.is_dead()
-                    && matches!(
-                        agent_resp.actions[index..]
-                            .iter()
-                            .find(|a| a.needs_position()),
-                        Some(AgentAction::Buy { .. })
-                    );
+                let next_positional = agent_resp.actions[index..]
+                    .iter()
+                    .find(|a| a.needs_position());
+                // Each purchase resolves its merchant from the current position,
+                // and an attack that never started moving keeps the agent in place.
+                let can_resume = next_positional.is_none()
+                    || (!s.is_dead()
+                        && ((matches!(prev, AgentAction::Buy { .. })
+                            && matches!(next_positional, Some(AgentAction::Buy { .. })))
+                            || (matches!(prev, AgentAction::Attack { .. })
+                                && s.action_progress().commands_sent == mark.commands_sent)));
                 if !can_resume {
                     warn!(
                         npc = s.self_player.as_ref().map(|p| p.name.as_str()),
@@ -344,11 +346,25 @@ pub(in crate::driver) async fn run_turn(
         let progress = {
             let mut s = state.lock().await;
             let takes_movement = action.takes_over_movement();
+            let merc_auto = s.mercenary_posting.is_some()
+                && s.self_player.as_ref().is_some_and(|p| p.is_official_npc)
+                && action.blocked_while_holding_position();
             let blocked = (skip_movement && action.blocked_while_holding_position())
                 || (takes_movement
                     && !matches!(action, AgentAction::Respawn { .. })
                     && s.player_trade_in_progress());
-            if blocked {
+            if merc_auto {
+                debug!(
+                    "Skipping {:?} action — mercenary driver owns movement and combat",
+                    action
+                );
+                s.push_agent_event_quiet(format!(
+                    "[ActionSkipped] Your driver handles escort movement and combat during a \
+                     mercenary contract, so your {} was skipped.",
+                    action.label()
+                ));
+                None
+            } else if blocked {
                 debug!("Skipping {:?} action — NPC is holding position", action);
                 s.push_agent_event(format!(
                     "[ActionFailed] You are holding position right now, so your {} did not \
