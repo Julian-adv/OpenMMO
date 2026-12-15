@@ -2732,9 +2732,9 @@ async fn hired_official_mercenary_skips_llm_attack_without_cancelling_follow() {
     let follow_handle = tokio::spawn(std::future::pending::<()>());
     s.follow_task = Some(("한잔할래".into(), follow_handle));
     let state = Arc::new(Mutex::new(s));
-    let request = r#"{"actions":[{"type":"attack","monster_id":"m_gone"},{"type":"party_say","message":"뒤를 맡겨."}]}"#;
+    let request = r#"{"actions":[{"type":"attack","monster_id":"m_gone"},{"type":"fish"},{"type":"party_say","message":"뒤를 맡겨."}]}"#;
 
-    let target = handle_response(&state, request, &None, &None, false).await;
+    let target = handle_response(&state, request, &None, &None, true).await;
     assert!(target.is_none());
 
     let msg = rx.try_recv().expect("expected party_say to still send");

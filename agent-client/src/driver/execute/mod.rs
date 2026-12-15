@@ -300,8 +300,10 @@ pub(in crate::driver) async fn run_turn(
 
     if skip_movement {
         let mut s = state.lock().await;
-        if let Some(name) = s.cancel_follow() {
-            info!("Follow of {name} cancelled — NPC is holding position");
+        if !mercenary_owns_movement(&s) {
+            if let Some(name) = s.cancel_follow() {
+                info!("Follow of {name} cancelled — NPC is holding position");
+            }
         }
     }
 
@@ -314,26 +316,32 @@ pub(in crate::driver) async fn run_turn(
             if settle_action(state, prev, mark).await == ActionOutcome::Failed
                 && prev.takes_over_movement()
             {
-                let s = state.lock().await;
-                let next_positional = agent_resp.actions[index..]
+                if let Some(next_positional) = agent_resp.actions[index..]
                     .iter()
-                    .find(|a| a.needs_position());
-                // Each purchase resolves its merchant from the current position,
-                // and an attack that never started moving keeps the agent in place.
-                let can_resume = next_positional.is_none()
-                    || (!s.is_dead()
-                        && ((matches!(prev, AgentAction::Buy { .. })
-                            && matches!(next_positional, Some(AgentAction::Buy { .. })))
-                            || (matches!(prev, AgentAction::Attack { .. })
-                                && s.action_progress().commands_sent == mark.commands_sent)));
-                if !can_resume {
-                    warn!(
-                        npc = s.self_player.as_ref().map(|p| p.name.as_str()),
-                        player_id = s.self_player_id.map(onlinerpg_shared::PlayerId::get),
-                        action = prev.label(),
-                        "Position lost by a failed action"
-                    );
-                    ctx.lost_position = ctx.lost_position.or(Some(prev.label()));
+                    .find(|a| a.needs_position())
+                {
+                    let s = state.lock().await;
+                    // Each purchase resolves its merchant from the current position,
+                    // and an attack that never started moving keeps the agent in place.
+                    let can_resume = !s.is_dead()
+                        && match prev {
+                            AgentAction::Buy { .. } => {
+                                matches!(next_positional, AgentAction::Buy { .. })
+                            }
+                            AgentAction::Attack { .. } => {
+                                s.action_progress().commands_sent == mark.commands_sent
+                            }
+                            _ => false,
+                        };
+                    if !can_resume {
+                        warn!(
+                            npc = s.self_player.as_ref().map(|p| p.name.as_str()),
+                            player_id = s.self_player_id.map(onlinerpg_shared::PlayerId::get),
+                            action = prev.label(),
+                            "Position lost by a failed action"
+                        );
+                        ctx.lost_position = ctx.lost_position.or(Some(prev.label()));
+                    }
                 }
             }
         }
@@ -346,14 +354,8 @@ pub(in crate::driver) async fn run_turn(
         let progress = {
             let mut s = state.lock().await;
             let takes_movement = action.takes_over_movement();
-            let merc_auto = s.mercenary_posting.is_some()
-                && s.self_player.as_ref().is_some_and(|p| p.is_official_npc)
-                && action.blocked_while_holding_position();
-            let blocked = (skip_movement && action.blocked_while_holding_position())
-                || (takes_movement
-                    && !matches!(action, AgentAction::Respawn { .. })
-                    && s.player_trade_in_progress());
-            if merc_auto {
+            let non_respawn_move = takes_movement && !matches!(action, AgentAction::Respawn { .. });
+            if non_respawn_move && mercenary_owns_movement(&s) {
                 debug!(
                     "Skipping {:?} action — mercenary driver owns movement and combat",
                     action
@@ -364,7 +366,9 @@ pub(in crate::driver) async fn run_turn(
                     action.label()
                 ));
                 None
-            } else if blocked {
+            } else if (skip_movement && action.blocked_while_holding_position())
+                || (non_respawn_move && s.player_trade_in_progress())
+            {
                 debug!("Skipping {:?} action — NPC is holding position", action);
                 s.push_agent_event(format!(
                     "[ActionFailed] You are holding position right now, so your {} did not \
@@ -467,6 +471,10 @@ pub(in crate::driver) async fn run_turn(
     }
 
     ctx.last_attack_target
+}
+
+fn mercenary_owns_movement(s: &SharedState) -> bool {
+    s.mercenary_posting.is_some() && s.self_player.as_ref().is_some_and(|p| p.is_official_npc)
 }
 
 fn stateless_reply_counter(

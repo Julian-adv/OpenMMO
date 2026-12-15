@@ -488,11 +488,26 @@ async fn walk_inner(
         if floor_only && on_target_floor && status == Some(MoveStatus::Arrived) {
             return Walked::Arrived;
         }
+        let mut clamped_target = None;
+        let mut clamped_goal = |s: &SharedState| {
+            *clamped_target
+                .get_or_insert_with(|| s.clamp_goal_to_floor(target.x, target.z, server_floor))
+        };
+        let arrive_dist = if fixed && on_target_floor && s.self_floor_level < 0 {
+            let clamped = clamped_goal(&s);
+            if clamped == (target.x, target.z) {
+                delta.dist
+            } else {
+                PlanarDelta::to_xz(&me.position, clamped.0, clamped.1).dist
+            }
+        } else {
+            delta.dist
+        };
         if let (false, WalkTo::Monster(id)) = (is_live, to) {
             let arrived_at_last_seen = status == Some(MoveStatus::Arrived)
                 && request_is_final
                 && last_goal.is_some_and(|(x, z)| {
-                    let goal = s.clamp_goal_to_floor(target.x, target.z, server_floor);
+                    let goal = clamped_goal(&s);
                     PlanarDelta::xz(x, z, goal.0, goal.1).dist <= REROUTE_THRESHOLD
                 });
             if on_target_floor && (delta.dist <= LAST_SEEN_ARRIVE_RANGE || arrived_at_last_seen) {
@@ -501,16 +516,8 @@ async fn walk_inner(
             }
         } else if (!schedule || already_stopped)
             && on_target_floor
+            && arrive_dist <= tuning.arrive_range
             && !(tuning.needs_clear_line && s.attack_line_blocked(target.x, target.z))
-            && {
-                let arrive_dist = if fixed {
-                    let clamped = s.clamp_goal_to_floor(target.x, target.z, server_floor);
-                    PlanarDelta::to_xz(&me.position, clamped.0, clamped.1).dist
-                } else {
-                    delta.dist
-                };
-                arrive_dist <= tuning.arrive_range
-            }
         {
             return Walked::Arrived;
         }
@@ -525,7 +532,7 @@ async fn walk_inner(
         // A leg of a long walk can stop beside the target itself.
         if schedule
             && terminal
-            && delta.dist <= SCHEDULE_ARRIVAL_RADIUS
+            && arrive_dist <= SCHEDULE_ARRIVAL_RADIUS
             && on_target_floor
             && !house_wall_between(&s, &me.position, &target)
             && matches!(
@@ -581,7 +588,7 @@ async fn walk_inner(
                         cross_floor_blocked = step_dest.is_some();
                     }
                 } else {
-                    goal = s.clamp_goal_to_floor(goal.0, goal.1, server_floor);
+                    goal = clamped_goal(&s);
                 }
             }
             let leg_failed = terminal && status != Some(MoveStatus::Arrived);
@@ -2078,16 +2085,7 @@ mod tests {
         let depth = 3u8;
         let layout = &dungeon.layouts()[depth as usize - 1];
         let floor = dungeon.passability_floor(depth);
-        let start = onlinerpg_shared::dungeon::cell_center(
-            &dungeon.entrance,
-            depth,
-            layout.rooms[0].center(),
-        );
-        let mut player = test_player(start.x, start.z);
-        player.position.y = start.y;
-        player.floor_level = -(depth as i8);
-        s.self_player = Some(player);
-        s.self_floor_level = -(depth as i8);
+        stand_at(&mut s, &dungeon, depth, layout.rooms[0].center());
 
         let up_top = onlinerpg_shared::dungeon::cell_center(
             &dungeon.entrance,
@@ -2141,12 +2139,7 @@ mod tests {
         let depth = 3u8;
         let layout = &dungeon.layouts()[depth as usize - 1];
         let floor = dungeon.passability_floor(depth);
-        let landing = dungeon.arrival_position(depth).unwrap();
-        let mut player = test_player(landing.x, landing.z);
-        player.position.y = landing.y;
-        player.floor_level = -(depth as i8);
-        s.self_player = Some(player);
-        s.self_floor_level = -(depth as i8);
+        stand_at(&mut s, &dungeon, depth, layout.up_shaft.exit_cell());
 
         let up_top = onlinerpg_shared::dungeon::cell_center(
             &dungeon.entrance,
