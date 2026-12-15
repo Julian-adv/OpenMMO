@@ -218,7 +218,7 @@ class MonsterManager {
     const existing = this.monsters.get(id)
     if (existing) {
       // A corpse can re-enter before the previous movement finishes.
-      if (!spawnDead || existing.isDeadPending || this.isGone(id)) return
+      if (!spawnDead || this.isGone(id)) return
       this.drop(id)
     }
 
@@ -290,24 +290,28 @@ class MonsterManager {
     const monster = this.monsters.get(id)
     if (monster) {
       monster.droppedWeaponItemDefId = droppedWeaponItemDefId ?? undefined
+      const hidden = typeof document !== 'undefined' && document.hidden
       const deathPlaysHit = this.deathPlaysHitFor(monster)
-      // If we are waiting for an impact, delay the visual death
-      if (monster.impactDelay && monster.impactDelay > 0) {
+      if (!hidden && monster.impactDelay && monster.impactDelay > 0) {
         monster.isDeadPending = true
         monster.deadPendingTimer = 0
+        monster.deadPendingDeadline =
+          Date.now() + monster.impactDelay + DEAD_PENDING_TIMEOUT_MS
       } else if (
+        !hidden &&
         monster.state === 'hit' &&
         monster.isLastHitSuccess &&
         deathPlaysHit
       ) {
         this.playDeathSound(monster)
         monster.isDeadPending = true
-        // The hit clip may have already finished (clamped, no further
-        // 'finished' event) — restart it so its completion re-arms the death.
+        monster.deadPendingDeadline = Date.now() + DEAD_PENDING_TIMEOUT_MS
         this.restartHitClip(monster)
       } else {
-        // Otherwise die immediately
-        this.playDeathSound(monster)
+        if (!hidden) this.playDeathSound(monster)
+        monster.impactDelay = 0
+        monster.isDeadPending = false
+        monster.deadPendingDeadline = undefined
         this.applyMonsterPose(monster, { state: 'dead' })
       }
       this.monsters.set(id, { ...monster })
@@ -328,8 +332,10 @@ class MonsterManager {
   }
 
   private finishPendingDeath(monster: MonsterData) {
-    this.applyMonsterPose(monster, { state: 'dead' })
+    monster.impactDelay = 0
     monster.isDeadPending = false
+    monster.deadPendingDeadline = undefined
+    this.applyMonsterPose(monster, { state: 'dead' })
     this.monsters.set(monster.id, { ...monster })
   }
 
@@ -659,7 +665,11 @@ class MonsterManager {
   /** A corpse, or a boss going back to sleep: already gone on the server. */
   isGone(id: string) {
     const monster = this.monsters.get(id)
-    return monster?.state === 'dead' || monster?.sinkAt !== undefined
+    return (
+      monster?.state === 'dead' ||
+      monster?.isDeadPending === true ||
+      monster?.sinkAt !== undefined
+    )
   }
 
   update(deltaTime: number) {
@@ -685,6 +695,14 @@ class MonsterManager {
       let impactJustExpired = false
       let damageTextFired = false
 
+      if (
+        monster.isDeadPending &&
+        monster.deadPendingDeadline !== undefined &&
+        now >= monster.deadPendingDeadline
+      ) {
+        this.finishPendingDeath(monster)
+      }
+
       // Impact Delay Handling (Global for all clients to keep visuals synced)
       if (monster.impactDelay !== undefined && monster.impactDelay > 0) {
         monster.impactDelay -= deltaTime
@@ -694,9 +712,6 @@ class MonsterManager {
 
           if (monster.isDeadPending) {
             this.playDeathSound(monster)
-            // Fatal impact: optionally play hit first, then transition to death
-            // when the hit clip reports completion. Monsters with an awkward hit
-            // clip (deathPlaysHit=false) go straight to the death clip.
             const leadWithHit =
               monster.isLastHitSuccess && this.deathPlaysHitFor(monster)
             this.applyMonsterPose(monster, {
@@ -706,6 +721,7 @@ class MonsterManager {
               this.restartHitClip(monster)
             } else {
               monster.isDeadPending = false
+              monster.deadPendingDeadline = undefined
             }
           } else if (monster.isLastHitSuccess) {
             // Restart the hit clip for repeated impacts.

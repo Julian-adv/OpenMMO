@@ -29,6 +29,7 @@ export interface MonsterData {
   slowedUntil?: number
   slowMult?: number
   deadPendingTimer?: number
+  deadPendingDeadline?: number
   lastAttackStartedAt?: number
   impactDelay?: number // Delay until hit state starts
   isLastHitSuccess?: boolean // Whether the last attack was a hit

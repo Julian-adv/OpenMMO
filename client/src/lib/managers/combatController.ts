@@ -204,7 +204,10 @@ export class CombatController {
       this._attackCounter > 0 &&
       this._attackTimer < cooldownMs
 
-    if (!monsterInfo || (monsterInfo.state === 'dead' && !isFinishingAttack)) {
+    const targetDead =
+      monsterInfo?.state === 'dead' || monsterInfo?.isDeadPending === true
+
+    if (!monsterInfo || (targetDead && !isFinishingAttack)) {
       this.cancelCombat()
       return { action: 'idle' }
     }
@@ -259,7 +262,7 @@ export class CombatController {
     if (!inRange && this._attackTimer >= cooldownMs) {
       return this.startChase(monsterObjPos)
     }
-    if (monsterInfo.state === 'dead' && this._attackTimer >= cooldownMs) {
+    if (targetDead && this._attackTimer >= cooldownMs) {
       this.cancelCombat()
       return { action: 'idle' }
     }

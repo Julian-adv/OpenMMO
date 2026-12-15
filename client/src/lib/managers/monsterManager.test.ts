@@ -9,6 +9,7 @@ vi.mock('./sfxManager', () => ({
   getMaterialHitSoundUrl: vi.fn(),
   getMaterialMissSoundUrl: vi.fn(),
   playBowSound: vi.fn(),
+  playMonsterDeathSound: vi.fn(),
   playSwordHitSound: vi.fn(),
   playSwordMissSound: vi.fn(),
 }))
@@ -61,10 +62,52 @@ describe('monster re-entry', () => {
     monster.impactDelay = 200
     monsterManager.handleMonsterDead(id, 'small_sword')
 
+    expect(monsterManager.isGone(id)).toBe(true)
     expect(spawn(id, monster.type, 'dead')).toMatchObject({
       isDeadPending: true,
       droppedWeaponItemDefId: 'small_sword',
     })
+  })
+})
+
+describe('pending death handling', () => {
+  it('marks a monster dead immediately when the tab is hidden', () => {
+    const id = 'hidden_tab_serpent'
+    const monster = spawn(id, 'garden_serpent')
+    monster.impactDelay = 540
+    vi.stubGlobal('document', { hidden: true })
+    try {
+      monsterManager.handleMonsterDead(id)
+      const updated = monsterManager.monsters.get(id)!
+      expect(updated.state).toBe('dead')
+      expect(updated.isDeadPending).toBe(false)
+      expect(updated.impactDelay).toBe(0)
+      expect(monsterManager.isGone(id)).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('finalizes a pending death on wall-clock expiry even with a small frame delta', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-14T00:00:00Z'))
+      const id = 'throttled_tab_excavator'
+      const monster = spawn(id, 'garden_excavator')
+      monster.impactDelay = 540
+      monsterManager.handleMonsterDead(id)
+      expect(monsterManager.monsters.get(id)!.state).not.toBe('dead')
+      expect(monsterManager.monsters.get(id)!.isDeadPending).toBe(true)
+
+      vi.advanceTimersByTime(3000)
+      monsterManager.update(16)
+      const updated = monsterManager.monsters.get(id)!
+      expect(updated.state).toBe('dead')
+      expect(updated.isDeadPending).toBe(false)
+      expect(updated.impactDelay).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

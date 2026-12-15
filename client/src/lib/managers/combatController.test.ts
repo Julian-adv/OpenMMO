@@ -354,5 +354,40 @@ describe('CombatController', () => {
       expect(controller.attackCounter).toBe(0)
       expect(controller.targetMonsterId).toBe('m2')
     })
+
+    it('cancels combat immediately when a chased target is pending death', () => {
+      const { controller, stop } = attacking()
+      const res = controller.update(
+        16,
+        player,
+        { state: 'hit', isDeadPending: true },
+        { x: 4, y: 0, z: 0 },
+        true,
+        1533,
+        'run',
+        false,
+        2
+      )
+      expect(res).toEqual({ action: 'idle' })
+      expect(controller.isInCombat).toBe(false)
+      expect(stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('finishes an in-progress killing swing before cancelling a pending-death target', () => {
+      const { controller } = attacking()
+      controller.attackConfirmed('m1')
+      const dying = { state: 'hit', isDeadPending: true }
+      expect(
+        controller.update(16, player, dying, monster, false, 1533, 'attack', false, 2)
+      ).toEqual({ action: 'attack_cycle', rotation: Math.PI / 2 })
+      expect(
+        controller.update(1000, player, dying, monster, false, 1533, 'attack', false, 2)
+          .action
+      ).toBe('attacking')
+      expect(
+        controller.update(600, player, dying, monster, false, 1533, 'attack', false, 2)
+      ).toEqual({ action: 'idle' })
+      expect(controller.isInCombat).toBe(false)
+    })
   })
 })
