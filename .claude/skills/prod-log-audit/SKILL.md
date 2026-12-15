@@ -9,6 +9,12 @@ description: Investigate OpenMMO production warnings, errors, suspicious behavio
 조사는 읽기 전용이다. 서버 재시작·설정 변경·제재·커밋은 별도 요청이 있을 때만 한다.
 결과는 `~/work/notes/openmmo-YYYY-MM-DD-log-audit.md`, 원문·분석 자료는 같은 날짜의 `*-audit/`에 둔다. 플레이어명·IP·계정 정보가 있으므로 공개 리포 밖에 보관한다.
 
+## 운영 판단: DB 조사는 백업 사본에서만 실행 (2026-12-14)
+
+- 운영 데이터 조사·통계·검증용 SQL은 백업 사본에서만 실행한다. 실행 중인 운영 DB에는 단순 SELECT, 스키마 확인, `-readonly` 조회도 직접 실행하지 않는다.
+- pc5090의 매시 백업(`~/backups/OpenMMO/hourly/game_data-prod-*.db`)이나 배포 시점 백업을 읽기 전용으로 연다. 최신 자료가 꼭 필요하면 SQLite 온라인 백업(`.backup`)으로 일관된 사본을 만든 뒤 그 사본을 조회한다. 실행 중인 DB 파일을 그대로 복사하지 않는다.
+- 12월 13일 골드·거래 이력 조회가 약 20초간 읽기 잠금을 유지한 것으로 보인다. 같은 시간에 저장 4건과 로그인 1건이 실패했고, 백업 사본에서 같은 SQL로 쓰기 실패를 재현했다.
+
 ## 범위와 자료
 
 - `ssh prod`로 접속한다(VPN 필요). 접속 실패만으로 게임 장애를 단정하지 않는다.
@@ -49,7 +55,7 @@ description: Investigate OpenMMO production warnings, errors, suspicious behavio
 기본 보고서에서 접속자·계정·레벨·XP 순위, 전체 경제 수지·재고·인챈트/드롭 통계, 웹 상태코드·전송량 분포, 영웅담 후보를 생략한다. 예전 보고서의 해당 표를 관성적으로 재생성하지 않는다.
 이상 징후를 설명하는 분모·비교 수치나 사용자가 별도로 요청한 통계는 필요한 만큼만 포함한다.
 
-- 아이템 복제·비정상 자산 증가가 의심되면 해당 거래·캐릭터·기간으로 좁혀 로그와 읽기 전용 DB 사본을 대조한다. DB는 `/home/ubuntu/work/OnlineRPG/data/game_data.db`로 고정하고, 실행 중 파일의 단순 복사 대신 일관된 SQLite 백업을 사용한다. 스냅샷 시각과 로그 창의 차이, 영지 창고·좌판·금고·세금·삭제를 고려한다.
+- 아이템 복제·비정상 자산 증가가 의심되면 해당 거래·캐릭터·기간으로 좁혀 로그와 운영 `game_data.db`의 백업 사본을 대조한다. 스냅샷 시각과 로그 창의 차이, 영지 창고·좌판·금고·세금·삭제를 고려한다.
 - [gold_flow.py](gold_flow.py)는 선택적 보조 도구다. 당시 배포본의 상인 종류와 로그를 대조하고 좌판 원금·세금 등 미지원 흐름을 보정하기 전에는 순수지를 확정하지 않는다. Rica·Wick 거래는 생성/소멸, Karl·Signe는 이전이며 되사기는 별도 확인한다. 1g = 10,000c.
 - 강화 이상은 당시 `data-src/items.csv`·`world_drop.csv`와 시도/성공/파괴 로그로 확인한다. `destroyed ... enchanting at +N`은 시도 전 단계이며 보너스 드롭 한 줄에 여러 장이 있을 수 있다.
 - 영웅담은 별도 요청 시에만 [tales.py](tales.py)와 `doc/HEROIC_TALES.md`를 사용한다. 후보는 사실 확인 전 원장에 넣지 않는다. 운영 `agent-client/data/tales/ledger.txt` 쓰기는 해당 쓰기 요청/승인이 있을 때만 하며, 자연어 `DATE | HERO | 기록` 형식과 기존 내용을 보존한다.
