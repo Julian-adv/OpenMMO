@@ -28,16 +28,17 @@ pub(super) const BANNER_LOCKED: &str =
     "Nothing can be placed by the banner while the estate is under attack.";
 /// Defenders count while within this of the banner.
 const ZONE_RADIUS_M: f32 = 30.0;
-/// Seconds from the horn to each wave.
-const WAVE_AT: [u32; 5] = [30, 110, 190, 270, 350];
+const WAVE_COUNT: usize = 5;
+const FIRST_WAVE_AT: u32 = 30;
+const WAVE_INTERVAL_SECS: u32 = 80;
+/// Grace period before the next wave when the current wave is cleared early.
+const EARLY_CLEAR_GRACE_SECS: u32 = 10;
 const WAVE_SIZE: usize = 6;
 const FINAL_WAVE_PER_SIDE: usize = 3;
-/// No success is judged before this, so a defense always takes as long.
-const EARLIEST_SUCCESS: u32 = 420;
 const TIME_LIMIT: u32 = 600;
 const _: () = {
-    assert!(EARLIEST_SUCCESS > WAVE_AT[WAVE_AT.len() - 1]);
-    assert!(TIME_LIMIT > EARLIEST_SUCCESS);
+    assert!(FIRST_WAVE_AT + WAVE_INTERVAL_SECS * (WAVE_COUNT as u32 - 1) < TIME_LIMIT);
+    assert!(EARLY_CLEAR_GRACE_SECS < WAVE_INTERVAL_SECS);
     assert!(WAVE_SIZE * 4 + FINAL_WAVE_PER_SIDE * 4 + 1 == 37);
 };
 /// Blows the banner takes: one per raider swing, `LEADER_BLOW` per leader's.
@@ -107,6 +108,7 @@ pub(crate) struct EstateDefense {
     first_side: usize,
     elapsed: u32,
     next_wave: usize,
+    next_wave_at: Option<u32>,
     /// The announced wave still rising: when, and where its raiders stand.
     rising: Option<(u32, Vec<(Position, bool)>)>,
     raiders: HashMap<String, Raider>,
@@ -128,7 +130,7 @@ impl EstateDefense {
 
     /// The side `wave` comes from; `None` for the last, from every side.
     fn wave_side(&self, wave: usize) -> Option<usize> {
-        (wave + 1 < WAVE_AT.len())
+        (wave + 1 < WAVE_COUNT)
             .then(|| self.landing_side((self.first_side + wave) % 4))
             .flatten()
     }
@@ -138,8 +140,8 @@ impl EstateDefense {
             estate_id,
             banner: self.banner,
             wave: self.next_wave as u8,
-            next_wave_in_ms: WAVE_AT
-                .get(self.next_wave)
+            next_wave_in_ms: self
+                .next_wave_at
                 .map(|at| at.saturating_sub(self.elapsed) * 1000),
             next_from: self
                 .wave_side(self.next_wave)
@@ -152,7 +154,7 @@ impl EstateDefense {
                         ..self.banner
                     }
                 }),
-            wave_total: WAVE_AT.len() as u8,
+            wave_total: WAVE_COUNT as u8,
             banner_hp: self.banner_hp,
             banner_max: BANNER_DURABILITY,
             ends_in_ms: TIME_LIMIT.saturating_sub(self.elapsed) * 1000,
@@ -522,6 +524,7 @@ impl GameState {
             first_side: rand::thread_rng().gen_range(0..4),
             elapsed: 0,
             next_wave: 0,
+            next_wave_at: Some(FIRST_WAVE_AT),
             rising: None,
             raiders: HashMap::new(),
             banner_hp: BANNER_DURABILITY,
@@ -718,11 +721,15 @@ impl GameState {
             let mut defenses = self.defenses();
             let defense = defenses.get_mut(&estate_id)?;
             defense.elapsed += ESTATE_DEFENSE_TICK.as_secs() as u32;
-            let wave = (defense.next_wave < WAVE_AT.len()
-                && defense.elapsed >= WAVE_AT[defense.next_wave])
+            let wave = defense
+                .next_wave_at
+                .is_some_and(|at| defense.elapsed >= at)
                 .then(|| {
+                    let current = defense.next_wave;
                     defense.next_wave += 1;
-                    defense.next_wave - 1
+                    defense.next_wave_at = (defense.next_wave < WAVE_COUNT)
+                        .then_some(defense.elapsed + WAVE_INTERVAL_SECS);
+                    current
                 });
             let rise = defense
                 .rising
@@ -753,7 +760,9 @@ impl GameState {
             .keys()
             .cloned()
             .collect();
-        let fallen: Vec<String> = {
+        let fallen: Vec<String> = if raider_ids.is_empty() {
+            Vec::new()
+        } else {
             let monsters = self.monsters.read().await;
             raider_ids
                 .into_iter()
@@ -764,35 +773,51 @@ impl GameState {
                 })
                 .collect()
         };
-        let (banner_hp, waves_done, raiders_left, empty_secs) = {
+        let (outcome, rescheduled) = {
             let mut defenses = self.defenses();
             let defense = defenses.get_mut(&estate_id)?;
             for id in &fallen {
                 defense.raiders.remove(id);
             }
-            if elapsed >= WAVE_AT[0] && living.is_empty() {
+            if elapsed >= FIRST_WAVE_AT && living.is_empty() {
                 defense.empty_secs += 1;
             } else {
                 defense.empty_secs = 0;
             }
-            (
-                defense.banner_hp,
-                defense.next_wave >= WAVE_AT.len() && defense.rising.is_none(),
-                defense.raiders.len(),
-                defense.empty_secs,
-            )
+            let outcome = if defense.banner_hp == 0 {
+                Some(EstateDefenseOutcome::BannerFell)
+            } else if defense.empty_secs >= WIPE_SECS {
+                Some(EstateDefenseOutcome::Wiped)
+            } else if defense.next_wave >= WAVE_COUNT
+                && defense.rising.is_none()
+                && defense.raiders.is_empty()
+            {
+                Some(EstateDefenseOutcome::Held)
+            } else if elapsed >= TIME_LIMIT {
+                Some(EstateDefenseOutcome::TimedOut)
+            } else {
+                None
+            };
+            let mut rescheduled = false;
+            if outcome.is_none()
+                && defense.next_wave > 0
+                && defense.rising.is_none()
+                && defense.raiders.is_empty()
+            {
+                let early_at = defense.elapsed + EARLY_CLEAR_GRACE_SECS;
+                if let Some(next_at) = defense.next_wave_at.as_mut() {
+                    if *next_at > early_at {
+                        *next_at = early_at;
+                        rescheduled = true;
+                    }
+                }
+            }
+            (outcome, rescheduled)
         };
-        if banner_hp == 0 {
-            Some(EstateDefenseOutcome::BannerFell)
-        } else if empty_secs >= WIPE_SECS {
-            Some(EstateDefenseOutcome::Wiped)
-        } else if waves_done && raiders_left == 0 && elapsed >= EARLIEST_SUCCESS {
-            Some(EstateDefenseOutcome::Held)
-        } else if elapsed >= TIME_LIMIT {
-            Some(EstateDefenseOutcome::TimedOut)
-        } else {
-            None
+        if rescheduled {
+            self.publish_defense_state(estate_id).await;
         }
+        outcome
     }
 
     /// Stop the raiders left at the end where they stand; their positions.

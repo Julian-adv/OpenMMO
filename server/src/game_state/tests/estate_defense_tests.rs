@@ -217,11 +217,17 @@ async fn holding_the_banner_through_five_waves_pays_the_defender() {
         .contains(&"estate_defender_1".to_string()));
 }
 
-fn banner_hp(messages: &[ServerMessage]) -> Option<u8> {
+fn last_status(
+    messages: &[ServerMessage],
+) -> Option<&onlinerpg_shared::messages::EstateDefenseState> {
     messages.iter().rev().find_map(|m| match m {
-        ServerMessage::EstateDefenseStatus { state } => Some(state.banner_hp),
+        ServerMessage::EstateDefenseStatus { state } => Some(state),
         _ => None,
     })
+}
+
+fn banner_hp(messages: &[ServerMessage]) -> Option<u8> {
+    last_status(messages).map(|state| state.banner_hp)
 }
 
 #[tokio::test]
@@ -512,4 +518,46 @@ async fn a_trophy_keeps_its_id_through_a_save_and_the_wall() {
     );
     game.pickup_item(&pid("Lord"), id).await;
     assert_eq!(trophy_id(&game).await, id, "picked up again");
+}
+
+#[tokio::test]
+async fn clearing_a_wave_early_starts_the_next_after_ten_seconds() {
+    let (game, auth, mut rx) = lord("defense_early_wave").await;
+    let wave_announced = |rx: &mut DirectRx| {
+        notices(rx)
+            .iter()
+            .any(|code| code.starts_with("server.estateDefense.wave."))
+    };
+    game.blow_war_horn(&pid("Lord"), 2, &auth).await;
+    tick(&game, &auth, 32).await;
+    assert_eq!(raiders(&game).await.len(), 6);
+    drain(&mut rx);
+
+    slay_raiders(&game, &auth).await;
+    tick(&game, &auth, 1).await;
+    assert_eq!(
+        last_status(&drain(&mut rx)).and_then(|s| s.next_wave_in_ms),
+        Some(10_000)
+    );
+
+    tick(&game, &auth, 9).await;
+    assert!(raiders(&game).await.is_empty());
+    assert!(notices(&mut rx).is_empty());
+
+    tick(&game, &auth, 1).await;
+    assert!(wave_announced(&mut rx));
+    tick(&game, &auth, 2).await;
+    assert_eq!(raiders(&game).await.len(), 6);
+
+    // Clearing Wave 2 with fewer than 10s left must not delay Wave 3.
+    tick(&game, &auth, 72).await;
+    drain(&mut rx);
+    slay_raiders(&game, &auth).await;
+    tick(&game, &auth, 1).await;
+    assert!(
+        last_status(&drain(&mut rx)).is_none(),
+        "no reschedule when fewer than 10s remain"
+    );
+    tick(&game, &auth, 5).await;
+    assert!(wave_announced(&mut rx));
 }
