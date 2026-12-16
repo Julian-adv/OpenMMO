@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { qualityForScore } from './graphicsSettings'
+import { getEffectivePreset, qualityForScore } from './graphicsSettings'
 
 describe('qualityForScore', () => {
   it('maps descending scores to descending presets', () => {
@@ -22,5 +22,13 @@ describe('qualityForScore', () => {
   it('never returns a level above medium for an implausible score', () => {
     expect(qualityForScore(-1)).toBe('low')
     expect(qualityForScore(Number.NaN)).toBe('low')
+  })
+})
+
+describe('getEffectivePreset', () => {
+  it('skips water effects on low quality while keeping them on medium and high', () => {
+    expect(getEffectivePreset('low').enableWaterEffects).toBe(false)
+    expect(getEffectivePreset('medium').enableWaterEffects).toBe(true)
+    expect(getEffectivePreset('high').enableWaterEffects).toBe(true)
   })
 })

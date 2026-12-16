@@ -1,4 +1,4 @@
-import { get, writable } from 'svelte/store'
+import { writable } from 'svelte/store'
 import { assetUrl } from '../utils/assetUrl'
 import {
   DEFAULT_MATERIAL_HIT_SOUND_URL,
@@ -159,31 +159,13 @@ function loadSfxVolume(): number {
   return DEFAULT_SFX_VOLUME
 }
 
-export const sfxVolume = writable<number>(loadSfxVolume())
-export const sfxMuted = writable<boolean>(
-  storage?.getItem(STORAGE_KEY_MUTED) === 'true'
-)
+let currentSfxVolume = loadSfxVolume()
+let currentSfxMuted = storage?.getItem(STORAGE_KEY_MUTED) === 'true'
+
+export const sfxVolume = writable<number>(currentSfxVolume)
+export const sfxMuted = writable<boolean>(currentSfxMuted)
 
 let volumeSaveTimer: ReturnType<typeof setTimeout> | undefined
-
-sfxVolume.subscribe((v) => {
-  if (!storage) return
-  clearTimeout(volumeSaveTimer)
-  volumeSaveTimer = setTimeout(
-    () => storage.setItem(STORAGE_KEY_VOLUME, String(v)),
-    300
-  )
-})
-
-sfxMuted.subscribe((m) => {
-  storage?.setItem(STORAGE_KEY_MUTED, String(m))
-})
-
-// Multiplier applied on top of each sound's baseline volume so the Settings
-// SFX slider/mute scales all effects uniformly.
-export function getSfxMultiplier(): number {
-  return get(sfxMuted) ? 0 : get(sfxVolume)
-}
 
 interface AudioPool {
   audios: HTMLAudioElement[]
@@ -193,6 +175,30 @@ interface AudioPool {
 // One pool per url, shared by every group. Playback volume is applied per
 // play, so a url two groups happen to share still sounds right in both.
 const pools = new Map<string, AudioPool>()
+const deferredPreloads = new Map<string, { volume: number; poolSize: number }>()
+
+// Multiplier applied on top of each sound's baseline volume so the Settings
+// SFX slider/mute scales all effects uniformly.
+export function getSfxMultiplier(): number {
+  return currentSfxMuted ? 0 : currentSfxVolume
+}
+
+sfxVolume.subscribe((v) => {
+  currentSfxVolume = v
+  flushDeferredPreloads()
+  if (!storage) return
+  clearTimeout(volumeSaveTimer)
+  volumeSaveTimer = setTimeout(
+    () => storage.setItem(STORAGE_KEY_VOLUME, String(v)),
+    300
+  )
+})
+
+sfxMuted.subscribe((m) => {
+  currentSfxMuted = m
+  flushDeferredPreloads()
+  storage?.setItem(STORAGE_KEY_MUTED, String(m))
+})
 
 function canUseAudio(): boolean {
   return typeof Audio !== 'undefined'
@@ -207,7 +213,16 @@ function createAudio(url: string, volume: number): HTMLAudioElement {
 
 function preloadAudioPool(url: string, volume: number, poolSize: number) {
   if (!canUseAudio() || pools.has(url)) return
+  if (getSfxMultiplier() <= 0) {
+    const prev = deferredPreloads.get(url)
+    deferredPreloads.set(url, {
+      volume,
+      poolSize: Math.max(prev?.poolSize ?? 0, poolSize),
+    })
+    return
+  }
 
+  deferredPreloads.delete(url)
   const pool = {
     audios: Array.from({ length: poolSize }, () => createAudio(url, volume)),
     index: 0,
@@ -220,12 +235,25 @@ function preloadAudioPool(url: string, volume: number, poolSize: number) {
   pools.set(url, pool)
 }
 
+function flushDeferredPreloads() {
+  if (!canUseAudio() || deferredPreloads.size === 0 || getSfxMultiplier() <= 0)
+    return
+  const pending = [...deferredPreloads.entries()]
+  deferredPreloads.clear()
+  for (const [url, { volume, poolSize }] of pending) {
+    preloadAudioPool(url, volume, poolSize)
+  }
+}
+
 function playAudioFromPool(
   url: string,
   volume: number,
   poolSize: number,
   playbackRate = 1
 ) {
+  const effectiveVolume = volume * getSfxMultiplier()
+  if (effectiveVolume <= 0) return
+
   preloadAudioPool(url, volume, poolSize)
 
   const pool = pools.get(url)
@@ -233,9 +261,6 @@ function playAudioFromPool(
 
   const audio = pool.audios[pool.index]
   pool.index = (pool.index + 1) % pool.audios.length
-
-  const effectiveVolume = volume * getSfxMultiplier()
-  if (effectiveVolume <= 0) return
 
   try {
     audio.currentTime = 0
@@ -473,7 +498,8 @@ export function preloadAbilitySounds() {
 export function playPrimalRoarSound(gender: Gender, delayMs = 0) {
   const spec = PRIMAL_ROAR_SOUNDS[gender]
   if (delayMs > 0) {
-    preloadAudioPool(spec.url, spec.volume, spec.pool)
+    if (getSfxMultiplier() > 0)
+      preloadAudioPool(spec.url, spec.volume, spec.pool)
     window.setTimeout(() => playSound(spec), delayMs)
     return
   }

@@ -58,7 +58,6 @@ const FULL_RENDER_SETTINGS = {
   maxRenderFps: TARGET_FPS,
   enableDirectionalShadows: true,
   enableWaterLayer: true,
-  enableWaterEffects: true,
   enableGrassLayer: true,
   enableTreeLayer: true,
   enableHousingLayer: true,
@@ -80,6 +79,7 @@ const FULL_RENDER_SETTINGS = {
   | 'antialias'
   | 'refraction'
   | 'reflection'
+  | 'enableWaterEffects'
   | 'waterRtDivisor'
   | 'waterPixelDepth'
   | 'grassDensity'
@@ -104,6 +104,7 @@ const PRESETS: Record<QualityLevel, GraphicsPreset> = {
     antialias: true,
     refraction: true,
     reflection: true,
+    enableWaterEffects: true,
     waterRtDivisor: 2,
     waterPixelDepth: true,
     grassDensity: 1.0,
@@ -126,6 +127,7 @@ const PRESETS: Record<QualityLevel, GraphicsPreset> = {
     antialias: false,
     refraction: true,
     reflection: true,
+    enableWaterEffects: true,
     waterRtDivisor: 2,
     waterPixelDepth: true,
     grassDensity: 0.7,
@@ -148,6 +150,7 @@ const PRESETS: Record<QualityLevel, GraphicsPreset> = {
     antialias: false,
     refraction: false,
     reflection: false,
+    enableWaterEffects: false,
     waterRtDivisor: 3,
     waterPixelDepth: false,
     grassDensity: 0.4,

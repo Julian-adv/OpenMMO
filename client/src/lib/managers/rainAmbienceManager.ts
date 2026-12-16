@@ -123,24 +123,28 @@ export function updateRainAmbience(
   lightningAge += dtSec
   const rain = Math.max(0, Math.min(1, intensity))
   const target = rain * (indoor ? INDOOR_FACTOR : 1)
-  if (!audioCtx) {
-    if (target <= 0.01) return
+  const sfxMul = audioCtx || target > 0.01 ? getSfxMultiplier() : 0
+  if (!audioCtx && target > 0.01 && sfxMul > 0) {
     init()
   }
-  if (!audioCtx || !dropsGain || !rainGain) return
-  if (audioCtx.state === 'suspended' && !resuming) {
-    resuming = true
-    audioCtx.resume().finally(() => (resuming = false))
-  }
+  if (audioCtx && dropsGain && rainGain) {
+    if (audioCtx.state === 'suspended' && !resuming && sfxMul > 0) {
+      resuming = true
+      audioCtx.resume().finally(() => (resuming = false))
+    }
 
-  const k = Math.min(1, SMOOTH_RATE * dtSec)
-  const heavy = Math.max(0, (rain - HEAVY_RAIN_START) / (1 - HEAVY_RAIN_START))
-  const blend = heavy * heavy * (3 - 2 * heavy)
-  currentDrops += (target * (1 - blend) - currentDrops) * k
-  current += (target * blend - current) * k
-  const volume = getSfxMultiplier() * RAIN_VOLUME
-  dropsGain.gain.value = currentDrops * volume
-  rainGain.gain.value = current * volume
+    const k = Math.min(1, SMOOTH_RATE * dtSec)
+    const heavy = Math.max(
+      0,
+      (rain - HEAVY_RAIN_START) / (1 - HEAVY_RAIN_START)
+    )
+    const blend = heavy * heavy * (3 - 2 * heavy)
+    currentDrops += (target * (1 - blend) - currentDrops) * k
+    current += (target * blend - current) * k
+    const volume = sfxMul * RAIN_VOLUME
+    dropsGain.gain.value = currentDrops * volume
+    rainGain.gain.value = current * volume
+  }
 
   if (!(intensity > THUNDER_MIN_INTENSITY)) {
     lightningIn = null

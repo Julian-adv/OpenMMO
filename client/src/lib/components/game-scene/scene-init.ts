@@ -22,6 +22,56 @@ export interface SceneInitResult {
   reflectionTexture: THREE.Texture | null
 }
 
+export interface WaterEffectsResult {
+  refractionManager: RefractionRenderManager
+  refractionTexture: THREE.Texture
+  reflectionManager: ReflectionRenderManager
+  reflectionTexture: THREE.Texture
+}
+
+export function initWaterEffects(
+  renderer: WebGPURenderer,
+  scene: THREE.Scene,
+  viewportWidth: number,
+  viewportHeight: number,
+  waterRtDivisor?: number
+): WaterEffectsResult {
+  if (!scene.environment) {
+    renderer.init().then(() => {
+      if (scene.environment) return
+      const pmremGenerator = new PMREMGenerator(renderer)
+      const room = new RoomEnvironment()
+      const rt = pmremGenerator.fromScene(room)
+      scene.environment = rt.texture
+      scene.environmentIntensity = 0.5
+      room.dispose()
+      pmremGenerator.dispose()
+    })
+  }
+
+  const refractionManager = new RefractionRenderManager(
+    renderer,
+    scene,
+    viewportWidth,
+    viewportHeight,
+    waterRtDivisor
+  )
+  const reflectionManager = new ReflectionRenderManager(
+    renderer,
+    scene,
+    viewportWidth,
+    viewportHeight,
+    waterRtDivisor
+  )
+
+  return {
+    refractionManager,
+    refractionTexture: refractionManager.texture,
+    reflectionManager,
+    reflectionTexture: reflectionManager.texture,
+  }
+}
+
 export function initScene(
   renderer: WebGPURenderer,
   scene: THREE.Scene,
@@ -65,8 +115,6 @@ export function initScene(
   const waterFoamMapPromise = loadFoamTexture()
   const waterCausticsMapPromise = loadCausticsTexture()
 
-  // On mobile, keep the water surface but skip the environment map and
-  // refraction/reflection render targets to avoid a large GPU allocation spike.
   if (options.skipWaterEffects) {
     return {
       terrainGeometry,
@@ -77,24 +125,7 @@ export function initScene(
     }
   }
 
-  // Generate environment map
-  renderer.init().then(() => {
-    const pmremGenerator = new PMREMGenerator(renderer)
-    const rt = pmremGenerator.fromScene(new RoomEnvironment())
-    scene.environment = rt.texture
-    scene.environmentIntensity = 0.5
-    pmremGenerator.dispose()
-  })
-
-  // Initialize render managers
-  const refractionManager = new RefractionRenderManager(
-    renderer,
-    scene,
-    viewportWidth,
-    viewportHeight,
-    options.waterRtDivisor
-  )
-  const reflectionManager = new ReflectionRenderManager(
+  const waterEffects = initWaterEffects(
     renderer,
     scene,
     viewportWidth,
@@ -107,9 +138,6 @@ export function initScene(
     waterNormalMap,
     waterFoamMapPromise,
     waterCausticsMapPromise,
-    refractionManager,
-    refractionTexture: refractionManager.texture,
-    reflectionManager,
-    reflectionTexture: reflectionManager.texture,
+    ...waterEffects,
   }
 }

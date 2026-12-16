@@ -12,7 +12,7 @@
     updateRainPuddleLighting,
   } from '../shaders/rain-puddle-nodes'
   import { weather_snow_cover_at } from '../wasm/onlinerpg_shared'
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import {
     gameStore,
     resetGameStore,
@@ -223,7 +223,7 @@
   import { createCalendarSystem } from './game-scene/calendar-system'
   import { createTerrainTileManager } from './game-scene/terrain-tile-manager'
   import { registerDebugConsole } from './game-scene/debug-console'
-  import { initScene } from './game-scene/scene-init'
+  import { initScene, initWaterEffects } from './game-scene/scene-init'
   import { createMultiPassRenderer } from './game-scene/multi-pass-rendering'
   import { OFFSCREEN_Y } from '../utils/house-geo-utils'
   import {
@@ -378,13 +378,13 @@
   })()
   const waterSunDirTmp = new THREE.Vector3()
   const waterCamDirTmp = new THREE.Vector3()
-  let refractionManager = $state<
-    import('../managers/refractionRenderManager').RefractionRenderManager | null
-  >(null)
+  let refractionManager:
+    | import('../managers/refractionRenderManager').RefractionRenderManager
+    | null = null
   let refractionTexture = $state<THREE.Texture | null>(null)
-  let reflectionManager = $state<
-    import('../managers/reflectionRenderManager').ReflectionRenderManager | null
-  >(null)
+  let reflectionManager:
+    | import('../managers/reflectionRenderManager').ReflectionRenderManager
+    | null = null
   let reflectionTexture = $state<THREE.Texture | null>(null)
   let cameraInitialized = $state(false)
   let playerAttackDuration = $state(1.533) // Default from slash1 animation (data/animation_durations.json)
@@ -551,8 +551,33 @@
     setupCsmShadow(directionalLight)
   })
 
+  let sceneMounted = $state(false)
+
   $effect(() => {
     applyGraphicsPreset(renderer, graphicsPreset, directionalLight)
+  })
+
+  $effect(() => {
+    if (
+      !sceneMounted ||
+      !graphicsPreset.enableWaterLayer ||
+      !graphicsPreset.enableWaterEffects ||
+      refractionManager ||
+      reflectionManager
+    )
+      return
+    const { width, height } = untrack(() => viewportSize)
+    const fx = initWaterEffects(
+      renderer,
+      scene,
+      width,
+      height,
+      graphicsPreset.waterRtDivisor
+    )
+    refractionManager = fx.refractionManager
+    refractionTexture = fx.refractionTexture
+    reflectionManager = fx.reflectionManager
+    reflectionTexture = fx.reflectionTexture
   })
 
   let shaderBuildsDeferred = false
@@ -1353,6 +1378,7 @@
     refractionTexture = sceneRes.refractionTexture
     reflectionManager = sceneRes.reflectionManager
     reflectionTexture = sceneRes.reflectionTexture
+    sceneMounted = true
 
     // Desktop loads all terrain tiles immediately. Mobile staggers the initial
     // tile mount to avoid WebGPU memory spikes while the world is preparing.
@@ -1416,6 +1442,7 @@
     }
 
     return () => {
+      sceneMounted = false
       cleanupDebugConsole()
       restoreSceneMatrices()
       asyncPipelines?.dispose()

@@ -42,6 +42,14 @@ export function evictGLB(url: string): void {
   cache.delete(url)
 }
 
+/** Drops the parser and its raw GLB chunks while keeping `associations`. */
+export function releaseGLTFParser(gltf: GLTF): void {
+  if (!gltf.parser) return
+  gltf.parser = {
+    associations: gltf.parser.associations,
+  } as GLTF['parser']
+}
+
 export function loadGLB(url: string): Promise<GLTF> {
   const cached = cache.get(url)
   if (cached) return Promise.resolve(cached)
@@ -53,6 +61,7 @@ export function loadGLB(url: string): Promise<GLTF> {
   const promise = Promise.all([fileLoader.loadAsync(url), textureSupport])
     .then(([data]) => loader.parseAsync(data, LoaderUtils.extractUrlBase(url)))
     .then(async (gltf) => {
+      releaseGLTFParser(gltf)
       // Dynamic: metal-reflection pulls three/webgpu, which stays out of the login bundle.
       const { applyMetalReflections } =
         await import('../effects/metal-reflection')

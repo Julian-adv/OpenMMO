@@ -255,6 +255,8 @@
     u.uWaterField.value = fieldTex ?? waterFieldFallbackTex
     if (refractionMap) u.uRefractionMap.value = refractionMap
     if (reflectionMap) u.uReflectionMap.value = reflectionMap
+    u.uRefractionMixScale.value = refractionMap ? 1 : 0
+    u.uReflectionMixScale.value = reflectionMap ? 1 : 0
 
     // Wetness only darkens wet sand along a shoreline. Rivers don't wet their
     // banks — the capture material zeroes river influence outright — so a tile
@@ -399,6 +401,8 @@
       u.uMoonBrightness.value = moonBrightness
       if (refractionMap) u.uRefractionMap.value = refractionMap
       if (reflectionMap) u.uReflectionMap.value = reflectionMap
+      u.uRefractionMixScale.value = refractionMap ? 1 : 0
+      u.uReflectionMixScale.value = reflectionMap ? 1 : 0
       if (torchLight) {
         u.uTorchPos.value.copy(torchLight.position)
         u.uTorchColor.value.copy(torchLight.color)

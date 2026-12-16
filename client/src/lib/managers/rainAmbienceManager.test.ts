@@ -220,14 +220,26 @@ describe('rainAmbienceManager', () => {
     expect(contexts[0].started).toBe(4)
   })
 
-  it('keeps lightning visible while SFX are muted', async () => {
+  it('keeps lightning visible while SFX are muted without decoding audio', () => {
     vi.mocked(getSfxMultiplier).mockReturnValue(0)
     updateRainAmbience(1, false, 0.016)
-    contexts[0].release()
-    await flush()
+    expect(contexts).toHaveLength(0)
     updateRainAmbience(1, false, 16)
     expect(getLightningStrength()).toBeGreaterThan(0)
     updateRainAmbience(1, false, 2)
+    expect(contexts).toHaveLength(0)
+  })
+
+  it('initializes rain audio once SFX are unmuted during a storm', async () => {
+    vi.mocked(getSfxMultiplier).mockReturnValue(0)
+    updateRainAmbience(1, false, 0.016)
+    expect(contexts).toHaveLength(0)
+
+    vi.mocked(getSfxMultiplier).mockReturnValue(1)
+    updateRainAmbience(1, false, 0.016)
+    expect(contexts).toHaveLength(1)
+    contexts[0].release()
+    await flush()
     expect(contexts[0].started).toBe(2)
   })
 

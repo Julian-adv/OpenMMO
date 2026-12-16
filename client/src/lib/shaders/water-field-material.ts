@@ -61,6 +61,8 @@ export interface WaterFieldMaterialUniforms {
   uTorchDistance: { value: number }
   uRefractionMap: { value: THREE.Texture }
   uReflectionMap: { value: THREE.Texture }
+  uRefractionMixScale: { value: number }
+  uReflectionMixScale: { value: number }
   uHeightmapTexture: { value: THREE.Texture }
   uWaterField: { value: THREE.Texture }
   uNormalMap: { value: THREE.Texture }
@@ -210,6 +212,8 @@ export function createWaterFieldMaterial(
       uTorchDistance: nodes.uTorchDistance,
       uRefractionMap: nodes.refractionTex,
       uReflectionMap: nodes.reflectionTex,
+      uRefractionMixScale: nodes.refractionMixScale,
+      uReflectionMixScale: nodes.reflectionMixScale,
       uHeightmapTexture: nodes.heightmapTex,
       uWaterField: nodes.waterFieldTex,
       uNormalMap: nodes.normalMapTex,
