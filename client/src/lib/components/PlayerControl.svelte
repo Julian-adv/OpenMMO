@@ -183,10 +183,8 @@
     passability_goal_floor_at,
   } from '../wasm/onlinerpg_shared'
   import { derived, get } from 'svelte/store'
-  import {
-    sprintRequested,
-    keyboardMovementMode,
-  } from '../stores/movementSettings'
+  import { sprintRequested } from '../stores/movementSettings'
+  import { getCameraYaw } from '../utils/camera-view'
   import { createPlayerPhysics } from './player-control/player-physics'
   import { subscribePlayerNetworkEvents } from './player-control/player-network-events'
   import type {
@@ -464,14 +462,7 @@
     // monster outruns the player. Same satiation gate and cost as sprint.
     if (combatController.isInCombat && moving) return true
     if (clickSprinting && moving) return true
-    const input = inputHandler.getMovementInput()
-    return (
-      inputHandler.isSprintRequested &&
-      input !== null &&
-      ($keyboardMovementMode === 'world' ||
-        !isMounted(currentPlayer) ||
-        input.forward === 1)
-    )
+    return inputHandler.isSprintRequested && inputHandler.hasKeysPressed
   }
 
   // Character rotation and current speed
@@ -1183,36 +1174,36 @@
       if (serverMovement.stopping) serverMovement.clear()
       return
     }
-    if (input) {
-      cancelAutoTravel()
-      clearDoorInteractionRetry()
-      const interaction = getInteractionExitKind(playerState)
-      if (interaction === 'pickup') exitPickupInteraction()
-      if (interaction === 'object') {
-        exitObjectInteraction()
-        return
-      }
-      clearCombat()
-      chaseGoal = null
-      if (playerControlMachine.stateName !== 'keyboard_moving')
-        transitionTo('keyboard_moving')
-    }
-    if (!input && playerControlMachine.stateName === 'keyboard_moving') {
-      keyboardSender.reset()
-      serverMovement.stopDirection()
-      if (!serverMovement.stopping) {
-        currentSpeed = 0
-        transitionTo('idle')
-        updatePlayerState()
+    if (!input) {
+      if (playerControlMachine.stateName === 'keyboard_moving') {
+        keyboardSender.reset()
+        serverMovement.stopDirection()
+        if (!serverMovement.stopping) {
+          currentSpeed = 0
+          transitionTo('idle')
+          updatePlayerState()
+        }
+      } else {
+        keyboardSender.clear()
       }
       return
     }
+    cancelAutoTravel()
+    clearDoorInteractionRetry()
+    const interaction = getInteractionExitKind(playerState)
+    if (interaction === 'pickup') exitPickupInteraction()
+    if (interaction === 'object') {
+      exitObjectInteraction()
+      return
+    }
+    clearCombat()
+    chaseGoal = null
+    if (playerControlMachine.stateName !== 'keyboard_moving')
+      transitionTo('keyboard_moving')
     keyboardSender.update(
       input,
-      playerRotation,
-      isMounted(currentPlayer),
-      $keyboardMovementMode,
-      isSprintingNow()
+      getCameraYaw(),
+      sprintAvailable() && inputHandler.isSprintRequested
     )
   }
 

@@ -15,7 +15,7 @@
   } from '../stores/graphicsSettings'
   import VolumeControl from './VolumeControl.svelte'
   import { minimapEnabled } from '../stores/minimapStore'
-  import { alwaysRun, keyboardMovementMode } from '../stores/movementSettings'
+  import { alwaysRun } from '../stores/movementSettings'
   import {
     DEFAULT_PICKUP_KEY,
     isPickupKeyCode,
@@ -217,37 +217,6 @@
       $alwaysRun ? $t('settings.shiftWalk') : $t('settings.shiftRun'),
       'settings-run-hint'
     )}
-    <div class="setting-row has-hint">
-      <span class="setting-label">{$t('settings.movement')}</span>
-      <div
-        class="quality-row"
-        role="group"
-        aria-label={$t('settings.movementMode')}
-      >
-        <button
-          class="quality-btn"
-          class:active={$keyboardMovementMode === 'world'}
-          aria-pressed={$keyboardMovementMode === 'world'}
-          aria-describedby="settings-movement-hint"
-          onclick={() => keyboardMovementMode.set('world')}
-          >{$t('settings.fixed')}</button
-        >
-        <button
-          class="quality-btn"
-          class:active={$keyboardMovementMode === 'character'}
-          aria-pressed={$keyboardMovementMode === 'character'}
-          aria-describedby="settings-movement-hint"
-          onclick={() => keyboardMovementMode.set('character')}
-          >{$t('settings.relative')}</button
-        >
-      </div>
-      <span class="setting-tooltip" id="settings-movement-hint" role="tooltip">
-        {$t('settings.movementKeys')}<br />
-        {$keyboardMovementMode === 'world'
-          ? $t('settings.worldHint')
-          : $t('settings.relativeHint')}
-      </span>
-    </div>
     {@render toggleRow($t('settings.friendNotice'), friendOnlineNoticeEnabled)}
     {@render toggleRow(
       $t('settings.lightning'),

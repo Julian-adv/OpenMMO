@@ -178,7 +178,7 @@ describe('movement keys', () => {
         document.dispatchEvent(
           Object.assign(new Event('keydown'), { code: 'KeyW' })
         )
-        sender.update(inputHandler.getMovementInput(), 0, false, 'world', false)
+        sender.update(inputHandler.getMovementInput(), 0, false)
         expect(send).toHaveBeenCalledTimes(1)
         document.dispatchEvent(new Event('visibilitychange'))
         expect(stop).not.toHaveBeenCalled()
@@ -191,7 +191,7 @@ describe('movement keys', () => {
         }
         expect(stop).toHaveBeenCalledTimes(1)
         expect(inputHandler.getMovementInput()).toBeNull()
-        sender.update(inputHandler.getMovementInput(), 0, false, 'world', false)
+        sender.update(inputHandler.getMovementInput(), 0, false)
         expect(send).toHaveBeenCalledTimes(1)
         expect(stop).toHaveBeenCalledTimes(1)
       } finally {

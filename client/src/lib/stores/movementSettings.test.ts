@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { get } from 'svelte/store'
 
-describe('keyboard movement preference', () => {
+describe('alwaysRun preference', () => {
   const storage = new Map<string, string>()
-  const key = 'onlinerpg_keyboardMovementMode'
 
   beforeEach(() => {
     vi.resetModules()
@@ -16,38 +15,14 @@ describe('keyboard movement preference', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it('defaults to fixed directions for existing and new players', async () => {
-    storage.set('onlinerpg_alwaysRun', 'false')
-    const { keyboardMovementMode } = await import('./movementSettings')
-    expect(get(keyboardMovementMode)).toBe('world')
-  })
+  it('defaults to enabled and lets Shift invert sprinting', async () => {
+    const { alwaysRun, sprintRequested } = await import('./movementSettings')
+    expect(get(alwaysRun)).toBe(true)
+    expect(sprintRequested(false)).toBe(true)
+    expect(sprintRequested(true)).toBe(false)
 
-  it.each(['world', 'character'] as const)(
-    'restores saved %s controls',
-    async (mode) => {
-      storage.set(key, mode)
-      const { keyboardMovementMode } = await import('./movementSettings')
-      expect(get(keyboardMovementMode)).toBe(mode)
-    }
-  )
-
-  it('persists changes across reloads', async () => {
-    const { keyboardMovementMode } = await import('./movementSettings')
-    keyboardMovementMode.set('character')
-    vi.resetModules()
-    expect(get((await import('./movementSettings')).keyboardMovementMode)).toBe(
-      'character'
-    )
-    keyboardMovementMode.set('world')
-    vi.resetModules()
-    expect(get((await import('./movementSettings')).keyboardMovementMode)).toBe(
-      'world'
-    )
-  })
-
-  it('falls back to fixed directions for an invalid saved mode', async () => {
-    storage.set(key, 'invalid')
-    const { keyboardMovementMode } = await import('./movementSettings')
-    expect(get(keyboardMovementMode)).toBe('world')
+    alwaysRun.set(false)
+    expect(sprintRequested(false)).toBe(false)
+    expect(sprintRequested(true)).toBe(true)
   })
 })

@@ -10,6 +10,10 @@ export const cameraYaw = writable(INITIAL_YAW)
 
 let lastYaw = INITIAL_YAW
 
+export function getCameraYaw(): number {
+  return lastYaw
+}
+
 /** Publish the camera's offset from its aim point. */
 export function setCameraView(x: number, y: number, z: number) {
   if (y <= 0.001) return

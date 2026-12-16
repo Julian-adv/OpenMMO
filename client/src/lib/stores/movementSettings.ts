@@ -1,15 +1,6 @@
-import { persistedBoolean, persistedString } from './persisted'
+import { persistedBoolean } from './persisted'
 
 export const alwaysRun = persistedBoolean('onlinerpg_alwaysRun', true)
-
-export type KeyboardMovementMode = 'world' | 'character'
-
-export const keyboardMovementMode = persistedString<KeyboardMovementMode>(
-  'onlinerpg_keyboardMovementMode',
-  'world',
-  (value): value is KeyboardMovementMode =>
-    value === 'world' || value === 'character'
-)
 
 // Cache the preference for per-frame reads.
 let alwaysRunNow = false
