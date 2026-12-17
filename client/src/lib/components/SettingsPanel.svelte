@@ -11,7 +11,9 @@
     graphicsQuality,
     reloadNeeded,
     setQualityManual,
+    textureSizeCap,
     type QualityLevel,
+    type TextureSizeCap,
   } from '../stores/graphicsSettings'
   import VolumeControl from './VolumeControl.svelte'
   import { minimapEnabled } from '../stores/minimapStore'
@@ -45,7 +47,8 @@
 
   $effect(() => mountOverlay('settings', onClose))
 
-  const qualityOptions: QualityLevel[] = ['high', 'medium', 'low']
+  const qualityOptions: QualityLevel[] = ['high', 'medium', 'low', 'minimal']
+  const textureSizeOptions: TextureSizeCap[] = ['original', 512, 256]
 
   type ShortcutId = 'pickup' | 'nameplate'
   type CaptureResult = 'ignore' | 'error' | 'applied'
@@ -235,6 +238,20 @@
             onclick={() => setQualityManual(opt)}
           >
             {$t(`settings.${opt}`)}
+          </button>
+        {/each}
+      </div>
+    </div>
+    <div class="setting-row">
+      <span class="setting-label">{$t('settings.textureSize')}</span>
+      <div class="quality-row">
+        {#each textureSizeOptions as opt (opt)}
+          <button
+            class="quality-btn"
+            class:active={$textureSizeCap === opt}
+            onclick={() => textureSizeCap.set(opt)}
+          >
+            {opt === 'original' ? $t('settings.textureOriginal') : String(opt)}
           </button>
         {/each}
       </div>

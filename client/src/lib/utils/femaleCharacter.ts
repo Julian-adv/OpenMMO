@@ -6,7 +6,7 @@ import type {
   CharacterAppearance,
 } from '../network/networkTypes'
 import { getItemDef } from '../data/itemDefs'
-import { evictGLB, loadGLB } from './gltfCache'
+import { disposeGLTFResources, evictGLB, loadGLB, retainGLB } from './gltfCache'
 import {
   MODULAR_FEMALE_DIRECTORY,
   MODULAR_FEMALE_MODEL_PATH,
@@ -329,18 +329,7 @@ export function releaseFemaleCloseup(): void {
         mesh.geometry.dispose()
   for (const [path, facePart] of closeupFaceParts) {
     evictGLB(path)
-    facePart.scene.traverse((node) => {
-      if (!(node instanceof THREE.Mesh)) return
-      node.geometry.dispose()
-      for (const material of [node.material].flat() as THREE.Material[]) {
-        for (const value of Object.values(material)) {
-          if (!(value instanceof THREE.Texture)) continue
-          value.dispose()
-          ;(value.image as { close?: () => void } | null)?.close?.()
-        }
-        material.dispose()
-      }
-    })
+    disposeGLTFResources(facePart)
   }
   closeupFaceParts.clear()
 }
@@ -557,6 +546,8 @@ const femaleHelmet = (itemId: string | null | undefined): Helmet | null => {
   return style && isNoHelmetStyle(style) ? 'barbarian' : style
 }
 
+const partLeases = new WeakMap<THREE.Object3D, (() => void)[]>()
+
 function bindLazyFemalePart(
   scene: THREE.Object3D,
   name: string
@@ -566,9 +557,17 @@ function bindLazyFemalePart(
   let load = loads.get(name)
   if (!load) {
     const current = loads
-    load = loadGLB(`${MODULAR_FEMALE_DIRECTORY}/${name}.glb`).then(
+    const url = `${MODULAR_FEMALE_DIRECTORY}/${name}.glb`
+    const release = retainGLB(url)
+    load = loadGLB(url, { leased: true }).then(
       (gltf) => {
-        if (partLoads.get(scene) !== current) return
+        if (partLoads.get(scene) !== current) {
+          release()
+          return
+        }
+        let leased = partLeases.get(scene)
+        if (!leased) partLeases.set(scene, (leased = []))
+        leased.push(release)
         scene.userData.female_parts[name] = gltf.scene.userData
         for (const mesh of bindModularPart(scene, gltf.scene)) {
           mesh.userData.female_part = name
@@ -581,6 +580,7 @@ function bindLazyFemalePart(
           registerLazyPart(scene, state, name)
       },
       (error) => {
+        release()
         current.delete(name)
         throw error
       }
@@ -947,5 +947,10 @@ export function disposeFemaleCharacter(root: THREE.Object3D) {
   state?.underwearColor.dispose()
   states.delete(scene)
   partLoads.delete(scene)
+  const leased = partLeases.get(scene)
+  if (leased) {
+    for (const release of leased) release()
+    partLeases.delete(scene)
+  }
   latest.delete(scene)
 }

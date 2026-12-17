@@ -1,7 +1,37 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { describe, expect, it } from 'vitest'
-import { releaseGLTFParser } from './gltfCache'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  _hasCachedGLBForTest,
+  _seedGLBCacheForTest,
+  disposeGLTFResources,
+  downscaleGLTFTextures,
+  evictGLB,
+  releaseGLTFParser,
+  retainGLB,
+} from './gltfCache'
+
+function fakeBitmap(width: number, height: number) {
+  return { width, height, close: vi.fn() }
+}
+
+function makeFakeGLTF(
+  image: ReturnType<typeof fakeBitmap> = fakeBitmap(512, 512)
+) {
+  const geometry = new THREE.BoxGeometry(1, 1, 1)
+  const texture = new THREE.Texture(image as unknown as TexImageSource)
+  const material = new THREE.MeshStandardMaterial({ map: texture })
+  const mesh = new THREE.Mesh(geometry, material)
+  const scene = new THREE.Group()
+  scene.add(mesh)
+  return {
+    gltf: { scene, scenes: [scene] } as unknown as GLTF,
+    geometry,
+    material,
+    texture,
+    image,
+  }
+}
 
 describe('releaseGLTFParser', () => {
   it('replaces the parser to drop raw GLB chunks while keeping associations', () => {
@@ -30,5 +60,155 @@ describe('releaseGLTFParser', () => {
 
   it('is a no-op when parser is missing', () => {
     expect(() => releaseGLTFParser({} as GLTF)).not.toThrow()
+  })
+})
+
+describe('downscaleGLTFTextures', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('downscales oversized textures once per shared source and closes old bitmaps', async () => {
+    const createBitmap = vi.fn(
+      async (
+        _src: unknown,
+        opts?: { resizeWidth?: number; resizeHeight?: number }
+      ) => fakeBitmap(opts?.resizeWidth ?? 0, opts?.resizeHeight ?? 0)
+    )
+    vi.stubGlobal('createImageBitmap', createBitmap)
+
+    const bigImage = fakeBitmap(2048, 1024)
+    const smallImage = fakeBitmap(256, 256)
+    const sharedSource = new THREE.Source(bigImage)
+    const roughnessTex = new THREE.Texture()
+    roughnessTex.source = sharedSource
+    const metalnessTex = new THREE.Texture()
+    metalnessTex.source = sharedSource
+    const smallTex = new THREE.Texture(smallImage as unknown as TexImageSource)
+    const dataTex = new THREE.DataTexture(new Uint8Array(16), 2, 2)
+
+    const material = new THREE.MeshStandardMaterial({
+      map: smallTex,
+      roughnessMap: roughnessTex,
+      metalnessMap: metalnessTex,
+      aoMap: dataTex,
+    })
+    const scene = new THREE.Group()
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material))
+    const gltf = { scene, scenes: [scene] } as unknown as GLTF
+
+    await downscaleGLTFTextures(gltf, 512)
+
+    expect(createBitmap).toHaveBeenCalledTimes(1)
+    expect(createBitmap).toHaveBeenCalledWith(bigImage, {
+      resizeWidth: 512,
+      resizeHeight: 256,
+      resizeQuality: 'medium',
+      colorSpaceConversion: 'none',
+      premultiplyAlpha: 'none',
+    })
+    expect(bigImage.close).toHaveBeenCalledTimes(1)
+    expect(smallImage.close).not.toHaveBeenCalled()
+    expect((roughnessTex.image as { width: number }).width).toBe(512)
+    expect((roughnessTex.image as { height: number }).height).toBe(256)
+    expect(metalnessTex.image).toBe(roughnessTex.image)
+    expect(smallTex.image).toBe(smallImage)
+  })
+})
+
+describe('retainGLB ref-counted eviction', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    evictGLB('/models/test-evict-a.glb')
+    evictGLB('/models/test-evict-b.glb')
+    evictGLB('/models/test-pinned.glb')
+  })
+
+  it('disposes and evicts a leased GLB after the grace delay once all leases release', () => {
+    vi.useFakeTimers()
+    const url = '/models/test-evict-a.glb'
+    const { gltf, geometry, material, texture, image } = makeFakeGLTF()
+    const geoDispose = vi.spyOn(geometry, 'dispose')
+    const matDispose = vi.spyOn(material, 'dispose')
+    const texDispose = vi.spyOn(texture, 'dispose')
+
+    const release1 = retainGLB(url, 1000)
+    const release2 = retainGLB(url, 1000)
+    _seedGLBCacheForTest(url, gltf, { leased: true })
+
+    release1()
+    release1() // idempotent
+    vi.advanceTimersByTime(2000)
+    expect(_hasCachedGLBForTest(url)).toBe(true)
+    expect(geoDispose).not.toHaveBeenCalled()
+
+    release2()
+    vi.advanceTimersByTime(999)
+    expect(_hasCachedGLBForTest(url)).toBe(true)
+
+    vi.advanceTimersByTime(1)
+    expect(_hasCachedGLBForTest(url)).toBe(false)
+    expect(geoDispose).toHaveBeenCalledTimes(1)
+    expect(matDispose).toHaveBeenCalledTimes(1)
+    expect(texDispose).toHaveBeenCalledTimes(1)
+    expect(image.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels pending eviction if retained again during the grace window', () => {
+    vi.useFakeTimers()
+    const url = '/models/test-evict-b.glb'
+    const { gltf, geometry } = makeFakeGLTF()
+    const geoDispose = vi.spyOn(geometry, 'dispose')
+
+    const release1 = retainGLB(url, 1000)
+    _seedGLBCacheForTest(url, gltf, { leased: true })
+    release1()
+
+    vi.advanceTimersByTime(500)
+    const release2 = retainGLB(url, 1000)
+    vi.advanceTimersByTime(1000)
+    expect(_hasCachedGLBForTest(url)).toBe(true)
+    expect(geoDispose).not.toHaveBeenCalled()
+
+    release2()
+    vi.advanceTimersByTime(1000)
+    expect(_hasCachedGLBForTest(url)).toBe(false)
+    expect(geoDispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('never evicts entries pinned by an unleased load', () => {
+    vi.useFakeTimers()
+    const url = '/models/test-pinned.glb'
+    const { gltf, geometry } = makeFakeGLTF()
+    const geoDispose = vi.spyOn(geometry, 'dispose')
+
+    const release = retainGLB(url, 1000)
+    _seedGLBCacheForTest(url, gltf, { leased: false })
+    release()
+
+    vi.advanceTimersByTime(5000)
+    expect(_hasCachedGLBForTest(url)).toBe(true)
+    expect(geoDispose).not.toHaveBeenCalled()
+  })
+
+  it('does not dispose shared envMap or render-target textures on eviction', () => {
+    const { gltf, material, texture } = makeFakeGLTF()
+    const sharedEnv = new THREE.Texture()
+    ;(sharedEnv as { isRenderTargetTexture: boolean }).isRenderTargetTexture =
+      true
+    material.envMap = sharedEnv
+    const rtTex = new THREE.Texture()
+    ;(rtTex as { isRenderTargetTexture: boolean }).isRenderTargetTexture = true
+    material.roughnessMap = rtTex
+
+    const mapDispose = vi.spyOn(texture, 'dispose')
+    const envDispose = vi.spyOn(sharedEnv, 'dispose')
+    const rtDispose = vi.spyOn(rtTex, 'dispose')
+
+    disposeGLTFResources(gltf)
+
+    expect(mapDispose).toHaveBeenCalledTimes(1)
+    expect(envDispose).not.toHaveBeenCalled()
+    expect(rtDispose).not.toHaveBeenCalled()
   })
 })

@@ -157,7 +157,7 @@
     usesOwnClips,
     YSOLDE_CHARACTER_MODEL_PATH,
   } from '../utils/modelPaths'
-  import { loadGLB } from '../utils/gltfCache'
+  import { glbWarmupKey, loadGLB, retainGLB } from '../utils/gltfCache'
   import {
     disposeCharacterSkeletons,
     loadCharacterModel,
@@ -406,9 +406,12 @@
   const threlte = useThrelte()
   const { size } = threlte
 
-  async function loadWarmGLB(path: string): Promise<GLTF> {
-    const gltf = await loadGLB(path)
-    await warmupPipelines(threlte, `glb:${path}`, gltf.scene)
+  async function loadWarmGLB(
+    path: string,
+    options?: { leased?: boolean }
+  ): Promise<GLTF> {
+    const gltf = await loadGLB(path, options)
+    await warmupPipelines(threlte, glbWarmupKey(path), gltf.scene)
     return gltf
   }
   let animDebugInfo = $state('')
@@ -542,12 +545,20 @@
     if (!boating || !root) return
     let cancelled = false
     let boat: BoatMount | null = null
+    const releaseBoat = retainGLB(ROWBOAT_MODEL_PATH)
     // Load the seated pose before choosing the boat's first animation.
-    void Promise.all([loadGLB(ROWBOAT_MODEL_PATH), loadSocialAnimations()])
+    void Promise.all([
+      loadGLB(ROWBOAT_MODEL_PATH, { leased: true }),
+      loadSocialAnimations(),
+    ])
       .then(async ([gltf]) => {
         if (cancelled) return
         boat = new BoatMount(gltf)
-        await warmupPipelines(threlte, 'mount:rowboat', boat.root)
+        await warmupPipelines(
+          threlte,
+          glbWarmupKey(ROWBOAT_MODEL_PATH),
+          boat.root
+        )
         if (cancelled) return
         boatMount = boat
         rowingMotion = new RiderMotion(root)
@@ -557,6 +568,7 @@
       .catch((error) => console.error('Failed to load rowboat mount', error))
     return () => {
       cancelled = true
+      releaseBoat()
       rowingMotion?.restore()
       rowingMotion = null
       if (boat) disposeObjectTree(boat.root)
@@ -574,8 +586,9 @@
     if (!riding || !root) return
     let cancelled = false
     let mount: HorseMount | null = null
+    const releaseHorse = retainGLB(HORSE_MODEL_PATH)
     void Promise.all([
-      loadGLB(HORSE_MODEL_PATH),
+      loadGLB(HORSE_MODEL_PATH, { leased: true }),
       loadCharacterAnimationPack(modelPath, RIDING_ANIMATION_PATH),
     ])
       .then(async ([horse, rider]) => {
@@ -588,7 +601,11 @@
             )
         if (cancelled) return
         mount = new HorseMount(horse)
-        await warmupPipelines(threlte, 'mount:horse', mount.root)
+        await warmupPipelines(
+          threlte,
+          glbWarmupKey(HORSE_MODEL_PATH),
+          mount.root
+        )
         if (cancelled) return
         horseMount = mount
         riderMotion = new RiderMotion(root)
@@ -599,6 +616,7 @@
       .catch((error) => console.error('Failed to load horse mount', error))
     return () => {
       cancelled = true
+      releaseHorse()
       mount?.dispose()
       horseReins?.dispose()
       horseReins = null
@@ -777,6 +795,8 @@
     return weaponObject.getWorldPosition(bowScratch)
   }
 
+  let weaponLease: (() => void) | null = null
+
   function detachWeapon() {
     fishingReel?.dispose()
     fishingReel = null
@@ -789,9 +809,12 @@
     }
     weaponObject = null
     rodTipNode = null
+    weaponLease?.()
+    weaponLease = null
   }
 
   let offhandObject: THREE.Object3D | null = null
+  let offhandLease: (() => void) | null = null
   let torchTipNode: THREE.Object3D | null = null
 
   function attachOffhandModel(
@@ -823,6 +846,8 @@
     }
     offhandObject = null
     torchTipNode = null
+    offhandLease?.()
+    offhandLease = null
   }
 
   const visibleArmor = $derived(isCurrentPlayer ? $equippedArmor : gear?.armor)
@@ -1016,6 +1041,7 @@
     }
   })
   let weaponAttachGeneration = 0
+  let desiredWeaponItemId: string | null = null
 
   $effect(() => {
     const itemDefId = equippedMainHandItemId
@@ -1023,10 +1049,12 @@
     const root = modelRoot
     if (!root || !clonedScene) return
 
-    if (itemDefId === attachedWeaponItemId) return
+    if (itemDefId === desiredWeaponItemId) return
+    desiredWeaponItemId = itemDefId
 
     detachWeapon()
     attachedWeaponItemId = null
+    const gen = ++weaponAttachGeneration
 
     if (!itemDefId) return
 
@@ -1035,14 +1063,23 @@
     const itemDef = getItemDef(itemDefId)
     if (!itemDef?.worldModel) return
 
-    const gen = ++weaponAttachGeneration
     const weaponModelPath = getWeaponModelPath(itemDef.worldModel)
-    loadWarmGLB(weaponModelPath).then((gltf) => {
-      if (gen !== weaponAttachGeneration || !clonedScene) return
+    const release = retainGLB(weaponModelPath)
+    loadWarmGLB(weaponModelPath, { leased: true }).then(
+      (gltf) => {
+        if (gen !== weaponAttachGeneration || !clonedScene) {
+          release()
+          return
+        }
 
-      attachWeaponModel(gltf.scene, clonedScene, itemDefId)
-      attachedWeaponItemId = itemDefId
-    })
+        weaponLease = release
+        attachWeaponModel(gltf.scene, clonedScene, itemDefId)
+        attachedWeaponItemId = itemDefId
+      },
+      () => {
+        release()
+      }
+    )
   })
 
   // Local equipment comes from inventory; remote players' from the server.
@@ -1056,6 +1093,7 @@
   })
 
   let attachedOffhandItemId: string | null = null
+  let desiredOffhandItemId: string | null = null
   let offhandAttachGeneration = 0
 
   $effect(() => {
@@ -1063,11 +1101,13 @@
     const root = modelRoot
     if (!root || !clonedScene) return
 
-    if (itemDefId === attachedOffhandItemId) return
+    if (itemDefId === desiredOffhandItemId) return
+    desiredOffhandItemId = itemDefId
 
     detachOffhand()
     detachTorchFire()
     attachedOffhandItemId = null
+    const gen = ++offhandAttachGeneration
     replayForOffhand()
 
     if (!itemDefId) return
@@ -1075,20 +1115,32 @@
     const worldModel = getItemDef(itemDefId)?.worldModel
     if (!worldModel) return
 
-    const gen = ++offhandAttachGeneration
     const offhandModelPath = getWeaponModelPath(worldModel)
-    loadWarmGLB(offhandModelPath).then(async (gltf) => {
-      if (gen !== offhandAttachGeneration || !clonedScene) return
+    const release = retainGLB(offhandModelPath)
+    loadWarmGLB(offhandModelPath, { leased: true }).then(
+      async (gltf) => {
+        if (gen !== offhandAttachGeneration || !clonedScene) {
+          release()
+          return
+        }
+        if (!attachOffhandModel(gltf.scene, clonedScene, worldModel)) {
+          release()
+          return
+        }
 
-      attachOffhandModel(gltf.scene, clonedScene, worldModel)
-      attachedOffhandItemId = itemDefId
-      if (isTorchItemDefId(itemDefId)) {
-        attachTorchFire()
-        await loadOffhandAnimations()
-        if (gen !== offhandAttachGeneration) return
-        replayForOffhand()
+        offhandLease = release
+        attachedOffhandItemId = itemDefId
+        if (isTorchItemDefId(itemDefId)) {
+          attachTorchFire()
+          await loadOffhandAnimations().catch(() => {})
+          if (gen !== offhandAttachGeneration) return
+          replayForOffhand()
+        }
+      },
+      () => {
+        release()
       }
-    })
+    )
   })
 
   /** Only idle and movement clips have torch variants; restarting anything
@@ -1218,12 +1270,16 @@
   let musicPropAttached = false
   let musicPropGeneration = 0
 
+  let musicPropLease: (() => void) | null = null
+
   function detachMusicProp() {
     if (musicPropObject) {
       musicPropObject.removeFromParent()
       disposeObjectTree(musicPropObject)
     }
     musicPropObject = null
+    musicPropLease?.()
+    musicPropLease = null
   }
 
   $effect(() => {
@@ -1243,14 +1299,27 @@
 
     const itemDef = getItemDef(MANDOLIN_ITEM_DEF_ID)
     if (!itemDef?.worldModel) return
-    loadWarmGLB(getWeaponModelPath(itemDef.worldModel)).then((gltf) => {
-      if (gen !== musicPropGeneration || !clonedScene) return
-      const rightHandBone = findBoneByName(clonedScene, 'RightHand')
-      if (!rightHandBone) return
-      musicPropObject = gltf.scene.clone()
-      poseMusicProp(musicPropObject)
-      rightHandBone.add(musicPropObject)
-    })
+    const propPath = getWeaponModelPath(itemDef.worldModel)
+    const release = retainGLB(propPath)
+    loadWarmGLB(propPath, { leased: true })
+      .then((gltf) => {
+        if (gen !== musicPropGeneration || !clonedScene) {
+          release()
+          return
+        }
+        const rightHandBone = findBoneByName(clonedScene, 'RightHand')
+        if (!rightHandBone) {
+          release()
+          return
+        }
+        musicPropLease = release
+        musicPropObject = gltf.scene.clone()
+        poseMusicProp(musicPropObject)
+        rightHandBone.add(musicPropObject)
+      })
+      .catch(() => {
+        release()
+      })
   })
 
   $effect(() => {
@@ -1258,8 +1327,9 @@
     if (!root || modelPath !== YSOLDE_CHARACTER_MODEL_PATH) return
     let cancelled = false
     let prop: THREE.Object3D | undefined
+    const releaseTool = retainGLB(EXCAVATION_TOOL_PATH)
     void Promise.all([
-      loadWarmGLB(EXCAVATION_TOOL_PATH),
+      loadWarmGLB(EXCAVATION_TOOL_PATH, { leased: true }),
       loadGLB(EXCAVATION_CLIP_PATH),
     ])
       .then(([gltf, pack]) => {
@@ -1283,6 +1353,7 @@
       )
     return () => {
       cancelled = true
+      releaseTool()
       if (prop) {
         prop.removeFromParent()
         disposeObjectTree(prop)
@@ -2009,6 +2080,9 @@
     // Cleanup on unmount
     return () => {
       destroyed = true
+      detachWeapon()
+      detachOffhand()
+      detachMusicProp()
       dropWarHorn()
       daggerTrail?.dispose()
       daggerTrail = undefined
@@ -2026,7 +2100,9 @@
       clonedScene = null
       effectAnchors = null
       attachedWeaponItemId = null
+      desiredWeaponItemId = null
       attachedOffhandItemId = null
+      desiredOffhandItemId = null
       musicPropObject = null
       musicPropAttached = false
       detachTorchFire()
@@ -2095,34 +2171,47 @@
   }
 
   let warHornProp: THREE.Object3D | null = null
+  let warHornLease: (() => void) | null = null
 
   function dropWarHorn() {
-    if (!warHornProp) return
-    warHornProp.removeFromParent()
-    disposeObjectTree(warHornProp)
-    warHornProp = null
+    if (warHornProp) {
+      warHornProp.removeFromParent()
+      disposeObjectTree(warHornProp)
+      warHornProp = null
+    }
+    warHornLease?.()
+    warHornLease = null
   }
 
   /** Blow the horn in the right hand; it sounds at `gain` at the lips. */
   export async function playWarHorn(gain: number) {
     const root = modelRoot
     if (!root) return
+    const release = retainGLB(WAR_HORN_MODEL)
     try {
       const [clips, { scene }] = await Promise.all([
         loadWeaponAnimations(modelPath, root, { pack: WAR_HORN_PACK }),
-        loadWarmGLB(WAR_HORN_MODEL),
+        loadWarmGLB(WAR_HORN_MODEL, { leased: true }),
       ])
-      if (destroyed || modelRoot !== root) return
+      if (destroyed || modelRoot !== root) {
+        release()
+        return
+      }
       warHornClip = clips.get(WAR_HORN_CLIP)
       const hand = root.getObjectByName('RightHand')
-      if (!warHornClip || !hand) return
+      if (!warHornClip || !hand) {
+        release()
+        return
+      }
       dropWarHorn()
+      warHornLease = release
       warHornProp = scene.clone()
       poseMainHandProp(warHornProp, 'war_horn_1', undefined, modelPath)
       hand.add(warHornProp)
       warHornAt = Date.now()
       playPropSound('warHorn', WAR_HORN_RAISE_SECONDS * 1000, gain)
     } catch (error) {
+      release()
       console.error('Failed to blow the war horn', error)
     }
   }

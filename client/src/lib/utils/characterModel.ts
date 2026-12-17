@@ -2,7 +2,7 @@ import { trimModularClothing } from './modularClothing'
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
-import { loadGLB } from './gltfCache'
+import { loadGLB, retainGLB } from './gltfCache'
 import {
   MODULAR_MALE_DIRECTORY,
   MODULAR_MALE_MODEL_PATH,
@@ -71,17 +71,26 @@ const lazyParts = new Set(
     .filter((id) => !eagerParts.has(id))
 )
 const outfitParts = new Set([...eagerParts, ...lazyParts])
-const lazyStates = new WeakMap<
-  THREE.Object3D,
-  {
-    generation: number
-    loads: Map<string, Promise<void>>
-    outfitKey?: string
-    mask?: ReturnType<typeof femaleOutfitMask>
-    maskedParts: string[]
-    tabard?: { skin: TabardSkin; undyed: string } | null
+interface LazyState {
+  generation: number
+  loads: Map<string, Promise<void>>
+  leases: (() => void)[]
+  outfitKey?: string
+  mask?: ReturnType<typeof femaleOutfitMask>
+  maskedParts: string[]
+  tabard?: { skin: TabardSkin; undyed: string } | null
+}
+
+const lazyStates = new WeakMap<THREE.Object3D, LazyState>()
+
+function getOrCreateLazyState(scene: THREE.Object3D): LazyState {
+  let state = lazyStates.get(scene)
+  if (!state) {
+    state = { generation: 0, loads: new Map(), leases: [], maskedParts: [] }
+    lazyStates.set(scene, state)
   }
->()
+  return state
+}
 const soleOffsets: Record<ModularOutfit['boots'], number> = modularSoleOffsets
 
 export function loadCharacterModel(
@@ -154,14 +163,20 @@ function outfitMeshes(scene: THREE.Object3D) {
 
 function bindLazyPart(
   scene: THREE.Object3D,
-  state: NonNullable<ReturnType<typeof lazyStates.get>>,
+  state: LazyState,
   id: string
 ): Promise<void> {
   let load = state.loads.get(id)
   if (!load) {
-    load = loadGLB(`${MODULAR_MALE_DIRECTORY}/${id}.glb`).then(
+    const url = `${MODULAR_MALE_DIRECTORY}/${id}.glb`
+    const release = retainGLB(url)
+    load = loadGLB(url, { leased: true }).then(
       (gltf) => {
-        if (lazyStates.get(scene) !== state) return
+        if (lazyStates.get(scene) !== state) {
+          release()
+          return
+        }
+        state.leases.push(release)
         for (const mesh of bindModularPart(scene, gltf.scene)) {
           mesh.visible = false
           prepareCharacterPart(mesh)
@@ -171,6 +186,7 @@ function bindLazyPart(
         state.outfitKey = undefined
       },
       (error) => {
+        release()
         state.loads.delete(id)
         throw error
       }
@@ -183,7 +199,7 @@ function bindLazyPart(
 // Masks are fitted to the default face; other faces have their own topology.
 function registerBodyMask(
   scene: THREE.Object3D,
-  state: NonNullable<ReturnType<typeof lazyStates.get>>,
+  state: LazyState,
   id: string,
   mask: unknown
 ) {
@@ -209,12 +225,7 @@ export async function applyCharacterTabard(
     await showFemaleTabard(root)
     return
   }
-  let state = lazyStates.get(scene)
-  if (!state)
-    lazyStates.set(
-      scene,
-      (state = { generation: 0, loads: new Map(), maskedParts: [] })
-    )
+  const state = getOrCreateLazyState(scene)
   state.tabard = skin && { skin, undyed }
   if (skin) {
     try {
@@ -248,10 +259,7 @@ async function showFemaleTabard(root: THREE.Object3D) {
   if (latest && meshes) skinTabard(meshes, latest.skin, latest.undyed)
 }
 
-function showTabard(
-  scene: THREE.Object3D,
-  state: NonNullable<ReturnType<typeof lazyStates.get>>
-) {
+function showTabard(scene: THREE.Object3D, state: LazyState) {
   const { parts } = outfitMeshes(scene)
   const meshes = parts.get(TABARD_PART) ?? []
   for (const mesh of meshes) mesh.visible = !!state.tabard
@@ -307,12 +315,7 @@ async function applyArmor(
     outfit.hair =
       appearance.hair === 'none' ? 'none' : `hair_${appearance.hair}`
   }
-  let state = lazyStates.get(scene)
-  if (!state)
-    lazyStates.set(
-      scene,
-      (state = { generation: 0, loads: new Map(), maskedParts: [] })
-    )
+  const state = getOrCreateLazyState(scene)
   const generation = ++state.generation
   let { meshes, body, parts } = outfitMeshes(scene)
   const missing = [...modularOutfitParts(outfit)].filter((id) => !parts.has(id))
@@ -403,7 +406,9 @@ export function disposeCharacterSkeletons(root: THREE.Object3D): void {
   disposeFemaleCharacter(root)
   const scene = modularScene(root)
   if (scene) {
-    lazyStates.get(scene)?.mask?.dispose()
+    const state = lazyStates.get(scene)
+    state?.mask?.dispose()
+    for (const release of state?.leases ?? []) release()
     lazyStates.delete(scene)
   }
   disposeAppearanceColors(root)

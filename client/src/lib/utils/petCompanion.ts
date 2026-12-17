@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { normalWorld, positionWorld } from 'three/tsl'
 import { CrowFlight } from './crowFlight'
-import { loadGLB } from './gltfCache'
+import { loadGLB, retainGLB } from './gltfCache'
 import { PetModel, PET_MODELS } from './petModel'
 import type { PetKind } from '../network/networkTypes'
 
@@ -78,6 +78,7 @@ export class PetCompanion {
   private returning = false
 
   private model?: PetModel
+  private glbRelease?: () => void
   private disposed = false
   readonly height: number
   readonly ready: Promise<void>
@@ -94,12 +95,18 @@ export class PetCompanion {
 
   private async buildModel(kind: PetKind) {
     const spec = PET_MODELS[kind]
+    const release = retainGLB(spec.path)
     try {
-      const gltf = await loadGLB(spec.path)
-      if (this.disposed) return
+      const gltf = await loadGLB(spec.path, { leased: true })
+      if (this.disposed) {
+        release()
+        return
+      }
+      this.glbRelease = release
       this.model = new PetModel(gltf)
       this.root.add(this.model.root)
     } catch {
+      release()
       if (this.disposed) return
       if (kind === 'crow') this.buildCrow()
       else this.build(LOOKS[kind])
@@ -335,6 +342,8 @@ export class PetCompanion {
   dispose() {
     this.disposed = true
     this.model?.dispose()
+    this.glbRelease?.()
+    this.glbRelease = undefined
     this.root.removeFromParent()
     for (const geometry of this.geometries) geometry.dispose()
     for (const material of this.materials) material.dispose()

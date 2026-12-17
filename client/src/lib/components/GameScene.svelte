@@ -546,9 +546,16 @@
     }
   })
 
+  let csmInitialized = false
   $effect(() => {
-    if (!directionalLight) return
+    if (
+      !directionalLight ||
+      !graphicsPreset.enableDirectionalShadows ||
+      csmInitialized
+    )
+      return
     setupCsmShadow(directionalLight)
+    csmInitialized = true
   })
 
   let sceneMounted = $state(false)
@@ -852,7 +859,7 @@
         if (tl) waterTorchLight = tl
       }
 
-      if (currentPlayer && camera)
+      if (graphicsPreset.enableGroundReflection && currentPlayer && camera)
         groundReflection.update(
           renderer,
           scene,
@@ -1649,24 +1656,26 @@
   />
 {/if}
 
-{#key `${graphicsPreset.rainParticleLimit}:${graphicsPreset.enableRainSplashes}`}
-  <GameSceneRainLayer
-    bind:this={rainLayerRef}
-    playerPosition={currentPlayer?.position ?? null}
-    heightManager={terrainHeightManager}
-    maxDrops={graphicsPreset.rainParticleLimit}
-    enableSplashes={graphicsPreset.enableRainSplashes}
-  />
-{/key}
+{#if graphicsPreset.rainParticleLimit > 0}
+  {#key `${graphicsPreset.rainParticleLimit}:${graphicsPreset.enableRainSplashes}`}
+    <GameSceneRainLayer
+      bind:this={rainLayerRef}
+      playerPosition={currentPlayer?.position ?? null}
+      heightManager={terrainHeightManager}
+      maxDrops={graphicsPreset.rainParticleLimit}
+      enableSplashes={graphicsPreset.enableRainSplashes}
+    />
+  {/key}
 
-{#key graphicsPreset.rainParticleLimit}
-  <GameSceneSnowLayer
-    bind:this={snowLayerRef}
-    playerPosition={currentPlayer?.position ?? null}
-    heightManager={terrainHeightManager}
-    maxFlakes={Math.round(graphicsPreset.rainParticleLimit * 2.2)}
-  />
-{/key}
+  {#key graphicsPreset.rainParticleLimit}
+    <GameSceneSnowLayer
+      bind:this={snowLayerRef}
+      playerPosition={currentPlayer?.position ?? null}
+      heightManager={terrainHeightManager}
+      maxFlakes={Math.round(graphicsPreset.rainParticleLimit * 2.2)}
+    />
+  {/key}
+{/if}
 
 {#if graphicsPreset.enableWaterLayer}
   <GameSceneWaterFieldLayer
@@ -1708,17 +1717,19 @@
   />
 {/if}
 
-<GameSceneFootprintsLayer
-  mounted={isMounted(currentPlayer)}
-  bind:this={footprintsRef}
-  playerPosition={currentPlayer?.position ?? null}
-  remotePlayers={remotePlayerManager.players}
-  {otherPlayers}
-  monsters={monsterManager.monsters}
-  enableRemote={graphicsPreset.enableRemoteFootprints}
-  {waterSurfaceAt}
-  groundHeightAt={(x, z) => terrainHeightManager.groundYOrNull(x, z)}
-/>
+{#if graphicsPreset.enableFootprints}
+  <GameSceneFootprintsLayer
+    mounted={isMounted(currentPlayer)}
+    bind:this={footprintsRef}
+    playerPosition={currentPlayer?.position ?? null}
+    remotePlayers={remotePlayerManager.players}
+    {otherPlayers}
+    monsters={monsterManager.monsters}
+    enableRemote={graphicsPreset.enableRemoteFootprints}
+    {waterSurfaceAt}
+    groundHeightAt={(x, z) => terrainHeightManager.groundYOrNull(x, z)}
+  />
+{/if}
 
 <T is={entityClipGroupObj} bind:ref={entityClipGroup}>
   <!-- Under the clip group so labels are hidden with entities in the water passes -->
@@ -1855,7 +1866,9 @@
   </LazyContent>
 {/if}
 <ObjectOverlay bind:this={objectOverlayRef} />
-<MirrorReflections viewer={currentPlayer?.position ?? null} />
+{#if graphicsPreset.enableMirrorReflections}
+  <MirrorReflections viewer={currentPlayer?.position ?? null} />
+{/if}
 
 {#if $hoveredSignpost && camera}
   <SignpostBubble
