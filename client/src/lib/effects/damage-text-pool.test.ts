@@ -28,12 +28,21 @@ function meshAt(index: number) {
 }
 
 describe('floating combat text', () => {
-  it('shares an unchanged atlas across simultaneous hits, healing and coins', () => {
+  it('shares an unchanged atlas across hits, healing, coins and localized misses', () => {
     const emitter = new pool.DamageTextEmitter()
     const { texture } = pool.damageTextPool.atlas
     const version = texture.version
     ctx.fillText.mockClear()
-    const labels = ['9', '123!', '+25', '+1g 20s 30c']
+    const labels = [
+      '9',
+      '123!',
+      '+25',
+      '+1g 20s 30c',
+      '빗나감',
+      'Miss',
+      'ミス',
+      '未命中',
+    ]
     labels.forEach((text, i) => {
       emitter.spawn(text, '#ff4d4d', 0)
       const { material, geometry } = meshAt(i)
@@ -49,11 +58,11 @@ describe('floating combat text', () => {
     emitter.dispose()
   })
 
-  it('returns to the atlas after a localized label and updates reused digits', () => {
+  it('returns to the atlas after an item name and updates reused digits', () => {
     const emitter = new pool.DamageTextEmitter()
-    emitter.spawn('빗나감', '#a0aec0', 0)
+    emitter.spawn('단검', '#a0aec0', 0)
     const { geometry, material } = meshAt(0)
-    expect(ctx.fillText).toHaveBeenCalledWith('빗나감', 256, 64)
+    expect(ctx.fillText).toHaveBeenCalledWith('단검', 256, 64)
     expect(material.map).not.toBe(pool.damageTextPool.atlas.texture)
     expect(geometry.drawRange.count).toBe(6)
     const position = geometry.getAttribute('position')

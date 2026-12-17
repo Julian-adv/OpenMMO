@@ -88,7 +88,7 @@
   import { playerInsideHouseId } from '../stores/housingStore'
   import { drainTileWork } from '../utils/tileWorkQueue'
   import { isMounted } from '../utils/mounts'
-  import { FRAME_TIME_MS, FRAME_TOLERANCE_MS } from '../utils/frameTiming'
+  import { FRAME_TIME_MS, simulationSteps } from '../utils/frameTiming'
   import { createRenderCadence } from '../utils/renderCadence'
   import { bootstrapSceneAssets } from './game-scene/asset-bootstrap'
   import { maybeSendEnvReport } from '../utils/clientEnvReport'
@@ -733,7 +733,9 @@
     })
   )
 
-  // Monster models reference
+  const vegetationView = new THREE.Frustum()
+  const viewProjection = new THREE.Matrix4()
+
   let monsterModels = $state<(Monster | undefined)[]>([])
 
   // Main game loop with 60fps throttling
@@ -741,16 +743,10 @@
     tickFps(currentTime)
 
     const rawDeltaTime = currentTime - lastFrameTime
-    const shouldRunFrame = rawDeltaTime >= FRAME_TIME_MS - FRAME_TOLERANCE_MS
-
-    // Throttle to 60fps
-    if (shouldRunFrame) {
+    const unclampedSteps = simulationSteps(rawDeltaTime)
+    if (unclampedSteps > 0) {
       const tabHidden = typeof document !== 'undefined' && document.hidden
       asyncPipelines?.beginFrame()
-      const unclampedSteps = Math.max(
-        1,
-        Math.floor((rawDeltaTime + FRAME_TOLERANCE_MS) / FRAME_TIME_MS)
-      )
       const stepCount = Math.min(unclampedSteps, MAX_CATCH_UP_STEPS)
       const fixedDeltaTime = FRAME_TIME_MS * stepCount
 
@@ -925,34 +921,11 @@
       }
       if (camera) updatePropTexts(deltaTime / 1000, camera)
 
-      // Update tree occlusion (hide trees that block camera view of player)
-      treeLayerRef?.update()
-
       // Advance the ground items' shared animation clock
       groundItemsLayerRef?.update()
 
-      // Update grass wind & trail
-      if (!tabHidden) {
-        const grassStart = performance.now()
-        grassLayerRef?.update(deltaTime, renderer)
-        loopProfiler.record('grassUpdate', performance.now() - grassStart)
-      }
-
       const calDate = calendarSystem.getDate()
       const localWeather = sampleLocalWeatherNow(calDate)
-
-      // Update wind-blown particles (only when grass is visible nearby)
-      {
-        const windStart = performance.now()
-        // Petals and seeds stop spawning under rain; the live ones age out.
-        const grassCount =
-          localWeather.precip > 0.2
-            ? 0
-            : (grassLayerRef?.getPlayerChunkGrassCount() ?? 0)
-        if (windState)
-          windParticlesRef?.update(deltaTime, camera, windState, grassCount)
-        loopProfiler.record('windParticles', performance.now() - windStart)
-      }
 
       const weatherNow = $weather
       const gameMinutes = gameMinutesAt(calDate, calendarSystem.getGameHour())
@@ -1074,6 +1047,37 @@
       const lightUpdateStart = performance.now()
       updateLightPosition(sunSnapshot, calDate, localWeather)
       loopProfiler.record('lightUpdate', performance.now() - lightUpdateStart)
+
+      if (camera && (treeLayerRef || grassLayerRef)) {
+        camera.updateMatrixWorld()
+        viewProjection.multiplyMatrices(
+          camera.projectionMatrix,
+          camera.matrixWorldInverse
+        )
+        vegetationView.setFromProjectionMatrix(
+          viewProjection,
+          camera.coordinateSystem
+        )
+        treeLayerRef?.update(vegetationView, directionalLight)
+        if (!tabHidden && grassLayerRef) {
+          const grassStart = performance.now()
+          grassLayerRef.update(deltaTime, renderer, vegetationView)
+          loopProfiler.record('grassUpdate', performance.now() - grassStart)
+        }
+      }
+
+      // Update wind-blown particles (only when grass is visible nearby)
+      {
+        const windStart = performance.now()
+        // Petals and seeds stop spawning under rain; the live ones age out.
+        const grassCount =
+          localWeather.precip > 0.2
+            ? 0
+            : (grassLayerRef?.getPlayerChunkGrassCount() ?? 0)
+        if (windState)
+          windParticlesRef?.update(deltaTime, camera, windState, grassCount)
+        loopProfiler.record('windParticles', performance.now() - windStart)
+      }
 
       // Update water uniforms — always use real sun direction (not moon)
       waterTime += realDeltaSeconds

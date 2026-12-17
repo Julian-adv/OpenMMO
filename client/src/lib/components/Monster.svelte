@@ -913,6 +913,7 @@
 {#if model && modelReady}
   <T.Group
     bind:ref={group}
+    userData={{ monsterId: id }}
     oncreate={initFacing}
     position={[position.x, position.y, position.z]}
     scale={[initialScale, initialScale, initialScale]}

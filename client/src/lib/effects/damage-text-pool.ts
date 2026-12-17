@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
-import { translate } from '../i18n'
+import { languages, translate } from '../i18n'
 import type { PlayerDamageInfo, PlayerGoldInfo } from '../stores/gameStore'
 import { drawOutlinedText } from '../utils/textBadge'
 import { createTextTexture } from '../utils/text-label-pool'
@@ -14,7 +14,10 @@ const OUTLINE_PX = 7
 const MAX_SLOTS = 48
 const LIFE_S = 1
 const RISE_M_PER_S = 0.75
-const GLYPHS = '0123456789!+-gsc .'
+const missLabels = languages.map(({ value }) =>
+  translate('combat.missLabel', {}, value)
+)
+const GLYPHS = [...new Set('0123456789!+-gsc .' + missLabels.join(''))]
 const COLUMNS = 6
 const CELL_W = 80
 const MAX_GLYPHS = 24
@@ -47,7 +50,6 @@ function createAtlas() {
     })
   }
   const texture = createTextTexture(canvas)
-  texture.generateMipmaps = false
   return { texture, glyphs }
 }
 
@@ -148,14 +150,13 @@ class DamageTextPool {
     geometry.setDrawRange(0, count * 6)
   }
 
-  // Localized misses and item names still need a full text canvas.
+  // Item names may include glyphs outside the atlas.
   private drawLabel(slot: Slot, text: string) {
     if (!slot.fallback) {
       const canvas = document.createElement('canvas')
       canvas.width = CANVAS_W
       canvas.height = CANVAS_H
       slot.fallback = createTextTexture(canvas)
-      slot.fallback.generateMipmaps = false
     }
     const ctx = slot.fallback.image.getContext('2d')!
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H)
