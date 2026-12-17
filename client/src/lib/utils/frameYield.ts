@@ -1,5 +1,17 @@
 const waiting: (() => void)[] = []
 let scheduled = false
+let streaming = false
+
+export function beginModelStreaming() {
+  streaming = true
+  return () => {
+    streaming = false
+  }
+}
+
+export function yieldForModel() {
+  if (streaming) return yieldTask()
+}
 
 function scheduleNext() {
   if (scheduled || waiting.length === 0) return

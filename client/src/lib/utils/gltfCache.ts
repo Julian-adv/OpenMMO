@@ -8,6 +8,7 @@ import basisTranscoder from 'three/examples/jsm/libs/basis/basis_transcoder.js?u
 import basisWasm from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
 import { getMaxTextureSize } from '../stores/graphicsSettings'
 import { evictWarmupKey } from './pipelineWarmup'
+import { yieldForModel } from './frameYield'
 
 const transcoderManager = new LoadingManager().setURLModifier((url) =>
   url.endsWith('basis_transcoder.js')
@@ -46,6 +47,13 @@ export function createGLTFLoader(): GLTFLoader {
 
 export function configureGLTFRenderer(renderer: WebGPURenderer): void {
   if (textureSupport) return
+  if (typeof Worker !== 'undefined' && MeshoptDecoder.supported) {
+    try {
+      MeshoptDecoder.useWorkers(1)
+    } catch {
+      // Blob workers may be blocked by browser policy.
+    }
+  }
   textureSupport = renderer.init().then(() => {
     ktx2Loader.detectSupport(renderer)
   })
@@ -302,8 +310,9 @@ export function attachReleaseAfterUpload(
   }
 }
 
-async function fetchAndParseGLB(url: string) {
+async function fetchAndParseGLB(url: string, stagger = false) {
   const [data] = await Promise.all([fileLoader.loadAsync(url), textureSupport])
+  if (stagger) await yieldForModel()
   const gltf = await loader.parseAsync(data, LoaderUtils.extractUrlBase(url))
   releaseGLTFParser(gltf)
   const bySource = groupBitmapSources(gltf)
@@ -416,7 +425,7 @@ export function loadGLB(
   if (existing) return existing
 
   // Only the parse needs KTX2 support; download alongside GPU init.
-  const promise = fetchAndParseGLB(url)
+  const promise = fetchAndParseGLB(url, options?.leased)
     .then(async ({ gltf, bySource }) => {
       attachReleaseAfterUpload(gltf, url, bySource)
       // Dynamic: metal-reflection pulls three/webgpu, which stays out of the login bundle.

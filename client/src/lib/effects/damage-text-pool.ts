@@ -14,26 +14,76 @@ const OUTLINE_PX = 7
 const MAX_SLOTS = 48
 const LIFE_S = 1
 const RISE_M_PER_S = 0.75
+const GLYPHS = '0123456789!+-gsc .'
+const COLUMNS = 6
+const CELL_W = 80
+const MAX_GLYPHS = 24
+const STYLE = {
+  color: '#ffffff',
+  outlineColor: '#000000',
+  outlineWidth: OUTLINE_PX,
+}
+
+const FULL_LABEL = { width: CANVAS_W, u: 0, v: 1, u2: 1, v2: 0 }
+
+function createAtlas() {
+  const canvas = document.createElement('canvas')
+  canvas.width = COLUMNS * CELL_W
+  canvas.height = Math.ceil(GLYPHS.length / COLUMNS) * CANVAS_H
+  const ctx = canvas.getContext('2d')!
+  ctx.font = FONT
+  const glyphs = new Map<string, typeof FULL_LABEL>()
+  for (let i = 0; i < GLYPHS.length; i++) {
+    const char = GLYPHS[i]
+    const x = (i % COLUMNS) * CELL_W
+    const y = Math.floor(i / COLUMNS) * CANVAS_H
+    drawOutlinedText(ctx, char, x + CELL_W / 2, y + CANVAS_H / 2, STYLE)
+    glyphs.set(char, {
+      width: ctx.measureText(char).width,
+      u: x / canvas.width,
+      v: 1 - y / canvas.height,
+      u2: (x + CELL_W) / canvas.width,
+      v2: 1 - (y + CANVAS_H) / canvas.height,
+    })
+  }
+  const texture = createTextTexture(canvas)
+  texture.generateMipmaps = false
+  return { texture, glyphs }
+}
+
+const indices: number[] = []
+for (let i = 0; i < MAX_GLYPHS * 4; i += 4) {
+  indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
+}
+const QUAD_INDEX = new THREE.Uint16BufferAttribute(indices, 1)
+
+function createGeometry() {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setIndex(QUAD_INDEX)
+  geometry.setAttribute(
+    'position',
+    new THREE.BufferAttribute(new Float32Array(MAX_GLYPHS * 12), 3)
+  )
+  geometry.setAttribute(
+    'uv',
+    new THREE.BufferAttribute(new Float32Array(MAX_GLYPHS * 8), 2)
+  )
+  return geometry
+}
 
 interface Slot {
-  mesh: THREE.Mesh<THREE.PlaneGeometry, MeshBasicNodeMaterial>
-  texture: THREE.CanvasTexture
-  ctx: CanvasRenderingContext2D
+  mesh: THREE.Mesh<THREE.BufferGeometry, MeshBasicNodeMaterial>
+  fallback?: THREE.CanvasTexture
+  text?: string
   owner: DamageTextEmitter | null
   life: number
   yOffset: number
 }
 
-/** Shared billboard label pool; fixed-size canvases so textures upload in
- *  place and nothing is allocated per hit. `group` is mounted by GameScene. */
 class DamageTextPool {
   readonly group = new THREE.Group()
-  private readonly geometry = new THREE.PlaneGeometry(
-    CANVAS_W / PIXELS_PER_UNIT,
-    CANVAS_H / PIXELS_PER_UNIT
-  )
+  readonly atlas = createAtlas()
   private readonly slots: Slot[] = []
-  /** Next slot to steal when every slot is live. */
   private cursor = 0
 
   constructor() {
@@ -41,15 +91,83 @@ class DamageTextPool {
     for (let i = 0; i < MAX_SLOTS; i++) this.slots.push(this.createSlot())
   }
 
-  acquire(owner: DamageTextEmitter): Slot {
+  acquire(owner: DamageTextEmitter, text: string, color: string): Slot {
     let slot = this.slots.find((s) => s.owner === null)
     if (!slot) {
       slot = this.slots[this.cursor]
       this.cursor = (this.cursor + 1) % MAX_SLOTS
     }
+    if (slot.text !== text) {
+      this.setText(slot, text)
+      slot.text = text
+    }
+    slot.mesh.material.color.set(color)
     slot.owner = owner
     slot.mesh.visible = true
     return slot
+  }
+
+  private setText(slot: Slot, text: string) {
+    const { geometry, material } = slot.mesh
+    const { texture, glyphs } = this.atlas
+    const { position, uv } = geometry.attributes
+    let width = 0
+    let numeric = text.length > 0 && text.length <= MAX_GLYPHS
+    for (let i = 0; numeric && i < text.length; i++) {
+      const glyph = glyphs.get(text[i])
+      if (glyph) width += glyph.width
+      else numeric = false
+    }
+    const scale =
+      (numeric ? Math.min(1, (CANVAS_W - OUTLINE_PX * 2) / width) : 1) /
+      PIXELS_PER_UNIT
+    const count = numeric ? text.length : 1
+    material.map = numeric ? texture : this.drawLabel(slot, text)
+    let x = -(numeric ? width : CANVAS_W) / 2
+    const halfWidth = (numeric ? CELL_W : CANVAS_W) / 2
+    const halfHeight = (CANVAS_H * scale) / 2
+    for (let i = 0; i < count; i++) {
+      const glyph = numeric ? glyphs.get(text[i])! : FULL_LABEL
+      const center = x + glyph.width / 2
+      const left = (center - halfWidth) * scale
+      const right = (center + halfWidth) * scale
+      const j = i * 4
+      position.setXYZ(j, left, halfHeight, 0)
+      position.setXYZ(j + 1, left, -halfHeight, 0)
+      position.setXYZ(j + 2, right, halfHeight, 0)
+      position.setXYZ(j + 3, right, -halfHeight, 0)
+      const { u, v, u2, v2 } = glyph
+      uv.setXY(j, u, v)
+      uv.setXY(j + 1, u, v2)
+      uv.setXY(j + 2, u2, v)
+      uv.setXY(j + 3, u2, v2)
+      x += glyph.width
+    }
+    position.needsUpdate = true
+    uv.needsUpdate = true
+    geometry.setDrawRange(0, count * 6)
+  }
+
+  // Localized misses and item names still need a full text canvas.
+  private drawLabel(slot: Slot, text: string) {
+    if (!slot.fallback) {
+      const canvas = document.createElement('canvas')
+      canvas.width = CANVAS_W
+      canvas.height = CANVAS_H
+      slot.fallback = createTextTexture(canvas)
+      slot.fallback.generateMipmaps = false
+    }
+    const ctx = slot.fallback.image.getContext('2d')!
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H)
+    ctx.font = FONT
+    const width = ctx.measureText(text).width
+    const maxWidth = CANVAS_W - OUTLINE_PX * 2
+    if (width > maxWidth) {
+      ctx.font = `${Math.floor((PX_FONT * maxWidth) / width)}px sans-serif`
+    }
+    drawOutlinedText(ctx, text, CANVAS_W / 2, CANVAS_H / 2, STYLE)
+    slot.fallback.needsUpdate = true
+    return slot.fallback
   }
 
   free(slot: Slot) {
@@ -58,26 +176,18 @@ class DamageTextPool {
   }
 
   private createSlot(): Slot {
-    const canvas = document.createElement('canvas')
-    canvas.width = CANVAS_W
-    canvas.height = CANVAS_H
-    const texture = createTextTexture(canvas)
     const material = new MeshBasicNodeMaterial()
-    material.map = texture
+    material.map = this.atlas.texture
     material.transparent = true
     material.depthWrite = false
-    // Drawn over walls like name labels: a number rising behind a pillar
-    // would otherwise vanish mid-flight.
     material.depthTest = false
-    const mesh = new THREE.Mesh(this.geometry, material)
+    const mesh = new THREE.Mesh(createGeometry(), material)
     mesh.renderOrder = 4
     mesh.visible = false
     mesh.frustumCulled = false
     this.group.add(mesh)
     return {
       mesh,
-      texture,
-      ctx: canvas.getContext('2d')!,
       owner: null,
       life: 0,
       yOffset: 0,
@@ -111,8 +221,6 @@ export function formatDamageLabel(
   return { text: `${damage.damage}`, color: '#ff4d4d' }
 }
 
-/** One entity's floating numbers: spawns a label whenever an info trigger
- *  advances and animates only the slots it owns. */
 export class DamageTextEmitter {
   private slots: Slot[] = []
   private lastDamageTrigger = 0
@@ -178,21 +286,7 @@ export class DamageTextEmitter {
   }
 
   spawn(text: string, color: string, yOffset: number) {
-    const slot = damageTextPool.acquire(this)
-    const { ctx } = slot
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H)
-    ctx.font = FONT
-    const width = ctx.measureText(text).width
-    const maxWidth = CANVAS_W - OUTLINE_PX * 2
-    if (width > maxWidth) {
-      ctx.font = `${Math.floor((PX_FONT * maxWidth) / width)}px sans-serif`
-    }
-    drawOutlinedText(ctx, text, CANVAS_W / 2, CANVAS_H / 2, {
-      color,
-      outlineColor: '#000000',
-      outlineWidth: OUTLINE_PX,
-    })
-    slot.texture.needsUpdate = true
+    const slot = damageTextPool.acquire(this, text, color)
     slot.life = LIFE_S
     slot.yOffset = yOffset
     slot.mesh.material.opacity = 1

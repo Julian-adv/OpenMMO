@@ -169,6 +169,7 @@
     MODULAR_SWORD_ATTACHMENT,
   } from '../utils/characterModel'
   import { warmupPipelines } from '../utils/pipelineWarmup'
+  import { yieldForModel } from '../utils/frameYield'
   import { getDaggerComboClip } from '../utils/daggerSkillAnimation'
   import { DaggerBladeTrail } from '../effects/dagger-blade-trail'
   import { DAGGER_SKILL } from '../data/daggerSkill'
@@ -1888,6 +1889,7 @@
   }
 
   async function setupRealAnimation() {
+    if (!destroyed && remotePlayerId !== undefined) await yieldForModel()
     const activeGltf = activeGltfData
     if (activeGltf && !destroyed && !mixer && !modelRoot) {
       console.log('Setting up real animation system')

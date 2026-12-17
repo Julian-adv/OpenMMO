@@ -2,6 +2,7 @@
   import { GroundReflection } from '../effects/ground-reflection'
   import { setupPointShadow } from '../utils/pointShadow'
   import { deferShaderBuilds } from '../utils/deferredShaderBuild'
+  import { beginModelStreaming } from '../utils/frameYield'
   import { T, useTask, useThrelte } from '@threlte/core'
   import { OrbitControls } from '@threlte/extras'
   import * as THREE from 'three'
@@ -589,11 +590,11 @@
     reflectionTexture = fx.reflectionTexture
   })
 
-  let shaderBuildsDeferred = false
+  const streaming = $derived(!isSceneCompiling && !$teleportLoading)
   $effect(() => {
-    shaderBuildsDeferred = !isSceneCompiling && !$teleportLoading
+    if (streaming) return beginModelStreaming()
   })
-  deferShaderBuilds(renderer, () => shaderBuildsDeferred)
+  deferShaderBuilds(renderer, () => streaming)
 
   const calendarSystem = createCalendarSystem({
     onDateChanged: setGameDate,
@@ -753,9 +754,8 @@
       const stepCount = Math.min(unclampedSteps, MAX_CATCH_UP_STEPS)
       const fixedDeltaTime = FRAME_TIME_MS * stepCount
 
-      loopProfiler.onFrame(fixedDeltaTime, FRAME_TIME_MS)
-
       const frameWorkStart = performance.now()
+      loopProfiler.onFrame(frameWorkStart, FRAME_TIME_MS)
 
       const realDeltaSeconds = fixedDeltaTime / 1000
 
@@ -1305,12 +1305,18 @@
     const restoreSceneMatrices = installSceneMatrixReuse(renderer, scene)
     renderProfiler.wrap(renderer)
     asyncPipelines = installAsyncPipelines(renderer, scene)
+    void renderer.init().then(() => {
+      if (sceneMounted) renderer.initTexture(damageTextPool.atlas.texture)
+    })
 
     const cleanupDebugConsole = registerDebugConsole(() => ({
       loopProfiler,
       getLoopProfileEnabled: () => loopProfileEnabled,
       setLoopProfileEnabled: (v) => {
         loopProfileEnabled = v
+        monsterManager.onKillPhase = v
+          ? loopProfiler.recordKillPhase
+          : undefined
       },
       togglePuddles: () => (puddlesVisible = !puddlesVisible),
       forceSnowCover: (cover) => (pinnedSnowCover = cover),
@@ -1471,6 +1477,7 @@
       sceneMounted = false
       visibilitySuspend.dispose()
       cleanupDebugConsole()
+      monsterManager.onKillPhase = undefined
       restoreSceneMatrices()
       asyncPipelines?.dispose()
       scene.environment?.dispose()
@@ -1481,6 +1488,7 @@
       unsubscribeServerGameTime()
       unsubscribeSunTimeScale()
       stopGameLoop()
+      terrainGrassDataManager.dispose()
       stopRainAmbience()
       setRainIntensity(0)
       setSkyRain(0)
@@ -1601,6 +1609,7 @@
   <GameSceneHousingLayer
     bind:this={housingLayerRef}
     playerPosition={currentPlayer?.position ?? null}
+    {streaming}
   />
 {/if}
 

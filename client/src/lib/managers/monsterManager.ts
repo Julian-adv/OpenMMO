@@ -66,6 +66,10 @@ const DEAD_PENDING_TIMEOUT_MS = 2000
 class MonsterManager {
   monsters = new SvelteMap<string, MonsterData>()
   heightManager: TerrainHeightManager | null = null
+  onKillPhase?: (
+    type: string,
+    phase: 'received' | 'impact' | 'damage' | 'fall'
+  ) => void
   /** Living solid bodies, sealed in the wasm passability cache like the
    *  server's. Their facing never changes. */
   private bodies = new Set<string>()
@@ -275,6 +279,7 @@ class MonsterManager {
 
   // Rides the killing blow's contact frame; the death clip lands much later.
   private playDeathSound(monster: MonsterData) {
+    this.onKillPhase?.(monster.type, 'impact')
     const url = getMonsterDef(monster.type)?.deathSound
     if (url) playMonsterDeathSound(url)
   }
@@ -289,6 +294,7 @@ class MonsterManager {
     this.removeBody(id)
     const monster = this.monsters.get(id)
     if (monster) {
+      this.onKillPhase?.(monster.type, 'received')
       monster.droppedWeaponItemDefId = droppedWeaponItemDefId ?? undefined
       const hidden = typeof document !== 'undefined' && document.hidden
       const deathPlaysHit = this.deathPlaysHitFor(monster)
@@ -617,6 +623,9 @@ class MonsterManager {
     critical = false,
     effective = false
   ) {
+    if (monster.isDeadPending || monster.state === 'dead') {
+      this.onKillPhase?.(monster.type, 'damage')
+    }
     monster.lastDamageInfo = {
       damage,
       hit,
@@ -812,7 +821,10 @@ class MonsterManager {
       if (update.state === 'hit' || update.state === 'dead') {
         this.playPendingSwordHitSound(monster)
       }
-      if (falling) releaseXpArrival(monster.id)
+      if (falling) {
+        this.onKillPhase?.(monster.type, 'fall')
+        releaseXpArrival(monster.id)
+      }
     }
 
     if (update.rotation !== undefined && !this.bodies.has(monster.id)) {
