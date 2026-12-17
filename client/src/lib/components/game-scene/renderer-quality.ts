@@ -64,9 +64,14 @@ export function applyGraphicsPreset(
 ): void {
   const newRatio = Math.min(window.devicePixelRatio, preset.pixelRatioCap)
   if (renderer.getPixelRatio() !== newRatio) {
-    renderer.setPixelRatio(newRatio)
     const sz = renderer.getSize(_tmpVec2)
-    renderer.setSize(sz.width, sz.height)
+    const minCss = Math.max(1, Math.ceil(1 / Math.max(0.25, newRatio)))
+    const width = Math.max(sz.width, minCss)
+    const height = Math.max(sz.height, minCss)
+    if (width !== sz.width || height !== sz.height) {
+      renderer.setSize(width, height, false)
+    }
+    renderer.setPixelRatio(newRatio)
   }
 
   if (directionalLight?.shadow) {

@@ -10,6 +10,7 @@
     applyCharacterArmor,
     disposeCharacterSkeletons,
   } from '../utils/characterModel'
+  import { restoreClosedGLBTextures } from '../utils/gltfCache'
   import { equippedArmor } from '../stores/inventoryStore'
   import type {
     CharacterAppearance,
@@ -60,9 +61,19 @@
   $effect(() => {
     let cancelled = false
     loadCharacterModel(modelPath, { face })
-      .then((gltf) => {
+      .then(async (gltf) => {
         if (cancelled) return
         const { modelRoot: root } = createCharacterModelRoot(gltf.scene)
+        await applyCharacterArmor(root, armor, appearance)
+        if (cancelled) {
+          disposeCharacterSkeletons(root)
+          return
+        }
+        await restoreClosedGLBTextures(root)
+        if (cancelled) {
+          disposeCharacterSkeletons(root)
+          return
+        }
         const head = root.getObjectByName('Head')
         if (head) {
           root.updateMatrixWorld(true)
@@ -80,9 +91,17 @@
   })
 
   $effect(() => {
-    if (!modelRoot) return
-    applyCharacterArmor(modelRoot, armor, appearance).then(invalidate)
-    invalidate()
+    const root = modelRoot
+    if (!root) return
+    let cancelled = false
+    void applyCharacterArmor(root, armor, appearance)
+      .then(() => (cancelled ? undefined : restoreClosedGLBTextures(root)))
+      .then(() => {
+        if (!cancelled) invalidate()
+      })
+    return () => {
+      cancelled = true
+    }
   })
 </script>
 

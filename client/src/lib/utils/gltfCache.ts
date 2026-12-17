@@ -21,9 +21,16 @@ let textureSupport: Promise<void> | undefined
 // Share downloads across character selection and game canvases.
 const cache = new Map<string, GLTF>()
 const inflight = new Map<string, Promise<GLTF>>()
+const inflightRestores = new Map<string, Promise<void>>()
 const pinned = new Set<string>()
 const leases = new Map<string, number>()
 const evictTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const sourceOrigin = new WeakMap<
+  THREE.Texture['source'],
+  { url: string; index: number }
+>()
+const restoredPreviewSources = new Set<THREE.Texture['source']>()
+let activePreviewRenderers = 0
 const loader = createGLTFLoader()
 const fileLoader = new FileLoader().setResponseType('arraybuffer')
 
@@ -46,6 +53,32 @@ export function configureGLTFRenderer(renderer: WebGPURenderer): void {
   })
 }
 
+function closeImageData(source: THREE.Texture['source']): void {
+  const image = source.data as { close?: () => void } | null | undefined
+  if (image && typeof image.close === 'function') {
+    image.close()
+    // undefined (not null): three's WebGPU Textures.updateTexture guards `=== undefined`
+    // before reading `image.complete`.
+    source.data = undefined
+  }
+}
+
+/** Tracks secondary preview WebGPURenderers so ImageBitmaps stay open while a
+ *  preview is active and any re-decoded bitmaps close once the preview closes. */
+export function registerPreviewRenderer(): () => void {
+  activePreviewRenderers++
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    activePreviewRenderers = Math.max(0, activePreviewRenderers - 1)
+    if (activePreviewRenderers === 0) {
+      for (const source of restoredPreviewSources) closeImageData(source)
+      restoredPreviewSources.clear()
+    }
+  }
+}
+
 function cancelEviction(url: string): void {
   const timer = evictTimers.get(url)
   if (timer !== undefined) {
@@ -54,11 +87,10 @@ function cancelEviction(url: string): void {
   }
 }
 
-function collectGLTFResources(gltf: GLTF) {
+function collectObjectResources(roots: Iterable<THREE.Object3D | undefined>) {
   const geometries = new Set<THREE.BufferGeometry>()
   const materials = new Set<THREE.Material>()
   const textures = new Set<THREE.Texture>()
-  const roots = gltf.scenes?.length ? gltf.scenes : [gltf.scene]
 
   for (const root of roots) {
     root?.traverse((node) => {
@@ -84,21 +116,43 @@ function collectGLTFResources(gltf: GLTF) {
   return { geometries, materials, textures }
 }
 
+function collectGLTFResources(gltf: GLTF) {
+  return collectObjectResources(
+    gltf.scenes?.length ? gltf.scenes : [gltf.scene]
+  )
+}
+
+function groupBitmapSourcesFromTextures(textures: Iterable<THREE.Texture>) {
+  const bySource = new Map<THREE.Texture['source'], THREE.Texture[]>()
+  for (const tex of textures) {
+    if (
+      (tex as THREE.CompressedTexture).isCompressedTexture ||
+      (tex as THREE.DataTexture).isDataTexture
+    )
+      continue
+    const list = bySource.get(tex.source)
+    if (list) list.push(tex)
+    else bySource.set(tex.source, [tex])
+  }
+  return bySource
+}
+
+function groupBitmapSources(gltf: GLTF) {
+  return groupBitmapSourcesFromTextures(collectGLTFResources(gltf).textures)
+}
+
 /** Disposes geometries, materials, and owned textures of a cached GLTF. */
 export function disposeGLTFResources(gltf: GLTF): void {
   const { geometries, materials, textures } = collectGLTFResources(gltf)
   for (const geometry of geometries) geometry.dispose()
-  const closedImages = new Set<unknown>()
+  const closedSources = new Set<THREE.Texture['source']>()
   for (const texture of textures) {
+    texture.onUpdate = null
     texture.dispose()
-    const image = texture.image as { close?: () => void } | null
-    if (
-      image &&
-      typeof image.close === 'function' &&
-      !closedImages.has(image)
-    ) {
-      closedImages.add(image)
-      image.close()
+    if (!closedSources.has(texture.source)) {
+      closedSources.add(texture.source)
+      restoredPreviewSources.delete(texture.source)
+      closeImageData(texture.source)
     }
   }
   for (const material of materials) material.dispose()
@@ -171,25 +225,14 @@ type ResizableImage = ImageBitmapSource & {
 /** Downscales uncompressed textures in a parsed GLTF so max(w, h) <= maxSize. */
 export async function downscaleGLTFTextures(
   gltf: GLTF,
-  maxSize: number
+  maxSize: number,
+  bySource = groupBitmapSources(gltf)
 ): Promise<void> {
   if (maxSize <= 0 || typeof createImageBitmap !== 'function') return
 
-  const bySource = new Map<THREE.Texture['source'], THREE.Texture[]>()
-  for (const tex of collectGLTFResources(gltf).textures) {
-    if (
-      (tex as THREE.CompressedTexture).isCompressedTexture ||
-      (tex as THREE.DataTexture).isDataTexture
-    )
-      continue
-    const list = bySource.get(tex.source)
-    if (list) list.push(tex)
-    else bySource.set(tex.source, [tex])
-  }
-
   await Promise.all(
     [...bySource].map(async ([source, textures]) => {
-      const img = source.data as ResizableImage | null
+      const img = source.data as ResizableImage | null | undefined
       if (!img || typeof img !== 'object') return
       const width = img.naturalWidth || img.width || 0
       const height = img.naturalHeight || img.height || 0
@@ -214,6 +257,114 @@ export async function downscaleGLTFTextures(
       } catch {
         // Keep original image if the source cannot be resized as an ImageBitmap.
       }
+    })
+  )
+}
+
+/** Closes each ImageBitmap once every Texture sharing its Source has uploaded
+ *  to the main renderer, while recording source origin so secondary preview
+ *  renderers can restore closed bitmaps on demand. */
+export function attachReleaseAfterUpload(
+  gltf: GLTF,
+  url: string,
+  bySource = groupBitmapSources(gltf)
+): void {
+  let index = 0
+  for (const [source, textures] of bySource) {
+    const idx = index++
+    const image = source.data as { close?: () => void } | null | undefined
+    if (!image || typeof image.close !== 'function') continue
+    sourceOrigin.set(source, { url, index: idx })
+    const pending = new Set(textures)
+    for (const tex of textures) {
+      const prev = tex.onUpdate
+      tex.onUpdate = (uploaded) => {
+        prev?.(uploaded)
+        if (activePreviewRenderers > 0) return
+        pending.delete(tex)
+        tex.onUpdate = prev ?? null
+        if (pending.size === 0) closeImageData(source)
+      }
+    }
+  }
+}
+
+async function fetchAndParseGLB(url: string) {
+  const [data] = await Promise.all([fileLoader.loadAsync(url), textureSupport])
+  const gltf = await loader.parseAsync(data, LoaderUtils.extractUrlBase(url))
+  releaseGLTFParser(gltf)
+  const bySource = groupBitmapSources(gltf)
+  const maxTexSize = getMaxTextureSize()
+  if (maxTexSize !== null) {
+    await downscaleGLTFTextures(gltf, maxTexSize, bySource)
+  }
+  return { gltf, bySource }
+}
+
+async function restoreUrl(
+  url: string,
+  needed: Map<number, THREE.Texture['source']>,
+  fetchGLB: (url: string) => Promise<GLTF>
+): Promise<void> {
+  let fresh: GLTF
+  try {
+    fresh = await fetchGLB(url)
+  } catch {
+    return
+  }
+  const freshResources = collectGLTFResources(fresh)
+  if (activePreviewRenderers > 0) {
+    const freshSources = [
+      ...groupBitmapSourcesFromTextures(freshResources.textures).keys(),
+    ]
+    for (const [idx, targetSource] of needed) {
+      const freshSource = freshSources[idx]
+      if (!freshSource?.data || targetSource.data != null) continue
+      targetSource.data = freshSource.data
+      freshSource.data = undefined
+      restoredPreviewSources.add(targetSource)
+    }
+  }
+  disposeGLTFResources(fresh)
+}
+
+/** Re-decodes any closed ImageBitmaps on `root` so a secondary preview
+ *  WebGPURenderer can upload textures already released by the main renderer. */
+export async function restoreClosedGLBTextures(
+  root: THREE.Object3D,
+  fetchGLB?: (url: string) => Promise<GLTF>
+): Promise<void> {
+  if (activePreviewRenderers === 0) return
+
+  const missingByUrl = new Map<string, Map<number, THREE.Texture['source']>>()
+  for (const tex of collectObjectResources([root]).textures) {
+    if (tex.source.data != null) continue
+    const origin = sourceOrigin.get(tex.source)
+    if (!origin) continue
+    let byIdx = missingByUrl.get(origin.url)
+    if (!byIdx) {
+      byIdx = new Map()
+      missingByUrl.set(origin.url, byIdx)
+    }
+    byIdx.set(origin.index, tex.source)
+  }
+
+  if (missingByUrl.size === 0) return
+
+  const fetcher =
+    fetchGLB ?? (async (u: string) => (await fetchAndParseGLB(u)).gltf)
+  await Promise.all(
+    [...missingByUrl].map(([url, needed]) => {
+      if (!fetchGLB) {
+        const existing = inflightRestores.get(url)
+        if (existing) return existing
+        const p = restoreUrl(url, needed, fetcher).finally(() => {
+          inflightRestores.delete(url)
+        })
+        inflightRestores.set(url, p)
+        return p
+      }
+      return restoreUrl(url, needed, fetcher)
     })
   )
 }
@@ -251,12 +402,9 @@ export function loadGLB(
   if (existing) return existing
 
   // Only the parse needs KTX2 support; download alongside GPU init.
-  const promise = Promise.all([fileLoader.loadAsync(url), textureSupport])
-    .then(([data]) => loader.parseAsync(data, LoaderUtils.extractUrlBase(url)))
-    .then(async (gltf) => {
-      releaseGLTFParser(gltf)
-      const maxTexSize = getMaxTextureSize()
-      if (maxTexSize !== null) await downscaleGLTFTextures(gltf, maxTexSize)
+  const promise = fetchAndParseGLB(url)
+    .then(async ({ gltf, bySource }) => {
+      attachReleaseAfterUpload(gltf, url, bySource)
       // Dynamic: metal-reflection pulls three/webgpu, which stays out of the login bundle.
       const { applyMetalReflections } =
         await import('../effects/metal-reflection')

@@ -4,10 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   _hasCachedGLBForTest,
   _seedGLBCacheForTest,
+  attachReleaseAfterUpload,
   disposeGLTFResources,
   downscaleGLTFTextures,
   evictGLB,
+  registerPreviewRenderer,
   releaseGLTFParser,
+  restoreClosedGLBTextures,
   retainGLB,
 } from './gltfCache'
 
@@ -210,5 +213,103 @@ describe('retainGLB ref-counted eviction', () => {
     expect(mapDispose).toHaveBeenCalledTimes(1)
     expect(envDispose).not.toHaveBeenCalled()
     expect(rtDispose).not.toHaveBeenCalled()
+  })
+})
+
+describe('ImageBitmap release after upload and preview restore', () => {
+  it('closes a shared ImageBitmap only after every texture using its source uploads', () => {
+    const img = fakeBitmap(1024, 1024)
+    const source = new THREE.Source(img)
+    const roughTex = new THREE.Texture()
+    roughTex.source = source
+    const metalTex = new THREE.Texture()
+    metalTex.source = source
+    const material = new THREE.MeshStandardMaterial({
+      roughnessMap: roughTex,
+      metalnessMap: metalTex,
+    })
+    const scene = new THREE.Group()
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material))
+    const gltf = { scene, scenes: [scene] } as unknown as GLTF
+
+    attachReleaseAfterUpload(gltf, '/models/shared-orm.glb')
+
+    roughTex.onUpdate?.(roughTex)
+    expect(img.close).not.toHaveBeenCalled()
+    expect(source.data).toBe(img)
+
+    metalTex.onUpdate?.(metalTex)
+    expect(img.close).toHaveBeenCalledTimes(1)
+    expect(source.data).toBeUndefined()
+  })
+
+  it('defers closing while a preview renderer is active and restores closed textures for previews', async () => {
+    const url = '/models/preview-char.glb'
+    const originalImg = fakeBitmap(512, 512)
+    const { gltf, texture } = makeFakeGLTF(originalImg)
+    texture.needsUpdate = true
+    const versionBefore = texture.version
+
+    attachReleaseAfterUpload(gltf, url)
+    texture.onUpdate?.(texture)
+    expect(originalImg.close).toHaveBeenCalledTimes(1)
+    expect(texture.source.data).toBeUndefined()
+
+    const releasePreview = registerPreviewRenderer()
+    const freshImg = fakeBitmap(512, 512)
+    const fresh = makeFakeGLTF(freshImg)
+    const freshGeoDispose = vi.spyOn(fresh.geometry, 'dispose')
+    const freshMatDispose = vi.spyOn(fresh.material, 'dispose')
+    const fetchGLB = vi.fn(async () => fresh.gltf)
+
+    await restoreClosedGLBTextures(gltf.scene, fetchGLB)
+
+    expect(fetchGLB).toHaveBeenCalledWith(url)
+    expect(texture.source.data).toBe(freshImg)
+    expect(texture.version).toBe(versionBefore)
+    expect(freshImg.close).not.toHaveBeenCalled()
+    expect(freshGeoDispose).toHaveBeenCalledTimes(1)
+    expect(freshMatDispose).toHaveBeenCalledTimes(1)
+
+    releasePreview()
+    expect(freshImg.close).toHaveBeenCalledTimes(1)
+    expect(texture.source.data).toBeUndefined()
+  })
+
+  it('closes fresh bitmaps if the preview closes while restore is in flight', async () => {
+    const url = '/models/preview-closed-midflight.glb'
+    const originalImg = fakeBitmap(512, 512)
+    const { gltf, texture } = makeFakeGLTF(originalImg)
+    attachReleaseAfterUpload(gltf, url)
+    texture.onUpdate?.(texture)
+
+    const releasePreview = registerPreviewRenderer()
+    const freshImg = fakeBitmap(512, 512)
+    const fresh = makeFakeGLTF(freshImg)
+    let resolveFetch!: (g: GLTF) => void
+    const fetchGLB = vi.fn(
+      () => new Promise<GLTF>((resolve) => (resolveFetch = resolve))
+    )
+
+    const restoring = restoreClosedGLBTextures(gltf.scene, fetchGLB)
+    releasePreview()
+    resolveFetch(fresh.gltf)
+    await restoring
+
+    expect(texture.source.data).toBeUndefined()
+    expect(freshImg.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps newly uploaded bitmaps open while a preview renderer is active', () => {
+    const releasePreview = registerPreviewRenderer()
+    const img = fakeBitmap(512, 512)
+    const { gltf, texture } = makeFakeGLTF(img)
+
+    attachReleaseAfterUpload(gltf, '/models/new-hair.glb')
+    texture.onUpdate?.(texture)
+    expect(img.close).not.toHaveBeenCalled()
+    expect(texture.source.data).toBe(img)
+
+    releasePreview()
   })
 })

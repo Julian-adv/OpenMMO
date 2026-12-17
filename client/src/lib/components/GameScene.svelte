@@ -224,6 +224,7 @@
   import { createTerrainTileManager } from './game-scene/terrain-tile-manager'
   import { registerDebugConsole } from './game-scene/debug-console'
   import { initScene, initWaterEffects } from './game-scene/scene-init'
+  import { createVisibilitySuspend } from './game-scene/visibility-suspend'
   import { createMultiPassRenderer } from './game-scene/multi-pass-rendering'
   import { OFFSCREEN_Y } from '../utils/house-geo-utils'
   import {
@@ -418,6 +419,7 @@
     scene,
     invalidate,
     renderStage,
+    autoRenderTask,
   } = useThrelte()
   // Cast renderer — Threlte types it as WebGLRenderer but we use WebGPURenderer via createRenderer
   const renderer = _renderer as unknown as WebGPURenderer
@@ -742,6 +744,7 @@
 
     // Throttle to 60fps
     if (shouldRunFrame) {
+      const tabHidden = typeof document !== 'undefined' && document.hidden
       asyncPipelines?.beginFrame()
       const unclampedSteps = Math.max(
         1,
@@ -859,7 +862,12 @@
         if (tl) waterTorchLight = tl
       }
 
-      if (graphicsPreset.enableGroundReflection && currentPlayer && camera)
+      if (
+        !tabHidden &&
+        graphicsPreset.enableGroundReflection &&
+        currentPlayer &&
+        camera
+      )
         groundReflection.update(
           renderer,
           scene,
@@ -924,7 +932,7 @@
       groundItemsLayerRef?.update()
 
       // Update grass wind & trail
-      {
+      if (!tabHidden) {
         const grassStart = performance.now()
         grassLayerRef?.update(deltaTime, renderer)
         loopProfiler.record('grassUpdate', performance.now() - grassStart)
@@ -1106,42 +1114,44 @@
         rainPuddleUniforms.rippleStrength.value = 0
       }
 
-      runRenderPasses({
-        renderer,
-        camera,
-        multiPassRenderer,
-        refractionManager,
-        reflectionManager,
-        refractionEnabled: $refractionEnabled && !$isUnderground,
-        reflectionEnabled: $reflectionEnabled && !$isUnderground,
-        hasWater: waterLayerRef?.hasActiveWater() ?? false,
-        waterGroup,
-        terrainGroup,
-        terrainMeshes,
-        entityClipGroup,
-        waterLayerRef,
-        riverRocksRef,
-        shoreSprayRef,
-        grassLayerRef,
-        treeLayerRef,
-        windParticlesRef,
-        rainLayerRef,
-        snowLayerRef,
-        housingLayerRef,
-        objectOverlayRef,
-        currentPlayerModel,
-        otherPlayerModels,
-        monsterModels,
-        renderProfiler,
-        loopProfiler,
-      })
+      if (!tabHidden) {
+        runRenderPasses({
+          renderer,
+          camera,
+          multiPassRenderer,
+          refractionManager,
+          reflectionManager,
+          refractionEnabled: $refractionEnabled && !$isUnderground,
+          reflectionEnabled: $reflectionEnabled && !$isUnderground,
+          hasWater: waterLayerRef?.hasActiveWater() ?? false,
+          waterGroup,
+          terrainGroup,
+          terrainMeshes,
+          entityClipGroup,
+          waterLayerRef,
+          riverRocksRef,
+          shoreSprayRef,
+          grassLayerRef,
+          treeLayerRef,
+          windParticlesRef,
+          rainLayerRef,
+          snowLayerRef,
+          housingLayerRef,
+          objectOverlayRef,
+          currentPlayerModel,
+          otherPlayerModels,
+          monsterModels,
+          renderProfiler,
+          loopProfiler,
+        })
+      }
 
       loopProfiler.record('frameWork', performance.now() - frameWorkStart)
 
       // Request the main scene render now that this frame's state and water
       // render targets are current. The canvas is in manual mode, so this is
       // the only thing that draws it during gameplay.
-      if (renderCadence.shouldRender(fixedDeltaTime)) invalidate()
+      if (!tabHidden && renderCadence.shouldRender(fixedDeltaTime)) invalidate()
 
       // `main` captures Threlte's automatic main scene render on its own rAF;
       // 'refraction'/'reflection'/'wetness' come from passes tagged via withTag.
@@ -1150,7 +1160,7 @@
 
       // Detect when pipeline compilation is done: once data is ready,
       // wait for a few consecutive smooth frames before hiding the loading dialog.
-      if (isSceneCompiling && initialDataReadyAt > 0) {
+      if (!tabHidden && isSceneCompiling && initialDataReadyAt > 0) {
         // Objects whose pipelines are still compiling aren't drawn yet.
         if (
           rawDeltaTime < SMOOTH_FRAME_TIME_MS &&
@@ -1422,6 +1432,15 @@
       warnSoftwareRendering()
     })
 
+    const visibilitySuspend = createVisibilitySuspend({
+      renderer,
+      getViewportSize: () => viewportSize,
+      canShrink: () => !isSceneCompiling,
+      onHide: () => autoRenderTask.stop(),
+      onShow: () => autoRenderTask.start(),
+      onRestore: () => invalidate(),
+    })
+
     // Start game loop
     lastFrameTime = performance.now()
     initFpsCounting()
@@ -1450,6 +1469,7 @@
 
     return () => {
       sceneMounted = false
+      visibilitySuspend.dispose()
       cleanupDebugConsole()
       restoreSceneMatrices()
       asyncPipelines?.dispose()
