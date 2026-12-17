@@ -29,6 +29,7 @@ const sourceOrigin = new WeakMap<
   THREE.Texture['source'],
   { url: string; index: number }
 >()
+const closedSources = new WeakSet<THREE.Texture['source']>()
 const restoredPreviewSources = new Set<THREE.Texture['source']>()
 let activePreviewRenderers = 0
 const loader = createGLTFLoader()
@@ -54,12 +55,19 @@ export function configureGLTFRenderer(renderer: WebGPURenderer): void {
 }
 
 function closeImageData(source: THREE.Texture['source']): void {
-  const image = source.data as { close?: () => void } | null | undefined
+  const image = source.data as {
+    width?: number
+    height?: number
+    close?: () => void
+  } | null
   if (image && typeof image.close === 'function') {
+    const width = image.width ?? 0
+    const height = image.height ?? 0
     image.close()
-    // undefined (not null): three's WebGPU Textures.updateTexture guards `=== undefined`
-    // before reading `image.complete`.
-    source.data = undefined
+    // Keep a lightweight size stub: Three's Source.getSize() reads data.width/height
+    // whenever data !== null, while closedSources tracks whether pixels were freed.
+    source.data = { width, height }
+    closedSources.add(source)
   }
 }
 
@@ -283,7 +291,12 @@ export function attachReleaseAfterUpload(
         if (activePreviewRenderers > 0) return
         pending.delete(tex)
         tex.onUpdate = prev ?? null
-        if (pending.size === 0) closeImageData(source)
+        if (pending.size === 0) {
+          // Defer until Textures.updateTexture finishes post-onUpdate bookkeeping.
+          queueMicrotask(() => {
+            if (activePreviewRenderers === 0) closeImageData(source)
+          })
+        }
       }
     }
   }
@@ -319,9 +332,10 @@ async function restoreUrl(
     ]
     for (const [idx, targetSource] of needed) {
       const freshSource = freshSources[idx]
-      if (!freshSource?.data || targetSource.data != null) continue
+      if (!freshSource?.data || !closedSources.has(targetSource)) continue
       targetSource.data = freshSource.data
-      freshSource.data = undefined
+      freshSource.data = null
+      closedSources.delete(targetSource)
       restoredPreviewSources.add(targetSource)
     }
   }
@@ -338,7 +352,7 @@ export async function restoreClosedGLBTextures(
 
   const missingByUrl = new Map<string, Map<number, THREE.Texture['source']>>()
   for (const tex of collectObjectResources([root]).textures) {
-    if (tex.source.data != null) continue
+    if (!closedSources.has(tex.source)) continue
     const origin = sourceOrigin.get(tex.source)
     if (!origin) continue
     let byIdx = missingByUrl.get(origin.url)

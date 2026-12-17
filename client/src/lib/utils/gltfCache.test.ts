@@ -217,8 +217,10 @@ describe('retainGLB ref-counted eviction', () => {
 })
 
 describe('ImageBitmap release after upload and preview restore', () => {
-  it('closes a shared ImageBitmap only after every texture using its source uploads', () => {
-    const img = fakeBitmap(1024, 1024)
+  const flushMicrotasks = () => Promise.resolve()
+
+  it('closes a shared ImageBitmap after every texture using its source uploads, preserving dimensions', async () => {
+    const img = fakeBitmap(1024, 512)
     const source = new THREE.Source(img)
     const roughTex = new THREE.Texture()
     roughTex.source = source
@@ -235,12 +237,18 @@ describe('ImageBitmap release after upload and preview restore', () => {
     attachReleaseAfterUpload(gltf, '/models/shared-orm.glb')
 
     roughTex.onUpdate?.(roughTex)
+    await flushMicrotasks()
     expect(img.close).not.toHaveBeenCalled()
     expect(source.data).toBe(img)
 
     metalTex.onUpdate?.(metalTex)
+    // Still readable synchronously for Textures.updateTexture post-onUpdate info tracking.
+    expect(source.data).toBe(img)
+    await flushMicrotasks()
     expect(img.close).toHaveBeenCalledTimes(1)
-    expect(source.data).toBeUndefined()
+    expect(source.data).toEqual({ width: 1024, height: 512 })
+    expect(roughTex.width).toBe(1024)
+    expect(roughTex.height).toBe(512)
   })
 
   it('defers closing while a preview renderer is active and restores closed textures for previews', async () => {
@@ -252,8 +260,9 @@ describe('ImageBitmap release after upload and preview restore', () => {
 
     attachReleaseAfterUpload(gltf, url)
     texture.onUpdate?.(texture)
+    await flushMicrotasks()
     expect(originalImg.close).toHaveBeenCalledTimes(1)
-    expect(texture.source.data).toBeUndefined()
+    expect(texture.source.data).toEqual({ width: 512, height: 512 })
 
     const releasePreview = registerPreviewRenderer()
     const freshImg = fakeBitmap(512, 512)
@@ -273,7 +282,7 @@ describe('ImageBitmap release after upload and preview restore', () => {
 
     releasePreview()
     expect(freshImg.close).toHaveBeenCalledTimes(1)
-    expect(texture.source.data).toBeUndefined()
+    expect(texture.source.data).toEqual({ width: 512, height: 512 })
   })
 
   it('closes fresh bitmaps if the preview closes while restore is in flight', async () => {
@@ -282,6 +291,7 @@ describe('ImageBitmap release after upload and preview restore', () => {
     const { gltf, texture } = makeFakeGLTF(originalImg)
     attachReleaseAfterUpload(gltf, url)
     texture.onUpdate?.(texture)
+    await flushMicrotasks()
 
     const releasePreview = registerPreviewRenderer()
     const freshImg = fakeBitmap(512, 512)
@@ -296,17 +306,18 @@ describe('ImageBitmap release after upload and preview restore', () => {
     resolveFetch(fresh.gltf)
     await restoring
 
-    expect(texture.source.data).toBeUndefined()
+    expect(texture.source.data).toEqual({ width: 512, height: 512 })
     expect(freshImg.close).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps newly uploaded bitmaps open while a preview renderer is active', () => {
+  it('keeps newly uploaded bitmaps open while a preview renderer is active', async () => {
     const releasePreview = registerPreviewRenderer()
     const img = fakeBitmap(512, 512)
     const { gltf, texture } = makeFakeGLTF(img)
 
     attachReleaseAfterUpload(gltf, '/models/new-hair.glb')
     texture.onUpdate?.(texture)
+    await flushMicrotasks()
     expect(img.close).not.toHaveBeenCalled()
     expect(texture.source.data).toBe(img)
 
