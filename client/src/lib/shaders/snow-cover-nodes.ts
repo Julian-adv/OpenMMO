@@ -118,18 +118,19 @@ export function snowMask(
   return Fn(() => {
     const mask = float(0).toVar()
     const cover = snowCover.mul(gate).mul(float(1).sub(roadCleared()))
-    // A normal first read inside the branch is unset for lighting when skipped.
+    // Lighting also needs the normal and terrain AO when there is no snow.
     const up = upness.toVar()
+    const cavity = crevice?.toVar()
     If(cover.greaterThan(0.001), () => {
       const p = positionWorld.xz
-      const edge = snowEdge(cover, p, up, crevice)
+      const edge = snowEdge(cover, p, up, cavity)
       const width = max(fwidth(edge).mul(0.75), 0.035)
       const patch = smoothstep(width.negate(), width, edge)
       const speck = perlin(p, 7.0, 0.37, 91.7)
       // Crevices hold the dusting; letting them move the patch edge made
       // it follow the paving stones in steps.
       const dust = smoothstep(-0.3, 0, edge)
-        .mul(max(smoothstep(0.52, 0.62, speck), crevice ?? float(0)))
+        .mul(max(smoothstep(0.52, 0.62, speck), cavity ?? float(0)))
         .mul(0.8)
       mask.assign(max(patch, dust).mul(smoothstep(0.02, 0.15, positionWorld.y)))
     })

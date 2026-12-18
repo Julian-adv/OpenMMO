@@ -105,11 +105,7 @@
     }
   }
 
-  /** Warm up WebGPU compute + render pipelines for every grass slot by
-   *  preallocating all GRID_COUNT slots per grass type with a single dummy
-   *  blade far below the world. Without this, each new slot that activates
-   *  mid-movement stalls the main thread for 100–800ms compiling pipelines
-   *  (each slot has its own TSL-generated compute + render pipeline). */
+  /** Compile each slot before the player enters its chunk. */
   export function warmupGrassPipelines(r: WebGPURenderer): boolean {
     if (!ensureMaterials()) return false
     const dummyXZ = new Float32Array([0, 0])
@@ -127,14 +123,8 @@
       for (let i = 0; i < GRID_COUNT; i++) {
         const slot = ensureBladeSlot(slots, i, geom, uniforms, cfg, capacity)
         writeBladeData(slot.ctx, dummyXZ, dummyY, dummyRot, dummyScale, 1)
-        ;(slot.ctx.computeUpdate as { count: number }).count = 1
-        r.compute(slot.ctx.computeUpdate)
+        slot.ctx.computeUpdate.count = 1
         slot.mesh.count = 1
-        slot.ctx.count = 1
-        // Frustum culling disabled during warmup so the dummy blade is
-        // guaranteed to be included in the compile traversal (a below-world
-        // bounding sphere would get culled). Reset below after Threlte has
-        // rendered the mesh once.
         slot.mesh.frustumCulled = false
         if (!slot.mesh.parent) grassGroup.add(slot.mesh)
         warmupSlots.push(slot)
@@ -155,9 +145,7 @@
       FLOWER_MESH_CAPACITY
     )
 
-    // After a few frames, cull/silence the dummy slots. They stay allocated so
-    // writeBladeSlotData() can reassign them to real sub-chunks instantly, but
-    // they no longer cost a compute dispatch or a draw call every frame.
+    r.compute(warmupSlots.map((slot) => slot.ctx.computeUpdate))
     let framesLeft = 3
     const tick = () => {
       if (--framesLeft > 0) {
@@ -233,9 +221,14 @@
     const ctx = createGrassComputeContext(capacity, uniforms)
     const mat = createBladeMaterial(ctx, cfg)
     const geom = baseGeometry.clone()
-    const mesh = new THREE.InstancedMesh(geom, mat, capacity)
-    // Do NOT set mesh.count = 0 here! WebGPU allocates GPU buffers based on
-    // mesh.count at first render. If 0, the buffer can never grow later.
+    const mesh = new THREE.InstancedMesh(geom, mat, 1)
+    // Blades are placed from the compute buffers. A non-instanced attribute
+    // keeps Three from allocating and binding one matrix per blade.
+    mesh.instanceMatrix = new THREE.BufferAttribute(
+      new Float32Array(16),
+      16
+    ) as THREE.InstancedBufferAttribute
+    mesh.boundingSphere = new THREE.Sphere()
     mesh.castShadow = grassCastsShadow
     mesh.receiveShadow = false
     mesh.frustumCulled = true
@@ -400,7 +393,14 @@
   let curScz = 0
   let computeFrameCount = 0
 
-  export function update(deltaTime: number, renderer?: WebGPURenderer) {
+  const computeBatch: GrassComputeContext['computeUpdate'][] = []
+  const paddedBounds = new THREE.Sphere()
+
+  export function update(
+    deltaTime: number,
+    renderer: WebGPURenderer,
+    view: THREE.Frustum
+  ) {
     if (!assetsReady) return
     const dt = Math.min(deltaTime / 1000, 0.1)
     elapsedTime += dt
@@ -545,19 +545,22 @@
         (FLOWER_CONFIG.windStrength ?? 0.04) * windStrengthMul
     }
 
-    // ── Dispatch compute shaders for active blade slots (every other frame) ──
-    computeFrameCount++
-    if (renderer && computeFrameCount % 2 === 0) {
+    if (++computeFrameCount % 2 === 0) {
+      computeBatch.length = 0
       for (const slots of [shortSlots, tallSlots, flowerSlots]) {
         for (const slot of slots) {
-          if (slot && slot.ctx.count > 0) {
-            // Dispatch only for actual blade count, not full capacity (131K)
-            ;(slot.ctx.computeUpdate as { count: number }).count =
-              slot.ctx.count
-            renderer.compute(slot.ctx.computeUpdate)
+          if (!slot || slot.ctx.count === 0) continue
+          const { ctx, mesh } = slot
+          if (!grassCastsShadow && mesh.frustumCulled && mesh.boundingSphere) {
+            paddedBounds.copy(mesh.boundingSphere)
+            paddedBounds.radius += 2
+            if (!view.intersectsSphere(paddedBounds)) continue
           }
+          ctx.computeUpdate.count = ctx.count
+          computeBatch.push(ctx.computeUpdate)
         }
       }
+      if (computeBatch.length) renderer.compute(computeBatch)
     }
 
     const showArrow = $windDebugVisible
@@ -804,8 +807,6 @@
       count
     )
 
-    // instanceMatrix: not used for position (all in bladeData), but InstancedMesh
-    // requires it. Leave as default identity matrices.
     slot.mesh.count = count
 
     setBoundingSphere(slot.mesh, subChunkKey, data)

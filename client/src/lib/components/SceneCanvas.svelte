@@ -45,7 +45,7 @@
   shadows={PCFShadowMap}
   createRenderer={createWebGPURenderer}
 >
-  {#if screen !== 'game'}
+  {#if screen !== 'game' && screen !== 'login'}
     <RenderFrameLimiter />
   {/if}
   {#if screen === 'character-select'}

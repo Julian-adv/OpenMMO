@@ -435,7 +435,8 @@ export function getAppliedAntialias(): boolean {
   return getEffectivePreset(loadQuality()).antialias
 }
 
-export const graphicsQuality = writable<QualityLevel>(loadQuality())
+const _sessionQuality = loadQuality()
+export const graphicsQuality = writable<QualityLevel>(_sessionQuality)
 
 // Device budget and base presets are constant for the session, so the effective
 // preset is a pure function of `level`. Cache it — `getCurrentPreset()` is read
@@ -443,11 +444,12 @@ export const graphicsQuality = writable<QualityLevel>(loadQuality())
 // call would be wasted allocation.
 const _effectivePresetCache: Partial<Record<QualityLevel, GraphicsPreset>> = {}
 
-/** True when antialias or texture size cap differs from what this session started with. */
+/** True when antialias, texture size cap, or the minimal preset differs from what this session started with. */
 export const reloadNeeded = derived(
   [graphicsQuality, textureSizeCap],
   ([level, texCap]) => {
     if (texCap !== _appliedTextureSizeCap) return true
+    if ((level === 'minimal') !== (_sessionQuality === 'minimal')) return true
     try {
       const appliedAA = localStorage.getItem(STORAGE_KEY_APPLIED_AA) === 'true'
       return getEffectivePreset(level).antialias !== appliedAA

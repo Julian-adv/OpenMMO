@@ -46,12 +46,7 @@ export function findAncestorWithUserData(
   return null
 }
 
-/** True when the object sits under a house wall/roof group. The front and back
- *  groups (south/west and north/east walls plus roofs) are tagged
- *  `housingSurface: 'wall'` at construction; floor slabs and stairs are tagged
- *  `'floor'` and stay valid move-to-ground targets. Used to skip the outer
- *  walls that sit between the isometric camera and the interior floor when
- *  clicking a floor tile to walk inside. */
+// Ignore exterior walls when walking inside a house.
 function isHouseWall(obj: THREE.Object3D | null): boolean {
   return (
     findAncestorWithUserData(obj, 'housingSurface')?.userData.housingSurface ===
@@ -66,8 +61,48 @@ function withinCastRange(hit: THREE.Vector3, player: Position): boolean {
   return dx * dx + dz * dz <= max * max
 }
 
-/** Entity clicks get a little slack: the click point plus 4 nearby offsets
- *  (10px up/right/down/left) are each raycast until one resolves. */
+// Indexed triangles and offset rays share the same pose for a single pick.
+function withPickPose<T>(roots: THREE.Object3D[], pick: () => T): T {
+  const restore: (() => void)[] = []
+  function prepare(object: THREE.Object3D) {
+    const mesh = object as THREE.SkinnedMesh
+    if (!mesh.isSkinnedMesh) return
+    const getPosition = mesh.getVertexPosition
+    const own = Object.hasOwn(mesh, 'getVertexPosition')
+    let vertices: Float64Array | undefined
+    let ready: Uint8Array
+    mesh.getVertexPosition = function (index, target) {
+      if (!vertices) {
+        const count = mesh.geometry.attributes.position.count
+        vertices = new Float64Array(count * 3)
+        ready = new Uint8Array(count)
+      }
+      if (ready[index]) return target.fromArray(vertices, index * 3)
+      getPosition.call(mesh, index, target)
+      target.toArray(vertices, index * 3)
+      ready[index] = 1
+      return target
+    }
+    restore.push(() => {
+      if (own) mesh.getVertexPosition = getPosition
+      else Reflect.deleteProperty(mesh, 'getVertexPosition')
+    })
+  }
+  try {
+    for (const root of roots) root.traverse(prepare)
+    return pick()
+  } finally {
+    for (let i = restore.length - 1; i >= 0; i--) restore[i]()
+  }
+}
+
+function monsterFilter(context: PickMonstersContext, seen?: Set<string>) {
+  return (mesh: THREE.Object3D) => {
+    const id = mesh.userData.monsterId as string | undefined
+    return !id || (!seen?.has(id) && !context.isMonsterGone(id))
+  }
+}
+
 const CLICK_RAY_OFFSETS = [
   { dx: 0, dy: 0 },
   { dx: 0, dy: -10 }, // Screen coordinates: -y is up
@@ -365,7 +400,6 @@ class InputHandler {
   private _hoverRaycaster = new Raycaster()
   private _clickRaycaster = new Raycaster()
   private readonly _rayNDC = new Vector2()
-  private readonly _pickHits: THREE.Intersection[] = []
   private readonly _hoverWorldPos = new THREE.Vector3()
   private readonly _fallbackGroundPlane = new THREE.Plane()
   private readonly _fallbackGroundPoint = new THREE.Vector3()
@@ -434,31 +468,30 @@ class InputHandler {
     raycaster.setFromCamera(this._rayNDC, camera)
   }
 
-  /** Cast the click ray plus the 4 offset rays against `meshes`, returning the
-   *  first non-null result of `resolve` over each ray's closest intersection. */
   private raycastWithOffsets<T>(
     event: MouseEvent,
     rect: DOMRect,
     camera: THREE.Camera,
     meshes: THREE.Object3D[],
-    resolve: (hit: THREE.Intersection) => T | null
+    resolve: (hits: THREE.Intersection[]) => T | null,
+    accept?: (mesh: THREE.Object3D) => boolean
   ): T | null {
-    for (const offset of CLICK_RAY_OFFSETS) {
-      this.setRayFromEvent(
-        this._clickRaycaster,
-        event,
-        rect,
-        camera,
-        offset.dx,
-        offset.dy
-      )
-      const hits = this._clickRaycaster.intersectObjects(meshes, true)
-      if (hits.length === 0) continue
-
-      const result = resolve(hits[0])
-      if (result !== null) return result
-    }
-    return null
+    let targets = accept ? meshes.filter(accept) : meshes
+    if (!targets.length) return null
+    return withPickPose(targets, () => {
+      const hits: THREE.Intersection[] = []
+      for (const { dx, dy } of CLICK_RAY_OFFSETS) {
+        this.setRayFromEvent(this._clickRaycaster, event, rect, camera, dx, dy)
+        hits.length = 0
+        this._clickRaycaster.intersectObjects(targets, true, hits)
+        if (!hits.length) continue
+        const result = resolve(hits)
+        if (result !== null) return result
+        if (accept) targets = targets.filter(accept)
+        if (!targets.length) break
+      }
+      return null
+    })
   }
 
   private raycastHousingStair(
@@ -467,6 +500,13 @@ class InputHandler {
     context: RaycastContext
   ): Position | null {
     if (!context.resolveHousingStairTarget) return null
+    const stairs: THREE.Object3D[] = []
+    for (const root of context.groundMeshes) {
+      root.traverse((object) => {
+        if (object.userData.housingStairFloor != null) stairs.push(object)
+      })
+    }
+    if (!stairs.length) return null
     for (const offset of STAIR_CLICK_RAY_OFFSETS) {
       this.setRayFromEvent(
         this._clickRaycaster,
@@ -476,10 +516,7 @@ class InputHandler {
         offset.dx,
         offset.dy
       )
-      const hits = this._clickRaycaster.intersectObjects(
-        context.groundMeshes,
-        true
-      )
+      const hits = this._clickRaycaster.intersectObjects(stairs, true)
       for (const hit of hits) {
         const stair = findAncestorWithUserData(hit.object, 'housingStairFloor')
         if (!stair) continue
@@ -496,10 +533,7 @@ class InputHandler {
     return null
   }
 
-  /** Which remote player, if any, sits under the cursor. Its own raycast
-   *  rather than a `ClickIntent`: only the right-click menu asks, and folding
-   *  players into the click intents would turn every left-click on a passer-by
-   *  into an interaction. */
+  /** Remote players only participate in right-click picking. */
   pickPlayer(
     event: MouseEvent,
     camera: THREE.Camera,
@@ -513,7 +547,7 @@ class InputHandler {
       rect,
       camera,
       playerMeshes,
-      (hit) => {
+      ([hit]) => {
         const owner = findAncestorWithUserData(hit.object, 'remotePlayerId')
         return owner ? (owner.userData.remotePlayerId as number) : null
       }
@@ -523,14 +557,12 @@ class InputHandler {
   private toAttackMonsterIntent(
     hit: THREE.Intersection,
     context: PickMonstersContext,
-    monsterId?: string
+    seen?: Set<string>
   ): AttackMonsterIntent | null {
-    if (!monsterId) {
-      const owner = findAncestorWithUserData(hit.object, 'monsterId')
-      if (!owner) return null
-      monsterId = owner.userData.monsterId as string
-    }
-    if (context.isMonsterGone(monsterId)) return null
+    const owner = findAncestorWithUserData(hit.object, 'monsterId')
+    const monsterId = owner?.userData.monsterId as string | undefined
+    if (!monsterId || seen?.has(monsterId) || context.isMonsterGone(monsterId))
+      return null
     const hitPoint = hit.point
     const dx = shortestWrappedDeltaX(context.playerPosition.x, hitPoint.x)
     const dz = hitPoint.z - context.playerPosition.z
@@ -556,57 +588,33 @@ class InputHandler {
     rect ??= (event.target as HTMLCanvasElement).getBoundingClientRect()
     const seen = new Set<string>()
     const results: AttackMonsterIntent[] = []
-    const hits = this._pickHits
-    const collect = (meshes: THREE.Object3D[]) => {
-      hits.length = 0
-      this._clickRaycaster.intersectObjects(meshes, true, hits)
+    const accept = monsterFilter(context, seen)
+    const collect = (hits: THREE.Intersection[]) => {
       let lastObject: THREE.Object3D | null = null
       for (const hit of hits) {
         if (hit.object === lastObject) continue
         lastObject = hit.object
-        const owner = findAncestorWithUserData(hit.object, 'monsterId')
-        if (!owner) continue
-        const monsterId = owner.userData.monsterId as string
-        if (seen.has(monsterId)) continue
-        const intent = this.toAttackMonsterIntent(hit, context, monsterId)
+        const intent = this.toAttackMonsterIntent(hit, context, seen)
         if (!intent) continue
-        seen.add(monsterId)
+        seen.add(intent.monsterId)
         results.push(intent)
       }
+      return null
     }
 
-    const filterUnseen = (meshes: THREE.Object3D[]) =>
-      meshes.filter((mesh) => {
-        const id = mesh.userData?.monsterId as string | undefined
-        return !id || (!seen.has(id) && !context.isMonsterGone(id))
-      })
-
-    if (context.monsterMeshes.length > 0) {
-      for (const offset of CLICK_RAY_OFFSETS) {
-        const remaining =
-          seen.size === 0
-            ? context.monsterMeshes
-            : filterUnseen(context.monsterMeshes)
-        if (remaining.length === 0) break
-        this.setRayFromEvent(
-          this._clickRaycaster,
-          event,
-          rect,
-          context.camera,
-          offset.dx,
-          offset.dy
-        )
-        collect(remaining)
-      }
+    this.raycastWithOffsets(
+      event,
+      rect,
+      context.camera,
+      context.monsterMeshes,
+      collect,
+      accept
+    )
+    const remaining = hoverMeshes.filter(accept)
+    if (remaining.length) {
+      this.setRayFromEvent(this._clickRaycaster, event, rect, context.camera)
+      collect(this._clickRaycaster.intersectObjects(remaining, true))
     }
-    if (hoverMeshes.length > 0) {
-      const remainingHover = filterUnseen(hoverMeshes)
-      if (remainingHover.length > 0) {
-        this.setRayFromEvent(this._clickRaycaster, event, rect, context.camera)
-        collect(remainingHover)
-      }
-    }
-    hits.length = 0
     return results
   }
 
@@ -631,7 +639,8 @@ class InputHandler {
         rect,
         context.camera,
         context.monsterMeshes,
-        (hit) => this.toAttackMonsterIntent(hit, context)
+        ([hit]) => this.toAttackMonsterIntent(hit, context),
+        monsterFilter(context)
       )
       if (monsterIntent) return monsterIntent
     }
@@ -643,7 +652,7 @@ class InputHandler {
         rect,
         context.camera,
         context.npcMeshes,
-        (hit) => {
+        ([hit]) => {
           const owner = findAncestorWithUserData(hit.object, 'npcPlayerId')
           if (!owner) return null
 

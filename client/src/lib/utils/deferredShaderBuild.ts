@@ -3,14 +3,7 @@ import { RenderObjectRefreshType, type WebGPURenderer } from 'three/webgpu'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/**
- * Build shaders for newly seen objects off the frame. three@0.186.1 has the
- * queue (`getForRenderDeferred`, yielding between build stages) but still
- * builds synchronously inside `render`, which costs 10-25 ms per new material
- * and pass. This is `Renderer._renderObjectDirect` with that one check added:
- * an object is skipped until its shader is ready, so it appears a few frames
- * late instead of stalling the frame. Re-check on three upgrades.
- */
+/** Use Three r186's deferred shader queue on first draw. */
 export function deferShaderBuilds(
   renderer: WebGPURenderer,
   enabled: () => boolean
@@ -141,21 +134,25 @@ function retainUnusedShaders(r: any) {
 /** Build time a frame may spend on shader stages before the rest waits. */
 const BUILD_BUDGET_MS = 3
 
-/** `scheduler.yield` resumes before the next paint, so 6 ms build stages
- *  piled into one frame; cap them per frame and push the rest to later ones. */
+/** Without scheduler.yield, Three waits nine animation frames per shader. */
 function spreadShaderBuildStages() {
-  const scheduler = (globalThis as any).scheduler
-  if (!scheduler?.yield || scheduler.__spread) return
+  const scheduler = ((globalThis as any).scheduler ??= {})
+  if (scheduler.__spread) return
   scheduler.__spread = true
-  const yieldNow = scheduler.yield.bind(scheduler)
+  const yieldNow = scheduler.yield?.bind(scheduler) ?? (() => Promise.resolve())
   let used = 0
+  let scheduled = false
   let resumedAt: number | null = null
-  const tick = () => {
+  const reset = () => {
     used = 0
-    requestAnimationFrame(tick)
+    resumedAt = null
+    scheduled = false
   }
-  requestAnimationFrame(tick)
   const resumed = () => {
+    if (!scheduled) {
+      scheduled = true
+      requestAnimationFrame(reset)
+    }
     resumedAt = performance.now()
   }
   const nextFrame = () =>

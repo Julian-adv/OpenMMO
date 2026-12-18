@@ -109,6 +109,28 @@ describe('rainAmbienceManager', () => {
     ])
   })
 
+  it('releases audio after the rain has been silent and reloads on the next shower', () => {
+    updateRainAmbience(1, false, 1)
+    updateRainAmbience(0, false, 1)
+    for (let i = 0; i < 29; i++) updateRainAmbience(0, false, 1)
+    expect(contexts).toHaveLength(1)
+    updateRainAmbience(1, false, 1)
+    for (let i = 0; i < 40; i++) updateRainAmbience(0, false, 1)
+    updateRainAmbience(0, false, 1)
+    expect(contexts).toHaveLength(1)
+    updateRainAmbience(1, false, 1)
+    expect(contexts).toHaveLength(2)
+  })
+
+  it('releases audio while muted in the rain', () => {
+    updateRainAmbience(1, false, 1)
+    vi.mocked(getSfxMultiplier).mockReturnValue(0)
+    for (let i = 0; i < 32; i++) updateRainAmbience(1, false, 1)
+    vi.mocked(getSfxMultiplier).mockReturnValue(1)
+    updateRainAmbience(1, false, 1)
+    expect(contexts).toHaveLength(2)
+  })
+
   it.each([0.05, 0.2, 0.45])('plays only droplets at intensity %s', (rain) => {
     updateRainAmbience(rain, false, 1)
     const [drops, heavy] = contexts[0].gains

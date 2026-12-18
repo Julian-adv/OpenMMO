@@ -6,7 +6,12 @@ import * as THREE from 'three'
 import { FileLoader, LoadingManager, LoaderUtils } from 'three'
 import basisTranscoder from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
 import basisWasm from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
-import { getMaxTextureSize } from '../stores/graphicsSettings'
+import { get } from 'svelte/store'
+import {
+  getDeviceRenderBudget,
+  getMaxTextureSize,
+  graphicsQuality,
+} from '../stores/graphicsSettings'
 import { evictWarmupKey } from './pipelineWarmup'
 import { yieldForModel } from './frameYield'
 
@@ -37,6 +42,27 @@ const loader = createGLTFLoader()
 const fileLoader = new FileLoader().setResponseType('arraybuffer')
 
 export const GLB_EVICT_DELAY_MS = 120_000
+export const GLB_ROOMY_EVICT_DELAY_MS = 900_000
+
+// Rebuilding an evicted model costs a fetch, parse, upload and pipeline warmup,
+// so desktops that are not asking to save memory keep idle models much longer.
+function hasMemoryHeadroom(): boolean {
+  const memory = (globalThis.navigator as { deviceMemory?: number } | undefined)
+    ?.deviceMemory
+  const quality = get(graphicsQuality)
+  return (
+    (memory === undefined || memory >= 8) &&
+    getDeviceRenderBudget() === 'full' &&
+    getMaxTextureSize() === null &&
+    quality !== 'low' &&
+    quality !== 'minimal'
+  )
+}
+
+export function glbEvictDelay(): number {
+  return hasMemoryHeadroom() ? GLB_ROOMY_EVICT_DELAY_MS : GLB_EVICT_DELAY_MS
+}
+
 export const glbWarmupKey = (url: string) => `glb:${url}`
 
 export function createGLTFLoader(): GLTFLoader {
@@ -88,7 +114,7 @@ export function registerPreviewRenderer(): () => void {
     if (released) return
     released = true
     activePreviewRenderers = Math.max(0, activePreviewRenderers - 1)
-    if (activePreviewRenderers === 0) {
+    if (activePreviewRenderers === 0 && !hasMemoryHeadroom()) {
       for (const source of restoredPreviewSources) closeImageData(source)
       restoredPreviewSources.clear()
     }
@@ -161,12 +187,12 @@ function groupBitmapSources(gltf: GLTF) {
 export function disposeGLTFResources(gltf: GLTF): void {
   const { geometries, materials, textures } = collectGLTFResources(gltf)
   for (const geometry of geometries) geometry.dispose()
-  const closedSources = new Set<THREE.Texture['source']>()
+  const seen = new Set<THREE.Texture['source']>()
   for (const texture of textures) {
     texture.onUpdate = null
     texture.dispose()
-    if (!closedSources.has(texture.source)) {
-      closedSources.add(texture.source)
+    if (!seen.has(texture.source)) {
+      seen.add(texture.source)
       restoredPreviewSources.delete(texture.source)
       closeImageData(texture.source)
     }
@@ -174,7 +200,7 @@ export function disposeGLTFResources(gltf: GLTF): void {
   for (const material of materials) material.dispose()
 }
 
-function scheduleEviction(url: string, delayMs = GLB_EVICT_DELAY_MS): void {
+function scheduleEviction(url: string, delayMs = glbEvictDelay()): void {
   if (pinned.has(url) || (leases.get(url) ?? 0) > 0 || evictTimers.has(url))
     return
   const timer = setTimeout(() => {
@@ -195,7 +221,7 @@ function scheduleEviction(url: string, delayMs = GLB_EVICT_DELAY_MS): void {
  *  Pair with `loadGLB(url, { leased: true })` so unused entries dispose after idle. */
 export function retainGLB(
   url: string,
-  evictDelayMs = GLB_EVICT_DELAY_MS
+  evictDelayMs = glbEvictDelay()
 ): () => void {
   cancelEviction(url)
   leases.set(url, (leases.get(url) ?? 0) + 1)

@@ -1,9 +1,10 @@
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
-import { translate } from '../i18n'
+import { languages, translate } from '../i18n'
 import type { PlayerDamageInfo, PlayerGoldInfo } from '../stores/gameStore'
 import { drawOutlinedText } from '../utils/textBadge'
 import { createTextTexture } from '../utils/text-label-pool'
+import { WorldText } from '../utils/worldText'
 
 const CANVAS_W = 512
 const CANVAS_H = 128
@@ -14,7 +15,10 @@ const OUTLINE_PX = 7
 const MAX_SLOTS = 48
 const LIFE_S = 1
 const RISE_M_PER_S = 0.75
-const GLYPHS = '0123456789!+-gsc .'
+const missLabels = languages.map(({ value }) =>
+  translate('combat.missLabel', {}, value)
+)
+const GLYPHS = [...new Set('0123456789!+-gsc .' + missLabels.join(''))]
 const COLUMNS = 6
 const CELL_W = 80
 const MAX_GLYPHS = 24
@@ -47,7 +51,6 @@ function createAtlas() {
     })
   }
   const texture = createTextTexture(canvas)
-  texture.generateMipmaps = false
   return { texture, glyphs }
 }
 
@@ -73,6 +76,7 @@ function createGeometry() {
 
 interface Slot {
   mesh: THREE.Mesh<THREE.BufferGeometry, MeshBasicNodeMaterial>
+  popup?: WorldText
   fallback?: THREE.CanvasTexture
   text?: string
   owner: DamageTextEmitter | null
@@ -84,6 +88,7 @@ class DamageTextPool {
   readonly group = new THREE.Group()
   readonly atlas = createAtlas()
   private readonly slots: Slot[] = []
+  private readonly numbers = new Map<Slot, WorldText>()
   private cursor = 0
 
   constructor() {
@@ -91,20 +96,55 @@ class DamageTextPool {
     for (let i = 0; i < MAX_SLOTS; i++) this.slots.push(this.createSlot())
   }
 
-  acquire(owner: DamageTextEmitter, text: string, color: string): Slot {
+  acquire(
+    owner: DamageTextEmitter,
+    text: string,
+    color: string,
+    damage: boolean
+  ): Slot {
     let slot = this.slots.find((s) => s.owner === null)
     if (!slot) {
       slot = this.slots[this.cursor]
       this.cursor = (this.cursor + 1) % MAX_SLOTS
     }
-    if (slot.text !== text) {
-      this.setText(slot, text)
-      slot.text = text
+    slot.mesh.material.visible = !damage
+    if (damage) {
+      const popup = (slot.popup ??= new WorldText(
+        document.createElement('div')
+      ))
+      const el = popup.element
+      el.className = 'damage-number'
+      el.textContent = text
+      el.style.color = color
+      this.numbers.set(slot, popup)
+    } else {
+      this.removeNumber(slot)
+      if (slot.text !== text) {
+        this.setText(slot, text)
+        slot.text = text
+      }
+      slot.mesh.material.color.set(color)
     }
-    slot.mesh.material.color.set(color)
     slot.owner = owner
     slot.mesh.visible = true
     return slot
+  }
+
+  renderDamage(
+    dom: HTMLElement,
+    camera: THREE.Camera,
+    size: { width: number; height: number }
+  ) {
+    for (const [{ mesh }, popup] of this.numbers) {
+      const el = popup.element
+      if (el.parentNode !== dom) dom.appendChild(el)
+      popup.fade(mesh.material.opacity)
+      popup.place(mesh, camera, size)
+    }
+  }
+
+  private removeNumber(slot: Slot) {
+    if (this.numbers.delete(slot)) slot.popup?.element.remove()
   }
 
   private setText(slot: Slot, text: string) {
@@ -148,14 +188,13 @@ class DamageTextPool {
     geometry.setDrawRange(0, count * 6)
   }
 
-  // Localized misses and item names still need a full text canvas.
+  // Item names may include glyphs outside the atlas.
   private drawLabel(slot: Slot, text: string) {
     if (!slot.fallback) {
       const canvas = document.createElement('canvas')
       canvas.width = CANVAS_W
       canvas.height = CANVAS_H
       slot.fallback = createTextTexture(canvas)
-      slot.fallback.generateMipmaps = false
     }
     const ctx = slot.fallback.image.getContext('2d')!
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H)
@@ -171,6 +210,7 @@ class DamageTextPool {
   }
 
   free(slot: Slot) {
+    this.removeNumber(slot)
     slot.owner = null
     slot.mesh.visible = false
   }
@@ -234,13 +274,19 @@ export class DamageTextEmitter {
     baseZ: number,
     camera: THREE.Camera,
     infos: DamageTextInfos,
-    yOffset: number
+    yOffset: number,
+    hitOffset = yOffset
   ) {
     const { damage, regen, gold } = infos
     if (damage && damage.trigger !== this.lastDamageTrigger) {
       this.lastDamageTrigger = damage.trigger
       const label = formatDamageLabel(damage)
-      this.spawn(label.text, label.color, yOffset)
+      this.spawn(
+        label.text,
+        label.color,
+        damage.hit ? hitOffset : yOffset,
+        damage.hit
+      )
     }
     if (regen && regen.trigger !== this.lastRegenTrigger) {
       this.lastRegenTrigger = regen.trigger
@@ -285,11 +331,11 @@ export class DamageTextEmitter {
     return this.slots.length > 0
   }
 
-  spawn(text: string, color: string, yOffset: number) {
-    const slot = damageTextPool.acquire(this, text, color)
+  spawn(text: string, color: string, yOffset: number, damage = false) {
+    const slot = damageTextPool.acquire(this, text, color, damage)
     slot.life = LIFE_S
     slot.yOffset = yOffset
     slot.mesh.material.opacity = 1
-    this.slots.push(slot)
+    if (!this.slots.includes(slot)) this.slots.push(slot)
   }
 }

@@ -3,6 +3,9 @@ import { TerrainGrassDataManager } from './terrainGrassDataManager'
 import { TerrainHeightManager } from './terrainHeightManager'
 import { expandGrass } from '../utils/grass-placement'
 import { decodeGrassData } from '../utils/grass-data'
+import { loadTerrainFile } from '../network/terrainFileSource'
+
+vi.mock('../network/terrainFileSource', () => ({ loadTerrainFile: vi.fn() }))
 
 const heights = new Uint16Array(65 * 65).fill(10200)
 
@@ -79,6 +82,23 @@ it('does not restore an evicted tile after the worker returns', async () => {
   expect(await pending).toBeNull()
   expect(grass.getCachedGrassData(-22, 74)).toBeNull()
   expect(update).not.toHaveBeenCalled()
+})
+
+it('reloads a tile whose landscaping is invalidated while it decodes', async () => {
+  const { grass, jobs, start } = setup()
+  vi.mocked(loadTerrainFile).mockResolvedValue({
+    bytes: tile(9),
+    cleared: new Uint8Array(0),
+  })
+  await start(5)
+  const pending = grass.loadGrassData(-22, 74)
+  grass.invalidateLandscaping(-22, 74)
+  jobs[0]()
+  await vi.waitFor(() => expect(jobs).toHaveLength(2))
+  jobs[1]()
+  expect(await pending).toEqual(
+    decodeGrassData(tile(9).buffer, -22, 74, heights)
+  )
 })
 
 it('keeps an empty snapshot when an older decode finishes', async () => {

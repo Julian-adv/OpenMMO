@@ -91,6 +91,7 @@
   import { titleColor, titleName } from '../data/titleDefs'
   import { T, useThrelte } from '@threlte/core'
   import TextLabel from './TextLabel.svelte'
+  import Nameplate from './Nameplate.svelte'
   import ResourceBar, { RESOURCE_BAR_HEIGHT } from './ResourceBar.svelte'
   import type { Vector3 } from 'three'
   import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -276,6 +277,7 @@
   import { danceAnchors, danceBeatTime } from '../stores/danceBeatStore'
   import { characterNameplatesVisible } from '../stores/nameplateSettings'
   import { billboardScale, billboardZoomT } from '../utils/billboardScale'
+  import { playerHitHeight } from '../utils/worldText'
 
   interface Props {
     teleportHidden?: boolean
@@ -651,14 +653,6 @@
       isHoveredPlayer ||
       (!isCurrentPlayer && remotePlayerId === undefined)
   )
-  let nameplateMounted = $state(false)
-  let petLabelMounted = $state(false)
-  $effect(() => {
-    if (showNameplate) nameplateMounted = true
-  })
-  $effect(() => {
-    if (pet && $characterNameplatesVisible) petLabelMounted = true
-  })
   const hasNametagContent = $derived(
     showNameplate ||
       isCurrentPlayer ||
@@ -1079,6 +1073,7 @@
       },
       () => {
         release()
+        if (gen === weaponAttachGeneration) desiredWeaponItemId = null
       }
     )
   })
@@ -1126,6 +1121,7 @@
         }
         if (!attachOffhandModel(gltf.scene, clonedScene, worldModel)) {
           release()
+          desiredOffhandItemId = null
           return
         }
 
@@ -1140,6 +1136,7 @@
       },
       () => {
         release()
+        if (gen === offhandAttachGeneration) desiredOffhandItemId = null
       }
     )
   })
@@ -2484,7 +2481,16 @@
         position.z,
         camera,
         { damage: lastDamageInfo, regen: lastRegenInfo, gold: lastGoldInfo },
-        nametagHeight + 0.04
+        nametagHeight + 0.04,
+        showNameplate && lastDamageInfo?.hit
+          ? playerHitHeight(
+              camera,
+              size.current.height,
+              nametagHeight,
+              isCurrentPlayer ? LOCAL_NAMETAG_OFFSET_PX : 0,
+              !!title
+            )
+          : undefined
       )
     }
 
@@ -2690,20 +2696,19 @@
 <T.Group visible={!teleportHidden}>
   {#if petCompanion}
     <T is={petCompanion.root} />
-    {#if pet && petLabelMounted}
+    {#if pet && $characterNameplatesVisible}
       {@const hunger = isCurrentPlayer && petHungerKey(pet)}
-      <T.Group bind:ref={petLabel} visible={$characterNameplatesVisible}>
-        <TextLabel
-          text={pet.name}
-          suffix={hunger ? $t(hunger) : null}
-          suffixColor={pet.satiety === 0 ? '#ff7369' : '#ffcd7e'}
-          fontSize={0.17}
-          color="#ffe4a3"
-          outlineColor="#16110b"
-          outlineWidth={6}
-          anchorX="center"
-          anchorY="middle"
-        />
+      <T.Group bind:ref={petLabel}>
+        {#if petLabel}
+          <Nameplate
+            anchor={petLabel}
+            kind="pet"
+            text={pet.name}
+            suffix={hunger ? $t(hunger) : null}
+            suffixColor={pet.satiety === 0 ? '#ff7369' : '#ffcd7e'}
+            color="#ffe4a3"
+          />
+        {/if}
       </T.Group>
     {/if}
   {/if}
@@ -2769,35 +2774,17 @@
 
   <!-- Name tag (separate from character to avoid rotation inheritance) -->
   <T.Group bind:ref={nametagGroup} renderOrder={nametagRenderOrder}>
-    {#if nameplateMounted}
-      <T.Group visible={showNameplate}>
-        {#if title}
-          <TextLabel
-            text={$titleName(title)}
-            fontSize={0.19}
-            color={titleColor(title)}
-            outlineColor="#000000"
-            outlineWidth={7}
-            anchorX="center"
-            anchorY="middle"
-            position={[0, isCurrentPlayer ? 0.26 : 0.3, 0]}
-            depthTest={!nametagOnTop}
-          />
-        {/if}
-        <TextLabel
-          text={name}
-          suffix={family ?? (rank ? $t(`rank.${rank}` as MessageKey) : null)}
-          suffixColor={isCurrentPlayer ? '#56bfc4' : '#cdeec4'}
-          position={[0, isCurrentPlayer ? -0.04 : 0, 0]}
-          fontSize={0.3}
-          color={isCurrentPlayer ? '#4299e1' : '#ffffff'}
-          outlineColor="#000000"
-          outlineWidth={7}
-          anchorX="center"
-          anchorY="middle"
-          depthTest={!nametagOnTop}
-        />
-      </T.Group>
+    {#if nametagGroup && showNameplate && name}
+      <Nameplate
+        anchor={nametagGroup}
+        text={name}
+        local={isCurrentPlayer}
+        title={title ? $titleName(title) : undefined}
+        titleColor={title ? titleColor(title) : undefined}
+        suffix={family ?? (rank ? $t(`rank.${rank}` as MessageKey) : null)}
+        suffixColor={isCurrentPlayer ? '#56bfc4' : '#cdeec4'}
+        color={isCurrentPlayer ? '#4299e1' : '#ffffff'}
+      />
     {/if}
 
     {#if isCurrentPlayer}

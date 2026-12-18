@@ -41,8 +41,13 @@
 <script lang="ts">
   import { T, useLoader, useThrelte } from '@threlte/core'
   import TextLabel from './TextLabel.svelte'
+  import Nameplate from './Nameplate.svelte'
   import ResourceBar, { RESOURCE_BAR_HEIGHT } from './ResourceBar.svelte'
-  import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import {
+    GLTFLoader,
+    type GLTF,
+  } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import { releaseGLTFParser } from '../utils/gltfCache'
   import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { get } from 'svelte/store'
@@ -153,9 +158,13 @@
   const initialModel = initialDef?.model ?? 'monsters/scp939.glb'
   const initialScale = (initialDef?.scale ?? 1) * untrack(() => scale)
   const isBoss = initialDef?.boss === true
+  const withoutParser = (loaded: GLTF) => {
+    releaseGLTFParser(loaded)
+    return loaded
+  }
   const gltf = useLoader(GLTFLoader, {
     extend: (loader) => loader.setMeshoptDecoder(MeshoptDecoder),
-  }).load(`/models/${initialModel}`)
+  }).load(`/models/${initialModel}`, { transform: withoutParser })
 
   // Monsters rigged on the character skeleton borrow the player's animation
   // packs, which every client already has cached, instead of shipping clips.
@@ -183,7 +192,9 @@
     ? (getItemDef(initialWeapon)?.worldModel ?? initialWeapon)
     : undefined
   const weaponGltf = initialWeaponModel
-    ? useLoader(GLTFLoader).load(`/models/${initialWeaponModel}`)
+    ? useLoader(GLTFLoader).load(`/models/${initialWeaponModel}`, {
+        transform: withoutParser,
+      })
     : undefined
 
   const WEAPON_SCALE = 1
@@ -206,7 +217,6 @@
   let nametagGroup = $state<THREE.Group | undefined>(undefined)
   const ON_TOP_RENDER_ORDER = 4
   const inDungeon = $derived($currentDungeonId !== null)
-  const nameOnTop = $derived(!isBoss || inDungeon)
   let nametagHeight = $state(2.5)
   let stunned = $state(false)
   let stunGroup = $state<THREE.Group | undefined>(undefined)
@@ -913,6 +923,7 @@
 {#if model && modelReady}
   <T.Group
     bind:ref={group}
+    userData={{ monsterId: id }}
     oncreate={initFacing}
     position={[position.x, position.y, position.z]}
     scale={[initialScale, initialScale, initialScale]}
@@ -987,20 +998,12 @@
 
 <!-- Name tag / Debug info -->
 <T.Group bind:ref={nametagGroup}>
-  {#if labelled && (isBoss || $hoveredMonsterId === id)}
-    <!-- Boss: permanent gold nameplate. Others: hover-only name, sized to
-         match the ground-item hover label. -->
-    <TextLabel
+  {#if nametagGroup && labelled && (isBoss || $hoveredMonsterId === id)}
+    <Nameplate
+      anchor={nametagGroup}
+      kind={isBoss ? 'boss' : 'monster'}
       text={initialDef?.name ?? type}
-      outlineWidth={5}
-      position={[0, 0, 0]}
-      anchorX="center"
-      anchorY="bottom"
-      {...isBoss
-        ? { fontSize: 0.3, color: '#ffd166', outlineColor: '#422d00' }
-        : { fontSize: 0.22, color: '#ffffff', outlineColor: '#000000' }}
-      depthTest={!nameOnTop}
-      renderOrder={nameOnTop ? ON_TOP_RENDER_ORDER : undefined}
+      color={isBoss ? '#ffd166' : '#ffffff'}
     />
   {/if}
   {#if showHealth && labelled && maxHealth > 0}

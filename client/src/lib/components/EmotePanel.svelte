@@ -48,6 +48,7 @@
   // Only full render budgets can afford a second WebGPU device.
   const affordable = $derived(
     $graphicsQuality !== 'low' &&
+      $graphicsQuality !== 'minimal' &&
       getEffectivePreset($graphicsQuality).renderBudget === 'full'
   )
 

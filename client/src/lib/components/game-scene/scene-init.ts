@@ -29,6 +29,20 @@ export interface WaterEffectsResult {
   reflectionTexture: THREE.Texture
 }
 
+export function initEnvironment(renderer: WebGPURenderer, scene: THREE.Scene) {
+  if (scene.environment) return
+  renderer.init().then(() => {
+    if (scene.environment) return
+    const pmremGenerator = new PMREMGenerator(renderer)
+    const room = new RoomEnvironment()
+    const rt = pmremGenerator.fromScene(room)
+    scene.environment = rt.texture
+    scene.environmentIntensity = 0.5
+    room.dispose()
+    pmremGenerator.dispose()
+  })
+}
+
 export function initWaterEffects(
   renderer: WebGPURenderer,
   scene: THREE.Scene,
@@ -36,19 +50,6 @@ export function initWaterEffects(
   viewportHeight: number,
   waterRtDivisor?: number
 ): WaterEffectsResult {
-  if (!scene.environment) {
-    renderer.init().then(() => {
-      if (scene.environment) return
-      const pmremGenerator = new PMREMGenerator(renderer)
-      const room = new RoomEnvironment()
-      const rt = pmremGenerator.fromScene(room)
-      scene.environment = rt.texture
-      scene.environmentIntensity = 0.5
-      room.dispose()
-      pmremGenerator.dispose()
-    })
-  }
-
   const refractionManager = new RefractionRenderManager(
     renderer,
     scene,
@@ -80,6 +81,7 @@ export function initScene(
   options: {
     skipWaterLayer?: boolean
     skipWaterEffects?: boolean
+    skipEnvironment?: boolean
     waterRtDivisor?: number
   } = {}
 ): SceneInitResult {
@@ -114,6 +116,8 @@ export function initScene(
 
   const waterFoamMapPromise = loadFoamTexture()
   const waterCausticsMapPromise = loadCausticsTexture()
+
+  if (!options.skipEnvironment) initEnvironment(renderer, scene)
 
   if (options.skipWaterEffects) {
     return {

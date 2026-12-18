@@ -13,6 +13,7 @@ import {
   restoreClosedGLBTextures,
   retainGLB,
 } from './gltfCache'
+import { graphicsQuality } from '../stores/graphicsSettings'
 
 function fakeBitmap(width: number, height: number) {
   return { width, height, close: vi.fn() }
@@ -252,6 +253,7 @@ describe('ImageBitmap release after upload and preview restore', () => {
   })
 
   it('defers closing while a preview renderer is active and restores closed textures for previews', async () => {
+    graphicsQuality.set('low')
     const url = '/models/preview-char.glb'
     const originalImg = fakeBitmap(512, 512)
     const { gltf, texture } = makeFakeGLTF(originalImg)
@@ -283,6 +285,29 @@ describe('ImageBitmap release after upload and preview restore', () => {
     releasePreview()
     expect(freshImg.close).toHaveBeenCalledTimes(1)
     expect(texture.source.data).toEqual({ width: 512, height: 512 })
+    graphicsQuality.set('high')
+  })
+
+  it('keeps restored bitmaps for the next preview when memory is not constrained', async () => {
+    graphicsQuality.set('high')
+    const url = '/models/preview-roomy.glb'
+    const { gltf, texture } = makeFakeGLTF(fakeBitmap(512, 512))
+    attachReleaseAfterUpload(gltf, url)
+    texture.onUpdate?.(texture)
+    await flushMicrotasks()
+
+    const freshImg = fakeBitmap(512, 512)
+    const fetchGLB = vi.fn(async () => makeFakeGLTF(freshImg).gltf)
+    registerPreviewRenderer()()
+    const release = registerPreviewRenderer()
+    await restoreClosedGLBTextures(gltf.scene, fetchGLB)
+    release()
+    expect(freshImg.close).not.toHaveBeenCalled()
+
+    const again = registerPreviewRenderer()
+    await restoreClosedGLBTextures(gltf.scene, fetchGLB)
+    again()
+    expect(fetchGLB).toHaveBeenCalledOnce()
   })
 
   it('closes fresh bitmaps if the preview closes while restore is in flight', async () => {

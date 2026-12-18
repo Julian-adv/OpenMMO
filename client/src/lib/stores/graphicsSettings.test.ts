@@ -3,6 +3,7 @@ import { afterEach, describe, it, expect } from 'vitest'
 import {
   getAppliedTextureSizeCap,
   getEffectivePreset,
+  graphicsQuality,
   qualityForScore,
   reloadNeeded,
   softwareCapsQuality,
@@ -34,6 +35,11 @@ describe('qualityForScore', () => {
 })
 
 describe('getEffectivePreset', () => {
+  it('caps desktop scene resolution independently of native text', () => {
+    expect(getEffectivePreset('medium').pixelRatioCap).toBe(1.5)
+    expect(getEffectivePreset('high').pixelRatioCap).toBe(2)
+  })
+
   it('skips water effects on low quality while keeping them on medium and high', () => {
     expect(getEffectivePreset('low').enableWaterEffects).toBe(false)
     expect(getEffectivePreset('medium').enableWaterEffects).toBe(true)
@@ -70,5 +76,16 @@ describe('textureSizeCap', () => {
     textureSizeCap.set(initial === 256 ? 512 : 256)
     expect(get(reloadNeeded)).toBe(true)
     textureSizeCap.set(initial)
+  })
+})
+
+describe('minimal preset switch', () => {
+  it('asks for a restart when crossing into or out of minimal', () => {
+    const initial = get(graphicsQuality)
+    const other = initial === 'minimal' ? 'low' : 'minimal'
+    graphicsQuality.set(other)
+    expect(get(reloadNeeded)).toBe(true)
+    graphicsQuality.set(initial)
+    expect(get(reloadNeeded)).toBe(false)
   })
 })

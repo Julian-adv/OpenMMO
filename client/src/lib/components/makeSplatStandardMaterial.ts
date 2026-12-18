@@ -13,6 +13,7 @@ import {
 import { applySnowCover } from '../shaders/snow-cover-nodes'
 import {
   Fn,
+  If,
   Discard,
   uniform,
   uniformArray,
@@ -209,45 +210,16 @@ export function makeSplatStandardMaterial({
   const cellPos = vUvSplat.mul(float(TILE_DIM))
   const baseUv = cellPos.floor().add(1.5).mul(SPLAT_TEXEL)
   const fracUv = fract(cellPos)
-  const s00 = splatTex.sample(baseUv).toVar()
-  const s10 = splatTex.sample(baseUv.add(vec2(SPLAT_TEXEL, 0))).toVar()
-  const s01 = splatTex.sample(baseUv.add(vec2(0, SPLAT_TEXEL))).toVar()
-  const s11 = splatTex
-    .sample(baseUv.add(vec2(SPLAT_TEXEL, SPLAT_TEXEL)))
-    .toVar()
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function decodeCell(sample: any) {
-    const pk = sample.r.mul(255.0).add(0.5).floor()
-    const p = pk.div(16.0).floor().toVar()
-    const s = pk.sub(p.mul(16.0)).toVar()
-    return { p, s, blend: sample.b }
-  }
-
-  const d00 = decodeCell(s00)
-  const d10 = decodeCell(s10)
-  const d01 = decodeCell(s01)
-  const d11 = decodeCell(s11)
-
   const w00 = fracUv.x.oneMinus().mul(fracUv.y.oneMinus())
   const w10 = fracUv.x.mul(fracUv.y.oneMinus())
   const w01 = fracUv.x.oneMinus().mul(fracUv.y)
   const w11 = fracUv.x.mul(fracUv.y)
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function bilerp4(v00: any, v10: any, v01: any, v11: any) {
-    return v00.mul(w00).add(v10.mul(w10)).add(v01.mul(w01)).add(v11.mul(w11))
-  }
-
   const fLocalUv = uv()
   const fUvDx = dFdx(fLocalUv)
   const fUvDy = dFdy(fLocalUv)
 
-  // Compute atlas UV + texture gradients for a given slot index.
-  // idxF: float 0..MAX_PALETTE-1. swap: 0 or 1; when 1, rotates the slot's
-  // UV 90° CW `(u, v) → (v, -u)`. A transpose would look similar but flips
-  // handedness — preserve rotation so tangent-space normals stay consistent.
-  // `swap` is echoed back so the normal path can apply the matching rotation.
+  // Rotate texture coordinates and tangent normals together.
   function slotUv(
     idxF: Node<'float'>,
     tileScale: Node<'float'>,
@@ -274,25 +246,31 @@ export function makeSplatStandardMaterial({
     return { atlasUv, gx, gy, swap }
   }
 
-  // Per-neighbor atlas slots + blend. colorNode/normalNode/orm each
-  // sample both slots per neighbor and bilerp the 4 resolved values.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function neighborSlots(d: any) {
-    const tP = uTileScales.element(int(d.p)).toVar()
-    const tS = uTileScales.element(int(d.s)).toVar()
-    const swapP = uTileSwapUvs.element(int(d.p)).toVar()
-    const swapS = uTileSwapUvs.element(int(d.s)).toVar()
+  function paletteSlot(index: Node<'float'>) {
+    return slotUv(
+      index,
+      uTileScales.element(int(index)).toVar(),
+      uTileSwapUvs.element(int(index)).toVar()
+    )
+  }
+
+  function neighborAt(coords: Node<'vec2'>) {
+    const cell = splatTex.sample(coords).toVar()
+    const packed = cell.r.mul(255).add(0.5).floor()
+    const primary = packed.div(16).floor().toVar()
+    const secondary = packed.sub(primary.mul(16)).toVar()
     return {
-      pSlot: slotUv(d.p, tP, swapP),
-      sSlot: slotUv(d.s, tS, swapS),
-      blend: d.blend,
+      primary,
+      pSlot: paletteSlot(primary),
+      sSlot: paletteSlot(secondary),
+      blend: cell.b,
     }
   }
 
-  const n00 = neighborSlots(d00)
-  const n10 = neighborSlots(d10)
-  const n01 = neighborSlots(d01)
-  const n11 = neighborSlots(d11)
+  const n00 = neighborAt(baseUv)
+  const n10 = neighborAt(baseUv.add(vec2(SPLAT_TEXEL, 0)))
+  const n01 = neighborAt(baseUv.add(vec2(0, SPLAT_TEXEL)))
+  const n11 = neighborAt(baseUv.add(vec2(SPLAT_TEXEL, SPLAT_TEXEL)))
 
   function sampleAtlasAt(
     atlasTex: TextureNode,
@@ -304,11 +282,39 @@ export function makeSplatStandardMaterial({
     )
   }
 
-  // ─── Color node ─────────────────────────────────────────
+  // Uniform ground needs one sample per map. Keep full interpolation at edges.
+  const needsBlend = n00.primary
+    .notEqual(n10.primary)
+    .or(n00.primary.notEqual(n01.primary))
+    .or(n00.primary.notEqual(n11.primary))
+    .or(n00.blend.add(n10.blend).add(n01.blend).add(n11.blend).greaterThan(0))
+
+  function blendAtlas(atlas: TextureNode, normal = false) {
+    function sample(slot: ReturnType<typeof slotUv>) {
+      const rgb = sampleAtlasAt(atlas, slot).rgb
+      if (!normal) return rgb
+      const n = rgb.mul(2).sub(1)
+      const xy = mix(n.xy, vec2(n.y.negate(), n.x), slot.swap)
+      return vec3(xy, n.z)
+    }
+    function blend(n: typeof n00, primary = sample(n.pSlot)) {
+      return mix(primary, sample(n.sSlot), n.blend)
+    }
+    const result = sample(n00.pSlot).toVar()
+    If(needsBlend, () => {
+      result.assign(
+        blend(n00, result)
+          .mul(w00)
+          .add(blend(n10).mul(w10))
+          .add(blend(n01).mul(w01))
+          .add(blend(n11).mul(w11))
+      )
+    })
+    return result
+  }
+
   const colorNode = Fn(() => {
-    // Punch a world-space hole (e.g. a dungeon entrance) so the descending
-    // stairs aren't occluded by terrain. World-space test → applies on
-    // whichever tile covers the entrance, no per-tile geometry changes.
+    // Leave the dungeon entrance open.
     Discard(
       hole.holeActive
         .greaterThan(0.5)
@@ -318,73 +324,18 @@ export function makeSplatStandardMaterial({
         .and(vWorldXZ.y.lessThanEqual(hole.holeRect.w))
     )
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    function neighborDiffuse(n: any) {
-      const cP = sampleAtlasAt(diffAtlasTex, n.pSlot).rgb
-      const cS = sampleAtlasAt(diffAtlasTex, n.sSlot).rgb
-      return mix(cP, cS, n.blend)
-    }
-    const blended = bilerp4(
-      neighborDiffuse(n00),
-      neighborDiffuse(n10),
-      neighborDiffuse(n01),
-      neighborDiffuse(n11)
-    )
-
-    return vec4(blended, 1.0)
+    return vec4(blendAtlas(diffAtlasTex), 1.0)
   })()
 
-  // ─── Normal node ────────────────────────────────────────
   const tbn = TBNViewMatrix as unknown as Node<'mat3'>
   const normalNode = normAtlasTex
     ? Fn(() => {
-        const normTex = normAtlasTex!
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        function rotateNormalXy(n: any, swap: any) {
-          // Match slotUv's 90° CW rotation in tangent space:
-          // (nx, ny, nz) → (-ny, nx, nz).
-          const rotatedXy = vec2(n.y.negate(), n.x)
-          const xy = mix(vec2(n.x, n.y), rotatedXy, swap)
-          return vec3(xy.x, xy.y, n.z)
-        }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        function neighborTangentNormal(n: any) {
-          const nP = sampleAtlasAt(normTex, n.pSlot).xyz.mul(2.0).sub(1.0)
-          const nS = sampleAtlasAt(normTex, n.sSlot).xyz.mul(2.0).sub(1.0)
-          return mix(
-            rotateNormalXy(nP, n.pSlot.swap),
-            rotateNormalXy(nS, n.sSlot.swap),
-            n.blend
-          )
-        }
-        const tangentNormal = bilerp4(
-          neighborTangentNormal(n00),
-          neighborTangentNormal(n10),
-          neighborTangentNormal(n01),
-          neighborTangentNormal(n11)
-        ).normalize()
+        const tangentNormal = blendAtlas(normAtlasTex, true).normalize()
         return (tbn.mul(tangentNormal) as unknown as Node<'vec3'>).normalize()
       })()
     : undefined
 
-  // ─── ORM node ───────────────────────────────────────────
-  const ormBlended = ormAtlasTex
-    ? Fn(() => {
-        const ormTex = ormAtlasTex!
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        function neighborOrm(n: any) {
-          const oP = sampleAtlasAt(ormTex, n.pSlot).rgb
-          const oS = sampleAtlasAt(ormTex, n.sSlot).rgb
-          return mix(oP, oS, n.blend)
-        }
-        return bilerp4(
-          neighborOrm(n00),
-          neighborOrm(n10),
-          neighborOrm(n01),
-          neighborOrm(n11)
-        )
-      })()
-    : null
+  const ormBlended = ormAtlasTex ? Fn(() => blendAtlas(ormAtlasTex))() : null
   const roughnessNode = ormBlended ? ormBlended.g : undefined
   const metalnessNode = ormBlended ? ormBlended.b : undefined
   const aoNode = ormBlended ? ormBlended.r : undefined
