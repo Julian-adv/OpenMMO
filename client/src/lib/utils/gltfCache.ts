@@ -6,11 +6,9 @@ import * as THREE from 'three'
 import { FileLoader, LoadingManager, LoaderUtils } from 'three'
 import basisTranscoder from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
 import basisWasm from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
-import { get } from 'svelte/store'
 import {
-  getDeviceRenderBudget,
   getMaxTextureSize,
-  graphicsQuality,
+  hasMemoryHeadroom,
 } from '../stores/graphicsSettings'
 import { evictWarmupKey } from './pipelineWarmup'
 import { yieldForModel } from './frameYield'
@@ -44,21 +42,7 @@ const fileLoader = new FileLoader().setResponseType('arraybuffer')
 export const GLB_EVICT_DELAY_MS = 120_000
 export const GLB_ROOMY_EVICT_DELAY_MS = 900_000
 
-// Rebuilding an evicted model costs a fetch, parse, upload and pipeline warmup,
-// so desktops that are not asking to save memory keep idle models much longer.
-function hasMemoryHeadroom(): boolean {
-  const memory = (globalThis.navigator as { deviceMemory?: number } | undefined)
-    ?.deviceMemory
-  const quality = get(graphicsQuality)
-  return (
-    (memory === undefined || memory >= 8) &&
-    getDeviceRenderBudget() === 'full' &&
-    getMaxTextureSize() === null &&
-    quality !== 'low' &&
-    quality !== 'minimal'
-  )
-}
-
+// Rebuilding an evicted model costs a fetch, parse, upload and pipeline warmup.
 export function glbEvictDelay(): number {
   return hasMemoryHeadroom() ? GLB_ROOMY_EVICT_DELAY_MS : GLB_EVICT_DELAY_MS
 }

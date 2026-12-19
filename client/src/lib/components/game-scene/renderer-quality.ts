@@ -2,12 +2,16 @@ import * as THREE from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import type { GraphicsPreset } from '../../stores/graphicsSettings'
-import { pcfShadowFilter } from '../../utils/pointShadow'
+import {
+  enableShadowCasterLayer,
+  pcfShadowFilter,
+} from '../../utils/pointShadow'
 
 const CSM_MAX_FAR = 200
 const CSM_CASCADES = 2
 
 export function setupCsmShadow(light: THREE.DirectionalLight): void {
+  enableShadowCasterLayer(light)
   const csm = new CSMShadowNode(light, {
     cascades: CSM_CASCADES,
     maxFar: CSM_MAX_FAR,
@@ -28,10 +32,12 @@ export function setupCsmShadow(light: THREE.DirectionalLight): void {
   const init = internals._init.bind(csm)
   internals._init = (builder) => {
     init(builder)
-    for (const cascade of csm.lights)
-      (
+    for (const cascade of csm.lights) {
+      enableShadowCasterLayer(cascade)
+      ;(
         cascade.shadow as unknown as { filterNode: typeof pcfShadowFilter }
       ).filterNode = pcfShadowFilter
+    }
   }
   light.shadow.shadowNode = csm
 }

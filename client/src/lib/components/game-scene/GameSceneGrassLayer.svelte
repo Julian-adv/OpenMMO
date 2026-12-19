@@ -223,7 +223,8 @@
     const geom = baseGeometry.clone()
     const mesh = new THREE.InstancedMesh(geom, mat, 1)
     // Blades are placed from the compute buffers. A non-instanced attribute
-    // keeps Three from allocating and binding one matrix per blade.
+    // keeps Three from allocating and binding one matrix per blade. Re-check
+    // on three upgrades.
     mesh.instanceMatrix = new THREE.BufferAttribute(
       new Float32Array(16),
       16

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { castsMergedShadow } from '../utils/characterShadowCaster'
 
 /** How solid the invisibility cloak wearer looks to themselves. */
 const SEE_THROUGH_OPACITY = 0.3
@@ -93,7 +94,7 @@ class MaterialSwap {
   restore() {
     for (const [mesh, { original, swapped, castShadow }] of this.meshes) {
       if (mesh.material === swapped) mesh.material = original
-      mesh.castShadow = castShadow
+      mesh.castShadow = castShadow && !castsMergedShadow(mesh)
     }
     this.meshes.clear()
     for (const copy of this.copies.values()) copy.dispose()

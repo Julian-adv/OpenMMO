@@ -28,6 +28,11 @@ import { disposePeltPhysics, preparePeltPhysics } from '../effects/pelt-rig'
 import { disposeValkyrieWings } from '../effects/valkyrie-wings'
 import { separateWavyHairMaterials } from './wavyHairMaterials'
 import { femaleOutfitMask } from './female-outfit-mask'
+import {
+  disposeCharacterShadowCaster,
+  rebuildCharacterShadowCaster,
+  refreshCharacterShadowCaster,
+} from './characterShadowCaster'
 import modularSoleOffsets from './modularSoleOffsets.json'
 import { skinTabard, TABARD_PART, type TabardSkin } from './tabard'
 import {
@@ -218,6 +223,15 @@ export async function applyCharacterTabard(
   skin: TabardSkin | null,
   undyed = '#ffffff'
 ): Promise<void> {
+  await wearTabard(root, skin, undyed)
+  refreshCharacterShadowCaster(root)
+}
+
+async function wearTabard(
+  root: THREE.Object3D,
+  skin: TabardSkin | null,
+  undyed: string
+): Promise<void> {
   const scene = modularScene(root)
   if (!scene) return
   if (scene.userData.female_parts) {
@@ -294,6 +308,7 @@ export async function applyCharacterArmor(
 ): Promise<void> {
   await applyArmor(root, armor, appearance)
   preparePeltPhysics(root)
+  rebuildCharacterShadowCaster(root)
 }
 
 async function applyArmor(
@@ -402,6 +417,7 @@ export function modularSwordAttachment(
 }
 
 export function disposeCharacterSkeletons(root: THREE.Object3D): void {
+  disposeCharacterShadowCaster(root)
   disposeValkyrieWings(root)
   disposeFemaleCharacter(root)
   const scene = modularScene(root)

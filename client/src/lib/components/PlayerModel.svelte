@@ -2321,10 +2321,8 @@
     if (onScreen && petCompanion && !petCompanion.crow)
       petCompanion.alignToGround(petGroundY)
     if (petLabel && petCompanion && camera) {
-      const petLabelVisible =
-        $characterNameplatesVisible && petCompanion.root.visible
-      petLabel.visible = petLabelVisible
-      if (petLabelVisible) {
+      petLabel.visible = petCompanion.root.visible
+      if (petLabel.visible) {
         petLabel.position.copy(petCompanion.root.position)
         petLabel.position.y +=
           petCompanion.height + 0.19 + (petCompanion.crow?.elevation ?? 0)
@@ -2333,7 +2331,6 @@
           petLabel.position.x += 0.42 * Math.cos(yaw)
           petLabel.position.z -= 0.42 * Math.sin(yaw)
         }
-        petLabel.quaternion.copy(camera.quaternion)
       }
     }
     if (boatWater && camera) {

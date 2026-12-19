@@ -83,26 +83,12 @@ export class SoundPool {
     this.voices[index] = voice
 
     const ctx = this.ctx
-    let suspendedAt: number | undefined
-    const start = () => {
-      if (!voice.playing) return
-      if (this.buffer && ctx && ctx.state !== 'running') {
-        if (suspendedAt !== undefined) return ended()
-        suspendedAt = performance.now()
-        void ctx.resume().then(start, ended)
-        return
-      }
-      if (
-        !loop &&
-        suspendedAt !== undefined &&
-        performance.now() - suspendedAt > MAX_RESUME_LATE_MS
-      )
-        return ended()
-      if (this.buffer && this.ctx) {
-        const gain = this.ctx.createGain()
+    const begin = () => {
+      if (this.buffer && ctx) {
+        const gain = ctx.createGain()
         gain.gain.value = volume
-        gain.connect(this.ctx.destination)
-        const source = this.ctx.createBufferSource()
+        gain.connect(ctx.destination)
+        const source = ctx.createBufferSource()
         source.buffer = this.buffer
         source.loop = loop
         source.playbackRate.value = rate
@@ -126,10 +112,23 @@ export class SoundPool {
         element.play().catch(ended)
       }
     }
+    const start = () => {
+      if (!voice.playing) return
+      if (!this.buffer || !ctx || ctx.state === 'running') return begin()
+      const suspendedAt = performance.now()
+      void ctx.resume().then(() => {
+        if (!voice.playing) return
+        const late = performance.now() - suspendedAt > MAX_RESUME_LATE_MS
+        if (ctx.state !== 'running' || (!loop && late)) return ended()
+        begin()
+      }, ended)
+    }
 
-    if (this.ctx && !this.elements) resume()
     if (this.buffer || this.elements) start()
-    else void this.loading?.then(start)
+    else {
+      if (ctx) resume()
+      void this.loading?.then(start)
+    }
     return voice
   }
 

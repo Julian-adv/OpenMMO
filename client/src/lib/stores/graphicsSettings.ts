@@ -493,6 +493,21 @@ function withSafeRenderCap(preset: GraphicsPreset): GraphicsPreset {
     : { ...preset, maxRenderFps: TARGET_FPS }
 }
 
+export const savesMemory = (level: QualityLevel): boolean =>
+  level === 'low' || level === 'minimal'
+
+/** A desktop that is not asking to save memory, so caches may hold on longer. */
+export function hasMemoryHeadroom(): boolean {
+  const memory = (globalThis.navigator as { deviceMemory?: number } | undefined)
+    ?.deviceMemory
+  return (
+    (memory === undefined || memory >= 8) &&
+    getDeviceRenderBudget() === 'full' &&
+    getMaxTextureSize() === null &&
+    !savesMemory(get(graphicsQuality))
+  )
+}
+
 export function getCurrentPreset(): GraphicsPreset {
   return getEffectivePreset(get(graphicsQuality))
 }

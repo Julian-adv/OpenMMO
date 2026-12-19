@@ -54,8 +54,14 @@ Object.defineProperty(Material.prototype, 'alphaTest', {
   },
 })
 
-/** Objects only point-light shadows see, never the view cameras. */
+/** Objects only shadow cameras see, never the view cameras. */
 export const SHADOW_CASTER_LAYER = 8
+
+export function enableShadowCasterLayer(light: {
+  shadow?: Pick<LightShadow, 'camera'>
+}): void {
+  light.shadow?.camera.layers.enable(SHADOW_CASTER_LAYER)
+}
 
 type ShadowTarget = { shadowMap: RenderTarget; depthTexture: DepthTexture }
 type TargetFactory = (shadow: LightShadow, builder: NodeBuilder) => ShadowTarget
@@ -165,7 +171,7 @@ function stablePointShadowFilter(shadow: LightShadow) {
 }
 
 export function setupPointShadow(light: PointLight): void {
-  light.shadow.camera.layers.enable(SHADOW_CASTER_LAYER)
+  enableShadowCasterLayer(light)
   if (light.shadow.shadowNode) return
   const node = new PointShadowNode(light, light.shadow) as PointShadowNode & {
     setupRenderTarget: TargetFactory

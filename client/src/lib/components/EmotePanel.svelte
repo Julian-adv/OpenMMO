@@ -21,6 +21,7 @@
   import {
     getEffectivePreset,
     graphicsQuality,
+    savesMemory,
   } from '../stores/graphicsSettings'
   import { EMOTE_PANEL_W, previewPlacement } from '../emote-preview-layout'
   import EmotePreview from './EmotePreview.svelte'
@@ -47,8 +48,7 @@
 
   // Only full render budgets can afford a second WebGPU device.
   const affordable = $derived(
-    $graphicsQuality !== 'low' &&
-      $graphicsQuality !== 'minimal' &&
+    !savesMemory($graphicsQuality) &&
       getEffectivePreset($graphicsQuality).renderBudget === 'full'
   )
 

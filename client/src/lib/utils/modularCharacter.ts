@@ -64,11 +64,17 @@ export function prepareCharacterPart(mesh: THREE.SkinnedMesh) {
   mesh.raycast = visibleRaycast
 }
 
+export const CHARACTER_SHADOW_CASTER = 'characterShadowCaster'
+
 export function skinnedParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
   const result: THREE.SkinnedMesh[] = []
   // Meshes hung off a bone (the cape rig) carry their own skeleton.
   const visit = (node: THREE.Object3D) => {
-    if (node instanceof THREE.SkinnedMesh) result.push(node)
+    if (
+      node instanceof THREE.SkinnedMesh &&
+      node.name !== CHARACTER_SHADOW_CASTER
+    )
+      result.push(node)
     for (const child of node.children)
       if (!(node instanceof THREE.Bone) || child instanceof THREE.Bone)
         visit(child)

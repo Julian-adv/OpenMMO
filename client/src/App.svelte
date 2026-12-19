@@ -104,12 +104,9 @@
   // Antialiasing must be chosen before creating the shared renderer.
   // Cached GLB textures free their pixels after upload, so the renderer that
   // holds them must outlive a return to the login screen.
-  let canvasCreated = $state(false)
-  let showCanvas = $derived(
-    canvasCreated || (screen !== 'login' && !gpuProbePending)
-  )
+  let showCanvas = $state(false)
   $effect(() => {
-    if (showCanvas) canvasCreated = true
+    if (screen !== 'login' && !gpuProbePending) showCanvas = true
   })
 
   // Handle Ctrl+M before browser tab mute, including under the Korean IME.

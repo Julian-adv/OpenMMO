@@ -32,7 +32,6 @@ export class TerrainGrassDataManager {
   private missingTiles = new Set<string>()
   private terrainApiUrl: string
   private generation = 0
-  private restarting = new Set<string>()
   private landscapingMasks = new Map<string, Uint8Array>()
   private tileUpdateListeners: ((tileX: number, tileZ: number) => void)[] = []
   private heightManager: TerrainHeightManager
@@ -81,13 +80,10 @@ export class TerrainGrassDataManager {
     const maskKey = tileKey(wrapTileX(tileX), tileZ)
     const gen = this.generation
     const isCurrent = (): boolean => this.inflight.get(key) === promise
-    const replacement = () => {
-      if (gen !== this.generation) return null
-      const current = this.inflight.get(key) ?? this.cache.get(key)
-      if (current) return current
-      return this.restarting.has(key) ? this.loadGrassData(tileX, tileZ) : null
-    }
-    this.restarting.delete(key)
+    const replacement = () =>
+      gen === this.generation
+        ? (this.inflight.get(key) ?? this.cache.get(key) ?? null)
+        : null
     const promise = Promise.resolve().then(
       async (): Promise<GrassPlacementData | null> => {
         try {
@@ -360,8 +356,9 @@ export class TerrainGrassDataManager {
     ]) {
       const [tx, tz] = key.split(',').map(Number)
       if (wrapTileX(tx) === wrapTileX(tileX) && tz === tileZ) {
-        if (this.inflight.has(key)) this.restarting.add(key)
+        const loading = this.inflight.has(key)
         this.invalidate(tx, tz)
+        if (loading) void this.loadGrassData(tx, tz)
       }
     }
   }
@@ -424,7 +421,6 @@ export class TerrainGrassDataManager {
     this.originalGrass.clear()
     this.missingTiles.clear()
     this.inflight.clear()
-    this.restarting.clear()
     this.landscapingMasks.clear()
   }
 
@@ -437,9 +433,6 @@ export class TerrainGrassDataManager {
   evictExcept(keepKeys: Set<string>): void {
     for (const key of this.inflight.keys()) {
       if (!keepKeys.has(key)) this.inflight.delete(key)
-    }
-    for (const key of this.restarting) {
-      if (!keepKeys.has(key)) this.restarting.delete(key)
     }
     for (const key of this.cache.keys()) {
       if (!keepKeys.has(key)) {

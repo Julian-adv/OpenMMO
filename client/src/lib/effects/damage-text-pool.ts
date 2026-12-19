@@ -88,7 +88,7 @@ class DamageTextPool {
   readonly group = new THREE.Group()
   readonly atlas = createAtlas()
   private readonly slots: Slot[] = []
-  private readonly numbers = new Map<Slot, WorldText>()
+  private readonly numbers = new Set<Slot>()
   private cursor = 0
 
   constructor() {
@@ -116,7 +116,7 @@ class DamageTextPool {
       el.className = 'damage-number'
       el.textContent = text
       el.style.color = color
-      this.numbers.set(slot, popup)
+      this.numbers.add(slot)
     } else {
       this.removeNumber(slot)
       if (slot.text !== text) {
@@ -135,7 +135,8 @@ class DamageTextPool {
     camera: THREE.Camera,
     size: { width: number; height: number }
   ) {
-    for (const [{ mesh }, popup] of this.numbers) {
+    for (const { mesh, popup } of this.numbers) {
+      if (!popup) continue
       const el = popup.element
       if (el.parentNode !== dom) dom.appendChild(el)
       popup.fade(mesh.material.opacity)
