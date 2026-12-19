@@ -816,6 +816,7 @@
   "server.tooFar": "Too far away",
   "server.otherFloor": "Item is on a different floor",
   "server.dropIssued": "You never drop your issued gear",
+  "server.dropLimit": "You can drop at most {{max}} piles at once",
   "server.sellIssued": "You never sell your issued gear",
   "server.innOnly": "Go to Brigid on the ground floor of the inn.",
   "server.innBill": "Your meal comes to {{amount}}. Please pay before you leave.",

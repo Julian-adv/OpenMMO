@@ -816,6 +816,7 @@
   "server.tooFar": "遠すぎます",
   "server.otherFloor": "アイテムは別の階にあります",
   "server.dropIssued": "支給装備は捨てられません",
+  "server.dropLimit": "一度に捨てられるのは{{max}}個の山までです",
   "server.sellIssued": "支給装備は売れません",
   "server.innOnly": "宿屋の1階のブリジッドに近づいてください。",
   "server.innBill": "お食事代は{{amount}}です。お帰りの前にお会計をお願いします。",

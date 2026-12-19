@@ -816,6 +816,7 @@
   "server.tooFar": "距离太远",
   "server.otherFloor": "物品在其他楼层",
   "server.dropIssued": "无法丢弃配发装备",
+  "server.dropLimit": "一次最多只能丢弃{{max}}堆物品",
   "server.sellIssued": "无法出售配发装备",
   "server.innOnly": "请走到旅馆一楼的布里吉德身边。",
   "server.innBill": "这顿饭一共{{amount}}，离开前请结账。",

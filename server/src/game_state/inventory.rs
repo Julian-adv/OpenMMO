@@ -2363,6 +2363,19 @@ impl super::GameState {
         }
 
         let npc_def = self.official_npc_def(player_id).await;
+        if npc_def.is_none() && quantities.len() > onlinerpg_shared::inventory::MAX_DROP_PILES {
+            let max = onlinerpg_shared::inventory::MAX_DROP_PILES;
+            self.send_system_message(
+                player_id,
+                localized(
+                    "server.dropLimit",
+                    format!("You can drop at most {max} piles at once"),
+                )
+                .with_param("max", max.to_string()),
+            )
+            .await;
+            return;
+        }
         let mut plans: Vec<Plan> = Vec::with_capacity(items.len());
 
         let snapshot = {

@@ -254,6 +254,16 @@ pub(super) async fn try_handle(
                     return true;
                 }
             };
+            let max = onlinerpg_shared::inventory::MAX_DROP_PILES;
+            let official = s.self_player.as_ref().is_some_and(|p| p.is_official_npc);
+            if !official && lines.len() > max {
+                s.push_agent_event(format!(
+                    "[DropFailed] {def_id}: at most {max} piles per drop, not {}; \
+                     drop the rest in another action.",
+                    lines.len()
+                ));
+                return true;
+            }
             let total: u32 = lines.iter().map(|l| l.qty).sum();
             let seen_inv = s.inventory_replies;
             let seen_err = s.trade_error_replies;

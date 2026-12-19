@@ -918,3 +918,84 @@ async fn join_stats_carry_the_gear_max_hp_bonus_before_add_player() {
         });
     assert_eq!(bonus, Some(13));
 }
+
+async fn drop_boots(game: &GameState, player: Player, boots: u64) -> (usize, usize) {
+    let id = player.id;
+    game.add_player(player).await;
+    game.inventories.write().await.insert(
+        id,
+        PlayerInventory {
+            bag: (1..=boots).map(|n| bag_item(n, "old_boot", 1)).collect(),
+            ..Default::default()
+        },
+    );
+    let lines = (1..=boots)
+        .map(|instance_id| BagLineItem {
+            instance_id,
+            qty: 1,
+        })
+        .collect();
+    game.drop_items(&id, lines).await;
+    let bag = game.get_player_inventory(&id).await.unwrap().bag.len();
+    (bag, game.ground_items.read().await.len())
+}
+
+#[tokio::test]
+async fn a_player_drop_is_capped_at_max_drop_piles() {
+    let max = onlinerpg_shared::inventory::MAX_DROP_PILES as u64;
+    let game = make_test_game_state("drop_cap_ok");
+    assert_eq!(
+        drop_boots(&game, make_player("dropper", 0.0, 0.0), max).await,
+        (0, max as usize)
+    );
+
+    let game = make_test_game_state("drop_cap_over");
+    assert_eq!(
+        drop_boots(&game, make_player("dropper", 0.0, 0.0), max + 1).await,
+        (max as usize + 1, 0),
+        "an oversized drop leaves the whole bag untouched"
+    );
+}
+
+#[tokio::test]
+async fn a_stack_counts_as_one_pile() {
+    let game = make_test_game_state("drop_cap_stack");
+    let id = pid("dropper");
+    game.add_player(make_player("dropper", 0.0, 0.0)).await;
+    let max = onlinerpg_shared::inventory::MAX_DROP_PILES as u64;
+    let mut bag: Vec<_> = (1..max).map(|n| bag_item(n, "old_boot", 1)).collect();
+    bag.push(bag_item(100, "healing_potion", 50));
+    game.inventories.write().await.insert(
+        id,
+        PlayerInventory {
+            bag,
+            ..Default::default()
+        },
+    );
+    let mut lines: Vec<BagLineItem> = (1..max)
+        .map(|instance_id| BagLineItem {
+            instance_id,
+            qty: 1,
+        })
+        .collect();
+    lines.push(BagLineItem {
+        instance_id: 100,
+        qty: 50,
+    });
+    game.drop_items(&id, lines).await;
+    assert!(game.get_player_inventory(&id).await.unwrap().bag.is_empty());
+    assert_eq!(game.ground_items.read().await.len(), max as usize);
+}
+
+#[tokio::test]
+async fn official_npcs_may_drop_more_than_max_drop_piles() {
+    let max = onlinerpg_shared::inventory::MAX_DROP_PILES as u64;
+    let game = make_test_game_state("drop_cap_npc");
+    let mut tobin = make_player("npc_tobin", 0.0, 0.0);
+    tobin.name = "Tobin".into();
+    tobin.is_official_npc = true;
+    assert_eq!(
+        drop_boots(&game, tobin, max + 5).await,
+        (0, max as usize + 5)
+    );
+}

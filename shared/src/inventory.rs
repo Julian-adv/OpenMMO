@@ -195,6 +195,10 @@ pub const COIN_PILE_ITEM_ID: &str = "coin_pile";
 
 pub const STETHOSCOPE_ITEM_ID: &str = "stethoscope";
 
+/// Most ground piles one player drop may create. Each bag line becomes one
+/// pile: a stack lands as one, a non-stackable copy is its own line.
+pub const MAX_DROP_PILES: usize = 10;
+
 pub fn wears_stethoscope(equipped: &HashMap<EquipSlot, ItemInstance>) -> bool {
     equipped
         .get(&EquipSlot::Neck)

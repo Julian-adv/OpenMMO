@@ -816,6 +816,7 @@
   "server.tooFar": "距離太遠",
   "server.otherFloor": "物品在其他樓層",
   "server.dropIssued": "無法丟棄配發裝備",
+  "server.dropLimit": "一次最多只能丟棄{{max}}堆物品",
   "server.sellIssued": "無法出售配發裝備",
   "server.innOnly": "請走到旅館一樓的布里吉德身邊。",
   "server.innBill": "這頓飯一共{{amount}}，離開前請結帳。",

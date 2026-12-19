@@ -375,7 +375,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   to shed weight for better loot), and anyone can pick it up afterwards.
   Defaults to 1 unit; add "qty" for more, or "qty": "all" to drop every
   unit you have. Dropping more than you actually own fails outright —
-  nothing is dropped:
+  nothing is dropped. One drop makes at most 10 piles on the ground (a
+  stack is one pile, each non-stackable item is its own):
   {"type": "drop", "target": "goblin_sword"}
   {"type": "drop", "target": "old_boot", "qty": 2}
   {"type": "drop", "target": "old_boot", "qty": "all"}"#,

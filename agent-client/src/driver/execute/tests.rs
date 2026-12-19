@@ -2766,3 +2766,71 @@ async fn hired_official_mercenary_skips_llm_attack_without_cancelling_follow() {
     assert!(!events.iter().any(|e| e.starts_with("[Unreachable]")));
     assert!(!events.iter().any(|e| e.starts_with("[Aborted]")));
 }
+
+async fn drop_all_boots(boots: u64, official: bool) -> (usize, Vec<String>) {
+    use crate::state::tests::{bag_item, synchronize_view, teleport_state};
+    use onlinerpg_shared::inventory::PlayerInventory;
+    use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+    let (mut s, mut rx) = teleport_state("old_boot");
+    synchronize_view(&mut s);
+    s.self_bag = (1..=boots).map(|n| bag_item(n, "old_boot", 1)).collect();
+    s.self_player.as_mut().unwrap().is_official_npc = official;
+    s.drain_events();
+    s.drain_agent_events();
+    let state = Arc::new(Mutex::new(s));
+    let runner_state = state.clone();
+    let response = serde_json::json!({
+        "actions": [{"type": "drop", "target": "old_boot", "qty": "all"}]
+    })
+    .to_string();
+    let runner = tokio::spawn(async move {
+        handle_response(&runner_state, &response, &None, &None, false).await
+    });
+    tokio::task::yield_now().await;
+    let mut sent = 0;
+    for _ in 0..50 {
+        if runner.is_finished() {
+            break;
+        }
+        match rx.try_recv() {
+            Ok(ClientMessage::DropItems { items }) => {
+                sent = items.len();
+                state
+                    .lock()
+                    .await
+                    .push_event(ServerMessage::InventoryUpdated {
+                        inventory: PlayerInventory::default(),
+                    });
+            }
+            Ok(_) => {}
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+        }
+    }
+    runner.await.unwrap();
+    let notes = state.lock().await.drain_agent_events();
+    (sent, notes)
+}
+
+#[tokio::test(start_paused = true)]
+async fn drop_over_the_pile_cap_fails_before_sending() {
+    let max = onlinerpg_shared::inventory::MAX_DROP_PILES as u64;
+    let (sent, notes) = drop_all_boots(max + 1, false).await;
+    assert_eq!(sent, 0);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("[DropFailed] old_boot: at most 10 piles per drop, not 11")),
+        "{notes:?}"
+    );
+
+    let (sent, _) = drop_all_boots(max, false).await;
+    assert_eq!(sent, max as usize);
+}
+
+#[tokio::test(start_paused = true)]
+async fn official_npcs_skip_the_pile_cap() {
+    let max = onlinerpg_shared::inventory::MAX_DROP_PILES as u64;
+    let (sent, _) = drop_all_boots(max + 5, true).await;
+    assert_eq!(sent, max as usize + 5);
+}
