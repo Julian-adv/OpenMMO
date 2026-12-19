@@ -15,7 +15,7 @@
   <div class="chart-heading">
     <div>
       <h2 id="families-title">가문</h2>
-      <p>창설 · 통합 · 해산 횟수와 가문원이 많은 가문</p>
+      <p>창설 · 통합 · 해산 횟수, 가문원이 많은 가문, 통합 내역</p>
     </div>
   </div>
   <MetricsError {error} until={families?.until} {refreshing} {refresh} />
@@ -58,6 +58,30 @@
         </tbody>
       </table>
     </div>
+    <h3 id="families-mergers-title" class="sub-heading">가문 통합 내역 <small>최근 {families.mergers.length}건 · 최신순</small></h3>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="table-scroll" tabindex="0" role="region" aria-label="가문 통합 내역 표">
+      <table class="mergers" aria-labelledby="families-mergers-title">
+        <thead>
+          <tr>
+            <th scope="col">통합 시각</th><th scope="col">흡수된 가문</th><th scope="col" class="fill">통합 후 가문</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each families.mergers as merger (`${merger.timestamp}:${merger.absorbed}`)}
+            <tr>
+              <td class="nowrap">{formatDateTime(merger.timestamp)} KST</td>
+              <td class="name nowrap">{merger.absorbed}</td>
+              <td class="name">
+                → {merger.into ?? '기록 없음'}{#if merger.into && !merger.into_active}<small class="sub">이후 사라짐</small>{/if}
+              </td>
+            </tr>
+          {:else}
+            <tr><td colspan="3" class="empty-row">아직 통합된 가문이 없어요</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {:else}
     <div class="chart-empty" role="status">
       <strong>{loading ? '가문 현황을 불러오고 있어요' : '가문 현황에 연결할 수 없어요'}</strong>
@@ -90,6 +114,8 @@
   .fill { width: 100%; }
   .sub-heading { margin: 0; font-size: 13px; font-weight: 600; }
   .sub-heading small { margin-left: 6px; color: #74857d; font-size: 11px; font-weight: 400; }
+  .mergers { min-width: 420px; }
+  .sub { display: block; margin-top: 3px; color: #74857d; font-size: 11px; font-weight: 400; }
   .empty-row { color: #74857d; text-align: center; }
   .chart-empty { min-height: 140px; }
 </style>

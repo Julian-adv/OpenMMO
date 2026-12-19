@@ -17,6 +17,13 @@ export interface TopFamily {
   elders: string[]
 }
 
+export interface FamilyMerger {
+  timestamp: number
+  absorbed: string
+  into: string | null
+  into_active: boolean
+}
+
 export interface Families {
   until: number
   collection_started_at: number
@@ -25,6 +32,7 @@ export interface Families {
   total: FamilyEventCounts
   daily: FamilyDayCounts[]
   top: TopFamily[]
+  mergers: FamilyMerger[]
 }
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0
@@ -39,12 +47,17 @@ const validFamily = (family: TopFamily) =>
   && (family.head === null || text(family.head))
   && Array.isArray(family.elders) && family.elders.every(text)
 
+const validMerger = (merger: FamilyMerger) =>
+  object(merger) && count(merger.timestamp) && text(merger.absorbed)
+  && (merger.into === null || text(merger.into)) && typeof merger.into_active === 'boolean'
+
 export function parseFamilies(value: unknown): Families {
   const data = value as Families
   if (!object(data) || ![data.until, data.collection_started_at, data.active, data.members].every(count)
     || !validCounts(data.total)
     || !Array.isArray(data.daily) || !data.daily.every((day) => validCounts(day) && count(day.day_start))
-    || !Array.isArray(data.top) || !data.top.every(validFamily)) {
+    || !Array.isArray(data.top) || !data.top.every(validFamily)
+    || !Array.isArray(data.mergers) || !data.mergers.every(validMerger)) {
     throw new Error('Invalid families response')
   }
   return data

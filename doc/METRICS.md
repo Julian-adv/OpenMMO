@@ -458,7 +458,7 @@ GET /api/metrics/land-leaderboard?hours=168
 
 ## 가문
 
-영지 순위 아래에 가문 창설·통합·해산 횟수와 가문원 상위 10개 가문을 표시합니다.
+영지 순위 아래에 가문 창설·통합·해산 횟수, 가문원 상위 10개 가문, 가문 통합 내역을 표시합니다.
 
 ```http
 GET /api/metrics/families
@@ -471,7 +471,9 @@ GET /api/metrics/families
 
 가문 행은 통합·해산 때 삭제되므로 창설·통합·해산을 `family_events`(시각, 가문 ID, 당시 이름, 종류, 흡수한 가문 ID)에 따로 기록합니다. 각 기록은 가문을 바꾸는 트랜잭션 안에서 함께 저장합니다. 최초 적용 시 남아 있는 가문의 `created_at`을 창설로, 합병으로 영구 은퇴한 이름(`family_retired_names.reusable_at IS NULL`)을 통합으로 한 번 채우고 그 시각을 `family_event_collection`에 남깁니다. 그 전에 통합·해산으로 사라진 가문의 창설과 해산은 복원하지 않으므로 누적 창설에서 빠집니다.
 
-응답은 `until`, `collection_started_at`, `active`, `members`, `total`, `daily`, `top`을 포함합니다. `total`과 `daily`의 각 항목은 `founded`, `merged`, `dissolved`를 가지며 `daily`는 `day_start`(한국 시간 자정)가 붙은 최근 30일을 오래된 날부터 담습니다. 화면은 이를 날짜가 왼쪽에서 오른쪽으로 흐르는 일별 막대 그래프로 그리고, 최근 7일 창설은 마지막 7일의 합입니다. `top`은 가문원 수 내림차순·동점이면 가문 ID 오름차순 최대 10개이며 `[{ "name": "Ironwood", "created_at": 1700000000, "members": 3, "estates": 2, "head": "모험가", "elders": ["원로"] }]` 형식입니다. 원로는 원로 등급 전원을 가입순으로 적고, 가주가 삭제되어 승계 전인 가문은 `head`가 `null`입니다. `estates`는 가문에 붙은 영지 수입니다. 계정 이름과 캐릭터 ID는 반환하지 않습니다.
+응답은 `until`, `collection_started_at`, `active`, `members`, `total`, `daily`, `top`, `mergers`를 포함합니다. `total`과 `daily`의 각 항목은 `founded`, `merged`, `dissolved`를 가지며 `daily`는 `day_start`(한국 시간 자정)가 붙은 최근 30일을 오래된 날부터 담습니다. 화면은 이를 날짜가 왼쪽에서 오른쪽으로 흐르는 일별 막대 그래프로 그리고, 최근 7일 창설은 마지막 7일의 합입니다. `top`은 가문원 수 내림차순·동점이면 가문 ID 오름차순 최대 10개이며 `[{ "name": "Ironwood", "created_at": 1700000000, "members": 3, "estates": 2, "head": "모험가", "elders": ["원로"] }]` 형식입니다. 원로는 원로 등급 전원을 가입순으로 적고, 가주가 삭제되어 승계 전인 가문은 `head`가 `null`입니다. `estates`는 가문에 붙은 영지 수입니다. 계정 이름과 캐릭터 ID는 반환하지 않습니다.
+
+`mergers`는 통합 기록을 최신순으로 최대 100건 담으며 `[{ "timestamp": 1700000000, "absorbed": "Oakshield", "into": "Ironwood", "into_active": true }]` 형식입니다. `absorbed`는 흡수되어 사라진 가문의 당시 이름, `into`는 흡수한 가문의 현재 이름입니다. 흡수한 가문도 이후 통합·해산으로 사라졌으면 `into_active`가 `false`이고 `into`는 그 가문의 마지막 기록 이름입니다. 최초 적용 때 채운 통합 중 흡수한 가문이 이미 사라진 건은 `into`가 `null`입니다.
 
 ## 메이드 고용 현황
 
