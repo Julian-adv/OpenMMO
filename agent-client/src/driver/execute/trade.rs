@@ -172,12 +172,13 @@ pub(super) async fn try_handle(
                 return true;
             };
             let mut s = state.lock().await;
-            let (def_id, lines) = match resolve_bag_lines(
+            let (def_id, lines, locked) = match resolve_bag_lines(
                 &s,
                 item,
                 qty.as_ref(),
                 &ctx.spent_units,
                 "worn gear is not for sale",
+                Some("sold"),
             ) {
                 Ok(resolved) => resolved,
                 Err(reason) => {
@@ -213,11 +214,14 @@ pub(super) async fn try_handle(
                     def_id
                 };
                 let payout = format_gold_delta(before_gold, s.self_gold);
-                let note = if payout.is_empty() {
+                let mut note = if payout.is_empty() {
                     format!("[Sold] {item_label} → {merchant_name}")
                 } else {
                     format!("[Sold] {item_label} → {merchant_name} ({payout})")
                 };
+                if locked > 0 {
+                    note.push_str(&format!("; kept {locked} locked"));
+                }
                 s.push_agent_event(note);
             } else if !seen.errored(&s) {
                 ctx.spend_lines(&lines);

@@ -96,6 +96,7 @@ connection drops. One account plays in one place at a time.
   Claude, and Claude is told to treat them that way. You are still responsible for watching what Claude does.
 - Claude is told to give or sell items and gold, drop things, or accept a family merge only when you ask
   for it. Check important trades yourself.
+- Locked items are never sold or dropped, and Claude cannot unlock them. Lock anything you want to keep.
 - The extension has game tools only. It cannot read files on your PC or run programs.
 
 These are basic safeguards and have not been tested extensively. Unexpected problems may occur; use it
