@@ -29,6 +29,10 @@ import { disposeValkyrieWings } from '../effects/valkyrie-wings'
 import { separateWavyHairMaterials } from './wavyHairMaterials'
 import { femaleOutfitMask } from './female-outfit-mask'
 import {
+  disposeCharacterBodyMesh,
+  refreshCharacterBodyMesh,
+} from './characterBodyMesh'
+import {
   disposeCharacterShadowCaster,
   rebuildCharacterShadowCaster,
   refreshCharacterShadowCaster,
@@ -224,7 +228,7 @@ export async function applyCharacterTabard(
   undyed = '#ffffff'
 ): Promise<void> {
   await wearTabard(root, skin, undyed)
-  refreshCharacterShadowCaster(root)
+  if (refreshCharacterShadowCaster(root)) refreshCharacterBodyMesh(root)
 }
 
 async function wearTabard(
@@ -309,6 +313,7 @@ export async function applyCharacterArmor(
   await applyArmor(root, armor, appearance)
   preparePeltPhysics(root)
   rebuildCharacterShadowCaster(root)
+  refreshCharacterBodyMesh(root)
 }
 
 async function applyArmor(
@@ -418,6 +423,7 @@ export function modularSwordAttachment(
 
 export function disposeCharacterSkeletons(root: THREE.Object3D): void {
   disposeCharacterShadowCaster(root)
+  disposeCharacterBodyMesh(root)
   disposeValkyrieWings(root)
   disposeFemaleCharacter(root)
   const scene = modularScene(root)

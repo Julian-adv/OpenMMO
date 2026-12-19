@@ -167,8 +167,9 @@ function spreadShaderBuildStages() {
 }
 
 /**
- * Render a secondary pass, then restore the scene's light list. Deferred
- * builds read it when they resume and cached shaders without hidden lights.
+ * Render a secondary pass without redrawing shadow maps, then restore the
+ * scene's light list. Deferred builds read it when they resume and cached
+ * shaders without hidden lights.
  */
 export function renderKeepingLights(
   renderer: WebGPURenderer,
@@ -178,6 +179,25 @@ export function renderKeepingLights(
   const lights = (renderer as any).lighting.getNode(scene)
   // A pass through the main camera refills the very array the node holds.
   const kept = lights.getLights().slice()
-  renderer.render(scene, camera)
-  lights.setLights(kept)
+  // Three redraws shadow maps for every new camera; the main pass draws them.
+  const shadows: any[] = []
+  for (const light of kept) {
+    if (!light.shadow) continue
+    shadows.push(light.shadow)
+    for (const cascade of light.shadow.shadowNode?.lights ?? [])
+      shadows.push(cascade.shadow)
+  }
+  const frozen = shadows.map(
+    (shadow) => [shadow, shadow.autoUpdate, shadow.needsUpdate] as const
+  )
+  for (const shadow of shadows) shadow.autoUpdate = shadow.needsUpdate = false
+  try {
+    renderer.render(scene, camera)
+  } finally {
+    for (const [shadow, autoUpdate, needsUpdate] of frozen) {
+      shadow.autoUpdate = autoUpdate
+      shadow.needsUpdate = needsUpdate
+    }
+    lights.setLights(kept)
+  }
 }

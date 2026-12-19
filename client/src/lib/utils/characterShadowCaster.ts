@@ -1,13 +1,12 @@
 import * as THREE from 'three'
 import {
+  adoptDerivedMesh,
   CHARACTER_SHADOW_CASTER,
-  prepareCharacterPart,
   skinnedParts,
 } from './modularCharacter'
 import { SHADOW_CASTER_LAYER } from './pointShadow'
 
 const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
-const identity = new THREE.Matrix4()
 const TOO_SMALL = /eyelash/i
 
 interface Shared {
@@ -36,7 +35,7 @@ function castable(geometry: THREE.BufferGeometry): boolean {
 
 /** Outfit masks and tints clone geometry per character, so identical parts are
  *  matched by a sampled content hash, not by identity. */
-function signature(mesh: THREE.SkinnedMesh): string {
+export function partSignature(mesh: THREE.SkinnedMesh): string {
   const geometry = mesh.geometry
   let content = signatures.get(geometry)
   if (!content) {
@@ -63,7 +62,10 @@ function signature(mesh: THREE.SkinnedMesh): string {
   return `${content}:${bind >>> 0}`
 }
 
-function merge(parts: THREE.SkinnedMesh[]): THREE.BufferGeometry {
+/** Positions in bind space, skinning and indices of `parts` as one geometry. */
+export function mergeSkinnedParts(
+  parts: THREE.SkinnedMesh[]
+): THREE.BufferGeometry {
   let vertices = 0
   let indices = 0
   for (const { geometry } of parts) {
@@ -158,22 +160,15 @@ function release(root: THREE.Object3D, state: State) {
   }
 }
 
-/** Draws a character's opaque parts into shadow maps as one mesh. Physics
- *  flaps keep their own shadow, and parts too small to read cast none. */
-export function rebuildCharacterShadowCaster(root: THREE.Object3D): void {
-  // Outfit loads can finish after their character is gone.
-  if (disposed.has(root)) return
-  const previous = states.get(root)
+/** Shown parts on the character's main skeleton that no physics rig moves. */
+export function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
   const bySkeleton = new Map<THREE.Skeleton, THREE.SkinnedMesh[]>()
   for (const mesh of skinnedParts(root)) {
-    if (TOO_SMALL.test(mesh.name)) {
-      mesh.castShadow = false
-      continue
-    }
     if (
       !shown(mesh, root) ||
       mesh.userData.pelt_physics ||
-      mesh.userData.robe_physics
+      mesh.userData.robe_physics ||
+      !castable(mesh.geometry)
     )
       continue
     const group = bySkeleton.get(mesh.skeleton)
@@ -183,8 +178,21 @@ export function rebuildCharacterShadowCaster(root: THREE.Object3D): void {
   let parts: THREE.SkinnedMesh[] = []
   for (const group of bySkeleton.values())
     if (group.length > parts.length) parts = group
-  const merged = parts.filter((part) => castable(part.geometry))
-  const key = merged.length > 1 ? merged.map(signature).join(',') : ''
+  return parts
+}
+
+/** Draws a character's opaque parts into shadow maps as one mesh. Physics
+ *  flaps keep their own shadow, and parts too small to read cast none. */
+export function rebuildCharacterShadowCaster(root: THREE.Object3D): void {
+  // Outfit loads can finish after their character is gone.
+  if (disposed.has(root)) return
+  const previous = states.get(root)
+  for (const mesh of skinnedParts(root))
+    if (TOO_SMALL.test(mesh.name)) mesh.castShadow = false
+  const merged = mergeableParts(root).filter(
+    (part) => !TOO_SMALL.test(part.name)
+  )
+  const key = merged.length > 1 ? merged.map(partSignature).join(',') : ''
   if (
     previous?.key === key &&
     previous.caster.parent &&
@@ -197,17 +205,14 @@ export function rebuildCharacterShadowCaster(root: THREE.Object3D): void {
     if (!key) return
     let entry = shared.get(key)
     if (!entry) {
-      entry = { geometry: merge(merged), users: 0 }
+      entry = { geometry: mergeSkinnedParts(merged), users: 0 }
       shared.set(key, entry)
     }
     entry.users++
     const caster = new THREE.SkinnedMesh(entry.geometry, material)
-    caster.name = CHARACTER_SHADOW_CASTER
-    caster.bind(merged[0].skeleton, identity)
-    prepareCharacterPart(caster)
+    adoptDerivedMesh(caster, CHARACTER_SHADOW_CASTER, merged)
     caster.layers.set(SHADOW_CASTER_LAYER)
     caster.castShadow = true
-    merged[0].parent?.add(caster)
     states.set(root, { caster, key, parts: merged })
   }
   for (const part of merged) {
@@ -218,8 +223,10 @@ export function rebuildCharacterShadowCaster(root: THREE.Object3D): void {
 
 /** Rebuilds only once the outfit has produced a caster, so a tabard that
  *  resolves before the first outfit does not merge a set about to change. */
-export function refreshCharacterShadowCaster(root: THREE.Object3D): void {
-  if (states.has(root)) rebuildCharacterShadowCaster(root)
+export function refreshCharacterShadowCaster(root: THREE.Object3D): boolean {
+  if (!states.has(root)) return false
+  rebuildCharacterShadowCaster(root)
+  return true
 }
 
 export function disposeCharacterShadowCaster(root: THREE.Object3D): void {

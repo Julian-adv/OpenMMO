@@ -248,43 +248,72 @@ type ResizableImage = ImageBitmapSource & {
   close?: () => void
 }
 
+/** A copy of `img` no larger than `maxSize`, or null when it already fits. */
+async function resizedBitmap(
+  img: ResizableImage | null | undefined,
+  maxSize: number
+): Promise<ImageBitmap | null> {
+  if (!img || typeof img !== 'object') return null
+  if (maxSize <= 0 || typeof createImageBitmap !== 'function') return null
+  const width = img.naturalWidth || img.width || 0
+  const height = img.naturalHeight || img.height || 0
+  const largest = Math.max(width, height)
+  if (!width || !height || largest <= maxSize) return null
+  const scale = maxSize / largest
+  try {
+    return await createImageBitmap(img, {
+      resizeWidth: Math.max(1, Math.round(width * scale)),
+      resizeHeight: Math.max(1, Math.round(height * scale)),
+      resizeQuality: 'medium',
+      colorSpaceConversion: 'none',
+      premultiplyAlpha: 'none',
+    })
+  } catch {
+    return null
+  }
+}
+
 /** Downscales uncompressed textures in a parsed GLTF so max(w, h) <= maxSize. */
 export async function downscaleGLTFTextures(
   gltf: GLTF,
   maxSize: number,
   bySource = groupBitmapSources(gltf)
 ): Promise<void> {
-  if (maxSize <= 0 || typeof createImageBitmap !== 'function') return
-
   await Promise.all(
     [...bySource].map(async ([source, textures]) => {
       const img = source.data as ResizableImage | null | undefined
-      if (!img || typeof img !== 'object') return
-      const width = img.naturalWidth || img.width || 0
-      const height = img.naturalHeight || img.height || 0
-      const largest = Math.max(width, height)
-      if (!width || !height || largest <= maxSize) return
-
-      const scale = maxSize / largest
-      const resizeWidth = Math.max(1, Math.round(width * scale))
-      const resizeHeight = Math.max(1, Math.round(height * scale))
-      try {
-        const resized = await createImageBitmap(img, {
-          resizeWidth,
-          resizeHeight,
-          resizeQuality: 'medium',
-          colorSpaceConversion: 'none',
-          premultiplyAlpha: 'none',
-        })
-        source.data = resized
-        source.needsUpdate = true
-        if (typeof img.close === 'function') img.close()
-        for (const tex of textures) tex.needsUpdate = true
-      } catch {
-        // Keep original image if the source cannot be resized as an ImageBitmap.
-      }
+      const resized = await resizedBitmap(img, maxSize)
+      if (!resized) return
+      source.data = resized
+      source.needsUpdate = true
+      if (typeof img?.close === 'function') img.close()
+      for (const tex of textures) tex.needsUpdate = true
     })
   )
+}
+
+/** The bitmap of a texture the main renderer has not taken yet. */
+export function unsentBitmap(texture: THREE.Texture): ImageBitmap | null {
+  const image = texture.source.data as ResizableImage | null
+  return activePreviewRenderers === 0 &&
+    !restoredPreviewSources.has(texture.source) &&
+    typeof image?.close === 'function'
+    ? (image as ImageBitmap)
+    : null
+}
+
+/** Keeps an unsent bitmap no larger than `maxSize`, so a later upload stays
+ *  small for a texture that is otherwise only drawn from a copy. */
+export async function shrinkUnsentBitmap(
+  texture: THREE.Texture,
+  maxSize: number
+): Promise<void> {
+  const image = unsentBitmap(texture)
+  const resized = await resizedBitmap(image, maxSize)
+  if (!resized) return
+  if (unsentBitmap(texture) !== image) return resized.close()
+  texture.source.data = resized
+  image!.close()
 }
 
 /** Closes each ImageBitmap once every Texture sharing its Source has uploaded

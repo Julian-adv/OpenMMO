@@ -159,6 +159,8 @@
     YSOLDE_CHARACTER_MODEL_PATH,
   } from '../utils/modelPaths'
   import { glbWarmupKey, loadGLB, retainGLB } from '../utils/gltfCache'
+  import { enableCharacterBodyMesh } from '../utils/characterBodyMesh'
+  import type { WebGPURenderer } from 'three/webgpu'
   import {
     disposeCharacterSkeletons,
     loadCharacterModel,
@@ -1900,6 +1902,10 @@
         createCharacterModelRoot(activeGltf.scene)
 
       const initialArmorKey = armorAppearanceKey(visibleArmor, appearance)
+      enableCharacterBodyMesh(
+        newModelRoot,
+        threlte.renderer as unknown as WebGPURenderer
+      )
       await applyCharacterArmor(newModelRoot, visibleArmor, appearance)
       if (destroyed) {
         disposeCharacterSkeletons(newModelRoot)
