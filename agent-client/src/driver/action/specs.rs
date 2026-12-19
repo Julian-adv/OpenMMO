@@ -699,8 +699,13 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   plate served to you):
   {"type": "eat_meal"}
   {"type": "eat_meal", "meal_id": 30827}
-  Order one of sages_banquet, hunters_roast, ironpot_stew, swiftfoot_curry, firepepper_skewers, moonberry_tart, honey_herb_porridge by speaking to a maid at an inn table.
-  After eating, pay Brigid 0.5 gold before ordering anything else:
+  At an inn table, order a special by speaking to a maid. Each costs 0.5 gold
+  and its effect lasts one hour: sages_banquet (5% more XP from kills),
+  hunters_roast (+1 weapon damage), ironpot_stew (+1 guard), swiftfoot_curry
+  (+10% movement speed), firepepper_skewers (+10% attack speed),
+  moonberry_tart (+20% max mana), honey_herb_porridge (+50% natural mana
+  regeneration).
+  After eating, pay Brigid the 0.5 gold before ordering anything else:
   {"type": "pay_inn_bill"}
   Stand up from a chair or bed (walking away also stands you up):
   {"type": "stand"}"#,

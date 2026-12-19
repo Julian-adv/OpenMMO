@@ -404,10 +404,19 @@ pub(super) async fn try_handle(
                     .zip(s.dungeon_here())
                     .map(|(c, d)| (c, d.id.clone(), s.self_floor_level));
                 if found.is_none() {
-                    s.push_agent_event(
-                        "[ChestFailed] You see no chest in this room — go and find one."
+                    let event = match s.great_chest_out_of_sight(&sighted) {
+                        Some((chest, gap)) => {
+                            format!(
+                                "[ChestFailed] No chest stands where you are, but this floor's \
+                                 great chest is {gap:.0}m away at ({:.1}, {:.1}) — move into its \
+                                 room, then open it.",
+                                chest.x, chest.z
+                            )
+                        }
+                        None => "[ChestFailed] You see no chest in this room — go and find one."
                             .to_string(),
-                    );
+                    };
+                    s.push_agent_event(event);
                 }
                 found
             };

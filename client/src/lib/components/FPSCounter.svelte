@@ -51,9 +51,6 @@
     mapEditorMode,
     housingEditorMode,
     gridVisible,
-    worldMapVisible,
-    inventoryVisible,
-    characterPanelVisible,
     debugSpeedMode,
     resetPrivilegedDebugFlags,
     refractionEnabled,
@@ -68,21 +65,13 @@
     seasonalEventsPanel,
   } from '../stores/seasonalEventStore'
   import { closeTopOverlay } from '../stores/overlayStack'
-  import { friendPanelVisible } from '../stores/friendStore'
-  import { familyPanelVisible, familyHotkeyActive } from '../stores/familyStore'
-  import { emotePanelVisible, emoteStopRequest } from '../stores/emoteStore'
-  import { partyPanelVisible, partyHotkeyActive } from '../stores/partyStore'
+  import { emoteStopRequest } from '../stores/emoteStore'
   import { instrumentPanelVisible } from '../stores/instrumentStore'
+  import { isGameKey, togglePanelHotkey } from '../utils/panelHotkeys'
 
   function toDegrees(radians: number) {
     const degrees = (radians * 180) / Math.PI
     return ((degrees % 360) + 360) % 360
-  }
-
-  function isGameKey(event: KeyboardEvent): boolean {
-    if (event.ctrlKey || event.altKey || event.metaKey) return false
-    const tag = (document.activeElement?.tagName ?? '').toLowerCase()
-    return tag !== 'input' && tag !== 'textarea'
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -104,34 +93,7 @@
         emoteStopRequest.set(true)
       }
     }
-    if ((event.key === 'm' || event.key === 'M') && isGameKey(event)) {
-      event.preventDefault()
-      worldMapVisible.update((v) => !v)
-    }
-    if ((event.key === 'i' || event.key === 'I') && isGameKey(event)) {
-      event.preventDefault()
-      inventoryVisible.update((v) => !v)
-    }
-    if ((event.key === 'c' || event.key === 'C') && isGameKey(event)) {
-      event.preventDefault()
-      characterPanelVisible.update((v) => !v)
-    }
-    if ((event.key === 'f' || event.key === 'F') && isGameKey(event)) {
-      event.preventDefault()
-      friendPanelVisible.update((v) => !v)
-    }
-    if ((event.key === 'g' || event.key === 'G') && isGameKey(event)) {
-      event.preventDefault()
-      emotePanelVisible.update((v) => !v)
-    }
-    if (event.code === 'KeyH' && $familyHotkeyActive && isGameKey(event)) {
-      event.preventDefault()
-      familyPanelVisible.update((v) => !v)
-    }
-    if (event.code === 'KeyP' && $partyHotkeyActive && isGameKey(event)) {
-      event.preventDefault()
-      partyPanelVisible.update((v) => !v)
-    }
+    togglePanelHotkey(event)
   }
 
   function toggleSlowMode() {

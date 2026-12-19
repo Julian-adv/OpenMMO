@@ -150,7 +150,7 @@ pub(crate) fn cache_dir() -> PathBuf {
 
 /// The chat commands any player may type. The rest are operator tools the
 /// account may hold and the model must not.
-const PLAYER_COMMANDS: [&str; 14] = [
+const PLAYER_COMMANDS: [&str; 15] = [
     "/w",
     "/whisper",
     "/title",
@@ -165,6 +165,7 @@ const PLAYER_COMMANDS: [&str; 14] = [
     "/light_campfire",
     "/lay_stall",
     "/pack_stall",
+    "/pet",
 ];
 
 fn may_say(message: &str) -> bool {
@@ -1611,10 +1612,17 @@ mod tests {
 
     #[test]
     fn only_player_chat_commands_pass() {
-        for ok in ["hello", "!over here", "/w Ann hi", "/title 2", "/who"] {
+        for ok in [
+            "hello",
+            "!over here",
+            "/w Ann hi",
+            "/title 2",
+            "/who",
+            "/pet adopt puppy Bori",
+        ] {
             assert!(may_say(ok), "{ok}");
         }
-        for refused in ["/spawnmob slime", "/titlefoo", " /god", "/tp 0 0"] {
+        for refused in ["/spawnmob slime", "/titlefoo", " /god", "/tp 0 0", "/pets"] {
             assert!(!may_say(refused), "{refused}");
         }
     }

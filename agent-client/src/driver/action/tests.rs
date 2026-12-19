@@ -1764,3 +1764,22 @@ fn inspect_parses_aliases_and_use_ability_auscultation() {
         assert_eq!(monster_id.as_deref(), Some("m14"));
     }
 }
+
+#[test]
+fn the_sit_doc_lists_every_inn_special_with_its_effect() {
+    let doc = ACTION_SPECS
+        .iter()
+        .find(|spec| spec.names.contains(&"sit"))
+        .unwrap()
+        .doc
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let menu = crate::item_defs::specials_menu();
+    let specials: Vec<&str> = menu.split(", ").collect();
+    assert_eq!(specials.len(), 7, "{menu}");
+    for special in specials {
+        assert!(special.ends_with(')'), "{special} has no effect listed");
+        assert!(doc.contains(special), "sit doc lacks {special}");
+    }
+}

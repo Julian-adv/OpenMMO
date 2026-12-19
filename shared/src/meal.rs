@@ -35,6 +35,8 @@ pub const MEAL_EDGE_INSET_M: f32 = 0.23;
 pub const SAGES_BANQUET: &str = "sages_banquet";
 pub const HUNTERS_ROAST: &str = "hunters_roast";
 
+pub const ALDERMARK_INN: &str = "r-23_+74_2";
+
 pub fn is_inn_special(id: &str) -> bool {
     matches!(
         id,

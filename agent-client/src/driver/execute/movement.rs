@@ -1164,7 +1164,20 @@ async fn sit_on_chair(
     wait_for_answer(state, seen, |s| s.self_pose_echoes).await;
     let mut s = state.lock().await;
     let event = if s.self_pose_echoes != seen && s.own_chair() == Some(chair.id) {
-        format!("[Seated] You sit on chair {}.", chair.id)
+        let inn_guest = chair.floor_level == 0
+            && s.self_player.as_ref().is_some_and(|p| !p.is_official_npc)
+            && s.world_cache.read().unwrap().house_at(chair.x, chair.z, 0)
+                == Some(onlinerpg_shared::meal::ALDERMARK_INN);
+        if inn_guest {
+            format!(
+                "[Seated] You sit on chair {} at the inn. Tell a maid which special you want \
+                 — {}. Each costs 0.5 gold, paid to Brigid after eating, and lasts one hour.",
+                chair.id,
+                crate::item_defs::specials_menu()
+            )
+        } else {
+            format!("[Seated] You sit on chair {}.", chair.id)
+        }
     } else {
         format!("[SitFailed] You could not sit on chair {}.", chair.id)
     };

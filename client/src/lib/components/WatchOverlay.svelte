@@ -3,6 +3,8 @@
   import { t } from '../i18n'
   import { networkManager } from '../network/socket'
   import { gameStore } from '../stores/gameStore'
+  import { closeTopOverlay } from '../stores/overlayStack'
+  import { isGameKey, togglePanelHotkey } from '../utils/panelHotkeys'
   import {
     dispatchWatchCanvasClick,
     watchMarker,
@@ -21,8 +23,8 @@
   ]
 
   // The socket already refuses to send for the player. This keeps the scene
-  // from acting out clicks and game hotkeys locally; panel clicks and the
-  // browser's own keys still work.
+  // from acting out clicks and game hotkeys locally; panel clicks, the
+  // panel hotkeys, Escape and the browser's own keys still work.
   function swallowPointer(event: Event) {
     if (!(event.target instanceof HTMLCanvasElement)) return
     if (
@@ -44,8 +46,15 @@
     }
   }
 
-  function swallowKey(event: Event) {
+  function swallowKey(event: KeyboardEvent) {
     event.stopPropagation()
+    if (togglePanelHotkey(event)) return
+    if (
+      event.key === 'Escape' &&
+      isGameKey(event) &&
+      closeTopOverlay() === 'closed'
+    )
+      event.preventDefault()
   }
 
   onMount(() => {

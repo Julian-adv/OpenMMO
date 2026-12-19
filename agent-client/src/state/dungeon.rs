@@ -74,6 +74,27 @@ impl SharedState {
             .collect()
     }
 
+    /// The floor's unopened great chest and how far it is, when it is near
+    /// but not among `sighted`, so a refused open can say where to walk.
+    pub fn great_chest_out_of_sight(
+        &self,
+        sighted: &[crate::dungeon::ChestSighting],
+    ) -> Option<(Position, f32)> {
+        if sighted
+            .iter()
+            .any(|c| c.kind == crate::dungeon::ChestKind::Treasure)
+        {
+            return None;
+        }
+        let (pos, depth) = self.underground_at()?;
+        let world = self.world_cache.read().unwrap();
+        let dungeon = world.dungeon_at(pos.x, pos.z)?;
+        let chest = dungeon.treasure_chest_at(depth)?;
+        let gap = crate::geom::PlanarDelta::between(&pos, &chest).dist;
+        (gap <= EVENT_DELIVERY_RADIUS && !self.treasure_chest_spent(&dungeon.id))
+            .then_some((chest, gap))
+    }
+
     /// Where we stand when we are underground in a dungeon, and how deep.
     /// `None` above ground — both in-room sighting queries start here.
     fn underground_at(&self) -> Option<(Position, u8)> {
