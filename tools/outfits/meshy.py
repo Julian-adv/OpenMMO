@@ -9,7 +9,8 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
-API = 'https://api.meshy.ai/openapi/v1/multi-image-to-3d'
+API = 'https://api.meshy.ai/openapi/v1/'
+SERVICES = {'multi-image-to-3d': 'Meshy Multi-Image to 3D API', 'image-to-3d': 'Meshy Image to 3D API'}
 
 
 def digest(path):
@@ -23,10 +24,17 @@ def save(path, value):
     temporary.replace(path)
 
 
-def request(suffix='', payload=None):
+def endpoint_for(config):
+    name = config.get('endpoint', 'multi-image-to-3d')
+    if name not in SERVICES:
+        raise ValueError(f"Unknown endpoint: {name}")
+    return name
+
+
+def request(url, payload=None):
     key = (Path.home() / '.config/meshy/key').read_text().strip()
     req = urllib.request.Request(
-        API + suffix,
+        url,
         data=json.dumps(payload).encode() if payload is not None else None,
         headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
     )
@@ -63,8 +71,12 @@ def inputs_for(part):
 
 
 def submit(config, record, record_path):
+    endpoint = endpoint_for(config)
+    single = endpoint == 'image-to-3d'
     for part in config['parts']:
         inputs_for(part)
+        if single and len(part['views']) != 1:
+            raise ValueError(f"image-to-3d takes one view; {part['id']} has {len(part['views'])}")
     for part in config['parts']:
         parameters = dict(config['parameters'], target_polycount=part['target_triangles'])
         inputs = inputs_for(part)
@@ -82,7 +94,8 @@ def submit(config, record, record_path):
         save(record_path, record)
         images = ['data:image/png;base64,' + base64.b64encode((ROOT / v['path']).read_bytes()).decode()
                   for v in part['views']]
-        result = request(payload=dict(parameters, image_urls=images))
+        fields = dict(image_url=images[0]) if single else dict(image_urls=images)
+        result = request(API + endpoint, dict(parameters, **fields))
         task.update(task_id=result['result'], status='SUBMITTED')
         save(record_path, record)
         print(f"Submitted {part['id']}: {task['task_id']}", flush=True)
@@ -103,10 +116,14 @@ def collect(config, record, record_path):
         if not task.get('task_id'):
             print(f"Uncertain submission: {task['part_id']}", flush=True)
             continue
-        result = request('/' + task['task_id'])
-        for key in ('status', 'progress', 'consumed_credits', 'created_at', 'finished_at', 'task_error'):
+        result = request(record['endpoint'] + '/' + task['task_id'])
+        for key in ('status', 'progress', 'consumed_credits', 'created_at', 'finished_at', 'task_error',
+                    'target_polycount'):
             if key in result:
                 task[key] = result[key]
+        low_poly = result.get('low_poly')
+        if low_poly:
+            task['low_poly'] = {key: low_poly.get(key) for key in ('id', 'status', 'task_error')}
         save(record_path, record)
         print(task['part_id'], task['status'], result.get('progress'), flush=True)
         if task['status'] != 'SUCCEEDED':
@@ -121,6 +138,8 @@ def collect(config, record, record_path):
             for name, url in maps.items():
                 if url:
                     files[f'texture-{i}-{name}.png'] = url
+        for fmt, url in ((low_poly or {}).get('model_urls') or {}).items():
+            files[f'low-poly.{fmt}'] = url
         task['files'] = []
         for name, url in files.items():
             path = folder / name
@@ -136,12 +155,15 @@ def main():
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     record_path = ROOT / config['record']
+    endpoint = endpoint_for(config)
     record = json.loads(record_path.read_text()) if record_path.exists() else dict(
-        generation_date=config['generation_date'], service='Meshy Multi-Image to 3D API',
+        generation_date=config['generation_date'], service=SERVICES[endpoint],
         tier=config['tier'], license_url=config['license_url'],
-        endpoint=API, tasks=[], status='Raw generation; not fitted, rigged or game-ready',
+        endpoint=API + endpoint, tasks=[], status='Raw generation; not fitted, rigged or game-ready',
         reference=config.get('reference'),
     )
+    if record['endpoint'] != API + endpoint:
+        raise ValueError(f"Record uses {record['endpoint']}; use a new versioned record")
     if args.command == 'plan':
         for part in config['parts']:
             print(part['id'], f"{len(part['views'])} views", f"{part['target_triangles']} triangles")
