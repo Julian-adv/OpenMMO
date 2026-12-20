@@ -1930,6 +1930,89 @@ fn a_rail_cart_strikes_a_monster_on_its_spawn() {
 }
 
 #[test]
+fn rail_cart_rolls_around_corners_and_back() {
+    let floors = generate_dungeon_for("blackvein_mine");
+    let mut crossed_any = false;
+    for f in &floors {
+        let tracks = rail_tracks(f);
+        for (i, c) in f.props.iter().enumerate() {
+            if c.kind != PropKind::MineRailCart {
+                continue;
+            }
+            let Some(pos) = cart_track_ref(&tracks, c) else {
+                continue;
+            };
+            if pos.track.legs.len() < 2 {
+                continue;
+            }
+            let prop_id = i as u32;
+            let home_leg = pos.track.stops[pos.home_idx].leg_idx;
+            // Try pushing in both directions until the cart crosses into another leg.
+            for first_pusher_side in [-1, 1] {
+                let mut offset = 0;
+                let mut moved_other_leg = false;
+                for _ in 0..8 {
+                    let cur = current_spec(f, c, prop_id, &[(prop_id, offset)]);
+                    let cur_idx = pos.stop_index(offset).unwrap();
+                    let cur_leg = pos.track.stops[cur_idx].leg_idx;
+                    if cur_leg != home_leg {
+                        assert_ne!(cur.along_x(), c.along_x(), "orientation turns at corner");
+                        // Passability seals the cart's new cells and frees its original cells.
+                        let cells =
+                            floor_passability_cells_inner(f, &[], &[], &[(prop_id, offset)]);
+                        for (x, z) in cur.cells() {
+                            assert_eq!(cells[(x + z * GRID) as usize] & EDGE_ALL, EDGE_ALL);
+                        }
+                        for (x, z) in c.cells() {
+                            assert_ne!(cells[(x + z * GRID) as usize] & EDGE_ALL, EDGE_ALL);
+                        }
+                        // Push back toward home_leg from the far end of the cart.
+                        let dir_back = if cur_idx > pos.home_idx { -1 } else { 1 };
+                        let back_world_dir = dir_back * pos.track.legs[cur_leg].forward_dir;
+                        let back_push = cart_push_target(
+                            f,
+                            prop_id,
+                            offset,
+                            -back_world_dir,
+                            &[],
+                            &[(prop_id, offset)],
+                            |_| false,
+                        )
+                        .expect("cart rolls back toward its corner");
+                        assert_ne!(back_push.to, offset);
+                        moved_other_leg = true;
+                        break;
+                    }
+                    let Some(push) = cart_push_target(
+                        f,
+                        prop_id,
+                        offset,
+                        first_pusher_side,
+                        &[],
+                        &[(prop_id, offset)],
+                        |_| false,
+                    ) else {
+                        break;
+                    };
+                    if push.to == offset {
+                        break;
+                    }
+                    offset = push.to;
+                }
+                if moved_other_leg {
+                    crossed_any = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        crossed_any,
+        "at least one Blackvein Mine cart rolls around a corner"
+    );
+}
+
+#[test]
 fn variants_redraw_the_floors_behind_the_same_entrance() {
     let mut usable = 0;
     for def in entrances() {

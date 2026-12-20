@@ -2,16 +2,26 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import type { DungeonFloorLayout } from '../managers/dungeonManager'
 import {
+  dungeon_add_passability,
   dungeon_constants,
+  dungeon_floor_level_for_passability,
   dungeon_layout,
+  dungeon_passability_floor_cells,
+  dungeon_rebuild_floor,
+  dungeon_remove_passability,
   dungeon_set_layout_variants,
 } from '../wasm/onlinerpg_shared'
 import { initSharedWasm } from './ability.fixture'
 import {
+  buildFloorRailData,
   buildMineRailCurvesMesh,
+  cartRollDistance,
+  cartTrackArcS,
   findMineRailCorners,
+  locateCartOnTracks,
   railAlongX,
   sampleRailCorner,
+  sampleRailTrack,
 } from './dungeon-mine-rail'
 
 function mockRailTemplate(): THREE.Group {
@@ -190,5 +200,94 @@ describe('mine rail corner curves', () => {
     expect(box.max.y).toBeCloseTo(0.1, 4)
 
     geo.dispose()
+  })
+
+  it('samples multi-leg rail tracks continuously and matches WASM cart passability past corners', () => {
+    initSharedWasm()
+    const grid = dungeon_constants().grid
+    const floors = dungeon_layout('blackvein_mine') as DungeonFloorLayout[]
+    dungeon_add_passability('blackvein_mine', 0, 0, 0)
+    let verifiedCrossCorner = false
+
+    try {
+      for (const layout of floors) {
+        if (layout.depth < 6 || layout.depth > 15) continue
+        const { tracks } = buildFloorRailData(layout, grid)
+
+        for (const track of tracks) {
+          for (let i = 0; i < track.corners.length; i++) {
+            const tc = track.corners[i]
+            for (const seam of [tc.arcStart, tc.arcEnd]) {
+              const before = sampleRailTrack(track, seam - 1e-4)
+              const after = sampleRailTrack(track, seam + 1e-4)
+              expect(
+                Math.hypot(after.x - before.x, after.z - before.z)
+              ).toBeLessThan(1e-3)
+              expect(
+                Math.hypot(after.tx - before.tx, after.tz - before.tz)
+              ).toBeLessThan(1e-3)
+            }
+          }
+        }
+
+        for (let propId = 0; propId < layout.props.length; propId++) {
+          const prop = layout.props[propId]
+          if (prop.kind !== 'mine_rail_cart') continue
+          const ref = locateCartOnTracks(tracks, prop)
+          expect(ref).not.toBeNull()
+          if (!ref || ref.track.legs.length < 2) continue
+
+          const homeLeg = ref.track.stops[ref.homeIdx].legIdx
+          const otherIdx = ref.track.stops.findIndex(
+            (s) => s.legIdx !== homeLeg
+          )
+          if (otherIdx === -1) continue
+
+          const offset = (otherIdx - ref.homeIdx) * ref.sign
+          const targetStop = ref.track.stops[otherIdx]
+          const s = cartTrackArcS(ref, offset)
+          const pt = sampleRailTrack(ref.track, s)
+
+          expect(Math.abs(pt.tx) > Math.abs(pt.tz)).toBe(targetStop.alongX)
+          expect(pt.x).toBeCloseTo(
+            targetStop.x + (targetStop.alongX ? 1 : 0.5),
+            5
+          )
+          expect(pt.z).toBeCloseTo(
+            targetStop.z + (targetStop.alongX ? 0.5 : 1),
+            5
+          )
+          expect(
+            cartRollDistance(layout, grid, propId, 0, offset)
+          ).toBeGreaterThan(Math.abs(offset))
+
+          dungeon_rebuild_floor(
+            'blackvein_mine',
+            layout.depth,
+            new Uint32Array(),
+            new Uint32Array(),
+            Uint32Array.from([propId]),
+            Int32Array.from([offset])
+          )
+          const floorCells = dungeon_passability_floor_cells(
+            'blackvein_mine',
+            dungeon_floor_level_for_passability(-layout.depth)
+          ) as { cells: Uint8Array; originX: number; originZ: number } | null
+          expect(floorCells).not.toBeNull()
+          const c0 = targetStop.x + targetStop.z * grid
+          const c1 = targetStop.alongX
+            ? targetStop.x + 1 + targetStop.z * grid
+            : targetStop.x + (targetStop.z + 1) * grid
+          expect(floorCells!.cells[c0] & 0x0f).toBe(0x0f)
+          expect(floorCells!.cells[c1] & 0x0f).toBe(0x0f)
+          verifiedCrossCorner = true
+          break
+        }
+      }
+    } finally {
+      dungeon_remove_passability('blackvein_mine')
+    }
+
+    expect(verifiedCrossCorner).toBe(true)
   })
 })

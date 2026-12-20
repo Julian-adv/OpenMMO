@@ -18,6 +18,7 @@ import { monsterManager } from '../../managers/monsterManager'
 import { housingManager } from '../../managers/housingManager'
 import { playerVisualFloorLevel } from '../../stores/housingStore'
 import { cartRollSpeed, dungeonManager } from '../../managers/dungeonManager'
+import { cartRollDistance } from '../../utils/dungeon-mine-rail'
 import { setDoorState } from '../../stores/objectDoorStore'
 import { parseDoorId } from '../doorId'
 import { recordCartPush } from '../../stores/cartPushStore'
@@ -444,23 +445,29 @@ export const estateDungeonHandlers: HandlerMap = {
   },
   DungeonCartPushed(data) {
     recordCartPush(data.pusher_id)
-    const rolled = Math.abs(
-      data.offset - dungeonManager.cartOffset(data.depth, data.prop_id)
-    )
+    const oldOffset = dungeonManager.cartOffset(data.depth, data.prop_id)
     dungeonManager.setCartOffset(
       data.entrance_id,
       data.depth,
       data.prop_id,
       data.offset
     )
-    const impactMs = (rolled / cartRollSpeed()) * 1000
-    if (data.struck_monster)
+    if (data.struck_monster) {
+      const rolled = cartRollDistance(
+        dungeonManager.layoutAt(data.depth),
+        dungeonManager.consts.grid,
+        data.prop_id,
+        oldOffset,
+        data.offset
+      )
+      const impactMs = (rolled / cartRollSpeed()) * 1000
       monsterManager.handleStruck(
         data.struck_monster,
         data.pusher_id,
         data.damage,
         impactMs
       )
+    }
   },
   DungeonDiscoveries(data) {
     discoveredDungeonIds.set(new Set(data.entrance_ids as string[]))

@@ -27,6 +27,7 @@
 
 mod doors;
 mod gen;
+mod rail;
 mod registry;
 mod stairs;
 mod statues;
@@ -36,6 +37,11 @@ mod tests;
 pub use doors::{
     closed_door_segs, door_position, interior_doors, locked_door_ids, InteriorDoorSpec,
     ENTRANCE_DOOR_ID,
+};
+pub use rail::{
+    cart_push_target, cart_push_target_with_tracks, cart_rail_run, cart_track_ref, current_spec,
+    current_spec_with_tracks, rail_runs, rail_tracks, CartPush, CartTrackRef, RailRun, RailTrack,
+    TrackLeg,
 };
 pub use registry::{
     entrance, entrance_at, entrances, footprint_contains, DungeonEntranceDef, LayoutStyle,
@@ -415,152 +421,6 @@ pub const CART_ROLL_MAX_CELLS: i32 = 12;
 /// A pushed cart's average roll speed in m/s: clients speed it up from rest
 /// and stop it dead, and a struck player is hit when it arrives.
 pub const CART_ROLL_SPEED: f32 = 3.6;
-
-/// Joined rail pieces down one lane of a straight corridor stretch: cells
-/// `start..end` along the axis at `lane` across it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RailRun {
-    pub along_x: bool,
-    pub lane: i32,
-    pub start: i32,
-    pub end: i32,
-}
-
-impl RailRun {
-    pub fn len(&self) -> i32 {
-        self.end - self.start
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() <= 0
-    }
-
-    /// The lane cell `along` cells down the axis.
-    pub fn cell(&self, along: i32) -> (i32, i32) {
-        if self.along_x {
-            (along, self.lane)
-        } else {
-            (self.lane, along)
-        }
-    }
-
-    /// Whether the piece at `(x, z)` lies on this run.
-    fn holds(&self, along_x: bool, (x, z): (i32, i32)) -> bool {
-        let (along, across) = if along_x { (x, z) } else { (z, x) };
-        along_x == self.along_x && across == self.lane && (self.start..self.end).contains(&along)
-    }
-}
-
-/// Every straight run of rail pieces on `layout`.
-pub fn rail_runs(layout: &FloorLayout) -> Vec<RailRun> {
-    let mut pieces: Vec<(bool, i32, i32)> = layout
-        .props
-        .iter()
-        .filter(|p| p.kind == PropKind::MineRail)
-        .map(|p| {
-            if p.along_x() {
-                (true, p.z, p.x)
-            } else {
-                (false, p.x, p.z)
-            }
-        })
-        .collect();
-    pieces.sort_unstable();
-    let mut runs: Vec<RailRun> = Vec::new();
-    for (along_x, lane, along) in pieces {
-        match runs.last_mut() {
-            Some(r) if r.along_x == along_x && r.lane == lane && r.end == along => r.end += 2,
-            _ => runs.push(RailRun {
-                along_x,
-                lane,
-                start: along,
-                end: along + 2,
-            }),
-        }
-    }
-    runs
-}
-
-/// The run a rail cart sits on, from its unslid spec.
-pub fn cart_rail_run(layout: &FloorLayout, cart: &PropSpec) -> Option<RailRun> {
-    rail_runs(layout)
-        .into_iter()
-        .find(|r| r.holds(cart.along_x(), (cart.x, cart.z)))
-}
-
-/// What a push does to a rail cart: it rolls `rolled` cells to `to` cells
-/// from its spot and, when a body in its path stopped it, `struck` is that
-/// body's cell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CartPush {
-    pub to: i32,
-    pub rolled: u32,
-    pub struck: Option<(i32, i32)>,
-}
-
-/// A push from `pusher_side` (−1 behind the cart's low end, +1 past its high
-/// end) on rail cart `prop_id` now at `offset`: it rolls up to
-/// [`CART_ROLL_MAX_CELLS`] away from the pusher, stopping at the run's end, an
-/// unbroken solid prop, a monster spawn (a monster spawning there would be
-/// sealed in) or a body `occupied` reports, which it strikes. `None` when it
-/// neither moves nor strikes.
-pub fn cart_push_target(
-    layout: &FloorLayout,
-    prop_id: u32,
-    offset: i32,
-    pusher_side: i32,
-    broken: &[u32],
-    carts: &[(u32, i32)],
-    occupied: impl Fn((i32, i32)) -> bool,
-) -> Option<CartPush> {
-    let cart = layout.props.get(prop_id as usize)?;
-    if cart.kind != PropKind::MineRailCart {
-        return None;
-    }
-    let run = cart_rail_run(layout, cart)?;
-    let dir = -pusher_side.signum();
-    let solid = |cell: (i32, i32)| {
-        layout.spawns.iter().any(|s| (s.x, s.z) == cell)
-            || layout.props.iter().enumerate().any(|(i, p)| {
-                let i = i as u32;
-                i != prop_id
-                    && p.kind.is_solid()
-                    && !broken.contains(&i)
-                    && current_spec(p, i, carts).cells().any(|c| c == cell)
-            })
-    };
-    let mut at = offset;
-    let mut struck = None;
-    for _ in 0..CART_ROLL_MAX_CELLS {
-        let next = cart.slid(at + dir);
-        let lead = if cart.along_x() { next.x } else { next.z };
-        if lead < run.start || lead + 2 > run.end {
-            break;
-        }
-        // A body first: monsters often idle on their own spawn cell.
-        if let Some(cell) = next.cells().find(|&c| occupied(c)) {
-            struck = Some(cell);
-            break;
-        }
-        if next.cells().any(&solid) {
-            break;
-        }
-        at += dir;
-    }
-    (at != offset || struck.is_some()).then_some(CartPush {
-        to: at,
-        rolled: at.abs_diff(offset),
-        struck,
-    })
-}
-
-/// `prop` where it stands now: rail carts slid by their entry in `carts`.
-pub fn current_spec(prop: &PropSpec, prop_id: u32, carts: &[(u32, i32)]) -> PropSpec {
-    match carts.iter().find(|(id, _)| *id == prop_id) {
-        Some(&(_, offset)) => prop.slid(offset),
-        None => *prop,
-    }
-}
 
 /// Also sends [`PropSpec::size`] as `w`/`d`, so the client needs no copy of
 /// the footprints.
@@ -1514,9 +1374,17 @@ fn floor_passability_cells_inner(
     // landings, but those local rules can't guarantee global connectivity on
     // their own, so `roll_props` runs a reachability backstop (with each prop's
     // seal applied here) and rejects any prop that would close a route.
+    let tracks = carts
+        .iter()
+        .any(|&(_, o)| o != 0)
+        .then(|| rail_tracks(layout));
     for (i, p) in layout.props.iter().enumerate() {
         if p.kind.is_solid() && !broken.contains(&(i as u32)) {
-            for (x, z) in current_spec(p, i as u32, carts).cells() {
+            let spec = match tracks.as_deref() {
+                Some(t) => rail::current_spec_with_tracks(t, p, i as u32, carts),
+                None => *p,
+            };
+            for (x, z) in spec.cells() {
                 or_edge_bit(&mut cells, x, z, EDGE_ALL);
             }
         }

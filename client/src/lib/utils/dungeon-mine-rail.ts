@@ -22,16 +22,63 @@ export interface RailCurveSample {
   tz: number
 }
 
+interface MineRailTrackLeg {
+  alongX: boolean
+  lane: number
+  start: number
+  end: number
+  forwardDir: -1 | 1
+  arcStart: number
+  arcEnd: number
+}
+
+interface MineRailTrackCorner {
+  corner: MineRailCorner
+  xToZ: boolean
+  arcStart: number
+  arcEnd: number
+}
+
+interface MineRailTrackStop {
+  x: number
+  z: number
+  alongX: boolean
+  legIdx: number
+  arcS: number
+}
+
+export interface MineRailTrack {
+  legs: MineRailTrackLeg[]
+  corners: MineRailTrackCorner[]
+  stops: MineRailTrackStop[]
+  totalLen: number
+}
+
+export interface MineRailCartRef {
+  track: MineRailTrack
+  homeIdx: number
+  sign: -1 | 1
+}
+
 interface RailRun {
+  alongX: boolean
   lane: number
   start: number
   end: number
 }
 
+interface IndexedCorner {
+  xRunIdx: number
+  xEnd: 0 | 1
+  zRunIdx: number
+  zEnd: 0 | 1
+  corner: MineRailCorner
+}
+
 interface RunEndMatch {
   side: -1 | 1
   dist: number
-  endSlot: number
+  end: 0 | 1
 }
 
 interface SliceVertex {
@@ -53,6 +100,11 @@ interface RailBay {
   vertexCount: number
 }
 
+interface FloorRailData {
+  corners: MineRailCorner[]
+  tracks: MineRailTrack[]
+}
+
 const RAIL_LENGTH = 2.0
 const BAY_COUNT = 5
 const BAY_LENGTH = RAIL_LENGTH / BAY_COUNT
@@ -66,6 +118,7 @@ const BEVEL_LUT_STEPS = 64
 const EPS = 1e-5
 
 const bayCache = new WeakMap<THREE.BufferGeometry, RailBay[]>()
+const floorRailCache = new WeakMap<DungeonFloorLayout, FloorRailData>()
 const scratchSample: RailCurveSample = { x: 0, z: 0, tx: 0, tz: 0 }
 const scratchBevel = { x: 0, z: 0, dx: 0, dz: 0 }
 
@@ -110,12 +163,13 @@ function sampleUnitBevel(uArc: number, out = scratchBevel) {
 
   const h = BEVEL_HANDLE_RATIO
   const u = 1 - t
-  const [x, z] = evalUnitBevelPoint(t)
-  const dx = -3 * h * u * u - 6 * (1 - h) * u * t
-  const dz = 6 * (1 - h) * u * t + 3 * h * t * t
+  const u2 = u * u
+  const t2 = t * t
+  const dx = -3 * h * u2 - 6 * (1 - h) * u * t
+  const dz = 6 * (1 - h) * u * t + 3 * h * t2
   const len = Math.hypot(dx, dz) || 1
-  out.x = x
-  out.z = z
+  out.x = u2 * u + 3 * u2 * t * (1 - h)
+  out.z = 3 * u * t2 * (1 - h) + t2 * t
   out.dx = dx / len
   out.dz = dz / len
   return out
@@ -132,52 +186,53 @@ function pointToCellDistSq(
   return dx * dx + dz * dz
 }
 
-function collectRuns(layout: DungeonFloorLayout): {
-  xRuns: RailRun[]
-  zRuns: RailRun[]
-} {
-  const xPieces: { lane: number; along: number }[] = []
-  const zPieces: { lane: number; along: number }[] = []
+function collectRuns(layout: DungeonFloorLayout): RailRun[] {
+  const pieces: { alongX: boolean; lane: number; along: number }[] = []
   for (const p of layout.props) {
     if (p.kind !== 'mine_rail') continue
     if (railAlongX(p)) {
-      xPieces.push({ lane: p.z, along: p.x })
+      pieces.push({ alongX: true, lane: p.z, along: p.x })
     } else {
-      zPieces.push({ lane: p.x, along: p.z })
+      pieces.push({ alongX: false, lane: p.x, along: p.z })
     }
   }
-  const merge = (pieces: { lane: number; along: number }[]): RailRun[] => {
-    pieces.sort((a, b) => a.lane - b.lane || a.along - b.along)
-    const runs: RailRun[] = []
-    for (const p of pieces) {
-      const last = runs[runs.length - 1]
-      if (last && last.lane === p.lane && last.end === p.along) {
-        last.end += RAIL_LENGTH
-      } else {
-        runs.push({ lane: p.lane, start: p.along, end: p.along + RAIL_LENGTH })
-      }
+  // Matches Rust `(bool, i32, i32)` sort order: Z runs (false) before X runs (true).
+  pieces.sort(
+    (a, b) =>
+      Number(a.alongX) - Number(b.alongX) ||
+      a.lane - b.lane ||
+      a.along - b.along
+  )
+  const runs: RailRun[] = []
+  for (const p of pieces) {
+    const last = runs[runs.length - 1]
+    if (
+      last &&
+      last.alongX === p.alongX &&
+      last.lane === p.lane &&
+      last.end === p.along
+    ) {
+      last.end += RAIL_LENGTH
+    } else {
+      runs.push({
+        alongX: p.alongX,
+        lane: p.lane,
+        start: p.along,
+        end: p.along + RAIL_LENGTH,
+      })
     }
-    return runs
   }
-  return { xRuns: merge(xPieces), zRuns: merge(zPieces) }
+  return runs
 }
 
-function matchRunEnd(
-  run: RailRun,
-  runIdx: number,
-  axis: number
-): RunEndMatch | null {
+function matchRunEnd(run: RailRun, axis: number): RunEndMatch | null {
   if (run.end <= axis + 1) {
     const dist = axis + 0.5 - run.end
-    return dist <= MAX_CORNER_GAP
-      ? { side: -1, dist, endSlot: runIdx * 2 + 1 }
-      : null
+    return dist <= MAX_CORNER_GAP ? { side: -1, dist, end: 1 } : null
   }
   if (run.start >= axis) {
     const dist = run.start - (axis + 0.5)
-    return dist <= MAX_CORNER_GAP
-      ? { side: 1, dist, endSlot: runIdx * 2 }
-      : null
+    return dist <= MAX_CORNER_GAP ? { side: 1, dist, end: 0 } : null
   }
   return null
 }
@@ -252,12 +307,18 @@ function makeCorner(
   }
 }
 
-export function findMineRailCorners(
+function findIndexedCorners(
   layout: DungeonFloorLayout,
-  grid: number
-): MineRailCorner[] {
-  const { xRuns, zRuns } = collectRuns(layout)
-  if (xRuns.length === 0 || zRuns.length === 0) return []
+  grid: number,
+  runs: RailRun[]
+): IndexedCorner[] {
+  const xIndices: number[] = []
+  const zIndices: number[] = []
+  for (let i = 0; i < runs.length; i++) {
+    if (runs[i].alongX) xIndices.push(i)
+    else zIndices.push(i)
+  }
+  if (xIndices.length === 0 || zIndices.length === 0) return []
 
   const inRoom = (x: number, z: number) =>
     layout.rooms.some((r) => rectContains(r, x, z))
@@ -265,21 +326,20 @@ export function findMineRailCorners(
     x >= 0 && x < grid && z >= 0 && z < grid && layout.carved[x + z * grid]
   const isCorridor = (x: number, z: number) => isCarved(x, z) && !inRoom(x, z)
 
-  const corners: MineRailCorner[] = []
-  const usedXEnds = new Uint8Array(xRuns.length * 2)
-  const usedZEnds = new Uint8Array(zRuns.length * 2)
+  const usedEnd = new Uint8Array(runs.length * 2)
+  const corners: IndexedCorner[] = []
 
-  for (let xi = 0; xi < xRuns.length; xi++) {
-    const xr = xRuns[xi]
-    for (let zi = 0; zi < zRuns.length; zi++) {
-      const zr = zRuns[zi]
+  for (const xi of xIndices) {
+    const xr = runs[xi]
+    for (const zi of zIndices) {
+      const zr = runs[zi]
       const ix = zr.lane
       const iz = xr.lane
 
-      const xMatch = matchRunEnd(xr, xi, ix)
-      if (!xMatch || usedXEnds[xMatch.endSlot]) continue
-      const zMatch = matchRunEnd(zr, zi, iz)
-      if (!zMatch || usedZEnds[zMatch.endSlot]) continue
+      const xMatch = matchRunEnd(xr, ix)
+      if (!xMatch || usedEnd[xi * 2 + xMatch.end]) continue
+      const zMatch = matchRunEnd(zr, iz)
+      if (!zMatch || usedEnd[zi * 2 + zMatch.end]) continue
 
       const { side: xSide, dist: xDist } = xMatch
       const { side: zSide, dist: zDist } = zMatch
@@ -325,13 +385,221 @@ export function findMineRailCorners(
       }
       if (!chosen) continue
 
-      usedXEnds[xMatch.endSlot] = 1
-      usedZEnds[zMatch.endSlot] = 1
-      corners.push(chosen)
+      usedEnd[xi * 2 + xMatch.end] = 1
+      usedEnd[zi * 2 + zMatch.end] = 1
+      corners.push({
+        xRunIdx: xi,
+        xEnd: xMatch.end,
+        zRunIdx: zi,
+        zEnd: zMatch.end,
+        corner: chosen,
+      })
     }
   }
 
   return corners
+}
+
+export function buildFloorRailData(
+  layout: DungeonFloorLayout,
+  grid: number
+): FloorRailData {
+  const cached = floorRailCache.get(layout)
+  if (cached) return cached
+
+  const runs = collectRuns(layout)
+  if (runs.length === 0) {
+    const empty: FloorRailData = { corners: [], tracks: [] }
+    floorRailCache.set(layout, empty)
+    return empty
+  }
+  const indexed = findIndexedCorners(layout, grid, runs)
+  const corners = indexed.map((c) => c.corner)
+
+  interface AdjLink {
+    cornerIdx: number
+    nextRun: number
+    nextEntry: 0 | 1
+    xToZ: boolean
+  }
+  const adj: [AdjLink | null, AdjLink | null][] = runs.map(() => [null, null])
+  for (let ci = 0; ci < indexed.length; ci++) {
+    const c = indexed[ci]
+    adj[c.xRunIdx][c.xEnd] = {
+      cornerIdx: ci,
+      nextRun: c.zRunIdx,
+      nextEntry: c.zEnd,
+      xToZ: true,
+    }
+    adj[c.zRunIdx][c.zEnd] = {
+      cornerIdx: ci,
+      nextRun: c.xRunIdx,
+      nextEntry: c.xEnd,
+      xToZ: false,
+    }
+  }
+
+  const visited = new Uint8Array(runs.length)
+  const tracks: MineRailTrack[] = []
+
+  const buildChain = (startRun: number, entryEnd: 0 | 1): MineRailTrack => {
+    const legs: MineRailTrackLeg[] = []
+    const trackCorners: MineRailTrackCorner[] = []
+    const stops: MineRailTrackStop[] = []
+    let curRun = startRun
+    let curEntry: 0 | 1 = entryEnd
+    let arcCursor = 0
+
+    for (;;) {
+      visited[curRun] = 1
+      const run = runs[curRun]
+      const forwardDir: -1 | 1 = curEntry === 0 ? 1 : -1
+      const legIdx = legs.length
+      const runLen = run.end - run.start
+      const arcStart = arcCursor
+      const arcEnd = arcCursor + runLen
+      legs.push({
+        alongX: run.alongX,
+        lane: run.lane,
+        start: run.start,
+        end: run.end,
+        forwardDir,
+        arcStart,
+        arcEnd,
+      })
+
+      const stopCount = Math.max(0, runLen - 1)
+      for (let k = 0; k < stopCount; k++) {
+        const along = forwardDir === 1 ? run.start + k : run.end - 2 - k
+        stops.push({
+          x: run.alongX ? along : run.lane,
+          z: run.alongX ? run.lane : along,
+          alongX: run.alongX,
+          legIdx,
+          arcS: arcStart + 1 + k,
+        })
+      }
+      arcCursor = arcEnd
+
+      const exitEnd: 0 | 1 = curEntry === 0 ? 1 : 0
+      const link = adj[curRun][exitEnd]
+      if (!link || visited[link.nextRun]) break
+
+      const corner = corners[link.cornerIdx]
+      trackCorners.push({
+        corner,
+        xToZ: link.xToZ,
+        arcStart: arcCursor,
+        arcEnd: arcCursor + corner.totalLen,
+      })
+      arcCursor += corner.totalLen
+      curRun = link.nextRun
+      curEntry = link.nextEntry
+    }
+
+    return { legs, corners: trackCorners, stops, totalLen: arcCursor }
+  }
+
+  for (let start = 0; start < runs.length; start++) {
+    if (visited[start]) continue
+    const freeEnd: 0 | 1 | null =
+      adj[start][0] === null ? 0 : adj[start][1] === null ? 1 : null
+    if (freeEnd !== null) tracks.push(buildChain(start, freeEnd))
+  }
+  for (let start = 0; start < runs.length; start++) {
+    if (!visited[start]) tracks.push(buildChain(start, 0))
+  }
+
+  const data: FloorRailData = { corners, tracks }
+  floorRailCache.set(layout, data)
+  return data
+}
+
+export function findMineRailCorners(
+  layout: DungeonFloorLayout,
+  grid: number
+): MineRailCorner[] {
+  return buildFloorRailData(layout, grid).corners
+}
+
+export function locateCartOnTracks(
+  tracks: MineRailTrack[],
+  prop: { x: number; z: number; rotation: number }
+): MineRailCartRef | null {
+  const alongX = railAlongX(prop)
+  for (const track of tracks) {
+    const homeIdx = track.stops.findIndex(
+      (s) => s.x === prop.x && s.z === prop.z && s.alongX === alongX
+    )
+    if (homeIdx !== -1) {
+      const leg = track.legs[track.stops[homeIdx].legIdx]
+      return { track, homeIdx, sign: leg.forwardDir }
+    }
+  }
+  return null
+}
+
+export function cartTrackArcS(ref: MineRailCartRef, offset: number): number {
+  const idx = THREE.MathUtils.clamp(
+    ref.homeIdx + offset * ref.sign,
+    0,
+    ref.track.stops.length - 1
+  )
+  return ref.track.stops[idx].arcS
+}
+
+export function cartRollDistance(
+  layout: DungeonFloorLayout | null,
+  grid: number,
+  propId: number,
+  fromOffset: number,
+  toOffset: number
+): number {
+  const prop = layout?.props[propId]
+  if (layout && prop && prop.kind === 'mine_rail_cart') {
+    const ref = locateCartOnTracks(
+      buildFloorRailData(layout, grid).tracks,
+      prop
+    )
+    if (ref) {
+      return Math.abs(
+        cartTrackArcS(ref, toOffset) - cartTrackArcS(ref, fromOffset)
+      )
+    }
+  }
+  return Math.abs(toOffset - fromOffset)
+}
+
+export function sampleRailTrack(
+  track: MineRailTrack,
+  s: number,
+  out: RailCurveSample = { x: 0, z: 0, tx: 0, tz: 0 }
+): RailCurveSample {
+  const clamped = THREE.MathUtils.clamp(s, 0, track.totalLen)
+  for (let i = 0; i < track.legs.length; i++) {
+    const leg = track.legs[i]
+    if (clamped <= leg.arcEnd || i === track.legs.length - 1) {
+      const local = clamped - leg.arcStart
+      const along = leg.forwardDir === 1 ? leg.start + local : leg.end - local
+      out.x = leg.alongX ? along : leg.lane + 0.5
+      out.z = leg.alongX ? leg.lane + 0.5 : along
+      out.tx = leg.alongX ? leg.forwardDir : 0
+      out.tz = leg.alongX ? 0 : leg.forwardDir
+      return out
+    }
+    const tc = track.corners[i]
+    if (clamped <= tc.arcEnd) {
+      const local = clamped - tc.arcStart
+      if (tc.xToZ) {
+        return sampleRailCorner(tc.corner, local, out)
+      }
+      sampleRailCorner(tc.corner, tc.corner.totalLen - local, out)
+      out.tx = -out.tx
+      out.tz = -out.tz
+      return out
+    }
+  }
+  return out
 }
 
 export function sampleRailCorner(

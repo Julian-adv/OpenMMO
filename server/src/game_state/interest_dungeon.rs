@@ -1,6 +1,6 @@
 use onlinerpg_shared::door::DoorId;
 use onlinerpg_shared::dungeon::{
-    cart_rail_run, cell_center, door_position, interior_doors, FloorLayout, PropKind,
+    cart_track_ref, cell_center, door_position, interior_doors, rail_tracks, FloorLayout, PropKind,
 };
 use onlinerpg_shared::interest::{Bounds, Space, SubjectArea};
 use onlinerpg_shared::{Position, ServerMessage};
@@ -110,6 +110,7 @@ impl Interest {
             );
         }
         for layout in layouts {
+            let mut tracks = None;
             for (index, prop) in layout
                 .props
                 .iter()
@@ -131,20 +132,37 @@ impl Interest {
                     opened: false,
                     offset: 0,
                 };
-                // A cart is heard anywhere along the rail it slides on.
-                let run = (prop.kind == PropKind::MineRailCart)
-                    .then(|| cart_rail_run(layout, prop))
-                    .flatten();
-                let bounds = match run {
-                    Some(run) => Bounds::Segment(
-                        cell_center(entrance, depth, run.cell(run.start)),
-                        cell_center(entrance, depth, run.cell(run.end - 1)),
-                    ),
-                    None => Bounds::Point(cell_center(entrance, depth, (prop.x, prop.z))),
+                // A cart is heard anywhere along the connected track it slides on.
+                let areas = match (prop.kind == PropKind::MineRailCart)
+                    .then(|| {
+                        cart_track_ref(tracks.get_or_insert_with(|| rail_tracks(layout)), prop)
+                    })
+                    .flatten()
+                {
+                    Some(pos) => pos
+                        .track
+                        .legs
+                        .iter()
+                        .map(|leg| {
+                            area(
+                                id,
+                                depth,
+                                Bounds::Segment(
+                                    cell_center(entrance, depth, leg.run.cell(leg.run.start)),
+                                    cell_center(entrance, depth, leg.run.cell(leg.run.end - 1)),
+                                ),
+                            )
+                        })
+                        .collect(),
+                    None => vec![area(
+                        id,
+                        depth,
+                        Bounds::Point(cell_center(entrance, depth, (prop.x, prop.z))),
+                    )],
                 };
                 self.publish(
                     key,
-                    vec![area(id, depth, bounds)],
+                    areas,
                     vec![state.clone()],
                     vec![prop_gone(id, depth, prop_id)],
                     vec![state],
