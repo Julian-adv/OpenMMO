@@ -1,4 +1,5 @@
-import { get, writable } from 'svelte/store'
+import { writable } from 'svelte/store'
+import { SoundPool, type SoundVoice } from './soundPool'
 import { assetUrl } from '../utils/assetUrl'
 import {
   DEFAULT_MATERIAL_HIT_SOUND_URL,
@@ -159,14 +160,26 @@ function loadSfxVolume(): number {
   return DEFAULT_SFX_VOLUME
 }
 
-export const sfxVolume = writable<number>(loadSfxVolume())
-export const sfxMuted = writable<boolean>(
-  storage?.getItem(STORAGE_KEY_MUTED) === 'true'
-)
+let currentSfxVolume = loadSfxVolume()
+let currentSfxMuted = storage?.getItem(STORAGE_KEY_MUTED) === 'true'
+
+export const sfxVolume = writable<number>(currentSfxVolume)
+export const sfxMuted = writable<boolean>(currentSfxMuted)
 
 let volumeSaveTimer: ReturnType<typeof setTimeout> | undefined
 
+const pools = new Map<string, SoundPool>()
+const deferredPreloads = new Map<string, number>()
+
+// Multiplier applied on top of each sound's baseline volume so the Settings
+// SFX slider/mute scales all effects uniformly.
+export function getSfxMultiplier(): number {
+  return currentSfxMuted ? 0 : currentSfxVolume
+}
+
 sfxVolume.subscribe((v) => {
+  currentSfxVolume = v
+  syncPools()
   if (!storage) return
   clearTimeout(volumeSaveTimer)
   volumeSaveTimer = setTimeout(
@@ -176,23 +189,10 @@ sfxVolume.subscribe((v) => {
 })
 
 sfxMuted.subscribe((m) => {
+  currentSfxMuted = m
+  syncPools()
   storage?.setItem(STORAGE_KEY_MUTED, String(m))
 })
-
-// Multiplier applied on top of each sound's baseline volume so the Settings
-// SFX slider/mute scales all effects uniformly.
-export function getSfxMultiplier(): number {
-  return get(sfxMuted) ? 0 : get(sfxVolume)
-}
-
-interface AudioPool {
-  audios: HTMLAudioElement[]
-  index: number
-}
-
-// One pool per url, shared by every group. Playback volume is applied per
-// play, so a url two groups happen to share still sounds right in both.
-const pools = new Map<string, AudioPool>()
 
 function canUseAudio(): boolean {
   return typeof Audio !== 'undefined'
@@ -205,53 +205,44 @@ function createAudio(url: string, volume: number): HTMLAudioElement {
   return audio
 }
 
-function preloadAudioPool(url: string, volume: number, poolSize: number) {
+function preloadAudioPool(url: string, poolSize: number) {
   if (!canUseAudio() || pools.has(url)) return
-
-  const pool = {
-    audios: Array.from({ length: poolSize }, () => createAudio(url, volume)),
-    index: 0,
+  if (getSfxMultiplier() <= 0) {
+    deferredPreloads.set(
+      url,
+      Math.max(deferredPreloads.get(url) ?? 0, poolSize)
+    )
+    return
   }
+  pools.set(url, new SoundPool(url, poolSize))
+}
 
-  for (const audio of pool.audios) {
-    audio.load()
+function syncPools() {
+  if (!canUseAudio()) return
+  if (getSfxMultiplier() <= 0) {
+    for (const pool of pools.values()) pool.stopAll()
+    return
   }
-
-  pools.set(url, pool)
+  for (const [url, size] of deferredPreloads) preloadAudioPool(url, size)
+  deferredPreloads.clear()
 }
 
 function playAudioFromPool(
   url: string,
   volume: number,
   poolSize: number,
-  playbackRate = 1
+  playbackRate = 1,
+  loop = false
 ) {
-  preloadAudioPool(url, volume, poolSize)
-
-  const pool = pools.get(url)
-  if (!pool) return
-
-  const audio = pool.audios[pool.index]
-  pool.index = (pool.index + 1) % pool.audios.length
-
   const effectiveVolume = volume * getSfxMultiplier()
   if (effectiveVolume <= 0) return
-
-  try {
-    audio.currentTime = 0
-    audio.volume = effectiveVolume
-    audio.playbackRate = playbackRate
-    audio.preservesPitch = playbackRate === 1
-    audio.play().catch(() => {})
-    return audio
-  } catch {
-    // Browser audio policies can reject playback until the first user gesture.
-  }
+  preloadAudioPool(url, poolSize)
+  return pools.get(url)?.play(effectiveVolume, playbackRate, loop)
 }
 
 function preloadSounds(table: SoundTable) {
-  for (const { url, volume, pool } of Object.values(table)) {
-    preloadAudioPool(url, volume, pool)
+  for (const { url, pool } of Object.values(table)) {
+    preloadAudioPool(url, pool)
   }
 }
 
@@ -262,13 +253,13 @@ function playSound({ url, volume, pool }: SoundSpec, gain = 1) {
 
 export function preloadSwordHitSound() {
   for (const url of getAllMaterialHitSoundUrls()) {
-    preloadAudioPool(url, SWORD_HIT_VOLUME, SWORD_HIT_POOL_SIZE)
+    preloadAudioPool(url, SWORD_HIT_POOL_SIZE)
   }
 }
 
 export function preloadSwordMissSound() {
   for (const url of getAllMaterialMissSoundUrls()) {
-    preloadAudioPool(url, SWORD_MISS_VOLUME, SWORD_MISS_POOL_SIZE)
+    preloadAudioPool(url, SWORD_MISS_POOL_SIZE)
   }
 }
 
@@ -293,11 +284,7 @@ export function playSwordMissSound(
 export function preloadMonsterSounds() {
   for (const def of Object.values(monsterDefs)) {
     if (def.deathSound) {
-      preloadAudioPool(
-        def.deathSound,
-        MONSTER_DEATH_VOLUME,
-        MONSTER_DEATH_POOL_SIZE
-      )
+      preloadAudioPool(def.deathSound, MONSTER_DEATH_POOL_SIZE)
     }
     for (const url of [
       def.attackSound,
@@ -312,7 +299,7 @@ export function preloadMonsterSounds() {
 }
 
 export function preloadMonsterSound(url: string) {
-  preloadAudioPool(url, MONSTER_SOUND_VOLUME, MONSTER_SOUND_POOL_SIZE)
+  preloadAudioPool(url, MONSTER_SOUND_POOL_SIZE)
 }
 
 /** A monster's blow, skill, waking or crumbling; `delayMs` lines it up with
@@ -336,7 +323,7 @@ export function preloadPlayerHurtSounds() {
 
 // A cry already in the air wins: restarting it mid-breath reads as a stutter
 // rather than a second blow.
-let hurtVoice: HTMLAudioElement | undefined
+let hurtVoice: SoundVoice | undefined
 
 /** `delayMs` lines the cry up with the monster's impact frame. */
 export function playPlayerHurtSound(gender: Gender, delayMs = 0) {
@@ -346,7 +333,7 @@ export function playPlayerHurtSound(gender: Gender, delayMs = 0) {
     window.setTimeout(() => playPlayerHurtSound(gender), delayMs)
     return
   }
-  if (hurtVoice && !hurtVoice.paused && !hurtVoice.ended) return
+  if (hurtVoice?.playing) return
   hurtVoice = playAudioFromPool(spec.url, spec.volume, spec.pool)
 }
 
@@ -394,7 +381,7 @@ const distanceGain = (distance: number, range: number) =>
 
 function pauseSounds(specs: readonly SoundSpec[]) {
   for (const { url } of specs) {
-    for (const audio of pools.get(url)?.audios ?? []) audio.pause()
+    pools.get(url)?.stopAll()
   }
 }
 
@@ -421,14 +408,14 @@ export function playCartRollSound(seconds: number, distance: number) {
   const gain = distanceGain(distance, CART_SOUND_RANGE)
   if (gain <= 0 || getSfxMultiplier() <= 0 || !canUseAudio()) return
   const { roll, crash } = CART_SOUNDS
-  const rolling = playAudioFromPool(roll.url, roll.volume * gain, roll.pool)
-  if (rolling) {
-    rolling.loop = true
-    laterCartSound(seconds * 1000, () => {
-      rolling.loop = false
-      rolling.pause()
-    })
-  }
+  const rolling = playAudioFromPool(
+    roll.url,
+    roll.volume * gain,
+    roll.pool,
+    1,
+    true
+  )
+  if (rolling) laterCartSound(seconds * 1000, rolling.stop)
   laterCartSound(Math.max(0, seconds - CART_CRASH_LEAD_S) * 1000, () =>
     playAudioFromPool(crash.url, crash.volume * gain, crash.pool)
   )
@@ -446,8 +433,8 @@ export function stopDungeonDripSounds() {
 
 export function preloadFootstepSounds() {
   for (const takes of Object.values(FOOTSTEP_SOUNDS)) {
-    for (const { url, volume, pool } of takes) {
-      preloadAudioPool(url, volume, pool)
+    for (const { url, pool } of takes) {
+      preloadAudioPool(url, pool)
     }
   }
 }
@@ -473,7 +460,7 @@ export function preloadAbilitySounds() {
 export function playPrimalRoarSound(gender: Gender, delayMs = 0) {
   const spec = PRIMAL_ROAR_SOUNDS[gender]
   if (delayMs > 0) {
-    preloadAudioPool(spec.url, spec.volume, spec.pool)
+    if (getSfxMultiplier() > 0) preloadAudioPool(spec.url, spec.pool)
     window.setTimeout(() => playSound(spec), delayMs)
     return
   }

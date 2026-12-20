@@ -91,6 +91,14 @@ impl SearchExtent {
         self.floors[usize::from(floor / 64)] |= 1 << (floor % 64);
     }
 
+    pub fn cover(&mut self, x: f32, z: f32, floor: u8) {
+        let (x, z) = (x.floor() as i32, z.floor() as i32);
+        if self.floors == [0; 4] {
+            (self.min, self.max) = ((x, z), (x, z));
+        }
+        self.include(x, z, floor);
+    }
+
     pub fn has_floor(&self, floor: u8) -> bool {
         self.floors[usize::from(floor / 64)] & (1 << (floor % 64)) != 0
     }

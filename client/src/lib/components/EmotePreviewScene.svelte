@@ -25,6 +25,7 @@
     loadCharacterAnimationPack,
     disposeCharacterSkeletons,
   } from '../utils/characterModel'
+  import { restoreClosedGLBTextures } from '../utils/gltfCache'
   import { equippedArmor } from '../stores/inventoryStore'
   import type {
     CharacterAppearance,
@@ -101,6 +102,11 @@
           disposeCharacterSkeletons(root)
           return
         }
+        await restoreClosedGLBTextures(root)
+        if (cancelled) {
+          disposeCharacterSkeletons(root)
+          return
+        }
         for (const clip of getGltfAnimations(socialGltf)) {
           clipsByName.set(clip.name, clip)
         }
@@ -127,12 +133,23 @@
     }
   })
 
+  let restoringTextures = 0
+
   $effect(() => {
-    if (modelRoot) {
-      applyCharacterArmor(modelRoot, $equippedArmor, appearance).then(
-        invalidate
-      )
-      invalidate()
+    const root = modelRoot
+    if (!root) return
+    let cancelled = false
+    restoringTextures++
+    void applyCharacterArmor(root, $equippedArmor, appearance)
+      .then(() => (cancelled ? undefined : restoreClosedGLBTextures(root)))
+      .then(() => {
+        if (!cancelled) invalidate()
+      })
+      .finally(() => {
+        restoringTextures = Math.max(0, restoringTextures - 1)
+      })
+    return () => {
+      cancelled = true
     }
   })
 
@@ -166,7 +183,7 @@
   let pendingDelta = 0
   useTask(
     (delta) => {
-      if (!mixer || !currentAction || !anim) return
+      if (!mixer || !currentAction || !anim || restoringTextures > 0) return
       pendingDelta += delta
       if (!cadence.shouldRender(delta * 1000)) return
       mixer.update(Math.min(pendingDelta, 0.1))

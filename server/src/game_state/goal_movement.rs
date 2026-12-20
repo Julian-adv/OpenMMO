@@ -1,3 +1,4 @@
+use super::passability_snapshot::GeometryRead;
 use super::{passability, GameState};
 use crate::types::{Player, PlayerId, Position, ServerMessage};
 use onlinerpg_shared::messages::{MoveStatus, MoveWaypoint};
@@ -13,6 +14,7 @@ use tokio::time::Instant;
 
 const SEARCH_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_ROUTE_SAMPLES: usize = 1024;
+const MAX_STALE_SEARCHES: u8 = 2;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct MoveGoal {
@@ -421,6 +423,7 @@ impl GameState {
 
     async fn run_goal_search(&self, id: PlayerId) {
         let entry = self.goal_moves.entry(id);
+        let mut stale = (0, 0);
         loop {
             let deadline = {
                 let mut goals = entry.clone().lock_owned().await;
@@ -448,6 +451,9 @@ impl GameState {
                     return;
                 };
                 state.next_search = Instant::now() + SEARCH_INTERVAL;
+                if stale.0 != goal.request_id {
+                    stale = (goal.request_id, 0);
+                }
                 (goal, state.generation, player)
             };
             let height_revision = self.height_sampler.revision().await;
@@ -461,6 +467,12 @@ impl GameState {
             if state.generation != generation {
                 continue;
             }
+            let geometry_current = route.as_ref().is_ok_and(|(_, _, snapshot, read)| {
+                self.passability.is_current(snapshot)
+                    || read
+                        .as_ref()
+                        .is_some_and(|read| read.unchanged_in(&self.passability.read()))
+            });
             let players = self.players.read().await;
             let Some(current) = players.get(&id) else {
                 *goals = None;
@@ -478,8 +490,8 @@ impl GameState {
                 continue;
             }
             match route {
-                Ok((waypoints, termination, snapshot))
-                    if self.passability.is_current(&snapshot)
+                Ok((waypoints, termination, ..))
+                    if geometry_current
                         && height_revision == self.height_sampler.revision().await =>
                 {
                     let speed = move_speed(mult, goal.sprinting && sprint_allowed)
@@ -507,6 +519,10 @@ impl GameState {
                         height_revision,
                         sidesteps: 0,
                     });
+                }
+                Ok(_) if state.pending.is_none() && stale.1 < MAX_STALE_SEARCHES => {
+                    stale.1 += 1;
+                    state.pending = Some(goal);
                 }
                 result => {
                     let status = result.err().unwrap_or(MoveStatus::MapChanged);
@@ -571,6 +587,7 @@ impl GameState {
             Vec<MoveWaypoint>,
             PathTermination,
             std::sync::Weak<PassabilityCache>,
+            Option<GeometryRead>,
         ),
         MoveStatus,
     > {
@@ -604,7 +621,8 @@ impl GameState {
         let goal_floor =
             pathfinding::goal_floor_at(&snapshot, target.x, target.z, target.y, goal.y, floor);
         let goal_x = player.position.x + shortest_world_delta_x(player.position.x, target.x);
-        let snapshot = if (goal_x - target.x).abs() > 1.0 {
+        let shifted = (goal_x - target.x).abs() > 1.0;
+        let snapshot = if shifted {
             let mut shifted = (*snapshot).clone();
             for entry in shifted.values_mut() {
                 let center = (entry.min_x + entry.max_x) * 0.5;
@@ -618,7 +636,7 @@ impl GameState {
         } else {
             snapshot
         };
-        let mut path = self
+        let (mut path, read) = self
             .path_search
             .search(
                 snapshot,
@@ -636,13 +654,19 @@ impl GameState {
             )
             .await
             .map_err(|_| MoveStatus::Busy)?;
+        let read = (!shifted).then_some(read);
         if goal.stop_at_entrance {
             self.stop_route_at_entrance(player, &target, &mut path.waypoints)
                 .await;
         }
         if let Some(mount) = player.mount {
             let (waypoints, termination) = self.mount_route(player, &path.waypoints, mount).await;
-            return Ok((waypoints, termination.unwrap_or(path.termination), token));
+            return Ok((
+                waypoints,
+                termination.unwrap_or(path.termination),
+                token,
+                read,
+            ));
         }
         let mut waypoints = Vec::new();
         let mut previous = player.position;
@@ -667,7 +691,7 @@ impl GameState {
                 previous = position;
             }
         }
-        Ok((waypoints, path.termination, token))
+        Ok((waypoints, path.termination, token, read))
     }
 
     pub(super) async fn tick_goal_movement(&self) {

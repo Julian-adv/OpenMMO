@@ -1,22 +1,7 @@
-import { filterVegetationInstances } from './vegetation-instances'
-
-/**
- * Tree placement data: binary encode/decode and placement computation.
- *
- * Binary format v1:
- *   [u32 magic=0x54523031] [u32 tree1Count] [u32 tree2Count]
- *   [N × { u16 localX, u16 localZ, u8 rotation, u8 scale }]
- *   12-byte header + 6 bytes per instance.
- *   Altitude/Y is not stored; decode re-samples the tile heightmap.
- *
- * Rust source of truth for V1 constants:
- *   shared/src/tree_format.rs
- *
- * In-memory representation (TreePlacementData.buffer):
- *   [u32 tree1Count] [u32 tree2Count]
- *   [N × { f32 x, f32 y, f32 z, f32 rotation, f32 scale }]
- *   8-byte header + 20 bytes per instance.
- */
+import {
+  filterVegetationInstances,
+  FLOATS_PER_INSTANCE,
+} from './vegetation-instances'
 
 import { SHORT_GRASS_R_MIN, TALL_GRASS_R_MAX } from '../shaders/grass-material'
 import { TERRAIN_TILE_SIZE } from '../components/game-scene/terrain-utils'
@@ -30,8 +15,8 @@ import { createRng } from './simplex-noise'
 import type { TerrainHeightManager } from '../managers/terrainHeightManager'
 
 const CHANNELS = 4
-const FLOATS_PER_INSTANCE = 5 // x, y, z, rotation, scale
 
+// See shared/src/tree_format.rs. Decode samples Y from the heightmap.
 const V1_MAGIC = 0x54523031 // "TR01"
 const V1_HEADER_BYTES = 12 // magic + 2 × u32
 const V1_BYTES_PER_INSTANCE = 6 // u16 localX, u16 localZ, u8 rotation, u8 scale

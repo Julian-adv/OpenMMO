@@ -29,6 +29,15 @@ pub struct TopFamily {
     pub elders: Vec<String>,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FamilyMerger {
+    pub timestamp: i64,
+    pub absorbed: String,
+    /// The absorbing family's current or last name; `None` when unrecorded.
+    pub into: Option<String>,
+    pub into_active: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FamilyMetrics {
     pub until: i64,
@@ -39,15 +48,23 @@ pub struct FamilyMetrics {
     /// Oldest first, ending today.
     pub daily: Vec<FamilyDayCounts>,
     pub top: Vec<TopFamily>,
+    /// Newest first.
+    pub mergers: Vec<FamilyMerger>,
 }
 
+const MERGERS: usize = 100;
 const DAYS: i64 = 30;
 const TOP_FAMILIES: usize = 10;
 
 pub(super) async fn families(State(state): State<MetricsState>) -> Response {
     let until = unix_now();
     metrics_response(
-        auth_db(move || state.auth.family_metrics(until, DAYS, TOP_FAMILIES)).await,
+        auth_db(move || {
+            state
+                .auth
+                .family_metrics(until, DAYS, TOP_FAMILIES, MERGERS)
+        })
+        .await,
         "Families",
     )
 }
@@ -78,6 +95,7 @@ mod tests {
         assert_eq!(data.total, FamilyEventCounts::default());
         assert_eq!(data.daily.len(), 30);
         assert!(data.top.is_empty());
+        assert!(data.mergers.is_empty());
         assert!(data.collection_started_at <= data.until);
     }
 }

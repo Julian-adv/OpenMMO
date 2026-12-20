@@ -1139,7 +1139,7 @@ async fn family_metrics_count_foundings_mergers_and_dissolutions() {
         found(&game, &auth, &registrar, head, family).await;
         heads.push(id);
     }
-    let (_, _member_rx) = enter(&game, &auth, "MemberB", 0).await;
+    let (member_b, _member_rx) = enter(&game, &auth, "MemberB", 0).await;
     join(&game, &auth, "HeadB", "MemberB").await;
     let terms = FamilyMergeTerms {
         keep_name: MergeSide::Proposer,
@@ -1153,7 +1153,7 @@ async fn family_metrics_count_foundings_mergers_and_dissolutions() {
 
     let reopened = AuthService::new(path).unwrap();
     let now = crate::auth::unix_now();
-    let metrics = reopened.family_metrics(now, 7, 10).unwrap();
+    let metrics = reopened.family_metrics(now, 7, 10, 10).unwrap();
     assert_eq!((metrics.active, metrics.members), (1, 3));
     assert_eq!(
         metrics.total,
@@ -1172,11 +1172,11 @@ async fn family_metrics_count_foundings_mergers_and_dissolutions() {
     );
     assert!(metrics.daily[..6].iter().all(|d| d.counts.founded == 0));
     let later = reopened
-        .family_metrics(now + crate::metrics::DAY_SECONDS, 7, 10)
+        .family_metrics(now + crate::metrics::DAY_SECONDS, 7, 10, 10)
         .unwrap();
     assert_eq!(later.daily[5].counts, metrics.total);
     let past = reopened
-        .family_metrics(now + 8 * crate::metrics::DAY_SECONDS, 7, 10)
+        .family_metrics(now + 8 * crate::metrics::DAY_SECONDS, 7, 10, 10)
         .unwrap();
     assert_eq!(past.total, metrics.total);
     assert!(past.daily.iter().all(|d| d.counts.founded == 0));
@@ -1188,6 +1188,23 @@ async fn family_metrics_count_foundings_mergers_and_dissolutions() {
     assert_eq!(top.head.as_deref(), Some("HeadB"));
     assert_eq!(top.elders, ["HeadA"]);
     assert_eq!((top.members, top.estates), (3, 2));
+
+    let [merger] = metrics.mergers.as_slice() else {
+        panic!("one merger: {:?}", metrics.mergers);
+    };
+    assert_eq!(merger.absorbed, "Oakshield");
+    assert_eq!(merger.into.as_deref(), Some("Ironwood"));
+    assert!(merger.into_active);
+    for member in [heads[0], member_b] {
+        reopened
+            .remove_family_member(heads[1], member)
+            .unwrap()
+            .unwrap();
+    }
+    reopened.dissolve_family(heads[1]).unwrap().unwrap();
+    let after = reopened.family_metrics(now + 1, 7, 10, 10).unwrap();
+    assert_eq!(after.mergers[0].into.as_deref(), Some("Ironwood"));
+    assert!(!after.mergers[0].into_active);
 }
 
 #[tokio::test]

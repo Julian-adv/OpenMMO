@@ -91,6 +91,7 @@
   import { titleColor, titleName } from '../data/titleDefs'
   import { T, useThrelte } from '@threlte/core'
   import TextLabel from './TextLabel.svelte'
+  import Nameplate from './Nameplate.svelte'
   import ResourceBar, { RESOURCE_BAR_HEIGHT } from './ResourceBar.svelte'
   import type { Vector3 } from 'three'
   import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -157,7 +158,9 @@
     usesOwnClips,
     YSOLDE_CHARACTER_MODEL_PATH,
   } from '../utils/modelPaths'
-  import { loadGLB } from '../utils/gltfCache'
+  import { glbWarmupKey, loadGLB, retainGLB } from '../utils/gltfCache'
+  import { enableCharacterBodyMesh } from '../utils/characterBodyMesh'
+  import type { WebGPURenderer } from 'three/webgpu'
   import {
     disposeCharacterSkeletons,
     loadCharacterModel,
@@ -169,6 +172,7 @@
     MODULAR_SWORD_ATTACHMENT,
   } from '../utils/characterModel'
   import { warmupPipelines } from '../utils/pipelineWarmup'
+  import { yieldForModel } from '../utils/frameYield'
   import { getDaggerComboClip } from '../utils/daggerSkillAnimation'
   import { DaggerBladeTrail } from '../effects/dagger-blade-trail'
   import { DAGGER_SKILL } from '../data/daggerSkill'
@@ -275,6 +279,7 @@
   import { danceAnchors, danceBeatTime } from '../stores/danceBeatStore'
   import { characterNameplatesVisible } from '../stores/nameplateSettings'
   import { billboardScale, billboardZoomT } from '../utils/billboardScale'
+  import { playerHitHeight } from '../utils/worldText'
 
   interface Props {
     teleportHidden?: boolean
@@ -406,9 +411,12 @@
   const threlte = useThrelte()
   const { size } = threlte
 
-  async function loadWarmGLB(path: string): Promise<GLTF> {
-    const gltf = await loadGLB(path)
-    await warmupPipelines(threlte, `glb:${path}`, gltf.scene)
+  async function loadWarmGLB(
+    path: string,
+    options?: { leased?: boolean }
+  ): Promise<GLTF> {
+    const gltf = await loadGLB(path, options)
+    await warmupPipelines(threlte, glbWarmupKey(path), gltf.scene)
     return gltf
   }
   let animDebugInfo = $state('')
@@ -542,12 +550,20 @@
     if (!boating || !root) return
     let cancelled = false
     let boat: BoatMount | null = null
+    const releaseBoat = retainGLB(ROWBOAT_MODEL_PATH)
     // Load the seated pose before choosing the boat's first animation.
-    void Promise.all([loadGLB(ROWBOAT_MODEL_PATH), loadSocialAnimations()])
+    void Promise.all([
+      loadGLB(ROWBOAT_MODEL_PATH, { leased: true }),
+      loadSocialAnimations(),
+    ])
       .then(async ([gltf]) => {
         if (cancelled) return
         boat = new BoatMount(gltf)
-        await warmupPipelines(threlte, 'mount:rowboat', boat.root)
+        await warmupPipelines(
+          threlte,
+          glbWarmupKey(ROWBOAT_MODEL_PATH),
+          boat.root
+        )
         if (cancelled) return
         boatMount = boat
         rowingMotion = new RiderMotion(root)
@@ -557,6 +573,7 @@
       .catch((error) => console.error('Failed to load rowboat mount', error))
     return () => {
       cancelled = true
+      releaseBoat()
       rowingMotion?.restore()
       rowingMotion = null
       if (boat) disposeObjectTree(boat.root)
@@ -574,8 +591,9 @@
     if (!riding || !root) return
     let cancelled = false
     let mount: HorseMount | null = null
+    const releaseHorse = retainGLB(HORSE_MODEL_PATH)
     void Promise.all([
-      loadGLB(HORSE_MODEL_PATH),
+      loadGLB(HORSE_MODEL_PATH, { leased: true }),
       loadCharacterAnimationPack(modelPath, RIDING_ANIMATION_PATH),
     ])
       .then(async ([horse, rider]) => {
@@ -588,7 +606,11 @@
             )
         if (cancelled) return
         mount = new HorseMount(horse)
-        await warmupPipelines(threlte, 'mount:horse', mount.root)
+        await warmupPipelines(
+          threlte,
+          glbWarmupKey(HORSE_MODEL_PATH),
+          mount.root
+        )
         if (cancelled) return
         horseMount = mount
         riderMotion = new RiderMotion(root)
@@ -599,6 +621,7 @@
       .catch((error) => console.error('Failed to load horse mount', error))
     return () => {
       cancelled = true
+      releaseHorse()
       mount?.dispose()
       horseReins?.dispose()
       horseReins = null
@@ -632,14 +655,6 @@
       isHoveredPlayer ||
       (!isCurrentPlayer && remotePlayerId === undefined)
   )
-  let nameplateMounted = $state(false)
-  let petLabelMounted = $state(false)
-  $effect(() => {
-    if (showNameplate) nameplateMounted = true
-  })
-  $effect(() => {
-    if (pet && $characterNameplatesVisible) petLabelMounted = true
-  })
   const hasNametagContent = $derived(
     showNameplate ||
       isCurrentPlayer ||
@@ -777,6 +792,8 @@
     return weaponObject.getWorldPosition(bowScratch)
   }
 
+  let weaponLease: (() => void) | null = null
+
   function detachWeapon() {
     fishingReel?.dispose()
     fishingReel = null
@@ -789,9 +806,12 @@
     }
     weaponObject = null
     rodTipNode = null
+    weaponLease?.()
+    weaponLease = null
   }
 
   let offhandObject: THREE.Object3D | null = null
+  let offhandLease: (() => void) | null = null
   let torchTipNode: THREE.Object3D | null = null
 
   function attachOffhandModel(
@@ -823,6 +843,8 @@
     }
     offhandObject = null
     torchTipNode = null
+    offhandLease?.()
+    offhandLease = null
   }
 
   const visibleArmor = $derived(isCurrentPlayer ? $equippedArmor : gear?.armor)
@@ -1016,6 +1038,7 @@
     }
   })
   let weaponAttachGeneration = 0
+  let desiredWeaponItemId: string | null = null
 
   $effect(() => {
     const itemDefId = equippedMainHandItemId
@@ -1023,10 +1046,12 @@
     const root = modelRoot
     if (!root || !clonedScene) return
 
-    if (itemDefId === attachedWeaponItemId) return
+    if (itemDefId === desiredWeaponItemId) return
+    desiredWeaponItemId = itemDefId
 
     detachWeapon()
     attachedWeaponItemId = null
+    const gen = ++weaponAttachGeneration
 
     if (!itemDefId) return
 
@@ -1035,14 +1060,24 @@
     const itemDef = getItemDef(itemDefId)
     if (!itemDef?.worldModel) return
 
-    const gen = ++weaponAttachGeneration
     const weaponModelPath = getWeaponModelPath(itemDef.worldModel)
-    loadWarmGLB(weaponModelPath).then((gltf) => {
-      if (gen !== weaponAttachGeneration || !clonedScene) return
+    const release = retainGLB(weaponModelPath)
+    loadWarmGLB(weaponModelPath, { leased: true }).then(
+      (gltf) => {
+        if (gen !== weaponAttachGeneration || !clonedScene) {
+          release()
+          return
+        }
 
-      attachWeaponModel(gltf.scene, clonedScene, itemDefId)
-      attachedWeaponItemId = itemDefId
-    })
+        weaponLease = release
+        attachWeaponModel(gltf.scene, clonedScene, itemDefId)
+        attachedWeaponItemId = itemDefId
+      },
+      () => {
+        release()
+        if (gen === weaponAttachGeneration) desiredWeaponItemId = null
+      }
+    )
   })
 
   // Local equipment comes from inventory; remote players' from the server.
@@ -1056,6 +1091,7 @@
   })
 
   let attachedOffhandItemId: string | null = null
+  let desiredOffhandItemId: string | null = null
   let offhandAttachGeneration = 0
 
   $effect(() => {
@@ -1063,11 +1099,13 @@
     const root = modelRoot
     if (!root || !clonedScene) return
 
-    if (itemDefId === attachedOffhandItemId) return
+    if (itemDefId === desiredOffhandItemId) return
+    desiredOffhandItemId = itemDefId
 
     detachOffhand()
     detachTorchFire()
     attachedOffhandItemId = null
+    const gen = ++offhandAttachGeneration
     replayForOffhand()
 
     if (!itemDefId) return
@@ -1075,20 +1113,34 @@
     const worldModel = getItemDef(itemDefId)?.worldModel
     if (!worldModel) return
 
-    const gen = ++offhandAttachGeneration
     const offhandModelPath = getWeaponModelPath(worldModel)
-    loadWarmGLB(offhandModelPath).then(async (gltf) => {
-      if (gen !== offhandAttachGeneration || !clonedScene) return
+    const release = retainGLB(offhandModelPath)
+    loadWarmGLB(offhandModelPath, { leased: true }).then(
+      async (gltf) => {
+        if (gen !== offhandAttachGeneration || !clonedScene) {
+          release()
+          return
+        }
+        if (!attachOffhandModel(gltf.scene, clonedScene, worldModel)) {
+          release()
+          desiredOffhandItemId = null
+          return
+        }
 
-      attachOffhandModel(gltf.scene, clonedScene, worldModel)
-      attachedOffhandItemId = itemDefId
-      if (isTorchItemDefId(itemDefId)) {
-        attachTorchFire()
-        await loadOffhandAnimations()
-        if (gen !== offhandAttachGeneration) return
-        replayForOffhand()
+        offhandLease = release
+        attachedOffhandItemId = itemDefId
+        if (isTorchItemDefId(itemDefId)) {
+          attachTorchFire()
+          await loadOffhandAnimations().catch(() => {})
+          if (gen !== offhandAttachGeneration) return
+          replayForOffhand()
+        }
+      },
+      () => {
+        release()
+        if (gen === offhandAttachGeneration) desiredOffhandItemId = null
       }
-    })
+    )
   })
 
   /** Only idle and movement clips have torch variants; restarting anything
@@ -1218,12 +1270,16 @@
   let musicPropAttached = false
   let musicPropGeneration = 0
 
+  let musicPropLease: (() => void) | null = null
+
   function detachMusicProp() {
     if (musicPropObject) {
       musicPropObject.removeFromParent()
       disposeObjectTree(musicPropObject)
     }
     musicPropObject = null
+    musicPropLease?.()
+    musicPropLease = null
   }
 
   $effect(() => {
@@ -1243,14 +1299,27 @@
 
     const itemDef = getItemDef(MANDOLIN_ITEM_DEF_ID)
     if (!itemDef?.worldModel) return
-    loadWarmGLB(getWeaponModelPath(itemDef.worldModel)).then((gltf) => {
-      if (gen !== musicPropGeneration || !clonedScene) return
-      const rightHandBone = findBoneByName(clonedScene, 'RightHand')
-      if (!rightHandBone) return
-      musicPropObject = gltf.scene.clone()
-      poseMusicProp(musicPropObject)
-      rightHandBone.add(musicPropObject)
-    })
+    const propPath = getWeaponModelPath(itemDef.worldModel)
+    const release = retainGLB(propPath)
+    loadWarmGLB(propPath, { leased: true })
+      .then((gltf) => {
+        if (gen !== musicPropGeneration || !clonedScene) {
+          release()
+          return
+        }
+        const rightHandBone = findBoneByName(clonedScene, 'RightHand')
+        if (!rightHandBone) {
+          release()
+          return
+        }
+        musicPropLease = release
+        musicPropObject = gltf.scene.clone()
+        poseMusicProp(musicPropObject)
+        rightHandBone.add(musicPropObject)
+      })
+      .catch(() => {
+        release()
+      })
   })
 
   $effect(() => {
@@ -1258,8 +1327,9 @@
     if (!root || modelPath !== YSOLDE_CHARACTER_MODEL_PATH) return
     let cancelled = false
     let prop: THREE.Object3D | undefined
+    const releaseTool = retainGLB(EXCAVATION_TOOL_PATH)
     void Promise.all([
-      loadWarmGLB(EXCAVATION_TOOL_PATH),
+      loadWarmGLB(EXCAVATION_TOOL_PATH, { leased: true }),
       loadGLB(EXCAVATION_CLIP_PATH),
     ])
       .then(([gltf, pack]) => {
@@ -1283,6 +1353,7 @@
       )
     return () => {
       cancelled = true
+      releaseTool()
       if (prop) {
         prop.removeFromParent()
         disposeObjectTree(prop)
@@ -1817,6 +1888,7 @@
   }
 
   async function setupRealAnimation() {
+    if (!destroyed && remotePlayerId !== undefined) await yieldForModel()
     const activeGltf = activeGltfData
     if (activeGltf && !destroyed && !mixer && !modelRoot) {
       console.log('Setting up real animation system')
@@ -1830,6 +1902,10 @@
         createCharacterModelRoot(activeGltf.scene)
 
       const initialArmorKey = armorAppearanceKey(visibleArmor, appearance)
+      enableCharacterBodyMesh(
+        newModelRoot,
+        threlte.renderer as unknown as WebGPURenderer
+      )
       await applyCharacterArmor(newModelRoot, visibleArmor, appearance)
       if (destroyed) {
         disposeCharacterSkeletons(newModelRoot)
@@ -2009,6 +2085,9 @@
     // Cleanup on unmount
     return () => {
       destroyed = true
+      detachWeapon()
+      detachOffhand()
+      detachMusicProp()
       dropWarHorn()
       daggerTrail?.dispose()
       daggerTrail = undefined
@@ -2026,7 +2105,9 @@
       clonedScene = null
       effectAnchors = null
       attachedWeaponItemId = null
+      desiredWeaponItemId = null
       attachedOffhandItemId = null
+      desiredOffhandItemId = null
       musicPropObject = null
       musicPropAttached = false
       detachTorchFire()
@@ -2095,34 +2176,47 @@
   }
 
   let warHornProp: THREE.Object3D | null = null
+  let warHornLease: (() => void) | null = null
 
   function dropWarHorn() {
-    if (!warHornProp) return
-    warHornProp.removeFromParent()
-    disposeObjectTree(warHornProp)
-    warHornProp = null
+    if (warHornProp) {
+      warHornProp.removeFromParent()
+      disposeObjectTree(warHornProp)
+      warHornProp = null
+    }
+    warHornLease?.()
+    warHornLease = null
   }
 
   /** Blow the horn in the right hand; it sounds at `gain` at the lips. */
   export async function playWarHorn(gain: number) {
     const root = modelRoot
     if (!root) return
+    const release = retainGLB(WAR_HORN_MODEL)
     try {
       const [clips, { scene }] = await Promise.all([
         loadWeaponAnimations(modelPath, root, { pack: WAR_HORN_PACK }),
-        loadWarmGLB(WAR_HORN_MODEL),
+        loadWarmGLB(WAR_HORN_MODEL, { leased: true }),
       ])
-      if (destroyed || modelRoot !== root) return
+      if (destroyed || modelRoot !== root) {
+        release()
+        return
+      }
       warHornClip = clips.get(WAR_HORN_CLIP)
       const hand = root.getObjectByName('RightHand')
-      if (!warHornClip || !hand) return
+      if (!warHornClip || !hand) {
+        release()
+        return
+      }
       dropWarHorn()
+      warHornLease = release
       warHornProp = scene.clone()
       poseMainHandProp(warHornProp, 'war_horn_1', undefined, modelPath)
       hand.add(warHornProp)
       warHornAt = Date.now()
       playPropSound('warHorn', WAR_HORN_RAISE_SECONDS * 1000, gain)
     } catch (error) {
+      release()
       console.error('Failed to blow the war horn', error)
     }
   }
@@ -2233,10 +2327,8 @@
     if (onScreen && petCompanion && !petCompanion.crow)
       petCompanion.alignToGround(petGroundY)
     if (petLabel && petCompanion && camera) {
-      const petLabelVisible =
-        $characterNameplatesVisible && petCompanion.root.visible
-      petLabel.visible = petLabelVisible
-      if (petLabelVisible) {
+      petLabel.visible = petCompanion.root.visible
+      if (petLabel.visible) {
         petLabel.position.copy(petCompanion.root.position)
         petLabel.position.y +=
           petCompanion.height + 0.19 + (petCompanion.crow?.elevation ?? 0)
@@ -2245,7 +2337,6 @@
           petLabel.position.x += 0.42 * Math.cos(yaw)
           petLabel.position.z -= 0.42 * Math.sin(yaw)
         }
-        petLabel.quaternion.copy(camera.quaternion)
       }
     }
     if (boatWater && camera) {
@@ -2393,7 +2484,16 @@
         position.z,
         camera,
         { damage: lastDamageInfo, regen: lastRegenInfo, gold: lastGoldInfo },
-        nametagHeight + 0.04
+        nametagHeight + 0.04,
+        showNameplate && lastDamageInfo?.hit
+          ? playerHitHeight(
+              camera,
+              size.current.height,
+              nametagHeight,
+              isCurrentPlayer ? LOCAL_NAMETAG_OFFSET_PX : 0,
+              !!title
+            )
+          : undefined
       )
     }
 
@@ -2599,20 +2699,19 @@
 <T.Group visible={!teleportHidden}>
   {#if petCompanion}
     <T is={petCompanion.root} />
-    {#if pet && petLabelMounted}
+    {#if pet && $characterNameplatesVisible}
       {@const hunger = isCurrentPlayer && petHungerKey(pet)}
-      <T.Group bind:ref={petLabel} visible={$characterNameplatesVisible}>
-        <TextLabel
-          text={pet.name}
-          suffix={hunger ? $t(hunger) : null}
-          suffixColor={pet.satiety === 0 ? '#ff7369' : '#ffcd7e'}
-          fontSize={0.17}
-          color="#ffe4a3"
-          outlineColor="#16110b"
-          outlineWidth={6}
-          anchorX="center"
-          anchorY="middle"
-        />
+      <T.Group bind:ref={petLabel}>
+        {#if petLabel}
+          <Nameplate
+            anchor={petLabel}
+            kind="pet"
+            text={pet.name}
+            suffix={hunger ? $t(hunger) : null}
+            suffixColor={pet.satiety === 0 ? '#ff7369' : '#ffcd7e'}
+            color="#ffe4a3"
+          />
+        {/if}
       </T.Group>
     {/if}
   {/if}
@@ -2678,35 +2777,17 @@
 
   <!-- Name tag (separate from character to avoid rotation inheritance) -->
   <T.Group bind:ref={nametagGroup} renderOrder={nametagRenderOrder}>
-    {#if nameplateMounted}
-      <T.Group visible={showNameplate}>
-        {#if title}
-          <TextLabel
-            text={$titleName(title)}
-            fontSize={0.19}
-            color={titleColor(title)}
-            outlineColor="#000000"
-            outlineWidth={7}
-            anchorX="center"
-            anchorY="middle"
-            position={[0, isCurrentPlayer ? 0.26 : 0.3, 0]}
-            depthTest={!nametagOnTop}
-          />
-        {/if}
-        <TextLabel
-          text={name}
-          suffix={family ?? (rank ? $t(`rank.${rank}` as MessageKey) : null)}
-          suffixColor={isCurrentPlayer ? '#56bfc4' : '#cdeec4'}
-          position={[0, isCurrentPlayer ? -0.04 : 0, 0]}
-          fontSize={0.3}
-          color={isCurrentPlayer ? '#4299e1' : '#ffffff'}
-          outlineColor="#000000"
-          outlineWidth={7}
-          anchorX="center"
-          anchorY="middle"
-          depthTest={!nametagOnTop}
-        />
-      </T.Group>
+    {#if nametagGroup && showNameplate && name}
+      <Nameplate
+        anchor={nametagGroup}
+        text={name}
+        local={isCurrentPlayer}
+        title={title ? $titleName(title) : undefined}
+        titleColor={title ? titleColor(title) : undefined}
+        suffix={family ?? (rank ? $t(`rank.${rank}` as MessageKey) : null)}
+        suffixColor={isCurrentPlayer ? '#56bfc4' : '#cdeec4'}
+        color={isCurrentPlayer ? '#4299e1' : '#ffffff'}
+      />
     {/if}
 
     {#if isCurrentPlayer}

@@ -40,6 +40,7 @@ pub use query::{
 };
 pub use smooth::{
     find_and_smooth_path, find_and_smooth_path_avoiding, find_and_smooth_path_avoiding_with_budget,
+    find_and_smooth_path_avoiding_with_extent,
 };
 
 use std::collections::HashMap;

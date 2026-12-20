@@ -32,7 +32,7 @@ mod pets;
 mod rare_drops;
 
 pub use dungeon_population::{DungeonBandCount, DungeonFloorCount, DungeonPopulationSample};
-pub use families::{FamilyDayCounts, FamilyEventCounts, FamilyMetrics, TopFamily};
+pub use families::{FamilyDayCounts, FamilyEventCounts, FamilyMerger, FamilyMetrics, TopFamily};
 pub use field_raids::{
     outcome_from_key, outcome_key, FieldRaidEvent, FieldRaidRaider, FieldRaidRecord, FieldRaidTally,
 };

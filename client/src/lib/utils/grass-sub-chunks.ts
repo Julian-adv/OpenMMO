@@ -1,9 +1,5 @@
-/**
- * Sub-chunk partitioning and tile-range utilities for the grass system.
- * Extracted from GameSceneGrassLayer so the logic is unit-testable.
- */
-
 import { TERRAIN_TILE_SIZE } from '../components/game-scene/terrain-utils'
+import { FLOATS_PER_INSTANCE } from './vegetation-instances'
 
 export const SUB_CHUNK_SIZE = 32
 
@@ -39,25 +35,29 @@ export function isKeyInTileRange(key: string, range: SubChunkRange): boolean {
   )
 }
 
-/**
- * Partition raw grass instance data (Float32Array of [x, y, z, rot, scale] × N)
- * into sub-chunk keys based on world XZ position.
- * Returns a Map from "scx,scz" → array of instance indices.
- */
+/** Group instance indices by world sub-chunk. */
 export function partitionKeysFromRawData(
   rawData: Float32Array,
   subChunkSize = SUB_CHUNK_SIZE
 ): Map<string, number[]> {
-  const count = rawData.length / 5
+  const count = rawData.length / FLOATS_PER_INSTANCE
   const groups = new Map<string, number[]>()
+  let previousX = NaN
+  let previousZ = NaN
+  let list: number[] | undefined
   for (let i = 0; i < count; i++) {
-    const x = rawData[i * 5]
-    const z = rawData[i * 5 + 2]
-    const key = `${Math.floor(x / subChunkSize)},${Math.floor(z / subChunkSize)}`
-    let list = groups.get(key)
-    if (!list) {
-      list = []
-      groups.set(key, list)
+    const base = i * FLOATS_PER_INSTANCE
+    const x = Math.floor(rawData[base] / subChunkSize)
+    const z = Math.floor(rawData[base + 2] / subChunkSize)
+    if (!list || x !== previousX || z !== previousZ) {
+      previousX = x
+      previousZ = z
+      const key = `${x},${z}`
+      list = groups.get(key)
+      if (!list) {
+        list = []
+        groups.set(key, list)
+      }
     }
     list.push(i)
   }

@@ -14,6 +14,7 @@
   } from '../utils/characterSelectLayout'
   import { loadSplatLayers } from '../utils/splatLayerLoader'
   import { loadGLB } from '../utils/gltfCache'
+  import { enableShadowCasterLayer } from '../utils/pointShadow'
   import { getWeaponModelPath } from '../utils/modelPaths'
 
   // Keep rotation drags from selecting or starting a character.
@@ -103,6 +104,7 @@
   const spotlightTarget = new THREE.Object3D()
   const keyLight = new THREE.SpotLight('#ffffff', 9.0, 14, 0.34, 0.22, 1.2)
   keyLight.castShadow = true
+  enableShadowCasterLayer(keyLight)
   keyLight.shadow.mapSize.set(2048, 2048)
   keyLight.shadow.camera.near = 0.5
   keyLight.shadow.camera.far = 18
@@ -304,6 +306,7 @@
   position={[5, 8, 5]}
   intensity={KEY_LIGHT_INTENSITY}
   castShadow
+  oncreate={enableShadowCasterLayer}
   shadow.camera.left={-8}
   shadow.camera.right={8}
   shadow.camera.top={8}

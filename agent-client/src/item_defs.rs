@@ -170,6 +170,39 @@ fn dish_ids() -> &'static [&'static str] {
     })
 }
 
+/// A meal buff's subject and what it gives, by debuff id.
+pub fn meal_buff(debuff: &str) -> Option<(&'static str, &'static str)> {
+    Some(match debuff {
+        "meal_insight" => ("Sage's Insight gives", "5% more XP from kills"),
+        "meal_hunt" => ("Hunter's Roast gives", "+1 weapon damage"),
+        "meal_guard" => ("Ironpot Stew gives", "+1 guard"),
+        "meal_swift" => ("Swiftfoot Curry gives", "+10% movement speed"),
+        "meal_fervor" => ("Firepepper Skewers give", "+10% attack speed"),
+        "meal_depth" => ("Moonberry Tart gives", "+20% max mana"),
+        "meal_flow" => (
+            "Honey Herb Porridge gives",
+            "+50% natural mana regeneration",
+        ),
+        _ => return None,
+    })
+}
+
+/// The inn specials with what each one gives.
+pub fn specials_menu() -> String {
+    dish_ids()
+        .iter()
+        .filter(|id| onlinerpg_shared::meal::is_inn_special(id))
+        .map(|id| {
+            let effect = get(id)
+                .and_then(|d| d.use_debuff.as_deref())
+                .and_then(meal_buff)
+                .map_or(String::new(), |(_, effect)| format!(" ({effect})"));
+            format!("{id}{effect}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 pub fn menu_line() -> String {
     dish_ids().join(", ")
 }

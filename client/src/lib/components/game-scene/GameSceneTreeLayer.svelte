@@ -8,17 +8,19 @@
     getTreeInstanceData,
     type TreePlacementData,
   } from '../../utils/tree-data'
+  import { FLOATS_PER_INSTANCE } from '../../utils/vegetation-instances'
   import { loadGLB } from '../../utils/gltfCache'
   import { snowyStandardMaterial } from '../../shaders/snow-cover-nodes'
   import { leafSeason } from '../../shaders/foliage-season-nodes'
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity'
+  import { SvelteSet } from 'svelte/reactivity'
+  import type { Position } from '../../utils/movementUtils'
   import { viewRayRun } from '../../utils/iso-occlusion'
-  import { viewRay } from '../../utils/camera-view'
+  import { treeInView } from './tree-visibility'
 
   interface Props {
     terrainTiles: TerrainTile[]
     treeDataManager: TerrainTreeDataManager | null
-    playerPosition: { x: number; y: number; z: number } | null
+    playerPosition: Position | null
     maxInstances?: number
     treeCastsShadow?: boolean
   }
@@ -37,12 +39,6 @@
     return treeGroup
   }
 
-  // ── Constants ──────────────────────────────────────────
-  function getMaxInstances(): number {
-    return Math.max(1, Math.floor(maxInstances))
-  }
-
-  // ── Global meshes: one InstancedMesh per tree-type × sub-mesh ──
   interface GlobalSlot {
     mesh: THREE.InstancedMesh
     /** Semi-transparent mesh shown when tree occludes the player. */
@@ -63,6 +59,8 @@
   }
 
   const globalSlots: GlobalSlot[] = []
+  const treeTypes = ['tree1', 'tree2'] as const
+  const treeRadius = treeTypes.map(() => 0)
   let modelsReady = false
   let modelsLoadPromise: Promise<boolean> | null = null
 
@@ -79,13 +77,13 @@
 
     modelsLoadPromise = (async () => {
       try {
-        const [gltf1, gltf2] = await Promise.all([
+        const models = await Promise.all([
           loadGLB('/models/vegetation/tree.glb'),
           loadGLB('/models/vegetation/tree2.glb'),
         ])
 
-        for (let t = 0; t < 2; t++) {
-          const scene = t === 0 ? gltf1.scene : gltf2.scene
+        const capacity = Math.max(1, Math.floor(maxInstances))
+        for (const [t, { scene }] of models.entries()) {
           scene.updateMatrixWorld(true)
           const sceneInv = new THREE.Matrix4().copy(scene.matrixWorld).invert()
 
@@ -96,13 +94,18 @@
               Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
             ) as THREE.MeshStandardMaterial
 
-            // Bake sub-mesh local transform into geometry so instanceMatrix
-            // only needs instance position/rotation/scale
+            // Bake local transforms once per mesh.
             const localMatrix = new THREE.Matrix4()
               .copy(mesh.matrixWorld)
               .premultiply(sceneInv)
             const geo = mesh.geometry.clone()
             geo.applyMatrix4(localMatrix)
+            geo.computeBoundingSphere()
+            const bounds = geo.boundingSphere!
+            treeRadius[t] = Math.max(
+              treeRadius[t],
+              bounds.center.length() + bounds.radius
+            )
 
             // GLB meshes: "Tw"/"Tw.001" = trunk, "Fronds"/"Fronds.001" = leaves
             const isTrunk = mesh.name.startsWith('Tw')
@@ -112,7 +115,7 @@
             )
             if (isTrunk) mat.side = THREE.FrontSide
 
-            const im = new THREE.InstancedMesh(geo, mat, getMaxInstances())
+            const im = new THREE.InstancedMesh(geo, mat, capacity)
             im.castShadow = treeCastsShadow
             im.receiveShadow = true
 
@@ -122,11 +125,7 @@
             ghostMat.depthWrite = false
             ghostMat.opacity = GHOST_OPACITY
             ghostMat.alphaTest = 0
-            const ghostIm = new THREE.InstancedMesh(
-              geo,
-              ghostMat,
-              getMaxInstances()
-            )
+            const ghostIm = new THREE.InstancedMesh(geo, ghostMat, capacity)
             ghostIm.castShadow = false
             ghostIm.receiveShadow = true
 
@@ -159,281 +158,134 @@
     return modelsLoadPromise
   }
 
-  // ── Tree occlusion ─────────────────────────────────────
   // Approximate bounds at scale 1.0 per tree type [tree1, tree2]
   const TREE_OCCLUDE_HEIGHT: [number, number] = [2.9, 3.4]
   const TREE_OCCLUDE_HALF_W: [number, number] = [0.8, 1.1]
 
-  /** Per-tree occlusion bits for frame-to-frame change detection. */
-  let occBits = new Uint8Array(256)
-  let occBitsLen = 0
-  let lastOccPx = NaN
-  let lastOccPy = NaN
-  let lastOccPz = NaN
-  let lastOccVx = NaN
-  let lastOccVz = NaN
-
-  function treeOccludesPlayer(
-    tx: number,
-    ty: number,
-    tz: number,
-    scale: number,
-    typeIdx: number,
-    px: number,
-    py: number,
-    pz: number
-  ): boolean {
-    const h = TREE_OCCLUDE_HEIGHT[typeIdx] * scale
-    const hw = TREE_OCCLUDE_HALF_W[typeIdx] * scale
-    return (
-      viewRayRun(px, py, pz, tx - hw, ty, tz - hw, tx + hw, ty + h, tz + hw) >=
-      0
-    )
-  }
-
-  // ── Tile data cache ────────────────────────────────────
-  const tileTreeDataCache = new SvelteMap<string, TreePlacementData>()
+  const shadow = new THREE.Vector3()
+  const HIDDEN = 0
+  const VISIBLE = 1
+  const GHOST = 2
+  const trees = treeTypes.map(
+    () => new Map<string, { raw: Float32Array; states: Uint8Array }>()
+  )
   const fetchedTiles = new SvelteSet<string>()
   const pendingTiles = new SvelteSet<string>()
+  let tilesChanged = true
 
-  /** Compute bounding sphere from raw instance arrays. */
-  function computeBoundingSphere(instances: Float32Array[]): THREE.Sphere {
-    let total = 0
-    for (const raw of instances) total += raw.length / 5
-    if (total === 0) return new THREE.Sphere(new THREE.Vector3(), 0)
-
-    let minX = Infinity,
-      maxX = -Infinity
-    let minY = Infinity,
-      maxY = -Infinity
-    let minZ = Infinity,
-      maxZ = -Infinity
-
-    for (const raw of instances) {
-      const count = raw.length / 5
-      for (let i = 0; i < count; i++) {
-        const base = i * 5
-        const x = raw[base],
-          y = raw[base + 1],
-          z = raw[base + 2]
-        if (x < minX) minX = x
-        if (x > maxX) maxX = x
-        if (y < minY) minY = y
-        if (y > maxY) maxY = y
-        if (z < minZ) minZ = z
-        if (z > maxZ) maxZ = z
+  function setTile(key: string, data?: TreePlacementData | null) {
+    for (const [t, type] of treeTypes.entries()) {
+      const raw = data && getTreeInstanceData(data, type)
+      if (raw?.length) {
+        trees[t].set(key, {
+          raw,
+          states: new Uint8Array(raw.length / FLOATS_PER_INSTANCE),
+        })
+        tilesChanged = true
+      } else if (trees[t].delete(key)) {
+        tilesChanged = true
       }
     }
-
-    const TREE_MARGIN = 10
-    const center = new THREE.Vector3(
-      (minX + maxX) / 2,
-      (minY + maxY) / 2 + TREE_MARGIN / 2,
-      (minZ + maxZ) / 2
-    )
-    const dx = maxX - minX + TREE_MARGIN * 2
-    const dy = maxY - minY + TREE_MARGIN * 2
-    const dz = maxZ - minZ + TREE_MARGIN * 2
-    return new THREE.Sphere(center, Math.sqrt(dx * dx + dy * dy + dz * dz) / 2)
   }
 
-  // Coalesce multiple rebuild requests into a single microtask
-  let rebuildScheduled = false
-  /** Cached bounding spheres per tree type — invalidated on tile data changes. */
-  let cachedBoundingSpheres: [THREE.Sphere, THREE.Sphere] | null = null
-
-  function scheduleRebuild() {
-    if (rebuildScheduled) return
-    rebuildScheduled = true
-    occBitsLen = 0 // Reset occlusion tracking (tile set changed)
-    cachedBoundingSpheres = null
-    queueMicrotask(() => {
-      rebuildScheduled = false
-      rebuildGlobalMeshes()
-    })
-  }
-
-  /** Rebuild all global slots from cached tile data, routing occluded trees to ghost meshes. */
   function rebuildGlobalMeshes() {
-    if (!modelsReady) return
-
-    // Collect instance data arrays per tree type
-    const allData: [Float32Array[], Float32Array[]] = [[], []]
-    for (const data of tileTreeDataCache.values()) {
-      for (let t = 0; t < 2; t++) {
-        const type = t === 0 ? 'tree1' : ('tree2' as const)
-        const raw = getTreeInstanceData(data, type)
-        if (raw.length > 0) allData[t].push(raw)
-      }
-    }
-
-    if (!cachedBoundingSpheres) {
-      cachedBoundingSpheres = [
-        computeBoundingSphere(allData[0]),
-        computeBoundingSphere(allData[1]),
-      ]
-    }
-
-    const doOcc = playerPosition !== null
-    const px = playerPosition?.x ?? 0
-    const py = playerPosition?.y ?? 0
-    const pz = playerPosition?.z ?? 0
-
-    for (const slot of globalSlots) {
-      const { mesh, ghostMesh, typeIdx } = slot
-      let idx = 0
-      let ghostIdx = 0
-
-      for (const raw of allData[typeIdx]) {
-        const count = raw.length / 5
-        for (let i = 0; i < count; i++) {
-          const maxInstancesForSlot = mesh.instanceMatrix.count
-          const maxGhostInstancesForSlot = ghostMesh.instanceMatrix.count
-          if (
-            idx >= maxInstancesForSlot &&
-            ghostIdx >= maxGhostInstancesForSlot
-          )
-            break
-          const base = i * 5
-          _pos.set(raw[base], raw[base + 1], raw[base + 2])
+    for (const { mesh, ghostMesh, typeIdx } of globalSlots) {
+      mesh.count = ghostMesh.count = 0
+      for (const { raw, states } of trees[typeIdx].values()) {
+        for (let i = 0; i < states.length; i++) {
+          if (states[i] === HIDDEN) continue
+          const target = states[i] === GHOST ? ghostMesh : mesh
+          if (target.count >= target.instanceMatrix.count) continue
+          const base = i * FLOATS_PER_INSTANCE
+          _pos.fromArray(raw, base)
           _quat.setFromAxisAngle(_up, raw[base + 3])
-          const s = raw[base + 4]
-          _scale.set(s, s, s)
-          _mat4.compose(_pos, _quat, _scale)
-
-          if (
-            doOcc &&
-            treeOccludesPlayer(
-              raw[base],
-              raw[base + 1],
-              raw[base + 2],
-              s,
-              typeIdx,
-              px,
-              py,
-              pz
-            )
-          ) {
-            if (ghostIdx < maxGhostInstancesForSlot)
-              ghostMesh.setMatrixAt(ghostIdx++, _mat4)
-          } else {
-            if (idx < maxInstancesForSlot) mesh.setMatrixAt(idx++, _mat4)
-          }
+          _scale.setScalar(raw[base + 4])
+          target.setMatrixAt(target.count++, _mat4.compose(_pos, _quat, _scale))
         }
       }
 
-      const sphere = cachedBoundingSpheres[typeIdx]
-
-      // Force WebGPU buffer re-upload via remove+re-add
-      mesh.count = idx
-      mesh.instanceMatrix.needsUpdate = true
-      mesh.boundingSphere = sphere
-      if (mesh.parent) mesh.parent.remove(mesh)
-      treeGroup.add(mesh)
-
-      // Ghost: skip re-upload when empty (count=0 stops rendering, pipeline stays warm)
-      ghostMesh.count = ghostIdx
-      ghostMesh.boundingSphere = sphere
-      if (ghostIdx > 0) {
-        ghostMesh.instanceMatrix.needsUpdate = true
-        if (ghostMesh.parent) ghostMesh.parent.remove(ghostMesh)
-        treeGroup.add(ghostMesh)
+      for (const target of [mesh, ghostMesh]) {
+        if (!target.count) continue
+        target.computeBoundingSphere()
+        target.instanceMatrix.needsUpdate = true
+        // Reattach to force a WebGPU buffer upload.
+        treeGroup.add(target)
       }
     }
   }
 
-  export function update() {
-    if (!playerPosition || !modelsReady || tileTreeDataCache.size === 0) return
+  function treeState(
+    view: THREE.Frustum,
+    position: THREE.Vector3,
+    type: number,
+    scale: number,
+    player: Position
+  ) {
+    const radius = treeRadius[type] * scale + 1
+    if (!treeInView(view, position, radius, shadow)) return HIDDEN
+    const { x, y, z } = position
+    const h = TREE_OCCLUDE_HEIGHT[type] * scale
+    const hw = TREE_OCCLUDE_HALF_W[type] * scale
+    const run = viewRayRun(
+      player.x,
+      player.y,
+      player.z,
+      x - hw,
+      y,
+      z - hw,
+      x + hw,
+      y + h,
+      z + hw
+    )
+    return run >= 0 ? GHOST : VISIBLE
+  }
 
-    const { x: px, y: py, z: pz } = playerPosition
-    const dx = px - lastOccPx
-    const dy = py - lastOccPy
-    const dz = pz - lastOccPz
-    const turned =
-      Math.abs(viewRay.x - lastOccVx) + Math.abs(viewRay.z - lastOccVz) > 0.01
-    if (dx * dx + dy * dy + dz * dz < 0.01 && !turned) return
-    lastOccPx = px
-    lastOccPy = py
-    lastOccPz = pz
-    lastOccVx = viewRay.x
-    lastOccVz = viewRay.z
+  export function update(view: THREE.Frustum, light?: THREE.DirectionalLight) {
+    const player = playerPosition
+    if (!player || !modelsReady) return
+    if (treeCastsShadow && light?.castShadow)
+      shadow.subVectors(light.target.position, light.position)
+    else shadow.set(0, 0, 0)
 
-    // Check if any tree's occlusion state changed
-    let total = 0
-    for (const data of tileTreeDataCache.values()) {
-      total += data.tree1Count + data.tree2Count
-    }
-    if (occBits.length < total) {
-      const newBits = new Uint8Array(Math.max(total, 256))
-      newBits.set(occBits)
-      occBits = newBits
-    }
-
-    let changed = total !== occBitsLen
-    let idx = 0
-    for (const data of tileTreeDataCache.values()) {
-      for (let t = 0; t < 2; t++) {
-        const type = t === 0 ? 'tree1' : ('tree2' as const)
-        const raw = getTreeInstanceData(data, type)
-        const count = raw.length / 5
-        for (let i = 0; i < count; i++) {
-          const base = i * 5
-          const occ: number = treeOccludesPlayer(
-            raw[base],
-            raw[base + 1],
-            raw[base + 2],
-            raw[base + 4],
-            t,
-            px,
-            py,
-            pz
-          )
-            ? 1
-            : 0
-          if (occBits[idx] !== occ) {
-            occBits[idx] = occ
+    let changed = tilesChanged
+    tilesChanged = false
+    for (let t = 0; t < trees.length; t++) {
+      for (const { raw, states } of trees[t].values()) {
+        for (let i = 0; i < states.length; i++) {
+          const base = i * FLOATS_PER_INSTANCE
+          _pos.fromArray(raw, base)
+          const state = treeState(view, _pos, t, raw[base + 4], player)
+          if (states[i] !== state) {
+            states[i] = state
             changed = true
           }
-          idx++
         }
       }
     }
-    occBitsLen = total
-
     if (changed) rebuildGlobalMeshes()
   }
 
-  // ── Tile update listener (e.g. vegetation removal from splat painting) ──
   $effect(() => {
     const tMgr = treeDataManager
     if (!tMgr) return
 
     return tMgr.onTileUpdated((tileX, tileZ) => {
-      const treeData = tMgr.getCachedTreeData(tileX, tileZ)
-      const tk = `${tileX}_${tileZ}`
-      if (treeData && (treeData.tree1Count > 0 || treeData.tree2Count > 0)) {
-        tileTreeDataCache.set(tk, treeData)
-      } else {
-        tileTreeDataCache.delete(tk)
-      }
-      scheduleRebuild()
+      setTile(`${tileX}_${tileZ}`, tMgr.getCachedTreeData(tileX, tileZ))
     })
   })
 
-  // ── Invalidation listener ─────────────────────────────
   $effect(() => {
     const tMgr = treeDataManager
     if (!tMgr) return
 
     return tMgr.onInvalidateAll(() => {
-      tileTreeDataCache.clear()
+      for (const group of trees) group.clear()
       fetchedTiles.clear()
       pendingTiles.clear()
-      scheduleRebuild()
+      tilesChanged = true
     })
   })
 
-  // ── Tile data lifecycle ─────────────────────────────────
   $effect(() => {
     const tMgr = treeDataManager
     if (!tMgr) return
@@ -449,20 +301,11 @@
 
       tMgr
         .loadTreeData(tileX, tileZ)
-        .then(async (treeData: TreePlacementData | null) => {
-          if (!pendingTiles.has(tk)) return
-          pendingTiles.delete(tk)
-
-          if (
-            treeData &&
-            (treeData.tree1Count > 0 || treeData.tree2Count > 0)
-          ) {
-            tileTreeDataCache.set(tk, treeData)
-          }
+        .then((treeData) => {
+          if (!pendingTiles.delete(tk)) return
+          setTile(tk, treeData)
           fetchedTiles.add(tk)
-
-          await ensureModelsLoaded()
-          scheduleRebuild()
+          return ensureModelsLoaded()
         })
         .catch(() => {
           pendingTiles.delete(tk)
@@ -470,15 +313,11 @@
     }
 
     const tileIds = new Set(terrainTiles.map((t) => t.id))
-    let changed = false
     for (const tk of fetchedTiles) {
-      if (!tileIds.has(tk)) {
-        fetchedTiles.delete(tk)
-        tileTreeDataCache.delete(tk)
-        changed = true
-      }
+      if (tileIds.has(tk)) continue
+      fetchedTiles.delete(tk)
+      setTile(tk)
     }
-    if (changed) scheduleRebuild()
   })
 </script>
 

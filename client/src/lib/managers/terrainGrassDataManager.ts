@@ -1,7 +1,9 @@
 import { loadTerrainFile } from '../network/terrainFileSource'
+import { GrassDecoder } from '../utils/grass-decoder'
 import { apiFetch, getTerrainApiUrl } from '../utils/networkUtils'
 import {
   decodeGrassData,
+  readGrassDensity,
   encodeGrassBuffer,
   removeGrassInRect,
   filterGrassData,
@@ -21,6 +23,7 @@ export interface GrassCarveRect {
 }
 
 export class TerrainGrassDataManager {
+  private decoder = new GrassDecoder()
   private cache = new Map<string, GrassPlacementData>()
   private originalGrass = new Map<string, GrassPlacementData>()
   private inflight = new Map<string, Promise<GrassPlacementData | null>>()
@@ -55,10 +58,6 @@ export class TerrainGrassDataManager {
     }
   }
 
-  /**
-   * Load pre-computed grass data for a tile.
-   * Returns null if no data exists on the server.
-   */
   async loadGrassData(
     tileX: number,
     tileZ: number
@@ -73,46 +72,66 @@ export class TerrainGrassDataManager {
     const existing = this.inflight.get(key)
     if (existing) return existing
 
+    return this.startLoad(tileX, tileZ)
+  }
+
+  private startLoad(tileX: number, tileZ: number, snapshot?: Uint8Array) {
+    const key = tileKey(tileX, tileZ)
+    const maskKey = tileKey(wrapTileX(tileX), tileZ)
     const gen = this.generation
+    const isCurrent = (): boolean => this.inflight.get(key) === promise
+    const replacement = () =>
+      gen === this.generation
+        ? (this.inflight.get(key) ?? this.cache.get(key) ?? null)
+        : null
     const promise = Promise.resolve().then(
       async (): Promise<GrassPlacementData | null> => {
         try {
-          const { bytes, cleared } = await loadTerrainFile(
-            this.terrainApiUrl,
-            tileX,
-            tileZ,
-            'grass'
-          )
-          if (gen !== this.generation) return null
-          if (this.inflight.get(key) !== promise)
-            return this.loadGrassData(tileX, tileZ)
-          if (!bytes) {
-            this.missingTiles.add(key)
-            return null
+          if (!isCurrent()) return replacement()
+          let density = snapshot
+          if (!density) {
+            const { bytes, cleared } = await loadTerrainFile(
+              this.terrainApiUrl,
+              tileX,
+              tileZ,
+              'grass'
+            )
+            if (!isCurrent()) return replacement()
+            if (!bytes) {
+              this.missingTiles.add(key)
+              return null
+            }
+            this.applyLandscapingMask(tileX, tileZ, cleared)
+            density = readGrassDensity(bytes.buffer)
           }
-          this.applyLandscapingMask(tileX, tileZ, cleared)
-          const buffer = bytes.buffer
-          let heightmap = this.heightManager.getHeightmap(tileX, tileZ)
-          if (!heightmap) {
-            heightmap = await this.heightManager.loadHeightmap(tileX, tileZ)
-            if (gen !== this.generation) return null
-            if (this.inflight.get(key) !== promise)
-              return this.loadGrassData(tileX, tileZ)
+          const heightmap =
+            this.heightManager.getHeightmap(tileX, tileZ) ??
+            (await this.heightManager.loadHeightmap(tileX, tileZ))
+          while (isCurrent()) {
+            const mask = this.landscapingMasks.get(maskKey)
+            const data = await this.decoder.decode(
+              density,
+              tileX,
+              tileZ,
+              heightmap,
+              mask
+            )
+            if (!isCurrent()) return replacement()
+            if (!data) return null
+            if (mask !== this.landscapingMasks.get(maskKey)) continue
+            this.cache.set(key, data)
+            if (snapshot) {
+              for (const cb of this.tileUpdateListeners) cb(tileX, tileZ)
+            }
+            return data
           }
-          const data = decodeGrassData(
-            buffer,
-            tileX,
-            tileZ,
-            heightmap,
-            this.landscapingMasks.get(tileKey(wrapTileX(tileX), tileZ))
-          )
-          this.cache.set(key, data)
-          return data
+          return replacement()
         } catch (e) {
+          if (!isCurrent()) return replacement()
           console.error(`Grass data fetch error (${tileX}, ${tileZ}):`, e)
           return null
         } finally {
-          if (this.inflight.get(key) === promise) this.inflight.delete(key)
+          if (isCurrent()) this.inflight.delete(key)
         }
       }
     )
@@ -120,12 +139,7 @@ export class TerrainGrassDataManager {
     return promise
   }
 
-  /** Ensure an original grass snapshot exists for the given tile.
-   *  Tells the server to copy current grass as original if none exists yet,
-   *  and caches a local copy. Must complete before saving carved grass —
-   *  if the carved PUT lands first, the server snapshots the carved tile as
-   *  "original" and the pristine state is lost. Resolves false if the
-   *  snapshot could not be guaranteed. */
+  /** Snapshot the original grass before any carved tile reaches the server. */
   ensureOriginalGrass(tileX: number, tileZ: number): Promise<boolean> {
     const key = tileKey(tileX, tileZ)
     if (this.originalGrass.has(key)) return Promise.resolve(true)
@@ -269,6 +283,7 @@ export class TerrainGrassDataManager {
   ): Promise<void> {
     data = this.filterLandscaping(tileX, tileZ, data)
     const key = tileKey(tileX, tileZ)
+    this.inflight.delete(key)
     this.cache.set(key, data)
     this.missingTiles.delete(key)
 
@@ -341,8 +356,9 @@ export class TerrainGrassDataManager {
     ]) {
       const [tx, tz] = key.split(',').map(Number)
       if (wrapTileX(tx) === wrapTileX(tileX) && tz === tileZ) {
-        this.inflight.delete(key)
+        const loading = this.inflight.has(key)
         this.invalidate(tx, tz)
+        if (loading) void this.loadGrassData(tx, tz)
       }
     }
   }
@@ -354,6 +370,8 @@ export class TerrainGrassDataManager {
   ): void {
     const heightmap = this.heightManager.getHeightmap(tileX, tileZ)
     if (!heightmap) throw new Error('Terrain height must arrive before grass')
+    const density =
+      bytes === null ? null : readGrassDensity(new Uint8Array(bytes).buffer)
     const keys = new Set([tileKey(tileX, tileZ)])
     for (const key of [...this.cache.keys(), ...this.inflight.keys()]) {
       const [x, z] = key.split(',').map(Number)
@@ -361,27 +379,19 @@ export class TerrainGrassDataManager {
     }
     for (const key of keys) {
       const [x, z] = key.split(',').map(Number)
-      this.inflight.delete(key)
-      this.cache.delete(key)
-      this.missingTiles.delete(key)
-      if (bytes === null) this.missingTiles.add(key)
-      else
-        this.cache.set(
-          key,
-          decodeGrassData(
-            new Uint8Array(bytes).buffer,
-            x,
-            z,
-            heightmap,
-            this.landscapingMasks.get(tileKey(wrapTileX(x), z))
-          )
-        )
-      for (const cb of this.tileUpdateListeners) cb(x, z)
+      this.invalidate(x, z)
+      if (density) {
+        void this.startLoad(x, z, density)
+      } else {
+        this.missingTiles.add(key)
+        for (const cb of this.tileUpdateListeners) cb(x, z)
+      }
     }
   }
 
   invalidate(tileX: number, tileZ: number): void {
     const key = tileKey(tileX, tileZ)
+    this.inflight.delete(key)
     this.cache.delete(key)
     this.missingTiles.delete(key)
   }
@@ -396,8 +406,6 @@ export class TerrainGrassDataManager {
 
     await Promise.all(
       Array.from(unique.values(), ([tileX, tileZ]) => {
-        const key = tileKey(tileX, tileZ)
-        this.inflight.delete(key)
         this.invalidate(tileX, tileZ)
         return this.loadGrassData(tileX, tileZ).finally(() => {
           for (const cb of this.tileUpdateListeners) cb(tileX, tileZ)
@@ -416,8 +424,16 @@ export class TerrainGrassDataManager {
     this.landscapingMasks.clear()
   }
 
+  dispose() {
+    this.invalidateAll()
+    this.decoder.dispose()
+  }
+
   /** Evict cached data for tiles not in the given set. */
   evictExcept(keepKeys: Set<string>): void {
+    for (const key of this.inflight.keys()) {
+      if (!keepKeys.has(key)) this.inflight.delete(key)
+    }
     for (const key of this.cache.keys()) {
       if (!keepKeys.has(key)) {
         this.cache.delete(key)

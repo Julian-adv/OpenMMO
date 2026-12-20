@@ -1,4 +1,7 @@
 import * as THREE from 'three'
+import { castsMergedShadow } from '../utils/characterShadowCaster'
+import { drawnMerged } from '../utils/characterBodyMesh'
+import { stonePartMaterial } from '../utils/characterTextureArrays'
 
 /** How solid the invisibility cloak wearer looks to themselves. */
 const SEE_THROUGH_OPACITY = 0.3
@@ -32,6 +35,8 @@ function fade(material: THREE.Material): THREE.Material {
 
 /** Plain grey rock that keeps the surface relief. */
 function stone(material: THREE.Material): THREE.Material {
+  const merged = stonePartMaterial(material, STONE_COLOR)
+  if (merged) return merged
   const source = material as THREE.MeshStandardMaterial
   return new THREE.MeshStandardMaterial({
     color: STONE_COLOR,
@@ -73,7 +78,8 @@ class MaterialSwap {
     if (!on) return this.restore()
     root?.traverse((child) => {
       const mesh = child as THREE.Mesh
-      if (!mesh.isMesh) return
+      // Merged parts keep their own materials; their body mesh is swapped.
+      if (!mesh.isMesh || drawnMerged(mesh)) return
       const known = this.meshes.get(mesh)
       if (known?.swapped === mesh.material) return
       const original = mesh.material
@@ -93,7 +99,7 @@ class MaterialSwap {
   restore() {
     for (const [mesh, { original, swapped, castShadow }] of this.meshes) {
       if (mesh.material === swapped) mesh.material = original
-      mesh.castShadow = castShadow
+      mesh.castShadow = castShadow && !castsMergedShadow(mesh)
     }
     this.meshes.clear()
     for (const copy of this.copies.values()) copy.dispose()

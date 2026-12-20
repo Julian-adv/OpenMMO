@@ -444,6 +444,7 @@ pub(super) async fn try_handle(
                 }),
             }
             if onlinerpg_shared::meal::is_inn_special(dish_id) {
+                s.record_action_progress();
                 return true;
             }
             s.push_agent_event_quiet(format!(

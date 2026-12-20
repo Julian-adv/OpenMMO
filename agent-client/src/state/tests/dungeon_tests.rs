@@ -263,3 +263,27 @@ fn opening_a_door_reopens_the_route_behind_it() {
         "the way down stayed sealed after opening floor 1's doors"
     );
 }
+
+#[test]
+fn the_great_chest_is_pointed_out_from_just_outside_its_room() {
+    let (mut s, dungeon, _rx) = cluttered_dungeon_state();
+    let depth = in_the_chest_room(&mut s, &dungeon);
+    assert!(s.great_chest_out_of_sight(&s.chests_in_sight()).is_none());
+
+    let layout = dungeon.layouts().last().unwrap();
+    let cell = layout.chest.unwrap();
+    let room = layout.room_at(cell.0, cell.1).unwrap();
+    let outside = [
+        (room.x - 1, cell.1),
+        (room.x + room.w, cell.1),
+        (cell.0, room.z - 1),
+        (cell.0, room.z + room.d),
+    ]
+    .into_iter()
+    .find(|c| layout.room_at(c.0, c.1).is_none())
+    .expect("a cell beside the chest room lies outside every room");
+    stand_at(&mut s, &dungeon, depth, outside);
+
+    let (chest, _) = s.great_chest_out_of_sight(&[]).expect("the chest is near");
+    assert_eq!(Some(chest), dungeon.treasure_chest_at(depth));
+}

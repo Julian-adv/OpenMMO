@@ -4,8 +4,9 @@ import { TARGET_FPS } from '../utils/frameTiming'
 import type { GpuBenchmarkResult } from '../utils/gpuBenchmark'
 import { detectSoftwareRenderer } from '../utils/softwareRenderer'
 
-export type QualityLevel = 'high' | 'medium' | 'low'
+export type QualityLevel = 'high' | 'medium' | 'low' | 'minimal'
 export type RenderBudget = 'full' | 'mobile'
+export type TextureSizeCap = 'original' | 512 | 256
 
 export interface GraphicsPreset {
   renderBudget: RenderBudget
@@ -37,11 +38,14 @@ export interface GraphicsPreset {
   enableRainSplashes: boolean
   enableRainPuddles: boolean
   enablePuddleRipples: boolean
+  enableFootprints: boolean
   /** High-only wet/snow trails for other players and snow trails for monsters. */
   enableRemoteFootprints: boolean
   enableHousingLayer: boolean
   enableTorchEffects: boolean
   enableTorchShadows: boolean
+  enableGroundReflection: boolean
+  enableMirrorReflections: boolean
   terrainQueueDrainTilesBeforeStagger: number
   terrainTileWorkPerFrame: number | undefined
   terrainMaterialPrecompilePoolSize: number
@@ -58,12 +62,14 @@ const FULL_RENDER_SETTINGS = {
   maxRenderFps: TARGET_FPS,
   enableDirectionalShadows: true,
   enableWaterLayer: true,
-  enableWaterEffects: true,
   enableGrassLayer: true,
   enableTreeLayer: true,
+  enableFootprints: true,
   enableHousingLayer: true,
   enableTorchEffects: true,
   enableTorchShadows: true,
+  enableGroundReflection: true,
+  enableMirrorReflections: true,
   terrainQueueDrainTilesBeforeStagger: Infinity,
   terrainTileWorkPerFrame: undefined,
   terrainMaterialPrecompilePoolSize: 8,
@@ -80,6 +86,7 @@ const FULL_RENDER_SETTINGS = {
   | 'antialias'
   | 'refraction'
   | 'reflection'
+  | 'enableWaterEffects'
   | 'waterRtDivisor'
   | 'waterPixelDepth'
   | 'grassDensity'
@@ -104,6 +111,7 @@ const PRESETS: Record<QualityLevel, GraphicsPreset> = {
     antialias: true,
     refraction: true,
     reflection: true,
+    enableWaterEffects: true,
     waterRtDivisor: 2,
     waterPixelDepth: true,
     grassDensity: 1.0,
@@ -126,6 +134,7 @@ const PRESETS: Record<QualityLevel, GraphicsPreset> = {
     antialias: false,
     refraction: true,
     reflection: true,
+    enableWaterEffects: true,
     waterRtDivisor: 2,
     waterPixelDepth: true,
     grassDensity: 0.7,
@@ -148,6 +157,7 @@ const PRESETS: Record<QualityLevel, GraphicsPreset> = {
     antialias: false,
     refraction: false,
     reflection: false,
+    enableWaterEffects: false,
     waterRtDivisor: 3,
     waterPixelDepth: false,
     grassDensity: 0.4,
@@ -162,10 +172,43 @@ const PRESETS: Record<QualityLevel, GraphicsPreset> = {
     enableRemoteFootprints: false,
     worldMapImageCacheLimit: 128,
   },
+  minimal: {
+    ...FULL_RENDER_SETTINGS,
+    pixelRatioCap: 1.0,
+    shadowMapSize: 512,
+    torchShadowMapSize: 256,
+    antialias: false,
+    refraction: false,
+    reflection: false,
+    enableWaterEffects: false,
+    waterRtDivisor: 3,
+    waterPixelDepth: false,
+    grassDensity: 0,
+    enableDirectionalShadows: false,
+    enableGrassLayer: false,
+    grassCastsShadow: false,
+    treeInstanceLimit: 256,
+    treeCastsShadow: false,
+    enableWindParticles: false,
+    rainParticleLimit: 0,
+    enableRainSplashes: false,
+    enableRainPuddles: false,
+    enablePuddleRipples: false,
+    enableFootprints: false,
+    enableRemoteFootprints: false,
+    enableTorchEffects: false,
+    enableTorchShadows: false,
+    enableGroundReflection: false,
+    enableMirrorReflections: false,
+    terrainMaterialPrecompilePoolSize: 2,
+    warmupScenePipelines: false,
+    worldMapImageCacheLimit: 64,
+  },
 }
 
 const STORAGE_KEY = 'onlinerpg_graphicsQuality'
 const STORAGE_KEY_APPLIED_AA = 'onlinerpg_appliedAA'
+const STORAGE_KEY_TEXTURE_CAP = 'onlinerpg_textureSizeCap'
 /** Used only when the GPU probe can't run (no WebGPU, timeout, failure). */
 const DEFAULT_QUALITY: QualityLevel = 'medium'
 
@@ -227,22 +270,20 @@ function getMobileSafePreset(preset: GraphicsPreset): GraphicsPreset {
     waterRtDivisor: 3,
     waterPixelDepth: false,
     grassDensity: 0,
-    enableDirectionalShadows: true,
     enableWaterLayer: true,
     enableWaterEffects: false,
     enableGrassLayer: false,
     grassCastsShadow: false,
     enableTreeLayer: true,
-    treeInstanceLimit: 384,
+    treeInstanceLimit: Math.min(preset.treeInstanceLimit, 384),
     treeCastsShadow: false,
     enableWindParticles: false,
-    rainParticleLimit: 300,
+    rainParticleLimit: Math.min(preset.rainParticleLimit, 300),
     enableRainSplashes: false,
     enableRainPuddles: false,
     enablePuddleRipples: false,
     enableRemoteFootprints: false,
     enableHousingLayer: true,
-    enableTorchEffects: true,
     enableTorchShadows: false,
     terrainQueueDrainTilesBeforeStagger: Infinity,
     terrainTileWorkPerFrame: 1,
@@ -259,7 +300,12 @@ function getMobileSafePreset(preset: GraphicsPreset): GraphicsPreset {
 function readStoredQuality(): QualityLevel | null {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored === 'high' || stored === 'medium' || stored === 'low')
+    if (
+      stored === 'high' ||
+      stored === 'medium' ||
+      stored === 'low' ||
+      stored === 'minimal'
+    )
       return stored
   } catch {
     // localStorage unavailable
@@ -269,6 +315,37 @@ function readStoredQuality(): QualityLevel | null {
 
 function loadQuality(): QualityLevel {
   return readStoredQuality() ?? DEFAULT_QUALITY
+}
+
+function readStoredTextureSizeCap(): TextureSizeCap {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY_TEXTURE_CAP)
+    if (stored === '256') return 256
+    if (stored === '512') return 512
+  } catch {
+    // localStorage unavailable
+  }
+  return 'original'
+}
+
+const _appliedTextureSizeCap: TextureSizeCap = readStoredTextureSizeCap()
+
+export const textureSizeCap = writable<TextureSizeCap>(_appliedTextureSizeCap)
+
+textureSizeCap.subscribe((cap) => {
+  try {
+    localStorage.setItem(STORAGE_KEY_TEXTURE_CAP, String(cap))
+  } catch {
+    // localStorage unavailable
+  }
+})
+
+export function getAppliedTextureSizeCap(): TextureSizeCap {
+  return _appliedTextureSizeCap
+}
+
+export function getMaxTextureSize(): number | null {
+  return _appliedTextureSizeCap === 'original' ? null : _appliedTextureSizeCap
 }
 
 /** True when nothing had ever been stored for this browser, so the GPU probe
@@ -358,7 +435,8 @@ export function getAppliedAntialias(): boolean {
   return getEffectivePreset(loadQuality()).antialias
 }
 
-export const graphicsQuality = writable<QualityLevel>(loadQuality())
+const _sessionQuality = loadQuality()
+export const graphicsQuality = writable<QualityLevel>(_sessionQuality)
 
 // Device budget and base presets are constant for the session, so the effective
 // preset is a pure function of `level`. Cache it — `getCurrentPreset()` is read
@@ -366,15 +444,20 @@ export const graphicsQuality = writable<QualityLevel>(loadQuality())
 // call would be wasted allocation.
 const _effectivePresetCache: Partial<Record<QualityLevel, GraphicsPreset>> = {}
 
-/** True when the current preset's antialias differs from what the renderer was created with. */
-export const reloadNeeded = derived(graphicsQuality, (level) => {
-  try {
-    const appliedAA = localStorage.getItem(STORAGE_KEY_APPLIED_AA) === 'true'
-    return getEffectivePreset(level).antialias !== appliedAA
-  } catch {
-    return false
+/** True when antialias, texture size cap, or the minimal preset differs from what this session started with. */
+export const reloadNeeded = derived(
+  [graphicsQuality, textureSizeCap],
+  ([level, texCap]) => {
+    if (texCap !== _appliedTextureSizeCap) return true
+    if ((level === 'minimal') !== (_sessionQuality === 'minimal')) return true
+    try {
+      const appliedAA = localStorage.getItem(STORAGE_KEY_APPLIED_AA) === 'true'
+      return getEffectivePreset(level).antialias !== appliedAA
+    } catch {
+      return false
+    }
   }
-})
+)
 
 // Sync to localStorage and debugStore on change
 graphicsQuality.subscribe((level) => {
@@ -392,7 +475,7 @@ graphicsQuality.subscribe((level) => {
  *  cap holds for the session only, so the stored choice returns once
  *  hardware acceleration is back on. */
 export function softwareCapsQuality(level: QualityLevel): boolean {
-  return level !== 'low' && detectSoftwareRenderer()
+  return level !== 'low' && level !== 'minimal' && detectSoftwareRenderer()
 }
 
 export function getEffectivePreset(level: QualityLevel): GraphicsPreset {
@@ -408,6 +491,21 @@ function withSafeRenderCap(preset: GraphicsPreset): GraphicsPreset {
   return preset.maxRenderFps >= 1
     ? preset
     : { ...preset, maxRenderFps: TARGET_FPS }
+}
+
+export const savesMemory = (level: QualityLevel): boolean =>
+  level === 'low' || level === 'minimal'
+
+/** A desktop that is not asking to save memory, so caches may hold on longer. */
+export function hasMemoryHeadroom(): boolean {
+  const memory = (globalThis.navigator as { deviceMemory?: number } | undefined)
+    ?.deviceMemory
+  return (
+    (memory === undefined || memory >= 8) &&
+    getDeviceRenderBudget() === 'full' &&
+    getMaxTextureSize() === null &&
+    !savesMemory(get(graphicsQuality))
+  )
 }
 
 export function getCurrentPreset(): GraphicsPreset {

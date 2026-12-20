@@ -1,12 +1,3 @@
-/**
- * house-geometry.ts — Assembles a THREE.Group from HouseData.
- *
- * Geometries are grouped by (isFront, textureIndex) and merged into one mesh
- * per group. Each mesh uses a shared MeshStandardMaterial from housing-textures.ts.
- *
- * Front group: walls facing the camera's `viewQuadrant` + roofs (hidden when
- * the player is inside). Back group: the other walls (always visible).
- */
 import * as THREE from 'three'
 import { facesView } from './house-dimensions'
 import type { HouseData, RoomData } from '../types/housing'
@@ -50,11 +41,19 @@ export {
 } from './house-geo-utils'
 export { getStairwellYOffset } from './house-geo-stairwell'
 
-export function buildHouseGroup(
+export function buildHouseGroup(...args: Parameters<typeof prepareHouseGroup>) {
+  const build = prepareHouseGroup(...args)
+  let step = build.next()
+  while (!step.done) step = build.next()
+  return step.value
+}
+
+/** Keep unfinished geometry off the scene until all floors are ready. */
+export function* prepareHouseGroup(
   house: HouseData,
   roomsHash?: string,
   opts?: { roofs?: boolean; quadrant?: number }
-): HouseGroupResult {
+): Generator<void, HouseGroupResult> {
   const quadrant = opts?.quadrant ?? 0
   const houseGroup = new THREE.Group()
   houseGroup.position.set(house.origin.x, house.origin.y, house.origin.z)
@@ -105,6 +104,7 @@ export function buildHouseGroup(
       stairwellFootprints,
       style
     )
+    yield
   }
 
   const floorGroups: HouseGroupResult['floorGroups'] = new Map()
@@ -128,9 +128,12 @@ export function buildHouseGroup(
     stair.userData.housingSurface = 'floor'
     stair.userData.housingStairFloor = fl
     mergedMeshCount += addMergedMeshes(front, entries.front)
+    yield
     mergedMeshCount += addMergedMeshes(back, entries.back)
+    yield
     mergedMeshCount += addMergedMeshes(floor, entries.floor)
     mergedMeshCount += addMergedMeshes(stair, entries.stair)
+    yield
     const interior: InteriorWallGroup[] = []
     for (const { wall, entries: wallEntries } of entries.interior.values()) {
       const group = new THREE.Group()
@@ -139,6 +142,7 @@ export function buildHouseGroup(
       mergedMeshCount += addMergedMeshes(group, wallEntries)
       houseGroup.add(group)
       interior.push({ wall, group, ghost: false })
+      yield
     }
 
     for (const door of entries.doors) {

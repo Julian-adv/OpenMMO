@@ -56,11 +56,24 @@
   const PIXELS_PER_UNIT = 256
 
   let label: LabelCanvas | null = null
+  let painted: (string | number | null | undefined)[] = []
 
   let worldWidth = $state(0.01)
   let worldHeight = $state(0.01)
-  let anchorOffsetX = $state(0)
-  let anchorOffsetY = $state(0)
+  const anchorOffsetX = $derived(
+    anchorX === 'left'
+      ? worldWidth / 2
+      : anchorX === 'right'
+        ? -worldWidth / 2
+        : 0
+  )
+  const anchorOffsetY = $derived(
+    anchorY === 'top'
+      ? -worldHeight / 2
+      : anchorY === 'bottom'
+        ? worldHeight / 2
+        : 0
+  )
 
   const material = new MeshBasicNodeMaterial()
   material.transparent = true
@@ -71,6 +84,21 @@
   material.side = THREE.DoubleSide
 
   function renderCanvas() {
+    const inputs = [
+      text,
+      suffix,
+      suffixColor,
+      fontSize,
+      color,
+      outlineColor,
+      outlineWidth,
+      anchorX,
+      maxWidth,
+      whiteSpace,
+    ]
+    if (inputs.every((value, i) => value === painted[i])) return
+    painted = inputs
+
     const pxFont = fontSize * PIXELS_PER_UNIT
     const font = `${pxFont}px sans-serif`
     measureCtx.font = font
@@ -136,14 +164,6 @@
 
     worldWidth = cw / PIXELS_PER_UNIT
     worldHeight = ch / PIXELS_PER_UNIT
-
-    if (anchorX === 'left') anchorOffsetX = worldWidth / 2
-    else if (anchorX === 'right') anchorOffsetX = -worldWidth / 2
-    else anchorOffsetX = 0
-
-    if (anchorY === 'top') anchorOffsetY = -worldHeight / 2
-    else if (anchorY === 'bottom') anchorOffsetY = worldHeight / 2
-    else anchorOffsetY = 0
   }
 
   $effect(() => {

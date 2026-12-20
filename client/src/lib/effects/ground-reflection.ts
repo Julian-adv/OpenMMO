@@ -70,7 +70,6 @@ export class GroundReflection {
   private tilted: boolean | undefined
   private daylight = 0
   private ambient: THREE.AmbientLight | undefined
-  private shadows: THREE.LightShadow[] = []
   /** The next cube face to draw, or -1 between captures. */
   private face = -1
 
@@ -140,13 +139,10 @@ export class GroundReflection {
   ) {
     this.underground = underground
     this.face = 0
-    this.shadows = []
     scene.traverse((o) => {
       if (!(o instanceof THREE.Light)) return
       o.layers.enable(REFLECTION_LAYER)
       if (o instanceof THREE.AmbientLight) this.ambient = o
-      if ('shadow' in o && o.shadow instanceof THREE.LightShadow)
-        this.shadows.push(o.shadow)
     })
     this.daylight = this.currentDaylight()
     const camera = this.camera
@@ -160,12 +156,6 @@ export class GroundReflection {
 
   private drawFace(renderer: WebGPURenderer, scene: THREE.Scene) {
     const face = this.face
-    // The shadow maps from the main pass serve; don't redraw them per face.
-    const autoUpdates = this.shadows.map((shadow) => {
-      const was = shadow.autoUpdate
-      shadow.autoUpdate = false
-      return was
-    })
     const { background, backgroundIntensity } = scene
     // Underground the scene's own dark background stands in for the vault.
     if (!this.underground) {
@@ -185,7 +175,6 @@ export class GroundReflection {
     renderer.setRenderTarget(previous)
     scene.background = background
     scene.backgroundIntensity = backgroundIntensity
-    this.shadows.forEach((shadow, i) => (shadow.autoUpdate = autoUpdates[i]))
     if (++this.face < 6) return
     this.face = -1
     texture.needsPMREMUpdate = true

@@ -1,6 +1,7 @@
 use super::{AuthError, AuthService};
 use crate::metrics::{
-    kst_day_start, FamilyDayCounts, FamilyEventCounts, FamilyMetrics, TopFamily, DAY_SECONDS,
+    kst_day_start, FamilyDayCounts, FamilyEventCounts, FamilyMerger, FamilyMetrics, TopFamily,
+    DAY_SECONDS,
 };
 use onlinerpg_shared::family::{FAMILY_RANK_ELDER, FAMILY_RANK_HEAD};
 use rusqlite::{params, Connection};
@@ -49,6 +50,7 @@ impl AuthService {
         until: i64,
         days: i64,
         top: usize,
+        mergers: usize,
     ) -> Result<FamilyMetrics, AuthError> {
         let mut conn = self.open_connection()?;
         let tx = conn.transaction()?;
@@ -137,6 +139,26 @@ impl AuthService {
                 }
             }
         }
+        let mergers = tx
+            .prepare(
+                "SELECT e.timestamp, e.name,
+                        COALESCE(f.name, (SELECT g.name FROM family_events g
+                                          WHERE g.family_id=e.into_family_id
+                                          ORDER BY g.id DESC LIMIT 1)),
+                        f.id IS NOT NULL
+                 FROM family_events e LEFT JOIN families f ON f.id=e.into_family_id
+                 WHERE e.event='merged' AND e.timestamp <= ?1
+                 ORDER BY e.timestamp DESC, e.id DESC LIMIT ?2",
+            )?
+            .query_map(params![until, mergers as i64], |row| {
+                Ok(FamilyMerger {
+                    timestamp: row.get(0)?,
+                    absorbed: row.get(1)?,
+                    into: row.get(2)?,
+                    into_active: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(FamilyMetrics {
             until,
             collection_started_at,
@@ -145,6 +167,7 @@ impl AuthService {
             total,
             daily,
             top: ranked.into_iter().map(|(_, family)| family).collect(),
+            mergers,
         })
     }
 }

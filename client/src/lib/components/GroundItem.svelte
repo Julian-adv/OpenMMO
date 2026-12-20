@@ -27,7 +27,7 @@
   import { onDestroy } from 'svelte'
   import { getItemDef } from '../data/itemDefs'
   import { getWeaponModelPath } from '../utils/modelPaths'
-  import { loadGLB } from '../utils/gltfCache'
+  import { loadGLB, retainGLB } from '../utils/gltfCache'
   import { bindClipOnce } from '../utils/clipOnce'
   import { loadIconTexture } from '../utils/iconTextureCache'
   import { createRng } from '../utils/simplex-noise'
@@ -203,7 +203,8 @@
     poured = false
     restPose = null
     const path = getWeaponModelPath(worldModel)
-    loadGLB(path).then((gltf) => {
+    const release = retainGLB(path)
+    loadGLB(path, { leased: true }).then((gltf) => {
       if (cancelled) return
       const scene = cloneGroundItemScene(gltf.scene)
       // An animated loot model (e.g. the coin pile) plays its spill/settle clip
@@ -246,6 +247,7 @@
     })
     return () => {
       cancelled = true
+      release()
       selfMixer?.stopAllAction()
       selfMixer = undefined
       if (loadedScene?.parent) loadedScene.parent.remove(loadedScene)

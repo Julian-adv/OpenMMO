@@ -113,6 +113,11 @@ impl Dungeon {
         self.layouts.get(depth.checked_sub(1)? as usize)
     }
 
+    pub fn treasure_chest_at(&self, depth: u8) -> Option<Position> {
+        let cell = self.layout_at(depth)?.chest?;
+        Some(cell_center(&self.entrance, depth, cell))
+    }
+
     pub fn passability(&self) -> RuntimePassability {
         onlinerpg_shared::pathfinding::dungeon_passability_with_doorways(
             &self.entrance,

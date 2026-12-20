@@ -7,6 +7,23 @@ afterEach(() => {
 })
 
 describe('frame preparation scheduling', () => {
+  it('paces models only during gameplay', async () => {
+    vi.resetModules()
+    vi.useFakeTimers()
+    const { beginModelStreaming, yieldForModel } = await import('./frameYield')
+    expect(yieldForModel()).toBeUndefined()
+    const stop = beginModelStreaming()
+    const resumed = vi.fn()
+    const work = yieldForModel()!.then(resumed)
+    await Promise.resolve()
+    expect(resumed).not.toHaveBeenCalled()
+    await vi.runAllTimersAsync()
+    await work
+    expect(resumed).toHaveBeenCalledOnce()
+    stop()
+    expect(yieldForModel()).toBeUndefined()
+  })
+
   it('resumes one waiting task after paint instead of all tasks in one frame', async () => {
     vi.resetModules()
     vi.useFakeTimers()

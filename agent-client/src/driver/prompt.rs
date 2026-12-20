@@ -1330,16 +1330,10 @@ pub fn format_event(state: &SharedState, msg: &ServerMessage) -> Option<String> 
                 format!("[Debuff] Afflicted: {}.", list.join("; "))
             }];
             lines.extend(meals.iter().map(|d| {
-                let effect = match d.id.as_str() {
-                    "meal_insight" => "Sage's Insight gives 5% more XP from kills",
-                    "meal_hunt" => "Hunter's Roast gives +1 weapon damage",
-                    "meal_guard" => "Ironpot Stew gives +1 guard",
-                    "meal_swift" => "Swiftfoot Curry gives +10% movement speed",
-                    "meal_fervor" => "Firepepper Skewers give +10% attack speed",
-                    "meal_depth" => "Moonberry Tart gives +20% max mana",
-                    "meal_flow" => "Honey Herb Porridge gives +50% natural mana regeneration",
-                    other => other,
-                };
+                let effect = crate::item_defs::meal_buff(&d.id).map_or_else(
+                    || d.id.clone(),
+                    |(subject, effect)| format!("{subject} {effect}"),
+                );
                 format!("[Buff] {effect} for {} more minutes.", d.remaining_ms.div_ceil(60_000))
             }));
             Some(lines.join("\n"))

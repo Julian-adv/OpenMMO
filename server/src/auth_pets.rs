@@ -74,7 +74,15 @@ impl AuthService {
     }
 
     pub(super) fn ensure_pets_schema(conn: &Connection) -> rusqlite::Result<()> {
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        let legacy = Self::table_columns(&tx, "character_pets")?.contains("state");
+        if legacy {
+            tx.execute(
+                "ALTER TABLE character_pets RENAME TO character_pets_legacy",
+                [],
+            )?;
+        }
+        tx.execute(
             "CREATE TABLE IF NOT EXISTS character_pets (
             character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
             kind TEXT CHECK(kind IN ('puppy','kitten','crow')),
@@ -90,8 +98,21 @@ impl AuthService {
         )",
             [],
         )?;
-        if !Self::table_columns(conn, "character_pets")?.contains("satiety") {
-            let tx = conn.unchecked_transaction()?;
+        if legacy {
+            tx.execute_batch(
+                "INSERT INTO character_pets
+                    (character_id, kind, name, boarded, puppy_fed, kitten_fed, crow_fed)
+                SELECT character_id,
+                    replace(json_extract(state,'$.pet.kind'),'bunny','crow'),
+                    json_extract(state,'$.pet.name'),
+                    json_extract(state,'$.boarded'),
+                    100 * json_extract(state,'$.fed[0]'),
+                    100 * json_extract(state,'$.fed[1]'),
+                    100 * json_extract(state,'$.fed[2]')
+                FROM character_pets_legacy;
+                DROP TABLE character_pets_legacy;",
+            )?;
+        } else if !Self::table_columns(&tx, "character_pets")?.contains("satiety") {
             tx.execute_batch(
                 "ALTER TABLE character_pets ADD COLUMN satiety INTEGER NOT NULL DEFAULT 120;
                 ALTER TABLE character_pets ADD COLUMN hungry_seconds INTEGER NOT NULL DEFAULT 0;
@@ -99,9 +120,8 @@ impl AuthService {
                 UPDATE character_pets SET kitten_fed=100 WHERE kitten_fed=1;
                 UPDATE character_pets SET crow_fed=100 WHERE crow_fed=1;",
             )?;
-            tx.commit()?;
         }
-        Ok(())
+        tx.commit()
     }
 
     pub fn load_active_pet(&self, id: i64) -> Result<Option<Pet>, AuthError> {
@@ -230,6 +250,49 @@ mod tests {
     use super::PetKind;
     use crate::auth::tests::create;
     use crate::test_util::temp_auth;
+    #[test]
+    fn json_state_table_migrates_to_columns() {
+        let (auth, path) = temp_auth("pet_legacy_schema");
+        let player = auth.login_google("legacy-owner").unwrap();
+        let ids =
+            ["Bori", "Kkamang", "Visitor"].map(|name| create(&auth, &player, name).unwrap().id);
+        drop(auth);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE character_pets;
+            CREATE TABLE character_pets (
+                character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+                state TEXT NOT NULL
+            );",
+        )
+        .unwrap();
+        let rows = [
+            r#"{"pet":{"kind":"puppy","name":"보리"},"boarded":true,"fed":[true,false,false],"petted":[true,false,false]}"#,
+            r#"{"pet":{"kind":"bunny","name":"새싹"},"boarded":false,"fed":[false,false,true],"petted":[false,false,true]}"#,
+            r#"{"pet":null,"boarded":false,"fed":[false,true,false],"petted":[false,false,false]}"#,
+        ];
+        for (id, state) in ids.iter().zip(rows) {
+            conn.execute(
+                "INSERT INTO character_pets(character_id,state) VALUES (?1,?2)",
+                rusqlite::params![id, state],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let auth = crate::auth::AuthService::new(path).unwrap();
+        let puppy = auth.pet_shelter(ids[0], "", None).unwrap();
+        assert!(puppy.boarded);
+        assert_eq!(puppy.affinity, [100, 0, 0]);
+        let pet = puppy.pet.unwrap();
+        assert_eq!((pet.kind, pet.name.as_str()), (PetKind::Puppy, "보리"));
+        assert_eq!((pet.satiety, pet.hungry_seconds), (120, 0));
+        let crow = auth.load_active_pet(ids[1]).unwrap().unwrap();
+        assert_eq!((crow.kind, crow.name.as_str()), (PetKind::Crow, "새싹"));
+        let visitor = auth.pet_shelter(ids[2], "", None).unwrap();
+        assert_eq!((visitor.pet, visitor.affinity), (None, [0, 100, 0]));
+    }
+
     #[test]
     fn crow_uses_the_third_slot_and_survives_boarding() {
         let (auth, _) = temp_auth("crow_adoption");

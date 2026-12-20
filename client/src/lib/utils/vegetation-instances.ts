@@ -1,4 +1,4 @@
-const FLOATS_PER_INSTANCE = 5
+export const FLOATS_PER_INSTANCE = 5 // x, y, z, rotation, scale
 
 export function filterVegetationInstances(
   raw: Float32Array,
@@ -16,8 +16,7 @@ export function filterVegetationInstances(
   for (let i = 0; i < count; i++) {
     const base = i * FLOATS_PER_INSTANCE
     if (shouldRemove(raw[base], raw[base + 2])) continue
-    out.set(raw.subarray(base, base + FLOATS_PER_INSTANCE), offset)
-    offset += FLOATS_PER_INSTANCE
+    for (let j = 0; j < FLOATS_PER_INSTANCE; j++) out[offset++] = raw[base + j]
   }
   return out
 }

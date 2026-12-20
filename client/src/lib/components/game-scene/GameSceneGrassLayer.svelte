@@ -3,8 +3,12 @@
   import * as THREE from 'three'
   import type { WebGPURenderer } from 'three/webgpu'
   import { SvelteMap } from 'svelte/reactivity'
-  import type { TerrainTile } from './terrain-utils'
-  import { TERRAIN_TILE_SIZE } from './terrain-utils'
+  import {
+    parseTileId,
+    TERRAIN_TILE_SIZE,
+    type TerrainTile,
+  } from './terrain-utils'
+  import { FLOATS_PER_INSTANCE } from '../../utils/vegetation-instances'
   import type { TerrainGrassDataManager } from '../../managers/terrainGrassDataManager'
   import { windDebugVisible } from '../../stores/debugStore'
   import {
@@ -16,7 +20,6 @@
   import {
     SUB_CHUNK_SIZE,
     tileSubChunkRange,
-    isKeyInTileRange,
     partitionKeysFromRawData,
   } from '../../utils/grass-sub-chunks'
   import {
@@ -102,11 +105,7 @@
     }
   }
 
-  /** Warm up WebGPU compute + render pipelines for every grass slot by
-   *  preallocating all GRID_COUNT slots per grass type with a single dummy
-   *  blade far below the world. Without this, each new slot that activates
-   *  mid-movement stalls the main thread for 100–800ms compiling pipelines
-   *  (each slot has its own TSL-generated compute + render pipeline). */
+  /** Compile each slot before the player enters its chunk. */
   export function warmupGrassPipelines(r: WebGPURenderer): boolean {
     if (!ensureMaterials()) return false
     const dummyXZ = new Float32Array([0, 0])
@@ -124,14 +123,8 @@
       for (let i = 0; i < GRID_COUNT; i++) {
         const slot = ensureBladeSlot(slots, i, geom, uniforms, cfg, capacity)
         writeBladeData(slot.ctx, dummyXZ, dummyY, dummyRot, dummyScale, 1)
-        ;(slot.ctx.computeUpdate as { count: number }).count = 1
-        r.compute(slot.ctx.computeUpdate)
+        slot.ctx.computeUpdate.count = 1
         slot.mesh.count = 1
-        slot.ctx.count = 1
-        // Frustum culling disabled during warmup so the dummy blade is
-        // guaranteed to be included in the compile traversal (a below-world
-        // bounding sphere would get culled). Reset below after Threlte has
-        // rendered the mesh once.
         slot.mesh.frustumCulled = false
         if (!slot.mesh.parent) grassGroup.add(slot.mesh)
         warmupSlots.push(slot)
@@ -152,9 +145,7 @@
       FLOWER_MESH_CAPACITY
     )
 
-    // After a few frames, cull/silence the dummy slots. They stay allocated so
-    // writeBladeSlotData() can reassign them to real sub-chunks instantly, but
-    // they no longer cost a compute dispatch or a draw call every frame.
+    r.compute(warmupSlots.map((slot) => slot.ctx.computeUpdate))
     let framesLeft = 3
     const tick = () => {
       if (--framesLeft > 0) {
@@ -230,9 +221,15 @@
     const ctx = createGrassComputeContext(capacity, uniforms)
     const mat = createBladeMaterial(ctx, cfg)
     const geom = baseGeometry.clone()
-    const mesh = new THREE.InstancedMesh(geom, mat, capacity)
-    // Do NOT set mesh.count = 0 here! WebGPU allocates GPU buffers based on
-    // mesh.count at first render. If 0, the buffer can never grow later.
+    const mesh = new THREE.InstancedMesh(geom, mat, 1)
+    // Blades are placed from the compute buffers. A non-instanced attribute
+    // keeps Three from allocating and binding one matrix per blade. Re-check
+    // on three upgrades.
+    mesh.instanceMatrix = new THREE.BufferAttribute(
+      new Float32Array(16),
+      16
+    ) as THREE.InstancedBufferAttribute
+    mesh.boundingSphere = new THREE.Sphere()
     mesh.castShadow = grassCastsShadow
     mesh.receiveShadow = false
     mesh.frustumCulled = true
@@ -397,7 +394,14 @@
   let curScz = 0
   let computeFrameCount = 0
 
-  export function update(deltaTime: number, renderer?: WebGPURenderer) {
+  const computeBatch: GrassComputeContext['computeUpdate'][] = []
+  const paddedBounds = new THREE.Sphere()
+
+  export function update(
+    deltaTime: number,
+    renderer: WebGPURenderer,
+    view: THREE.Frustum
+  ) {
     if (!assetsReady) return
     const dt = Math.min(deltaTime / 1000, 0.1)
     elapsedTime += dt
@@ -542,19 +546,22 @@
         (FLOWER_CONFIG.windStrength ?? 0.04) * windStrengthMul
     }
 
-    // ── Dispatch compute shaders for active blade slots (every other frame) ──
-    computeFrameCount++
-    if (renderer && computeFrameCount % 2 === 0) {
+    if (++computeFrameCount % 2 === 0) {
+      computeBatch.length = 0
       for (const slots of [shortSlots, tallSlots, flowerSlots]) {
         for (const slot of slots) {
-          if (slot && slot.ctx.count > 0) {
-            // Dispatch only for actual blade count, not full capacity (131K)
-            ;(slot.ctx.computeUpdate as { count: number }).count =
-              slot.ctx.count
-            renderer.compute(slot.ctx.computeUpdate)
+          if (!slot || slot.ctx.count === 0) continue
+          const { ctx, mesh } = slot
+          if (!grassCastsShadow && mesh.frustumCulled && mesh.boundingSphere) {
+            paddedBounds.copy(mesh.boundingSphere)
+            paddedBounds.radius += 2
+            if (!view.intersectsSphere(paddedBounds)) continue
           }
+          ctx.computeUpdate.count = ctx.count
+          computeBatch.push(ctx.computeUpdate)
         }
       }
+      if (computeBatch.length) renderer.compute(computeBatch)
     }
 
     const showArrow = $windDebugVisible
@@ -600,17 +607,17 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const subChunkCache = new Map<string, SubChunkBundle>()
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
-  const fetchedTiles = new Set<string>()
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity
-  const pendingTiles = new Set<string>()
+  const tileLoads = new Map<
+    string,
+    Promise<GrassPlacementData | null> | 'ready'
+  >()
   let needsRebuild = false
 
   // ── Partition raw instance data into sub-chunks ──────────
   function partitionIntoSubChunks(
     rawData: Float32Array
   ): Map<string, SubChunkData> {
-    const count = rawData.length / 5
-    if (count === 0) return new Map()
+    if (rawData.length === 0) return new Map()
 
     const groups = partitionKeysFromRawData(rawData)
 
@@ -624,18 +631,12 @@
       const scales = new Float32Array(n)
 
       for (let j = 0; j < n; j++) {
-        const base = indices[j] * 5
-        const x = rawData[base]
-        const y = rawData[base + 1]
-        const z = rawData[base + 2]
-        const rot = rawData[base + 3]
-        const scale = rawData[base + 4]
-
-        worldXZ[j * 2] = x
-        worldXZ[j * 2 + 1] = z
-        worldY[j] = y
-        rotations[j] = rot
-        scales[j] = scale
+        const base = indices[j] * FLOATS_PER_INSTANCE
+        worldXZ[j * 2] = rawData[base]
+        worldXZ[j * 2 + 1] = rawData[base + 2]
+        worldY[j] = rawData[base + 1]
+        rotations[j] = rawData[base + 3]
+        scales[j] = rawData[base + 4]
       }
 
       result.set(key, { worldXZ, worldY, rotations, scales, count: n })
@@ -674,7 +675,7 @@
       shortComputeUniforms!,
       shortKeyToSlot,
       wantedKeys,
-      (c) => c?.short
+      'short'
     )
     rebuildBladeType(
       tallSlots,
@@ -682,7 +683,7 @@
       tallComputeUniforms!,
       tallKeyToSlot,
       wantedKeys,
-      (c) => c?.tall,
+      'tall',
       TALL_GRASS_CONFIG
     )
     rebuildBladeType(
@@ -691,7 +692,7 @@
       flowerComputeUniforms!,
       flowerKeyToSlot,
       wantedKeys,
-      (c) => c?.flower,
+      'flower',
       _flowerCfg!,
       FLOWER_MESH_CAPACITY
     )
@@ -705,45 +706,40 @@
     uniforms: GrassComputeUniforms,
     keyToSlot: Map<string, number>,
     wantedKeys: Set<string>,
-    getData: (cached: SubChunkBundle | undefined) => SubChunkData | undefined,
+    type: keyof SubChunkBundle,
     cfg?: GrassMaterialConfig,
     capacity = MESH_CAPACITY
   ) {
-    const freeSlots: number[] = []
     for (const [key, slot] of keyToSlot) {
-      if (!wantedKeys.has(key)) {
+      if (!wantedKeys.has(key) || !subChunkCache.get(key)?.[type].count) {
         const s = slots[slot]
         if (s) {
           s.mesh.count = 0
           s.ctx.count = 0
-          if (s.mesh.parent) s.mesh.parent.remove(s.mesh)
+          s.mesh.removeFromParent()
         }
         keyToSlot.delete(key)
-        freeSlots.push(slot)
       }
     }
 
+    const freeSlots: number[] = []
     const usedSlots = new Set(keyToSlot.values())
     for (let i = 0; i < GRID_COUNT; i++) {
       if (!usedSlots.has(i)) freeSlots.push(i)
     }
 
     for (const key of wantedKeys) {
-      if (keyToSlot.has(key)) {
-        // Re-upload data if cache was updated since last write
-        if (dirtySubChunks.has(key)) {
-          const data = getData(subChunkCache.get(key))
-          if (data && data.count > 0) {
-            writeBladeSlotData(slots[keyToSlot.get(key)!]!, data, key)
-          }
-        }
+      const data = subChunkCache.get(key)?.[type]
+      if (!data?.count) continue
+      const current = keyToSlot.get(key)
+      if (current !== undefined) {
+        if (dirtySubChunks.has(key))
+          writeBladeSlotData(slots[current]!, data, key)
         continue
       }
 
-      const data = getData(subChunkCache.get(key))
-      if (!data || data.count === 0) continue
-      if (freeSlots.length === 0) continue
-      const slot = freeSlots.pop()!
+      const slot = freeSlots.pop()
+      if (slot === undefined) continue
 
       const bladeSlot = ensureBladeSlot(
         slots,
@@ -767,11 +763,7 @@
     data: SubChunkData
   ) {
     const [scx, scz] = subChunkKey.split(',').map(Number)
-    // Pull the Y center from actual blade positions: a fixed Y=0 leaves the
-    // sphere well below the terrain on hills, and the orthographic frustum
-    // (pitched ~35° looking down) culls it when the player is elevated —
-    // which is why near sub-chunks dropped out visually while far chunks on
-    // lower ground still intersected the frustum.
+    // Center the culling sphere on the actual terrain height.
     let minY = Infinity
     let maxY = -Infinity
     for (let i = 0; i < data.count; i++) {
@@ -816,8 +808,6 @@
       count
     )
 
-    // instanceMatrix: not used for position (all in bladeData), but InstancedMesh
-    // requires it. Leave as default identity matrices.
     slot.mesh.count = count
 
     setBoundingSphere(slot.mesh, subChunkKey, data)
@@ -826,15 +816,7 @@
     grassGroup.add(slot.mesh)
   }
 
-  /** Strip grass that falls inside any dungeon entrance opening, so the
-   *  punched terrain hole isn't covered by blades. Entrances are static, so
-   *  this applies regardless of whether the dungeon is registered yet.
-   *
-   *  Gated by tile bounds: the per-blade scan only runs for the rare tile(s)
-   *  that actually overlap an entrance — every other tile bails after a cheap
-   *  rect test. A tile only keeps blades within [tileX*S ± S/2] (spillover is
-   *  discarded by isKeyInTileRange), so a non-overlapping rect can't touch any
-   *  kept blade — no margin needed. */
+  // Only scan blades on tiles that overlap an entrance.
   function applyDungeonExclusions(
     data: GrassPlacementData,
     tileX: number,
@@ -861,134 +843,75 @@
     return out
   }
 
-  // ── Tile data lifecycle ─────────────────────────────────
-  $effect(() => {
-    const gMgr = grassDataManager
-    if (!gMgr) return
+  function updateTile(
+    tileX: number,
+    tileZ: number,
+    raw: GrassPlacementData | null
+  ) {
+    const data = raw && applyDungeonExclusions(raw, tileX, tileZ)
+    const partition = (type: keyof SubChunkBundle) =>
+      data && partitionIntoSubChunks(getThinnedInstanceData(data, type))
+    const short = partition('short')
+    const tall = partition('tall')
+    const flower = partition('flower')
 
-    for (const tile of terrainTiles) {
-      const tk = tile.id
-      if (fetchedTiles.has(tk) || pendingTiles.has(tk)) continue
-
-      const tileX = Math.round(tile.position[0] / TERRAIN_TILE_SIZE)
-      const tileZ = Math.round(tile.position[2] / TERRAIN_TILE_SIZE)
-
-      pendingTiles.add(tk)
-
-      gMgr
-        .loadGrassData(tileX, tileZ)
-        .then((rawGrassData) => {
-          if (!pendingTiles.has(tk)) return
-          pendingTiles.delete(tk)
-
-          const grassData = rawGrassData
-            ? applyDungeonExclusions(rawGrassData, tileX, tileZ)
-            : rawGrassData
-          if (grassData) {
-            const shortChunks = partitionIntoSubChunks(
-              getThinnedInstanceData(grassData, 'short')
-            )
-            const tallChunks = partitionIntoSubChunks(
-              getThinnedInstanceData(grassData, 'tall')
-            )
-            const flowerChunks = partitionIntoSubChunks(
-              getThinnedInstanceData(grassData, 'flower')
-            )
-
-            // Only cache sub-chunks within this tile's spatial range.
-            // Grass placement jitter can push instances across tile boundaries;
-            // those spillover instances must be ignored so a later-loading tile
-            // doesn't overwrite a neighbor's dense data with a handful of strays.
-            const tileRange = tileSubChunkRange(tileX, tileZ)
-            const allKeys = new Set([
-              ...shortChunks.keys(),
-              ...tallChunks.keys(),
-              ...flowerChunks.keys(),
-            ])
-            for (const key of allKeys) {
-              if (!isKeyInTileRange(key, tileRange)) continue
-              subChunkCache.set(key, {
-                short: shortChunks.get(key) ?? EMPTY_SUB_CHUNK,
-                tall: tallChunks.get(key) ?? EMPTY_SUB_CHUNK,
-                flower: flowerChunks.get(key) ?? EMPTY_SUB_CHUNK,
-              })
-              dirtySubChunks.add(key)
-            }
-          }
-
-          fetchedTiles.add(tk)
-          needsRebuild = true
-        })
-        .catch(() => {
-          pendingTiles.delete(tk)
-        })
-    }
-
-    // Clean up tiles no longer in the scene
-    const tileIds = new Set(terrainTiles.map((t) => t.id))
-    for (const tk of fetchedTiles) {
-      if (!tileIds.has(tk)) {
-        fetchedTiles.delete(tk)
-        const parts = tk.split('_')
-        const tileX = parseInt(parts[0])
-        const tileZ = parseInt(parts[1])
-        clearSubChunksForTile(tileX, tileZ)
-        needsRebuild = true
-      }
-    }
-  })
-
-  /** Compute sub-chunk index range for a tile and clear related caches. */
-  function clearSubChunksForTile(tileX: number, tileZ: number) {
+    // Only replace this tile's keys, even if placement jitter crosses an edge.
     const { scMinX, scMaxX, scMinZ, scMaxZ } = tileSubChunkRange(tileX, tileZ)
     for (let sz = scMinZ; sz <= scMaxZ; sz++) {
       for (let sx = scMinX; sx <= scMaxX; sx++) {
         const key = `${sx},${sz}`
-        subChunkCache.delete(key)
-        shortKeyToSlot.delete(key)
-        tallKeyToSlot.delete(key)
-        flowerKeyToSlot.delete(key)
+        if (!short?.has(key) && !tall?.has(key) && !flower?.has(key)) {
+          subChunkCache.delete(key)
+          continue
+        }
+        subChunkCache.set(key, {
+          short: short?.get(key) ?? EMPTY_SUB_CHUNK,
+          tall: tall?.get(key) ?? EMPTY_SUB_CHUNK,
+          flower: flower?.get(key) ?? EMPTY_SUB_CHUNK,
+        })
+        dirtySubChunks.add(key)
       }
     }
+    needsRebuild = true
   }
 
-  // ── Listen for grass data updates (e.g. housing placement) ──
   $effect(() => {
-    const gMgr = grassDataManager
-    if (!gMgr) return
+    const manager = grassDataManager
+    if (!manager) return
 
-    return gMgr.onTileUpdated((tileX, tileZ) => {
-      const rawGrassData = gMgr.getCachedGrassData(tileX, tileZ)
-      if (!rawGrassData) return
-      const grassData = applyDungeonExclusions(rawGrassData, tileX, tileZ)
-
-      clearSubChunksForTile(tileX, tileZ)
-
-      // Re-partition updated data
-      const shortChunks = partitionIntoSubChunks(
-        getThinnedInstanceData(grassData, 'short')
-      )
-      const tallChunks = partitionIntoSubChunks(
-        getThinnedInstanceData(grassData, 'tall')
-      )
-      const flowerChunks = partitionIntoSubChunks(
-        getThinnedInstanceData(grassData, 'flower')
-      )
-
-      const allKeys = new Set([
-        ...shortChunks.keys(),
-        ...tallChunks.keys(),
-        ...flowerChunks.keys(),
-      ])
-      for (const key of allKeys) {
-        subChunkCache.set(key, {
-          short: shortChunks.get(key) ?? EMPTY_SUB_CHUNK,
-          tall: tallChunks.get(key) ?? EMPTY_SUB_CHUNK,
-          flower: flowerChunks.get(key) ?? EMPTY_SUB_CHUNK,
-        })
+    const visible = new Set(terrainTiles.map((tile) => tile.id))
+    for (const [id, state] of tileLoads) {
+      if (visible.has(id)) continue
+      tileLoads.delete(id)
+      if (state === 'ready') {
+        const { tileX, tileZ } = parseTileId(id)!
+        updateTile(tileX, tileZ, null)
       }
+    }
 
-      needsRebuild = true
+    for (const id of visible) {
+      if (tileLoads.has(id)) continue
+      const { tileX, tileZ } = parseTileId(id)!
+      const request = manager.loadGrassData(tileX, tileZ)
+      tileLoads.set(id, request)
+      request
+        .then((data) => {
+          if (tileLoads.get(id) !== request) return
+          updateTile(tileX, tileZ, data)
+          tileLoads.set(id, 'ready')
+        })
+        .catch(() => {
+          if (tileLoads.get(id) === request) tileLoads.delete(id)
+        })
+    }
+  })
+
+  $effect(() => {
+    const manager = grassDataManager
+    if (!manager) return
+    return manager.onTileUpdated((tileX, tileZ) => {
+      if (tileLoads.get(`${tileX}_${tileZ}`) !== 'ready') return
+      updateTile(tileX, tileZ, manager.getCachedGrassData(tileX, tileZ))
     })
   })
 </script>

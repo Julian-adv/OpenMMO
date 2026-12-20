@@ -48,6 +48,7 @@
 
   useTask(
     (delta) => {
+      if (typeof document !== 'undefined' && document.hidden) return
       sinceScan += delta
       if (sinceScan > 1) {
         sinceScan = 0

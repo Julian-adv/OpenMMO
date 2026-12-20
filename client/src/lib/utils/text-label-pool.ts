@@ -16,6 +16,7 @@ export function createTextTexture(canvas: HTMLCanvasElement) {
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.minFilter = THREE.LinearFilter
+  texture.generateMipmaps = false
   texture.magFilter = THREE.LinearFilter
   return texture
 }

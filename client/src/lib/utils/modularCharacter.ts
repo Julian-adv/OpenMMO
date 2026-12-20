@@ -64,11 +64,30 @@ export function prepareCharacterPart(mesh: THREE.SkinnedMesh) {
   mesh.raycast = visibleRaycast
 }
 
+export const CHARACTER_SHADOW_CASTER = 'characterShadowCaster'
+export const CHARACTER_BODY_MESH = 'characterBodyMesh'
+
+const identity = new THREE.Matrix4()
+
+/** Adds a mesh merged from `parts` beside them; `skinnedParts` skips it. */
+export function adoptDerivedMesh(
+  mesh: THREE.SkinnedMesh,
+  name: string,
+  parts: THREE.SkinnedMesh[]
+) {
+  mesh.name = name
+  mesh.userData.derivedMesh = true
+  mesh.bind(parts[0].skeleton, identity)
+  prepareCharacterPart(mesh)
+  parts[0].parent?.add(mesh)
+}
+
 export function skinnedParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
   const result: THREE.SkinnedMesh[] = []
   // Meshes hung off a bone (the cape rig) carry their own skeleton.
   const visit = (node: THREE.Object3D) => {
-    if (node instanceof THREE.SkinnedMesh) result.push(node)
+    if (node instanceof THREE.SkinnedMesh && !node.userData.derivedMesh)
+      result.push(node)
     for (const child of node.children)
       if (!(node instanceof THREE.Bone) || child instanceof THREE.Bone)
         visit(child)

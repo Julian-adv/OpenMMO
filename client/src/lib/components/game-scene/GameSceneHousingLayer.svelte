@@ -1,6 +1,7 @@
 <script lang="ts">
   import { isoCameraOccludesPlayer } from '../../utils/iso-occlusion'
   import { viewQuadrant } from '../../utils/camera-view'
+  import { unwrapWorldXNear } from '../../terrain/world-wrap'
   import { T } from '@threlte/core'
   import * as THREE from 'three'
   import { onDestroy } from 'svelte'
@@ -8,6 +9,7 @@
   import type { HouseData } from '../../types/housing'
   import {
     buildHouseGroup,
+    prepareHouseGroup,
     disposeHouseGroup,
     applyDoorGhostMaterials,
     resetDoorGhostMaterials,
@@ -28,9 +30,11 @@
     WALL_THICKNESS,
     ROOF_OVERHANG,
   } from '../../utils/house-geo-utils'
-  import { getWallByDir } from '../../managers/housingManager'
-  import { housingManager } from '../../managers/housingManager'
-  import { resolveHouseInterior } from '../../managers/housing-queries'
+  import { getWallByDir, housingManager } from '../../managers/housingManager'
+  import {
+    resolveHouseInterior,
+    roomContainsXZ,
+  } from '../../managers/housing-queries'
   import { furnitureManager } from '../../managers/furnitureManager'
   import {
     playerVisualFloorLevel,
@@ -46,14 +50,20 @@
 
   interface Props {
     playerPosition: { x: number; y: number; z: number } | null
+    streaming: boolean
   }
 
-  let { playerPosition }: Props = $props()
+  let { playerPosition, streaming }: Props = $props()
 
   const housingGroup = new THREE.Group()
   housingGroup.name = 'housingLayer'
 
   const houses = new SvelteMap<string, HouseGroupResult>()
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const pending = new Map<
+    string,
+    { hash: string; build: ReturnType<typeof prepareHouseGroup> }
+  >()
   let currentInsideHouseId: string | null = null
   let playerInsideFloor = 0
   let renderedInsideFloor = 0
@@ -192,6 +202,7 @@
     unsubEditor()
     unsubPassDebug()
     unsubFurniture()
+    pending.clear()
     for (const [, result] of houses) {
       disposeHouseGroup(result.houseGroup)
     }
@@ -202,7 +213,10 @@
   })
 
   function syncHouses(allHouses: HouseData[]) {
-    const incomingById = new Map(allHouses.map((h) => [h.id, h]))
+    const incomingById = new Set(allHouses.map((h) => h.id))
+    for (const id of pending.keys()) {
+      if (!incomingById.has(id)) pending.delete(id)
+    }
 
     // Remove houses no longer present
     for (const [id, result] of houses) {
@@ -228,6 +242,19 @@
       if (existing && existing.roomsHash === newHash) continue
       if (existing && syncDoorStates(existing, data, newHash)) continue
 
+      if (!existing && streaming && roofs && isDistant(data)) {
+        if (pending.get(data.id)?.hash !== newHash) {
+          pending.set(data.id, {
+            hash: newHash,
+            build: prepareHouseGroup(data, newHash, {
+              roofs,
+              quadrant: viewQuadrant(),
+            }),
+          })
+        }
+        continue
+      }
+      pending.delete(data.id)
       const result = replaceHouse(data, newHash, existing)
 
       // Re-apply visibility if player is inside this house
@@ -245,7 +272,32 @@
     }
   }
 
-  /** Build `data` for the camera's current side in place of `existing`. */
+  function isDistant(data: HouseData) {
+    if (!playerPosition) return false
+    const x = unwrapWorldXNear(data.origin.x, playerPosition.x)
+    const z = playerPosition.z
+    return data.rooms.every((room) => !roomContainsXZ(data, room, x, z, -12))
+  }
+
+  function advanceHouseBuild() {
+    if (!pending.size) return
+    const [id, { build }] = pending.entries().next().value!
+    const deadline = performance.now() + 1.5
+    do {
+      const step = build.next()
+      if (step.done) {
+        pending.delete(id)
+        mountHouse(id, step.value)
+        return
+      }
+    } while (performance.now() < deadline)
+  }
+
+  function mountHouse(id: string, result: HouseGroupResult) {
+    houses.set(id, result)
+    housingGroup.add(result.houseGroup)
+  }
+
   function replaceHouse(
     data: HouseData,
     hash: string,
@@ -259,8 +311,7 @@
       roofs,
       quadrant: viewQuadrant(),
     })
-    houses.set(data.id, result)
-    housingGroup.add(result.houseGroup)
+    mountHouse(data.id, result)
     return result
   }
 
@@ -296,6 +347,7 @@
   /** Update indoor visibility once the destination's world data is ready. */
   export function update(_deltaTime: number) {
     if (!playerPosition) return
+    advanceHouseBuild()
 
     // Rebuild passability debug lines if needed
     if (debugPassDirty && debugPassGroup.visible) rebuildPassabilityDebug()

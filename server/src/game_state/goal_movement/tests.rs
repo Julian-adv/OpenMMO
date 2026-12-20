@@ -633,9 +633,7 @@ async fn off_center_stair_landing_ascends_every_crypt_floor() {
     }
 }
 
-#[tokio::test]
-async fn map_edits_and_teleports_discard_search_results() {
-    let (game, id, mut rx) = walker("goal_stale", false).await;
+async fn search_in_flight(game: &GameState, id: PlayerId) -> tokio::sync::OwnedSemaphorePermit {
     let workers = game.path_search.reserve_workers().await;
     let snapshot = game.passability.snapshot();
     game.request_move_goal(id, 1, 6.5, 1.5, false).await;
@@ -653,27 +651,29 @@ async fn map_edits_and_teleports_discard_search_results() {
     while Arc::strong_count(&snapshot) < 3 {
         tokio::task::yield_now().await;
     }
+    workers
+}
+
+#[tokio::test]
+async fn map_edits_rerun_the_search_and_teleports_discard_it() {
+    let (game, id, mut rx) = walker("goal_stale", false).await;
+    let workers = search_in_flight(&game, id).await;
     game.passability_write()
         .insert("corridor".into(), corridor(true));
     drop(workers);
     search_finished(&game, id).await;
-    let mut reason = None;
+    let mut rerun = None;
     while let Ok(bytes) = rx.try_recv() {
-        if let ServerMessage::PlayerMoveProgress { status, .. } =
-            onlinerpg_shared::deserialize_server_msg(&bytes).unwrap()
-        {
-            reason = Some(status);
+        match onlinerpg_shared::deserialize_server_msg(&bytes).unwrap() {
+            ServerMessage::PlayerMovePath { termination, .. } => rerun = Some(termination),
+            ServerMessage::PlayerMoveProgress {
+                status: MoveStatus::MapChanged,
+                ..
+            } => panic!("a stale search is rerun before the client hears of it"),
+            _ => {}
         }
     }
-    assert_eq!(reason, Some(MoveStatus::MapChanged));
-    assert!(game
-        .goal_moves
-        .lock(id)
-        .await
-        .as_ref()
-        .unwrap()
-        .plan
-        .is_none());
+    assert!(rerun.is_some_and(|termination| termination != PathTermination::Reached));
     game.request_move_goal(id, 2, 2.5, 1.5, false).await;
     game.teleport_player(
         &id,
@@ -696,6 +696,48 @@ async fn map_edits_and_teleports_discard_search_results() {
         .plan
         .is_none());
     assert_eq!(game.players.read().await[&id].position.x, 20.0);
+}
+
+#[tokio::test]
+async fn unrelated_distant_or_other_floor_passability_edit_keeps_search_result() {
+    let (game, id, mut rx) = walker("goal_scoped", false).await;
+    let workers = search_in_flight(&game, id).await;
+    let mut distant = corridor(true);
+    distant.min_x += 500.0;
+    distant.max_x += 500.0;
+    distant.min_z += 500.0;
+    distant.max_z += 500.0;
+    distant.house_origin_x += 500.0;
+    distant.house_origin_z += 500.0;
+    let mut other_floor = corridor(true);
+    other_floor.floors[0].floor_level = dungeon::passability_floor_for_level(-5);
+    {
+        let mut cache = game.passability_write();
+        cache.insert("distant_dungeon".into(), distant);
+        cache.insert("underground_floor".into(), other_floor);
+    }
+    drop(workers);
+    search_finished(&game, id).await;
+    let mut got_path = false;
+    while let Ok(bytes) = rx.try_recv() {
+        match onlinerpg_shared::deserialize_server_msg(&bytes).unwrap() {
+            ServerMessage::PlayerMovePath { request_id: 1, .. } => got_path = true,
+            ServerMessage::PlayerMoveProgress {
+                status: MoveStatus::MapChanged,
+                ..
+            } => panic!("unrelated passability edit must not discard search"),
+            _ => {}
+        }
+    }
+    assert!(got_path);
+    assert!(game
+        .goal_moves
+        .lock(id)
+        .await
+        .as_ref()
+        .unwrap()
+        .plan
+        .is_some());
 }
 
 #[tokio::test]

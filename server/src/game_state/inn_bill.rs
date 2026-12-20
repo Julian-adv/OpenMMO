@@ -1,9 +1,7 @@
 use super::localization::{format_copper, localized};
 use super::GameState;
 use crate::types::{PlayerId, Position};
-use onlinerpg_shared::meal::SAGES_BANQUET;
-
-const ALDERMARK_INN: &str = "r-23_+74_2";
+use onlinerpg_shared::meal::{ALDERMARK_INN, SAGES_BANQUET};
 
 const BILL_RANGE_M: f32 = 2.5;
 

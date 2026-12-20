@@ -33,17 +33,40 @@ interface PlaneClip {
 
 type Clip = TriangleClip | PlaneClip
 
+function filterTriangles(
+  geometry: THREE.BufferGeometry,
+  hidden: Uint8Array,
+  appended: number[] = []
+) {
+  const source = geometry.index!.array
+  let count = appended.length
+  for (let i = 0; i < hidden.length; i++) {
+    if (!hidden[i]) count += 3
+  }
+  const Index =
+    geometry.attributes.position.count >= 65535 ? Uint32Array : Uint16Array
+  const indices = new Index(count)
+  let next = 0
+  for (let i = 0; i < hidden.length; i++) {
+    if (hidden[i]) continue
+    indices[next++] = source[3 * i]
+    indices[next++] = source[3 * i + 1]
+    indices[next++] = source[3 * i + 2]
+  }
+  indices.set(appended, next)
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+}
+
 function clipTriangles(
   geometry: THREE.BufferGeometry,
   clips: Clip[],
-  hidden: Set<number>
+  hidden: Uint8Array
 ) {
   const index = geometry.index!
   const position = geometry.attributes.position
   const extras: { a: number; b: number; t: number }[] = []
   const edges = new Map<string, number>()
   const appended: number[] = []
-  const clipped = new Set<number>()
   const distance = (p: THREE.Vector3, clip: Clip) =>
     'normal' in clip
       ? (p.x - clip.point[0]) * clip.normal[0] +
@@ -81,8 +104,8 @@ function clipTriangles(
   }
   for (const clip of clips) {
     for (const triangle of clip.triangle_indices) {
-      if (hidden.has(triangle) || clipped.has(triangle)) continue
-      clipped.add(triangle)
+      if (hidden[triangle]) continue
+      hidden[triangle] = 1
       const vertices = [0, 1, 2].map((i) => index.getX(triangle * 3 + i))
       const polygon: number[] = []
       for (let i = 0; i < 3; i++) {
@@ -97,13 +120,8 @@ function clipTriangles(
         appended.push(polygon[0], polygon[i], polygon[i + 1])
     }
   }
-  if (!clipped.size) {
-    if (hidden.size)
-      geometry.setIndex(
-        Array.from({ length: index.count }, (_, i) => i)
-          .filter((i) => !hidden.has(Math.floor(i / 3)))
-          .map((i) => index.getX(i))
-      )
+  if (!extras.length) {
+    filterTriangles(geometry, hidden, appended)
     return
   }
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
@@ -115,9 +133,17 @@ function clipTriangles(
         : new Float32Array(
             (attribute.count + extras.length) * attribute.itemSize
           )
-    for (let i = 0; i < attribute.count; i++)
-      for (let j = 0; j < attribute.itemSize; j++)
-        array[i * attribute.itemSize + j] = attribute.getComponent(i, j)
+    if (
+      attribute instanceof THREE.BufferAttribute &&
+      !attribute.normalized &&
+      attribute.array.constructor === array.constructor
+    ) {
+      array.set(attribute.array)
+    } else {
+      for (let i = 0; i < attribute.count; i++)
+        for (let j = 0; j < attribute.itemSize; j++)
+          array[i * attribute.itemSize + j] = attribute.getComponent(i, j)
+    }
     if (name !== 'skinIndex' && name !== 'skinWeight') {
       for (let i = 0; i < extras.length; i++) {
         const { a, b, t } = extras[i]
@@ -160,11 +186,7 @@ function clipTriangles(
       weight.setComponent(position.count + i, k, (largest[k]?.[1] ?? 0) / sum)
     }
   }
-  const kept: number[] = []
-  for (let i = 0; i < index.count; i++)
-    if (!hidden.has(Math.floor(i / 3)) && !clipped.has(Math.floor(i / 3)))
-      kept.push(index.getX(i))
-  geometry.setIndex([...kept, ...appended])
+  filterTriangles(geometry, hidden, appended)
 }
 
 export function femaleOutfitMask(base?: GLTF) {
@@ -179,7 +201,7 @@ export function femaleOutfitMask(base?: GLTF) {
     string,
     {
       mesh: THREE.Mesh
-      hidden: Set<number>
+      hidden: number[]
       adjustments: VertexAdjustment[]
       clips: Clip[]
     }
@@ -187,13 +209,16 @@ export function femaleOutfitMask(base?: GLTF) {
   const equipped = new Set<string>()
   const apply = () => {
     for (const [mesh, state] of states) {
-      const hidden = new Set<number>()
+      let hidden: Uint8Array | undefined
       const adjustments = new Map<number, VertexAdjustment>()
       const clips: Clip[] = []
       for (const name of equipped) {
         const slot = slots.get(name)!
         if (slot.mesh === mesh) {
-          for (const index of slot.hidden) hidden.add(index)
+          if (slot.hidden.length || slot.clips.length) {
+            hidden ??= new Uint8Array(state.original.index!.count / 3)
+            for (const index of slot.hidden) hidden[index] = 1
+          }
           for (const item of slot.adjustments)
             adjustments.set(item.vertex, item)
           clips.push(...slot.clips)
@@ -202,17 +227,8 @@ export function femaleOutfitMask(base?: GLTF) {
       mesh.geometry = state.original
       state.covered?.dispose()
       state.covered = undefined
-      if (hidden.size || adjustments.size || clips.length) {
+      if (hidden || adjustments.size) {
         const covered = state.original.clone()
-        if (hidden.size && !clips.length)
-          covered.setIndex(
-            new THREE.BufferAttribute(
-              state.original.index!.array.filter(
-                (_, offset) => !hidden.has(Math.floor(offset / 3))
-              ),
-              1
-            )
-          )
         for (const item of adjustments.values()) {
           covered.attributes.position.setXYZ(item.vertex, ...item.position)
           covered.attributes.normal.setXYZ(item.vertex, ...item.normal)
@@ -227,7 +243,10 @@ export function femaleOutfitMask(base?: GLTF) {
             tangent.setXYZ(item.vertex, t.x, t.y, t.z)
           }
         }
-        if (clips.length) clipTriangles(covered, clips, hidden)
+        if (hidden) {
+          if (clips.length) clipTriangles(covered, clips, hidden)
+          else filterTriangles(covered, hidden)
+        }
         mesh.geometry = state.covered = covered
       }
     }
@@ -340,7 +359,7 @@ export function femaleOutfitMask(base?: GLTF) {
       if (!states.has(body)) states.set(body, { original })
       slots.set(name, {
         mesh: body,
-        hidden: new Set(mask.hide_triangle_indices),
+        hidden: mask.hide_triangle_indices,
         adjustments,
         clips: [...(clip ? [clip] : []), ...planes],
       })

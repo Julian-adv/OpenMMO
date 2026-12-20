@@ -80,8 +80,8 @@ export function createWaterFieldNodes(options: WaterFieldMaterialOptions) {
   const causticsTex = texture(options.causticsMap)
   const refractionTex = texture(options.refractionMap ?? waterFallbackTex)
   const reflectionTex = texture(options.reflectionMap ?? waterFallbackTex)
-  const refractionMixScale = float(options.refractionMap ? 1 : 0)
-  const reflectionMixScale = float(options.reflectionMap ? 1 : 0)
+  const refractionMixScale = uniform(options.refractionMap ? 1 : 0)
+  const reflectionMixScale = uniform(options.reflectionMap ? 1 : 0)
   const wetnessMapTex = texture(options.wetnessMap ?? waterWetnessFallbackTex)
   const cloudTex = texture(getCloudTexture())
 

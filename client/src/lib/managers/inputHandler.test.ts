@@ -661,6 +661,68 @@ describe('processCanvasClick cast-vs-walk', () => {
     )
   })
 
+  it('only raycasts terrain once when looking for a stair', () => {
+    const { camera, ground } = groundScene()
+    const cast = vi.spyOn(ground, 'raycast')
+    const context = contextWith({
+      camera,
+      groundMeshes: [ground],
+      resolveHousingStairTarget: () => null,
+    })
+    expect(inputHandler.processCanvasClick(centerClick(), context).type).toBe(
+      'move_to_ground'
+    )
+    expect(cast).toHaveBeenCalledOnce()
+  })
+
+  it('skins each vertex at most once per click and picks the next pose afresh', () => {
+    const group = new THREE.Group()
+    group.userData.monsterId = 'target'
+    const mesh = new THREE.SkinnedMesh(new THREE.BoxGeometry(2, 2, 2))
+    let shift = 0
+    const pose = vi.fn((index: number, point: THREE.Vector3) => {
+      point.fromBufferAttribute(mesh.geometry.attributes.position, index)
+      point.x += shift
+      return point
+    })
+    mesh.getVertexPosition = pose
+    group.add(mesh)
+    group.updateMatrixWorld(true)
+    const context = contextWith({ monsterMeshes: [group] })
+    for (const expected of ['attack_monster', 'move_to_ground']) {
+      pose.mockClear()
+      expect(inputHandler.processCanvasClick(centerClick(), context).type).toBe(
+        expected
+      )
+      expect(pose).toHaveBeenCalledTimes(
+        mesh.geometry.attributes.position.count
+      )
+      expect(mesh.getVertexPosition).toBe(pose)
+      shift = 4
+    }
+    pose.mockClear()
+    shift = 0
+    context.isMonsterGone = () => true
+    expect(inputHandler.processCanvasClick(centerClick(), context).type).toBe(
+      'move_to_ground'
+    )
+    expect(pose).not.toHaveBeenCalled()
+  })
+
+  it('restores inherited skinning after a failed pick', () => {
+    const group = new THREE.Group()
+    const mesh = new THREE.SkinnedMesh(new THREE.BoxGeometry())
+    group.add(mesh)
+    mesh.raycast = () => {
+      throw new Error('failed pick')
+    }
+    const context = contextWith({ monsterMeshes: [group] })
+    expect(() => inputHandler.pickMonsters(centerClick(), context)).toThrow(
+      'failed pick'
+    )
+    expect(Object.hasOwn(mesh, 'getVertexPosition')).toBe(false)
+  })
+
   it('drags across monsters and water without triggering interactions', () => {
     const monster = new THREE.Group()
     monster.add(new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2)))

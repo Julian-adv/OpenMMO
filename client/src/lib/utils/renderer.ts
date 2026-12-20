@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { WebGPURenderer } from 'three/webgpu'
-import { configureGLTFRenderer } from './gltfCache'
+import { configureGLTFRenderer, registerPreviewRenderer } from './gltfCache'
 import {
   applyInitialAntialias,
   getAppliedAntialias,
@@ -36,12 +36,14 @@ export function createPreviewWebGPURenderer(canvas: HTMLCanvasElement) {
   })
   configureGLTFRenderer(renderer)
 
+  const releasePreview = registerPreviewRenderer()
   const _origDispose = renderer.dispose.bind(renderer)
   renderer.dispose = () =>
     renderer
       .init()
       .then(() => _origDispose())
       .catch(() => {})
+      .finally(() => releasePreview())
 
   return renderer
 }

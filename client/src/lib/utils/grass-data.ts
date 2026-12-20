@@ -1,4 +1,7 @@
-import { filterVegetationInstances } from './vegetation-instances'
+import {
+  filterVegetationInstances,
+  FLOATS_PER_INSTANCE,
+} from './vegetation-instances'
 
 // V4 stores [short, tall, flower] counts per 1m cell; placements exist only in memory.
 
@@ -12,7 +15,13 @@ import { getTreeInstanceData, type TreePlacementData } from './tree-data'
 import { TERRAIN_TILE_SIZE } from '../components/game-scene/terrain-utils'
 import { TILE_DIM, sampleHeight } from '../managers/terrain-height-types'
 import { createRng } from './simplex-noise'
-import { wrapTileX } from '../terrain/world-wrap'
+import {
+  expandGrass,
+  HEADER_BYTES,
+  tileSeed,
+  TYPE_SCALE,
+  type GrassPlacementData,
+} from './grass-placement'
 import type { TerrainHeightManager } from '../managers/terrainHeightManager'
 import { getCurrentPreset } from '../stores/graphicsSettings'
 import {
@@ -25,9 +34,9 @@ import {
   scatterGrassCircles,
 } from '../terrain/terrain-splat-gen'
 
-const CHANNELS = 4
-const FLOATS_PER_INSTANCE = 5 // x, y, z, rotation, scale
+export type { GrassPlacementData } from './grass-placement'
 
+const CHANNELS = 4
 const V4_MAGIC = 0x47523034
 const V4_HEADER_BYTES = 4
 const V4_FILE_BYTES = V4_HEADER_BYTES + TILE_DIM * TILE_DIM * 3
@@ -36,22 +45,11 @@ const V3_MAGIC = 0x47523033 // "GR03"
 const V3_HEADER_BYTES = 16 // magic + 3 × u32
 const V3_BYTES_PER_INSTANCE = 6 // u16 localX, u16 localZ, u8 rotation, u8 scale
 
-const SHORT_SCALE_MIN = 0.4
-const SHORT_SCALE_RANGE = 0.3
-const TALL_SCALE_MIN = 0.5
-const TALL_SCALE_RANGE = 1.0
-
-export interface GrassPlacementData {
-  shortCount: number
-  tallCount: number
-  flowerCount: number
-  /** Interleaved f32: [x, y, z, rotation, scale] × shortCount, then × tallCount, then × flowerCount */
-  buffer: ArrayBuffer
-}
-
-function tileSeed(tileX: number, tileZ: number): number {
-  return ((tileX * 73856093) ^ (tileZ * 19349663)) | 0
-}
+const [
+  [SHORT_SCALE_MIN, SHORT_SCALE_RANGE],
+  [TALL_SCALE_MIN, TALL_SCALE_RANGE],
+  [FLOWER_SCALE_MIN, FLOWER_SCALE_RANGE],
+] = TYPE_SCALE
 
 interface VegParams {
   rMin: number
@@ -179,16 +177,6 @@ function computeInstances(
   }
 }
 
-const FLOWER_SCALE_MIN = 0.42
-const FLOWER_SCALE_RANGE = 0.18
-
-/** Scale ranges per type index: [short=0, tall=1, flower=2] */
-const TYPE_SCALE: [number, number][] = [
-  [SHORT_PARAMS.scaleMin, SHORT_PARAMS.scaleRange],
-  [TALL_PARAMS.scaleMin, TALL_PARAMS.scaleRange],
-  [FLOWER_SCALE_MIN, FLOWER_SCALE_RANGE],
-]
-
 /**
  * Scatter flowers within short grass cells.
  * Lower grass density (lower R value) → higher flower probability.
@@ -241,9 +229,6 @@ function computeFlowerInstances(
   return new Float32Array(instances)
 }
 
-const HEADER_BYTES = 12 // 3 × u32
-
-/** Pack three instance arrays into a single GrassPlacementData buffer. */
 function packGrassBuffer(
   shortData: Float32Array,
   tallData: Float32Array,
@@ -409,12 +394,11 @@ export function removeGrassNearTrees(
   let idx = 0
   for (const type of ['tree1', 'tree2'] as const) {
     const raw = getTreeInstanceData(treeData, type)
-    const count = raw.length / 5
-    for (let i = 0; i < count; i++) {
-      const scale = raw[i * 5 + 4]
+    for (let i = 0; i < raw.length; i += FLOATS_PER_INSTANCE) {
+      const scale = raw[i + 4]
       const r = TREE_CLEAR_RADIUS_BASE * scale
-      treeInfo[idx++] = raw[i * 5] // x
-      treeInfo[idx++] = raw[i * 5 + 2] // z
+      treeInfo[idx++] = raw[i]
+      treeInfo[idx++] = raw[i + 2]
       treeInfo[idx++] = r * r // r²
     }
   }
@@ -476,7 +460,7 @@ export function encodeGrassBuffer(
   return bytes.buffer
 }
 
-function readGrassDensity(buffer: ArrayBuffer): Uint8Array {
+export function readGrassDensity(buffer: ArrayBuffer): Uint8Array {
   const view = new DataView(buffer)
   if (buffer.byteLength < 4) throw new Error('Invalid grass tile')
   const magic = view.getUint32(0, true)
@@ -514,102 +498,20 @@ export function decodeGrassData(
   heightmap: Uint16Array | null,
   cleared?: Uint8Array
 ): GrassPlacementData {
-  let density = readGrassDensity(buffer)
-  if (cleared) {
-    density = density.slice()
-    for (let cell = 0; cell < TILE_DIM * TILE_DIM; cell++) {
-      if ((cleared[cell >> 3] & (1 << (cell & 7))) !== 0)
-        density.fill(0, cell * 3, cell * 3 + 3)
-    }
-  }
-  const total = density.reduce((sum, count) => sum + count, 0)
-  const output = new ArrayBuffer(HEADER_BYTES + total * FLOATS_PER_INSTANCE * 4)
-  const header = new Uint32Array(output, 0, 3)
-  const placements = new Float32Array(output, HEADER_BYTES)
-  let offset = 0
-  const originX = tileX * TERRAIN_TILE_SIZE - TERRAIN_TILE_SIZE / 2
-  const originZ = tileZ * TERRAIN_TILE_SIZE - TERRAIN_TILE_SIZE / 2
-  const seed = tileSeed(wrapTileX(tileX), tileZ)
-  for (let type = 0; type < 3; type++) {
-    const start = offset
-    const [scaleMin, scaleRange] = TYPE_SCALE[type]
-    for (let cell = 0; cell < TILE_DIM * TILE_DIM; cell++) {
-      const count = density[cell * 3 + type]
-      if (count === 0) continue
-      const rand = createRng(
-        seed ^ Math.imul(cell + 1, 0x45d9f3b) ^ Math.imul(type + 1, 0x119de1f3)
-      )
-      const columns = Math.ceil(Math.sqrt(count))
-      const rows = Math.ceil(count / columns)
-      for (let i = 0; i < count; i++) {
-        // Keep Float32 world coordinates inside their source cell.
-        const localX =
-          (cell % TILE_DIM) + 0.02 + 0.96 * (((i % columns) + rand()) / columns)
-        const localZ =
-          Math.floor(cell / TILE_DIM) +
-          0.02 +
-          0.96 * ((Math.floor(i / columns) + rand()) / rows)
-        const rotation = rand() * Math.PI * 2
-        const scale = scaleMin + rand() * scaleRange
-        const y = heightmap ? sampleHeight(heightmap, localX, localZ) : 0
-        if (heightmap && y < 0.05) continue
-        placements[offset++] = originX + localX
-        placements[offset++] = y
-        placements[offset++] = originZ + localZ
-        placements[offset++] = rotation
-        placements[offset++] = scale
-      }
-    }
-    header[type] = (offset - start) / FLOATS_PER_INSTANCE
-  }
-  return {
-    shortCount: header[0],
-    tallCount: header[1],
-    flowerCount: header[2],
-    buffer:
-      offset === placements.length
-        ? output
-        : output.slice(0, HEADER_BYTES + offset * 4),
-  }
+  return expandGrass(readGrassDensity(buffer), tileX, tileZ, heightmap, cleared)
 }
 
 /** Deterministically thin a Float32Array of instances by keeping only a fraction. */
 function thinInstances(src: Float32Array, keep: number): Float32Array {
   if (keep >= 1) return src
-  const count = src.length / FLOATS_PER_INSTANCE
-
-  // Pass 1: count survivors
-  let survived = 0
-  for (let i = 0; i < count; i++) {
-    const x = src[i * FLOATS_PER_INSTANCE]
-    const z = src[i * FLOATS_PER_INSTANCE + 2]
+  return filterVegetationInstances(src, (x, z) => {
     const h =
       ((Math.imul((x * 374761) | 0, 668265263) ^
         Math.imul((z * 550929) | 0, 374761393)) >>>
         0) /
       0xffffffff
-    if (h < keep) survived++
-  }
-  if (survived === count) return src
-
-  // Pass 2: copy survivors into pre-allocated buffer
-  const out = new Float32Array(survived * FLOATS_PER_INSTANCE)
-  let offset = 0
-  for (let i = 0; i < count; i++) {
-    const base = i * FLOATS_PER_INSTANCE
-    const x = src[base]
-    const z = src[base + 2]
-    const h =
-      ((Math.imul((x * 374761) | 0, 668265263) ^
-        Math.imul((z * 550929) | 0, 374761393)) >>>
-        0) /
-      0xffffffff
-    if (h < keep) {
-      out.set(src.subarray(base, base + FLOATS_PER_INSTANCE), offset)
-      offset += FLOATS_PER_INSTANCE
-    }
-  }
-  return out
+    return h >= keep
+  })
 }
 
 /** Extract raw instance Float32Array for a given type from decoded data. */
@@ -617,23 +519,22 @@ export function getInstanceData(
   data: GrassPlacementData,
   type: 'short' | 'tall' | 'flower'
 ): Float32Array {
-  const headerBytes = 12
   const shortFloats = data.shortCount * FLOATS_PER_INSTANCE
   const tallFloats = data.tallCount * FLOATS_PER_INSTANCE
 
   switch (type) {
     case 'short':
-      return new Float32Array(data.buffer, headerBytes, shortFloats)
+      return new Float32Array(data.buffer, HEADER_BYTES, shortFloats)
     case 'tall':
       return new Float32Array(
         data.buffer,
-        headerBytes + shortFloats * 4,
+        HEADER_BYTES + shortFloats * 4,
         tallFloats
       )
     case 'flower':
       return new Float32Array(
         data.buffer,
-        headerBytes + (shortFloats + tallFloats) * 4,
+        HEADER_BYTES + (shortFloats + tallFloats) * 4,
         data.flowerCount * FLOATS_PER_INSTANCE
       )
   }

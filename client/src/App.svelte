@@ -102,7 +102,12 @@
   let gpuProbePending = $state(needsAutoQuality())
 
   // Antialiasing must be chosen before creating the shared renderer.
-  let showCanvas = $derived(screen !== 'login' && !gpuProbePending)
+  // Cached GLB textures free their pixels after upload, so the renderer that
+  // holds them must outlive a return to the login screen.
+  let showCanvas = $state(false)
+  $effect(() => {
+    if (screen !== 'login' && !gpuProbePending) showCanvas = true
+  })
 
   // Handle Ctrl+M before browser tab mute, including under the Korean IME.
   function handleKeydown(event: KeyboardEvent) {
@@ -466,7 +471,11 @@
 <main onclick={startBgm}>
   <!-- Keep one renderer across character screens and the game. -->
   {#if showCanvas && SceneCanvas}
-    <div class="canvas-layer" class:dead={screen === 'game' && isPlayerDead}>
+    <div
+      class="canvas-layer"
+      class:dead={screen === 'game' && isPlayerDead}
+      class:parked={screen === 'login'}
+    >
       <SceneCanvas
         {screen}
         selection={{
@@ -627,6 +636,10 @@
 
   .canvas-layer.dead {
     filter: grayscale(100%);
+  }
+
+  .canvas-layer.parked {
+    visibility: hidden;
   }
 
   .settings-btn-corner {

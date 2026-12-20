@@ -10,6 +10,7 @@ export interface WarmupContext {
 }
 
 const warmedByRenderer = new WeakMap<object, Map<string, Promise<void>>>()
+const warmedRenderers = new Set<WeakRef<object>>()
 const compilationByRenderer = new WeakMap<object, Promise<void>>()
 
 /** Prepare models one at a time and share the result across instances. */
@@ -23,6 +24,7 @@ export function warmupPipelines(
   if (!warmed) {
     warmed = new Map()
     warmedByRenderer.set(renderer, warmed)
+    warmedRenderers.add(new WeakRef(renderer))
   }
   let promise = warmed.get(key)
   if (!promise) {
@@ -48,6 +50,17 @@ export function warmupPipelines(
     warmed.set(key, promise)
   }
   return promise
+}
+
+export function evictWarmupKey(key: string): void {
+  for (const ref of warmedRenderers) {
+    const renderer = ref.deref()
+    if (!renderer) {
+      warmedRenderers.delete(ref)
+      continue
+    }
+    warmedByRenderer.get(renderer)?.delete(key)
+  }
 }
 
 function compileDetached(

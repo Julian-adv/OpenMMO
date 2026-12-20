@@ -413,12 +413,22 @@ impl super::GameState {
         }
         // Counts are cache entries, not files scanned: most region files hold
         // only decorative objects and seal nothing.
+        let snapshot = self.passability.snapshot();
+        let cells: usize = snapshot
+            .values()
+            .flat_map(|entry| &entry.floors)
+            .map(|floor| floor.cells.len())
+            .sum();
+        let started = std::time::Instant::now();
+        drop((*snapshot).clone());
         info!(
-            "Passability cache ready: {} entries ({} houses, {} furniture regions, {} dungeons)",
+            "Passability cache ready: {} entries ({} houses, {} furniture regions, {} dungeons), {} cells, full copy {} us",
             houses.len() + regions + dungeons,
             houses.len(),
             regions,
-            dungeons
+            dungeons,
+            cells,
+            started.elapsed().as_micros()
         );
         Ok(())
     }

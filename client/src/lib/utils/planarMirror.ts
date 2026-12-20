@@ -65,9 +65,8 @@ const _crop = new THREE.Matrix4()
 const _inverse = new THREE.Matrix4()
 
 let virtual: THREE.OrthographicCamera | null = null
-let shadowLights: THREE.LightShadow[] = []
 let outdoors: THREE.Object3D[] = []
-let shadowsFoundAt = -Infinity
+let outdoorsFoundAt = -Infinity
 
 /** Mirrors that share the wall of the one nearest `viewer`, if that one is in range and faces it. */
 export function mirrorsToReflect(
@@ -191,15 +190,11 @@ export function renderMirrorReflection(
   if (target.width !== width || target.height !== height)
     target.setSize(width, height)
 
-  // A second camera would redraw the lights' shadow maps.
   const now = performance.now()
-  if (now - shadowsFoundAt > 2000) {
-    shadowsFoundAt = now
-    shadowLights = []
+  if (now - outdoorsFoundAt > 2000) {
+    outdoorsFoundAt = now
     outdoors = []
     scene.traverse((object) => {
-      const shadow = (object as { shadow?: THREE.LightShadow }).shadow
-      if (shadow) shadowLights.push(shadow)
       // One instanced mesh spans the whole view, so culling cannot drop it.
       if (
         (object as THREE.InstancedMesh).isInstancedMesh ||
@@ -207,13 +202,6 @@ export function renderMirrorReflection(
       )
         outdoors.push(object)
     })
-  }
-  const shadows = shadowLights.map(
-    (shadow) => [shadow, shadow.autoUpdate, shadow.needsUpdate] as const
-  )
-  for (const shadow of shadowLights) {
-    shadow.autoUpdate = false
-    shadow.needsUpdate = false
   }
   const hidden = outdoors.filter((object) => object.visible)
   for (const object of hidden) object.visible = false
@@ -230,10 +218,6 @@ export function renderMirrorReflection(
   renderer.autoClear = previousAutoClear
   mirrorPlateMaterial.visible = true
   for (const object of hidden) object.visible = true
-  for (const [shadow, autoUpdate, needsUpdate] of shadows) {
-    shadow.autoUpdate = autoUpdate
-    shadow.needsUpdate = needsUpdate
-  }
 
   viewProjection.value.multiplyMatrices(projection, virtual.matrixWorldInverse)
   active.value = 1

@@ -2,6 +2,7 @@
   import { GroundReflection } from '../effects/ground-reflection'
   import { setupPointShadow } from '../utils/pointShadow'
   import { deferShaderBuilds } from '../utils/deferredShaderBuild'
+  import { beginModelStreaming } from '../utils/frameYield'
   import { T, useTask, useThrelte } from '@threlte/core'
   import { OrbitControls } from '@threlte/extras'
   import * as THREE from 'three'
@@ -12,7 +13,7 @@
     updateRainPuddleLighting,
   } from '../shaders/rain-puddle-nodes'
   import { weather_snow_cover_at } from '../wasm/onlinerpg_shared'
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import {
     gameStore,
     resetGameStore,
@@ -87,7 +88,7 @@
   import { playerInsideHouseId } from '../stores/housingStore'
   import { drainTileWork } from '../utils/tileWorkQueue'
   import { isMounted } from '../utils/mounts'
-  import { FRAME_TIME_MS, FRAME_TOLERANCE_MS } from '../utils/frameTiming'
+  import { FRAME_TIME_MS, simulationSteps } from '../utils/frameTiming'
   import { createRenderCadence } from '../utils/renderCadence'
   import { bootstrapSceneAssets } from './game-scene/asset-bootstrap'
   import { maybeSendEnvReport } from '../utils/clientEnvReport'
@@ -223,7 +224,8 @@
   import { createCalendarSystem } from './game-scene/calendar-system'
   import { createTerrainTileManager } from './game-scene/terrain-tile-manager'
   import { registerDebugConsole } from './game-scene/debug-console'
-  import { initScene } from './game-scene/scene-init'
+  import { initScene, initWaterEffects } from './game-scene/scene-init'
+  import { createVisibilitySuspend } from './game-scene/visibility-suspend'
   import { createMultiPassRenderer } from './game-scene/multi-pass-rendering'
   import { OFFSCREEN_Y } from '../utils/house-geo-utils'
   import {
@@ -378,13 +380,13 @@
   })()
   const waterSunDirTmp = new THREE.Vector3()
   const waterCamDirTmp = new THREE.Vector3()
-  let refractionManager = $state<
-    import('../managers/refractionRenderManager').RefractionRenderManager | null
-  >(null)
+  let refractionManager:
+    | import('../managers/refractionRenderManager').RefractionRenderManager
+    | null = null
   let refractionTexture = $state<THREE.Texture | null>(null)
-  let reflectionManager = $state<
-    import('../managers/reflectionRenderManager').ReflectionRenderManager | null
-  >(null)
+  let reflectionManager:
+    | import('../managers/reflectionRenderManager').ReflectionRenderManager
+    | null = null
   let reflectionTexture = $state<THREE.Texture | null>(null)
   let cameraInitialized = $state(false)
   let playerAttackDuration = $state(1.533) // Default from slash1 animation (data/animation_durations.json)
@@ -414,17 +416,23 @@
 
   const {
     size,
+    dom,
     renderer: _renderer,
     scene,
     invalidate,
     renderStage,
+    autoRenderTask,
   } = useThrelte()
   // Cast renderer — Threlte types it as WebGLRenderer but we use WebGPURenderer via createRenderer
   const renderer = _renderer as unknown as WebGPURenderer
 
-  // Threlte skips the render stage entirely on frames it doesn't draw, so this
-  // counts real renders rather than loop iterations.
-  useTask(tickRenderFps, { stage: renderStage, autoInvalidate: false })
+  useTask(
+    () => {
+      tickRenderFps()
+      if (camera) damageTextPool.renderDamage(dom, camera, size.current)
+    },
+    { stage: renderStage, after: autoRenderTask, autoInvalidate: false }
+  )
   let viewportSize = $state({ width: 1, height: 1 })
 
   const CAMERA_OFFSET = import.meta.hot?.data?.cameraOffset ?? {
@@ -546,20 +554,54 @@
     }
   })
 
+  let csmInitialized = false
   $effect(() => {
-    if (!directionalLight) return
+    if (
+      !directionalLight ||
+      !graphicsPreset.enableDirectionalShadows ||
+      csmInitialized
+    )
+      return
     setupCsmShadow(directionalLight)
+    csmInitialized = true
   })
+
+  let sceneMounted = $state(false)
 
   $effect(() => {
     applyGraphicsPreset(renderer, graphicsPreset, directionalLight)
   })
 
-  let shaderBuildsDeferred = false
   $effect(() => {
-    shaderBuildsDeferred = !isSceneCompiling && !$teleportLoading
+    if (
+      !sceneMounted ||
+      !graphicsPreset.enableWaterLayer ||
+      !graphicsPreset.enableWaterEffects ||
+      refractionManager ||
+      reflectionManager
+    )
+      return
+    const { width, height } = untrack(() => viewportSize)
+    const fx = initWaterEffects(
+      renderer,
+      scene,
+      width,
+      height,
+      graphicsPreset.waterRtDivisor
+    )
+    refractionManager = fx.refractionManager
+    refractionTexture = fx.refractionTexture
+    reflectionManager = fx.reflectionManager
+    reflectionTexture = fx.reflectionTexture
   })
-  deferShaderBuilds(renderer, () => shaderBuildsDeferred)
+
+  const streaming = $derived(!isSceneCompiling && !$teleportLoading)
+  let deferBuilds = false
+  $effect(() => {
+    deferBuilds = streaming
+    if (streaming) return beginModelStreaming()
+  })
+  deferShaderBuilds(renderer, () => deferBuilds)
 
   const calendarSystem = createCalendarSystem({
     onDateChanged: setGameDate,
@@ -698,7 +740,9 @@
     })
   )
 
-  // Monster models reference
+  const vegetationView = new THREE.Frustum()
+  const viewProjection = new THREE.Matrix4()
+
   let monsterModels = $state<(Monster | undefined)[]>([])
 
   // Main game loop with 60fps throttling
@@ -706,21 +750,15 @@
     tickFps(currentTime)
 
     const rawDeltaTime = currentTime - lastFrameTime
-    const shouldRunFrame = rawDeltaTime >= FRAME_TIME_MS - FRAME_TOLERANCE_MS
-
-    // Throttle to 60fps
-    if (shouldRunFrame) {
+    const unclampedSteps = simulationSteps(rawDeltaTime)
+    if (unclampedSteps > 0) {
+      const tabHidden = typeof document !== 'undefined' && document.hidden
       asyncPipelines?.beginFrame()
-      const unclampedSteps = Math.max(
-        1,
-        Math.floor((rawDeltaTime + FRAME_TOLERANCE_MS) / FRAME_TIME_MS)
-      )
       const stepCount = Math.min(unclampedSteps, MAX_CATCH_UP_STEPS)
       const fixedDeltaTime = FRAME_TIME_MS * stepCount
 
-      loopProfiler.onFrame(fixedDeltaTime, FRAME_TIME_MS)
-
       const frameWorkStart = performance.now()
+      loopProfiler.onFrame(frameWorkStart, FRAME_TIME_MS)
 
       const realDeltaSeconds = fixedDeltaTime / 1000
 
@@ -827,7 +865,12 @@
         if (tl) waterTorchLight = tl
       }
 
-      if (currentPlayer && camera)
+      if (
+        !tabHidden &&
+        graphicsPreset.enableGroundReflection &&
+        currentPlayer &&
+        camera
+      )
         groundReflection.update(
           renderer,
           scene,
@@ -885,34 +928,11 @@
       }
       if (camera) updatePropTexts(deltaTime / 1000, camera)
 
-      // Update tree occlusion (hide trees that block camera view of player)
-      treeLayerRef?.update()
-
       // Advance the ground items' shared animation clock
       groundItemsLayerRef?.update()
 
-      // Update grass wind & trail
-      {
-        const grassStart = performance.now()
-        grassLayerRef?.update(deltaTime, renderer)
-        loopProfiler.record('grassUpdate', performance.now() - grassStart)
-      }
-
       const calDate = calendarSystem.getDate()
       const localWeather = sampleLocalWeatherNow(calDate)
-
-      // Update wind-blown particles (only when grass is visible nearby)
-      {
-        const windStart = performance.now()
-        // Petals and seeds stop spawning under rain; the live ones age out.
-        const grassCount =
-          localWeather.precip > 0.2
-            ? 0
-            : (grassLayerRef?.getPlayerChunkGrassCount() ?? 0)
-        if (windState)
-          windParticlesRef?.update(deltaTime, camera, windState, grassCount)
-        loopProfiler.record('windParticles', performance.now() - windStart)
-      }
 
       const weatherNow = $weather
       const gameMinutes = gameMinutesAt(calDate, calendarSystem.getGameHour())
@@ -1035,6 +1055,37 @@
       updateLightPosition(sunSnapshot, calDate, localWeather)
       loopProfiler.record('lightUpdate', performance.now() - lightUpdateStart)
 
+      if (camera && (treeLayerRef || grassLayerRef)) {
+        camera.updateMatrixWorld()
+        viewProjection.multiplyMatrices(
+          camera.projectionMatrix,
+          camera.matrixWorldInverse
+        )
+        vegetationView.setFromProjectionMatrix(
+          viewProjection,
+          camera.coordinateSystem
+        )
+        treeLayerRef?.update(vegetationView, directionalLight)
+        if (!tabHidden && grassLayerRef) {
+          const grassStart = performance.now()
+          grassLayerRef.update(deltaTime, renderer, vegetationView)
+          loopProfiler.record('grassUpdate', performance.now() - grassStart)
+        }
+      }
+
+      // Update wind-blown particles (only when grass is visible nearby)
+      {
+        const windStart = performance.now()
+        // Petals and seeds stop spawning under rain; the live ones age out.
+        const grassCount =
+          localWeather.precip > 0.2
+            ? 0
+            : (grassLayerRef?.getPlayerChunkGrassCount() ?? 0)
+        if (windState)
+          windParticlesRef?.update(deltaTime, camera, windState, grassCount)
+        loopProfiler.record('windParticles', performance.now() - windStart)
+      }
+
       // Update water uniforms — always use real sun direction (not moon)
       waterTime += realDeltaSeconds
       tickWavePhase(waterTime)
@@ -1074,42 +1125,44 @@
         rainPuddleUniforms.rippleStrength.value = 0
       }
 
-      runRenderPasses({
-        renderer,
-        camera,
-        multiPassRenderer,
-        refractionManager,
-        reflectionManager,
-        refractionEnabled: $refractionEnabled && !$isUnderground,
-        reflectionEnabled: $reflectionEnabled && !$isUnderground,
-        hasWater: waterLayerRef?.hasActiveWater() ?? false,
-        waterGroup,
-        terrainGroup,
-        terrainMeshes,
-        entityClipGroup,
-        waterLayerRef,
-        riverRocksRef,
-        shoreSprayRef,
-        grassLayerRef,
-        treeLayerRef,
-        windParticlesRef,
-        rainLayerRef,
-        snowLayerRef,
-        housingLayerRef,
-        objectOverlayRef,
-        currentPlayerModel,
-        otherPlayerModels,
-        monsterModels,
-        renderProfiler,
-        loopProfiler,
-      })
+      if (!tabHidden) {
+        runRenderPasses({
+          renderer,
+          camera,
+          multiPassRenderer,
+          refractionManager,
+          reflectionManager,
+          refractionEnabled: $refractionEnabled && !$isUnderground,
+          reflectionEnabled: $reflectionEnabled && !$isUnderground,
+          hasWater: waterLayerRef?.hasActiveWater() ?? false,
+          waterGroup,
+          terrainGroup,
+          terrainMeshes,
+          entityClipGroup,
+          waterLayerRef,
+          riverRocksRef,
+          shoreSprayRef,
+          grassLayerRef,
+          treeLayerRef,
+          windParticlesRef,
+          rainLayerRef,
+          snowLayerRef,
+          housingLayerRef,
+          objectOverlayRef,
+          currentPlayerModel,
+          otherPlayerModels,
+          monsterModels,
+          renderProfiler,
+          loopProfiler,
+        })
+      }
 
       loopProfiler.record('frameWork', performance.now() - frameWorkStart)
 
       // Request the main scene render now that this frame's state and water
       // render targets are current. The canvas is in manual mode, so this is
       // the only thing that draws it during gameplay.
-      if (renderCadence.shouldRender(fixedDeltaTime)) invalidate()
+      if (!tabHidden && renderCadence.shouldRender(fixedDeltaTime)) invalidate()
 
       // `main` captures Threlte's automatic main scene render on its own rAF;
       // 'refraction'/'reflection'/'wetness' come from passes tagged via withTag.
@@ -1118,7 +1171,7 @@
 
       // Detect when pipeline compilation is done: once data is ready,
       // wait for a few consecutive smooth frames before hiding the loading dialog.
-      if (isSceneCompiling && initialDataReadyAt > 0) {
+      if (!tabHidden && isSceneCompiling && initialDataReadyAt > 0) {
         // Objects whose pipelines are still compiling aren't drawn yet.
         if (
           rawDeltaTime < SMOOTH_FRAME_TIME_MS &&
@@ -1263,12 +1316,18 @@
     const restoreSceneMatrices = installSceneMatrixReuse(renderer, scene)
     renderProfiler.wrap(renderer)
     asyncPipelines = installAsyncPipelines(renderer, scene)
+    void renderer.init().then(() => {
+      if (sceneMounted) renderer.initTexture(damageTextPool.atlas.texture)
+    })
 
     const cleanupDebugConsole = registerDebugConsole(() => ({
       loopProfiler,
       getLoopProfileEnabled: () => loopProfileEnabled,
       setLoopProfileEnabled: (v) => {
         loopProfileEnabled = v
+        monsterManager.onKillPhase = v
+          ? loopProfiler.recordKillPhase
+          : undefined
       },
       togglePuddles: () => (puddlesVisible = !puddlesVisible),
       forceSnowCover: (cover) => (pinnedSnowCover = cover),
@@ -1338,6 +1397,7 @@
       {
         skipWaterLayer: !graphicsPreset.enableWaterLayer,
         skipWaterEffects: !graphicsPreset.enableWaterEffects,
+        skipEnvironment: graphicsPreset.renderBudget === 'mobile',
         waterRtDivisor: graphicsPreset.waterRtDivisor,
       }
     )
@@ -1353,6 +1413,7 @@
     refractionTexture = sceneRes.refractionTexture
     reflectionManager = sceneRes.reflectionManager
     reflectionTexture = sceneRes.reflectionTexture
+    sceneMounted = true
 
     // Desktop loads all terrain tiles immediately. Mobile staggers the initial
     // tile mount to avoid WebGPU memory spikes while the world is preparing.
@@ -1389,6 +1450,15 @@
       warnSoftwareRendering()
     })
 
+    const visibilitySuspend = createVisibilitySuspend({
+      renderer,
+      getViewportSize: () => viewportSize,
+      canShrink: () => !isSceneCompiling,
+      onHide: () => autoRenderTask.stop(),
+      onShow: () => autoRenderTask.start(),
+      onRestore: () => invalidate(),
+    })
+
     // Start game loop
     lastFrameTime = performance.now()
     initFpsCounting()
@@ -1416,7 +1486,10 @@
     }
 
     return () => {
+      sceneMounted = false
+      visibilitySuspend.dispose()
       cleanupDebugConsole()
+      monsterManager.onKillPhase = undefined
       restoreSceneMatrices()
       asyncPipelines?.dispose()
       scene.environment?.dispose()
@@ -1427,6 +1500,7 @@
       unsubscribeServerGameTime()
       unsubscribeSunTimeScale()
       stopGameLoop()
+      terrainGrassDataManager.dispose()
       stopRainAmbience()
       setRainIntensity(0)
       setSkyRain(0)
@@ -1547,6 +1621,7 @@
   <GameSceneHousingLayer
     bind:this={housingLayerRef}
     playerPosition={currentPlayer?.position ?? null}
+    {streaming}
   />
 {/if}
 
@@ -1622,24 +1697,26 @@
   />
 {/if}
 
-{#key `${graphicsPreset.rainParticleLimit}:${graphicsPreset.enableRainSplashes}`}
-  <GameSceneRainLayer
-    bind:this={rainLayerRef}
-    playerPosition={currentPlayer?.position ?? null}
-    heightManager={terrainHeightManager}
-    maxDrops={graphicsPreset.rainParticleLimit}
-    enableSplashes={graphicsPreset.enableRainSplashes}
-  />
-{/key}
+{#if graphicsPreset.rainParticleLimit > 0}
+  {#key `${graphicsPreset.rainParticleLimit}:${graphicsPreset.enableRainSplashes}`}
+    <GameSceneRainLayer
+      bind:this={rainLayerRef}
+      playerPosition={currentPlayer?.position ?? null}
+      heightManager={terrainHeightManager}
+      maxDrops={graphicsPreset.rainParticleLimit}
+      enableSplashes={graphicsPreset.enableRainSplashes}
+    />
+  {/key}
 
-{#key graphicsPreset.rainParticleLimit}
-  <GameSceneSnowLayer
-    bind:this={snowLayerRef}
-    playerPosition={currentPlayer?.position ?? null}
-    heightManager={terrainHeightManager}
-    maxFlakes={Math.round(graphicsPreset.rainParticleLimit * 2.2)}
-  />
-{/key}
+  {#key graphicsPreset.rainParticleLimit}
+    <GameSceneSnowLayer
+      bind:this={snowLayerRef}
+      playerPosition={currentPlayer?.position ?? null}
+      heightManager={terrainHeightManager}
+      maxFlakes={Math.round(graphicsPreset.rainParticleLimit * 2.2)}
+    />
+  {/key}
+{/if}
 
 {#if graphicsPreset.enableWaterLayer}
   <GameSceneWaterFieldLayer
@@ -1681,17 +1758,19 @@
   />
 {/if}
 
-<GameSceneFootprintsLayer
-  mounted={isMounted(currentPlayer)}
-  bind:this={footprintsRef}
-  playerPosition={currentPlayer?.position ?? null}
-  remotePlayers={remotePlayerManager.players}
-  {otherPlayers}
-  monsters={monsterManager.monsters}
-  enableRemote={graphicsPreset.enableRemoteFootprints}
-  {waterSurfaceAt}
-  groundHeightAt={(x, z) => terrainHeightManager.groundYOrNull(x, z)}
-/>
+{#if graphicsPreset.enableFootprints}
+  <GameSceneFootprintsLayer
+    mounted={isMounted(currentPlayer)}
+    bind:this={footprintsRef}
+    playerPosition={currentPlayer?.position ?? null}
+    remotePlayers={remotePlayerManager.players}
+    {otherPlayers}
+    monsters={monsterManager.monsters}
+    enableRemote={graphicsPreset.enableRemoteFootprints}
+    {waterSurfaceAt}
+    groundHeightAt={(x, z) => terrainHeightManager.groundYOrNull(x, z)}
+  />
+{/if}
 
 <T is={entityClipGroupObj} bind:ref={entityClipGroup}>
   <!-- Under the clip group so labels are hidden with entities in the water passes -->
@@ -1828,7 +1907,9 @@
   </LazyContent>
 {/if}
 <ObjectOverlay bind:this={objectOverlayRef} />
-<MirrorReflections viewer={currentPlayer?.position ?? null} />
+{#if graphicsPreset.enableMirrorReflections}
+  <MirrorReflections viewer={currentPlayer?.position ?? null} />
+{/if}
 
 {#if $hoveredSignpost && camera}
   <SignpostBubble
@@ -1878,3 +1959,17 @@
     {/snippet}
   </LazyContent>
 {/if}
+
+<style>
+  :global(.damage-number) {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 2;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+    font: max(12px, calc(0.25 * var(--unit))) / 1 sans-serif;
+    -webkit-text-stroke: max(1.4px, calc(0.027 * var(--unit))) black;
+    paint-order: stroke fill;
+  }
+</style>

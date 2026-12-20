@@ -17,7 +17,10 @@ import {
   stopBattleHymn,
   playDungeonDripSound,
   playFishingSound,
+  preloadAbilitySounds,
   preloadDungeonSounds,
+  preloadMonsterSound,
+  playMonsterSound,
   sfxMuted,
   sfxVolume,
   stopDungeonDripSounds,
@@ -241,5 +244,55 @@ describe('battle hymn marches', () => {
     sfxMuted.set(true)
     expect(playBattleHymn(7, 0, 1)).toBe(false)
     expect(playbacks).toHaveLength(0)
+  })
+})
+
+describe('muted SFX deferral', () => {
+  beforeEach(() => {
+    playbacks = []
+    loadedUrls.length = 0
+    vi.stubGlobal('Audio', FakeAudio)
+    sfxVolume.set(0.5)
+    sfxMuted.set(true)
+  })
+
+  afterEach(() => {
+    sfxVolume.set(0.5)
+    sfxMuted.set(false)
+    vi.unstubAllGlobals()
+  })
+
+  it('skips loading audio pools while muted and flushes on unmute', () => {
+    preloadAbilitySounds()
+    playMonsterSound('/sounds/deferred-monster-test.ogg')
+    expect(loadedUrls).toHaveLength(0)
+    expect(playbacks).toHaveLength(0)
+
+    sfxMuted.set(false)
+    expect(loadedUrls).toContain('/sounds/guardian-ward.ogg')
+    expect(loadedUrls).toContain('/sounds/healing-prayer.ogg')
+    expect(loadedUrls).not.toContain('/sounds/deferred-monster-test.ogg')
+
+    playMonsterSound('/sounds/deferred-monster-test.ogg')
+    expect(loadedUrls).toContain('/sounds/deferred-monster-test.ogg')
+    expect(playbacks).toHaveLength(1)
+  })
+
+  it('skips preloading when volume is zero and loads once raised', () => {
+    sfxMuted.set(false)
+    sfxVolume.set(0)
+    loadedUrls.length = 0
+
+    preloadMonsterSound('/sounds/volume-zero-test.ogg')
+    expect(loadedUrls).toHaveLength(0)
+
+    sfxVolume.set(0.4)
+    expect(loadedUrls).toContain('/sounds/volume-zero-test.ogg')
+  })
+
+  it('initializes cleanly when Audio is already defined at module load', async () => {
+    vi.resetModules()
+    const fresh = await import('./sfxManager')
+    expect(fresh.getSfxMultiplier()).toBeGreaterThan(0)
   })
 })
