@@ -1,6 +1,7 @@
+use super::passability_snapshot::GeometryRead;
 use onlinerpg_shared::pathfinding::{
-    find_and_smooth_path, is_cell_sealed, is_circle_blocked_on_floor, PassabilityCache, PathResult,
-    PathTermination, PathWaypoint,
+    find_and_smooth_path_avoiding_with_extent, is_cell_sealed, is_circle_blocked_on_floor,
+    PassabilityCache, PathResult, PathTermination, PathWaypoint, SearchExtent,
 };
 use onlinerpg_shared::shortest_world_delta_x;
 use std::sync::Arc;
@@ -77,11 +78,12 @@ impl PathSearchPool {
         start: PathWaypoint,
         goal: PathWaypoint,
         max_nodes: usize,
-    ) -> Result<PathResult, SearchError> {
+    ) -> Result<(PathResult, GeometryRead), SearchError> {
         self.run(move || {
             let adjusted = open_goal_near(&cache, &start, &goal);
             let (x, z) = adjusted.unwrap_or((goal.x, goal.z));
-            let mut path = find_and_smooth_path(
+            let mut extent = SearchExtent::default();
+            let mut path = find_and_smooth_path_avoiding_with_extent(
                 start.x,
                 start.z,
                 start.floor,
@@ -90,12 +92,15 @@ impl PathSearchPool {
                 goal.floor,
                 &cache,
                 max_nodes,
+                &[],
+                &mut extent,
             );
+            extent.cover(goal.x, goal.z, goal.floor);
             if adjusted.is_some() && path.found {
                 path.found = false;
                 path.termination = PathTermination::Unreachable;
             }
-            path
+            (path, GeometryRead::new(&cache, extent))
         })
         .await
     }
@@ -138,7 +143,7 @@ mod tests {
         }])
         .unwrap();
         let cache = Arc::new(PassabilityCache::from([("furniture".into(), furniture)]));
-        let path = pool
+        let (path, _) = pool
             .search(
                 Arc::clone(&cache),
                 PathWaypoint {
@@ -178,7 +183,7 @@ mod tests {
             (5.0, 5.35, PathTermination::Unreachable),
             (5.5, 5.5, PathTermination::Reached),
         ] {
-            let path = pool
+            let (path, _) = pool
                 .search(
                     Arc::clone(&cache),
                     PathWaypoint {

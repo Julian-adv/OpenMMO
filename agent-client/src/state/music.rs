@@ -133,7 +133,7 @@ impl SharedState {
                 self.push_agent_event(event);
             } else {
                 self.bad_song_title_refused = true;
-                self.action_events_pushed += 1;
+                self.record_action_progress();
                 self.push_urgent_event(event, false);
             }
             return true;

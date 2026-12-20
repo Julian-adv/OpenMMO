@@ -264,8 +264,36 @@ pub fn find_and_smooth_path_avoiding(
     max_nodes: usize,
     blocked: &[(i32, i32)],
 ) -> PathResult {
+    find_and_smooth_path_avoiding_with_extent(
+        start_x,
+        start_z,
+        start_floor,
+        goal_x,
+        goal_z,
+        goal_floor,
+        cache,
+        max_nodes,
+        blocked,
+        &mut SearchExtent::default(),
+    )
+}
+
+/// Also reports the cells read, covering both endpoints.
+#[allow(clippy::too_many_arguments)]
+pub fn find_and_smooth_path_avoiding_with_extent(
+    start_x: f32,
+    start_z: f32,
+    start_floor: u8,
+    goal_x: f32,
+    goal_z: f32,
+    goal_floor: u8,
+    cache: &PassabilityCache,
+    max_nodes: usize,
+    blocked: &[(i32, i32)],
+    extent: &mut SearchExtent,
+) -> PathResult {
     let both_sides = max_nodes.saturating_mul(2);
-    search_and_smooth(
+    let path = search_and_smooth(
         start_x,
         start_z,
         start_floor,
@@ -277,8 +305,11 @@ pub fn find_and_smooth_path_avoiding(
         both_sides,
         blocked,
         &std::cell::Cell::new(both_sides),
-        &mut SearchExtent::default(),
-    )
+        extent,
+    );
+    extent.cover(start_x, start_z, start_floor);
+    extent.cover(goal_x, goal_z, goal_floor);
+    path
 }
 
 /// Spends at most `max_nodes`, and no more than `remaining` holds, over both

@@ -429,6 +429,10 @@ impl SharedState {
         }
     }
 
+    pub fn record_action_progress(&mut self) {
+        self.action_events_pushed += 1;
+    }
+
     /// Drain pending commands (from monster AI reactions, spawn requests, etc.)
     pub fn drain_pending_commands(&mut self) -> Vec<ClientMessage> {
         std::mem::take(&mut self.pending_commands)

@@ -1,4 +1,5 @@
 use super::{PathDiagnostics, PathSample, BRAIN_PATH_NODE_BUDGET};
+use crate::game_state::passability_snapshot::fingerprint;
 use onlinerpg_shared::monster_ai::{CachePathProvider, PathProvider};
 use onlinerpg_shared::pathfinding::{
     find_and_smooth_path_avoiding_with_budget, PassabilityCache, PathResult, PathTermination,
@@ -6,7 +7,6 @@ use onlinerpg_shared::pathfinding::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 /// an input the fingerprint misses.
 const FAILURE_TTL: Duration = Duration::from_secs(60);
 const MAX_FAILURES: usize = 32;
-/// Margin past the searched cells that edge and mover-radius checks read.
-const REGION_PAD: i32 = 2;
 
 #[derive(PartialEq)]
 struct Query {
@@ -31,61 +29,6 @@ struct FailedPath {
     extent: SearchExtent,
     fingerprint: u64,
     expires: Instant,
-}
-
-/// Hash of the geometry a search over `extent` could have read, so an edit
-/// elsewhere (a dungeon door, another estate) leaves the failure valid. Only
-/// the overlapping cells are hashed: region and shell grids are large.
-fn fingerprint(cache: &PassabilityCache, extent: &SearchExtent) -> u64 {
-    let (x0, z0) = (extent.min.0 - REGION_PAD, extent.min.1 - REGION_PAD);
-    let (x1, z1) = (extent.max.0 + REGION_PAD, extent.max.1 + REGION_PAD);
-    cache
-        .iter()
-        .filter(|(_, rp)| {
-            rp.max_x >= x0 as f32
-                && rp.min_x <= (x1 + 1) as f32
-                && rp.max_z >= z0 as f32
-                && rp.min_z <= (z1 + 1) as f32
-                && (rp.floors.iter().any(|f| extent.has_floor(f.floor_level))
-                    || rp.stairwells.iter().any(|s| {
-                        extent.has_floor(s.lower_floor) || extent.has_floor(s.upper_floor)
-                    }))
-        })
-        .map(|(key, rp)| {
-            let mut h = DefaultHasher::new();
-            key.hash(&mut h);
-            (
-                rp.yields_to_trapped_mover,
-                rp.allows_projectiles,
-                rp.is_ground,
-            )
-                .hash(&mut h);
-            for s in &rp.stairwells {
-                (s.local_min_x, s.local_min_z, s.local_max_x, s.local_max_z).hash(&mut h);
-                (s.lower_floor, s.upper_floor, s.along_z, s.reversed).hash(&mut h);
-            }
-            let (ox, oz) = (
-                rp.house_origin_x.floor() as i32,
-                rp.house_origin_z.floor() as i32,
-            );
-            for f in rp.floors.iter().filter(|f| extent.has_floor(f.floor_level)) {
-                let (fx, fz) = (ox + f.origin_x, oz + f.origin_z);
-                let (w, d) = (i32::from(f.width), i32::from(f.depth));
-                let (ax, az) = (x0.max(fx), z0.max(fz));
-                let (bx, bz) = (x1.min(fx + w - 1), z1.min(fz + d - 1));
-                if ax > bx || az > bz {
-                    continue;
-                }
-                (f.floor_level, ax, az, bx, bz).hash(&mut h);
-                (f.y_base.to_bits(), f.wall_height.to_bits()).hash(&mut h);
-                for z in az..=bz {
-                    let row = ((z - fz) * w) as usize;
-                    f.cells[row + (ax - fx) as usize..=row + (bx - fx) as usize].hash(&mut h);
-                }
-            }
-            h.finish()
-        })
-        .fold(0, u64::wrapping_add)
 }
 
 #[cfg(test)]
