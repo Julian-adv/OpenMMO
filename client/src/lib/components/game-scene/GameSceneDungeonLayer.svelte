@@ -32,6 +32,11 @@
     type EntranceDecorPlacement,
   } from '../../utils/dungeon-entrance-decor'
   import { dungeonCaveTheme } from '../../utils/dungeon-cave-themes'
+  import {
+    buildMineRailCurvesMesh,
+    findMineRailCorners,
+    railAlongX,
+  } from '../../utils/dungeon-mine-rail'
   import { applyCrystalGlow } from '../../effects/crystal-glow'
   import { translate } from '../../i18n'
   import { rotatedRectAabb } from '../../utils/objectFootprint'
@@ -185,6 +190,7 @@
       duration: number
     }
   }[] = []
+  let railCurveGeometry: THREE.BufferGeometry | null = null
 
   const root = new THREE.Group()
   let currentGroup: THREE.Group | null = null
@@ -393,6 +399,8 @@
       propsGroup.remove(c)
       disposeObjectTree(c)
     }
+    railCurveGeometry?.dispose()
+    railCurveGeometry = null
     propEntries = new Map()
     wallPosts = []
     wallTorchPositions = []
@@ -403,10 +411,6 @@
   }
 
   /** Floor-local center of a rail cart slid `offset` cells along its rail. */
-  /** Rail pieces and carts run along X at yaw 90/270. */
-  const railAlongX = (prop: DungeonFloorLayout['props'][number]) =>
-    prop.rotation % 180 === 90
-
   function cartSpot(prop: DungeonFloorLayout['props'][number], offset: number) {
     const alongX = railAlongX(prop)
     return {
@@ -1022,6 +1026,23 @@
     }
   }
 
+  async function addMineRailCurves(
+    group: THREE.Group,
+    layout: DungeonFloorLayout,
+    grid: number,
+    stale: () => boolean
+  ): Promise<THREE.BufferGeometry | null> {
+    const corners = findMineRailCorners(layout, grid)
+    if (corners.length === 0) return null
+    const template = await loadPropTemplate(themedModel('mine_rail'))
+    if (!template || stale()) return null
+    const mesh = buildMineRailCurvesMesh(template, corners)
+    if (!mesh) return null
+    tagDecorative(mesh, false)
+    group.add(mesh)
+    return mesh.geometry
+  }
+
   /** Load + seat a kind's broken-debris variant (single, cell-centered) clone.
    *  Returns null if the variant is missing, the GLB fails to load, or the floor
    *  changed mid-load. Shared by the initial build and the live swap. */
@@ -1126,7 +1147,7 @@
     }
 
     const theme = dungeonCaveTheme(dungeonManager.dungeonId ?? '', depth)
-    await Promise.all([
+    const [, , railCurveGeo] = await Promise.all([
       layout.chest &&
         addTreasureChest(
           group,
@@ -1137,10 +1158,15 @@
           depth
         ),
       theme.hallColumn && addHallColumns(group, layout, theme.hallColumn),
+      addMineRailCurves(group, layout, grid, stale),
     ])
 
-    if (stale()) return
+    if (stale()) {
+      railCurveGeo?.dispose()
+      return
+    }
     clearProps()
+    railCurveGeometry = railCurveGeo
     // Move the freshly built clones into the stable props group, matching its
     // offset to the temp group's so world positions are preserved.
     propsGroup.position.copy(group.position)
