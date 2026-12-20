@@ -201,10 +201,24 @@ impl SharedState {
             return false;
         }
         let reach = self.attack_reach();
-        let dx = monster.position.x - me.position.x;
-        let dz = monster.position.z - me.position.z;
+        let target = self.monster_reach_point(monster);
+        let dx = target.x - me.position.x;
+        let dz = target.z - me.position.z;
         dx * dx + dz * dz <= reach * reach
-            && !self.attack_line_blocked_on_floor(me.position, monster.position, floor)
+            && !self.attack_line_blocked_on_floor(me.position, target, floor)
+    }
+
+    /// Where the server measures our reach: beside a solid body, else the centre.
+    pub(super) fn monster_reach_point(&self, monster: &Monster) -> Position {
+        let Some(me) = self.self_player.as_ref() else {
+            return monster.position;
+        };
+        onlinerpg_shared::monster_body::reach_point(
+            crate::monster_defs::body_footprint(&monster.monster_type),
+            monster.position,
+            monster.rotation,
+            &me.position,
+        )
     }
 
     /// Current game time snapshot for schedule resolution.
