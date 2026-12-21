@@ -429,10 +429,28 @@ pub fn rail_tracks(layout: &FloorLayout) -> Vec<RailTrack> {
     }
     let corners = find_rail_corners(layout, &runs);
 
-    let mut adj: Vec<[Option<(usize, usize, u8, bool)>; 2]> = vec![[None, None]; runs.len()];
+    #[derive(Clone, Copy)]
+    struct CornerLink {
+        corner_idx: usize,
+        next_run: usize,
+        next_entry: u8,
+        x_to_z: bool,
+    }
+
+    let mut adj: Vec<[Option<CornerLink>; 2]> = vec![[None, None]; runs.len()];
     for (ci, c) in corners.iter().enumerate() {
-        adj[c.x_run_idx][c.x_end as usize] = Some((ci, c.z_run_idx, c.z_end, true));
-        adj[c.z_run_idx][c.z_end as usize] = Some((ci, c.x_run_idx, c.x_end, false));
+        adj[c.x_run_idx][c.x_end as usize] = Some(CornerLink {
+            corner_idx: ci,
+            next_run: c.z_run_idx,
+            next_entry: c.z_end,
+            x_to_z: true,
+        });
+        adj[c.z_run_idx][c.z_end as usize] = Some(CornerLink {
+            corner_idx: ci,
+            next_run: c.x_run_idx,
+            next_entry: c.x_end,
+            x_to_z: false,
+        });
     }
 
     let mut visited = vec![false; runs.len()];
@@ -476,17 +494,20 @@ pub fn rail_tracks(layout: &FloorLayout) -> Vec<RailTrack> {
             arc_cursor += run.len() as f64;
 
             let exit_end = 1 - cur_entry;
-            let Some((ci, next_run, next_entry, x_to_z)) = adj[cur_run][exit_end as usize] else {
+            let Some(link) = adj[cur_run][exit_end as usize] else {
                 break;
             };
-            if visited[next_run] {
+            if visited[link.next_run] {
                 break;
             }
-            let corner = corners[ci];
-            track_corners.push(TrackCorner { corner, x_to_z });
+            let corner = corners[link.corner_idx];
+            track_corners.push(TrackCorner {
+                corner,
+                x_to_z: link.x_to_z,
+            });
             arc_cursor += corner.total_len;
-            cur_run = next_run;
-            cur_entry = next_entry;
+            cur_run = link.next_run;
+            cur_entry = link.next_entry;
         }
 
         RailTrack {
@@ -555,6 +576,7 @@ pub struct CartPush {
 }
 
 /// As [`cart_push_target`], reusing precomputed `tracks`.
+#[allow(clippy::too_many_arguments)]
 pub fn cart_push_target_with_tracks(
     layout: &FloorLayout,
     tracks: &[RailTrack],
