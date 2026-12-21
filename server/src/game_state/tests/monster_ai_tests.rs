@@ -985,15 +985,17 @@ async fn mine_monsters_head_on_combat_never_overlaps() {
                 ..MoveGoal::default()
             };
             game.request_move_goal_to(pid, goal, None).await;
-            // Let path search finish and emit PlayerMovePath.
-            for _ in 0..20 {
-                tokio::time::advance(Duration::from_millis(20)).await;
-                tokio::task::yield_now().await;
-                if drain(&mut rx)
-                    .iter()
-                    .any(|m| matches!(m, ServerMessage::PlayerMovePath { .. }))
-                {
-                    break;
+            loop {
+                match rx.recv().await.expect("open direct channel") {
+                    ServerMessage::PlayerMovePath { .. } => break,
+                    ServerMessage::PlayerMoveProgress { status, .. }
+                        if status != onlinerpg_shared::messages::MoveStatus::Searching =>
+                    {
+                        panic!(
+                            "{monster_type} phase={phase_ms}: unexpected move status {status:?}"
+                        );
+                    }
+                    _ => {}
                 }
             }
 
