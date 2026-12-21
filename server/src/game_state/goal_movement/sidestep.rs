@@ -117,17 +117,23 @@ impl GameState {
         bodies
     }
 
-    /// Footprint bodies are walls in passability; this covers the round ones.
-    /// Movers count too: server positions are current, unlike a client's.
     async fn monster_bodies_near(&self, player: &Player, radius: f32) -> Vec<(Position, f32)> {
         let reach = radius + self.monster_defs.max_standing_radius();
-        self.monsters
-            .read()
-            .await
+        let monsters = self.monsters.read().await;
+        let poses = self.chase_poses.read().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        monsters
             .alive_within(&player.position, player.floor_level, reach)
             .map(|monster| {
                 let body = self.monster_defs.standing_radius(&monster.monster_type);
-                (monster.position, BODY_RADIUS_M + body)
+                let pos = if poses.is_empty() {
+                    monster.position
+                } else {
+                    poses
+                        .get(&monster.id)
+                        .map_or(monster.position, |pose| pose.extrapolated(now))
+                };
+                (pos, BODY_RADIUS_M + body)
             })
             .collect()
     }

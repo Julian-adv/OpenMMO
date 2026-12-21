@@ -1,10 +1,11 @@
 use super::passability_snapshot::GeometryRead;
 use super::{passability, GameState};
-use crate::types::{Player, PlayerId, Position, ServerMessage};
+use crate::types::{MonsterState, Player, PlayerId, Position, ServerMessage};
 use onlinerpg_shared::messages::{MoveStatus, MoveWaypoint};
 use onlinerpg_shared::pathfinding::{self, PassabilityCache, PathTermination, PathWaypoint};
 use onlinerpg_shared::{
-    dungeon, shortest_world_delta_x, wrap_world_x, MAX_MOVE_TARGET_DISTANCE, PLAYER_MOVE_SPEED,
+    closing_speed_xz, dungeon, ray_circle_entry, shortest_world_delta_x, wrap_world_x,
+    MAX_MOVE_TARGET_DISTANCE, PLAYER_MOVE_SPEED,
 };
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -16,7 +17,7 @@ const SEARCH_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_ROUTE_SAMPLES: usize = 1024;
 const MAX_STALE_SEARCHES: u8 = 2;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MoveGoal {
     pub(crate) request_id: u32,
     pub(crate) x: f32,
@@ -24,6 +25,8 @@ pub(crate) struct MoveGoal {
     pub(crate) y: Option<f32>,
     pub(crate) sprinting: bool,
     pub(crate) stop_at_entrance: bool,
+    pub(crate) chase_monster_id: Option<String>,
+    pub(crate) stop_range: Option<f32>,
 }
 
 #[cfg_attr(test, derive(Clone))]
@@ -328,6 +331,7 @@ impl GameState {
         if !state.accept(request_id) {
             return;
         }
+        self.clear_player_velocity(&id);
         self.bump_action_version(&id).await;
         state.pending = Some(MoveGoal {
             x,
@@ -358,6 +362,7 @@ impl GameState {
         if !state.accept(request_id) {
             return;
         }
+        self.clear_player_velocity(&id);
         self.bump_action_version(&id).await;
         self.send_direct_message(
             &id,
@@ -402,6 +407,7 @@ impl GameState {
         id: &PlayerId,
         goals: &mut Option<GoalMovement>,
     ) {
+        self.clear_player_velocity(id);
         self.bump_action_version(id).await;
         if let Some(state) = goals.as_mut() {
             state.generation = state.generation.wrapping_add(1);
@@ -457,7 +463,7 @@ impl GameState {
                 (goal, state.generation, player)
             };
             let height_revision = self.height_sampler.revision().await;
-            let route = self.find_goal_route(&player, goal).await;
+            let route = self.find_goal_route(&player, &goal).await;
             let profile = self.movement_profiles_for(&[id]).await;
             let (mult, sprint_allowed) = profile.get(&id).copied().unwrap_or((1.0, true));
             let mut goals = entry.clone().lock_owned().await;
@@ -473,21 +479,45 @@ impl GameState {
                         .as_ref()
                         .is_some_and(|read| read.unchanged_in(&self.passability.read()))
             });
-            let players = self.players.read().await;
-            let Some(current) = players.get(&id) else {
-                *goals = None;
-                return;
+            let current = {
+                let players = self.players.read().await;
+                let Some(current) = players.get(&id) else {
+                    *goals = None;
+                    return;
+                };
+                current.clone()
             };
-            if !eligible(current)
+            if !eligible(&current)
                 || current.position != player.position
                 || current.floor_level != player.floor_level
             {
                 self.send_direct_message(
                     &id,
-                    progress(current, goal.request_id, 0, 0.0, MoveStatus::Stopped),
+                    progress(&current, goal.request_id, 0, 0.0, MoveStatus::Stopped),
                 )
                 .await;
                 continue;
+            }
+            if let Some(stop) = self.chase_stop_target(&current, &goal).await {
+                let already_in_range =
+                    current.position.dist_xz_sq(&stop.target) <= stop.range * stop.range && {
+                        let cache = self.passability_read();
+                        let floor = pathfinding::start_floor_at(
+                            &cache,
+                            current.position.x,
+                            current.position.z,
+                            current.position.y,
+                        );
+                        stop.line_clear(&cache, current.position.x, current.position.z, floor)
+                    };
+                if already_in_range {
+                    self.send_direct_message(
+                        &id,
+                        progress(&current, goal.request_id, 0, 0.0, MoveStatus::Arrived),
+                    )
+                    .await;
+                    continue;
+                }
             }
             match route {
                 Ok((waypoints, termination, ..))
@@ -504,12 +534,20 @@ impl GameState {
                             position: current.position,
                             rotation: current.rotation,
                             floor_level: current.floor_level,
-                            waypoints: display_waypoints(&waypoints, current, speed),
+                            waypoints: display_waypoints(&waypoints, &current, speed),
                             speed,
                             termination,
                         },
                     )
                     .await;
+                    if let Some(first) = waypoints.first() {
+                        let dx = shortest_world_delta_x(current.position.x, first.position.x);
+                        let dz = first.position.z - current.position.z;
+                        let len = dx.hypot(dz);
+                        if len > 1e-4 {
+                            self.set_player_velocity(id, dx / len * speed, dz / len * speed);
+                        }
+                    }
                     state.plan = Some(Plan {
                         goal,
                         waypoints,
@@ -528,7 +566,7 @@ impl GameState {
                     let status = result.err().unwrap_or(MoveStatus::MapChanged);
                     self.send_direct_message(
                         &id,
-                        progress(current, goal.request_id, 0, 0.0, status),
+                        progress(&current, goal.request_id, 0, 0.0, status),
                     )
                     .await;
                 }
@@ -578,10 +616,122 @@ impl GameState {
             .await
     }
 
+    pub(super) fn set_player_velocity(&self, id: PlayerId, vx: f32, vz: f32) {
+        self.player_velocities
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                id,
+                super::LiveVelocity {
+                    vx,
+                    vz,
+                    updated_at: std::time::Instant::now(),
+                },
+            );
+    }
+
+    pub(super) fn clear_player_velocity(&self, id: &PlayerId) {
+        if !self
+            .player_velocities
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id)
+        {
+            return;
+        }
+        self.player_velocities
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+
+    pub(super) fn flush_player_velocities(&self, updates: &[(PlayerId, Option<(f32, f32)>)]) {
+        if updates.is_empty() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let mut map = self
+            .player_velocities
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        for &(id, vel) in updates {
+            match vel {
+                Some((vx, vz)) => {
+                    map.insert(
+                        id,
+                        super::LiveVelocity {
+                            vx,
+                            vz,
+                            updated_at: now,
+                        },
+                    );
+                }
+                None => {
+                    map.remove(&id);
+                }
+            }
+        }
+    }
+
+    pub(super) fn live_monster_pose(&self, monster_id: &str) -> Option<(Position, f32, f32, f32)> {
+        let live = *self
+            .chase_poses
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(monster_id)?;
+        Some((
+            live.extrapolated(std::time::Instant::now()),
+            live.rotation,
+            live.vx,
+            live.vz,
+        ))
+    }
+
+    async fn chase_stop_target(&self, player: &Player, goal: &MoveGoal) -> Option<ChaseStop> {
+        let monster_id = goal.chase_monster_id.as_deref()?;
+        let stop_range = goal
+            .stop_range
+            .filter(|r| r.is_finite() && *r > 0.0)?
+            .clamp(0.2, 30.0);
+        let (mut monster_pos, mut monster_rot, body, radius) = {
+            let monsters = self.monsters.read().await;
+            let m = monsters.get(monster_id)?;
+            if m.state == MonsterState::Dead || m.floor_level != player.floor_level {
+                return None;
+            }
+            let def = self.monster_defs.get(&m.monster_type);
+            (
+                m.position,
+                m.rotation,
+                def.and_then(|d| d.body),
+                def.map_or(0.0, |d| d.body_radius),
+            )
+        };
+        let mut closing_lead = 0.0f32;
+        if let Some((live_pos, live_rot, vx, vz)) = self.live_monster_pose(monster_id) {
+            monster_pos = live_pos;
+            monster_rot = live_rot;
+            let closing = closing_speed_xz(&monster_pos, vx, vz, &player.position);
+            closing_lead = (closing * 0.12).min(0.35);
+        }
+        let target = onlinerpg_shared::monster_body::reach_point(
+            body,
+            monster_pos,
+            monster_rot,
+            &player.position,
+        );
+        let ranged = stop_range > onlinerpg_shared::reach::PLAYER_MELEE_REACH_METERS;
+        Some(ChaseStop {
+            target,
+            range: stop_range + radius + closing_lead,
+            ranged,
+        })
+    }
+
     async fn find_goal_route(
         &self,
         player: &Player,
-        goal: MoveGoal,
+        goal: &MoveGoal,
     ) -> Result<
         (
             Vec<MoveWaypoint>,
@@ -708,6 +858,7 @@ impl GameState {
         let profiles = self.movement_profiles_for(ids).await;
         let mut activities = Vec::new();
         let mut steps = Vec::new();
+        let mut velocities = Vec::new();
         for &id in ids {
             if self
                 .goal_moves
@@ -784,6 +935,11 @@ impl GameState {
                 .await;
             }
 
+            let chase_stop = if eligible(&player) && plan.goal.chase_monster_id.is_some() {
+                self.chase_stop_target(&player, &plan.goal).await
+            } else {
+                None
+            };
             let dungeons = self.dungeons.read().await;
             let now = at;
             let dt = now
@@ -800,6 +956,7 @@ impl GameState {
                     &cache,
                     &self.bridge_decks,
                     speed * dt,
+                    chase_stop,
                     |player| {
                         if let Some(entrance) = self
                             .dungeon_defs
@@ -883,20 +1040,21 @@ impl GameState {
                     status,
                 )
             };
+            let new_position = player.position;
             self.send_direct_message(&id, update).await;
-            if player.position != old_position || player.floor_level != old_floor {
+            if new_position != old_position || player.floor_level != old_floor {
                 activities.push((id, travelled / speed.max(f32::EPSILON), sprinting));
                 steps.push(super::ambient_spawn::MoveStep {
                     player_id: id,
                     from: old_position,
-                    to: player.position,
+                    to: new_position,
                     floor_level: player.floor_level,
                     is_official_npc: player.is_official_npc,
                     mount: player.mount,
                 });
                 let message = ServerMessage::PlayerMoved {
                     player_id: id,
-                    position: player.position,
+                    position: new_position,
                     rotation: player.rotation,
                     floor_level: player.floor_level,
                     sprinting,
@@ -904,11 +1062,17 @@ impl GameState {
                 self.finish_position_update(&id, old_position, old_floor, player, message)
                     .await;
             }
-            if status != MoveStatus::Moving {
+            if status == MoveStatus::Moving {
+                if let Some(vel) = step_velocity(old_position, new_position, dt, travelled) {
+                    velocities.push((id, Some(vel)));
+                }
+            } else {
+                velocities.push((id, None));
                 state.plan = None;
             }
         }
 
+        self.flush_player_velocities(&velocities);
         self.record_movement_activity(&activities).await;
         self.spawn_along_movement(&steps).await;
         self.soak_movers(&steps).await;
@@ -975,17 +1139,75 @@ fn display_waypoints(waypoints: &[MoveWaypoint], player: &Player, speed: f32) ->
         .collect()
 }
 
+pub(super) fn step_velocity(
+    from: Position,
+    to: Position,
+    dt: f32,
+    travelled: f32,
+) -> Option<(f32, f32)> {
+    (dt > 1e-3 && travelled > 0.0).then(|| {
+        (
+            shortest_world_delta_x(from.x, to.x) / dt,
+            (to.z - from.z) / dt,
+        )
+    })
+}
+
+#[derive(Clone, Copy)]
+struct ChaseStop {
+    target: Position,
+    range: f32,
+    ranged: bool,
+}
+
+impl ChaseStop {
+    fn line_clear(&self, cache: &PassabilityCache, x: f32, z: f32, floor: u8) -> bool {
+        if self.ranged {
+            !pathfinding::ranged_attack_line_blocked(
+                cache,
+                x,
+                z,
+                self.target.x,
+                self.target.z,
+                floor,
+            )
+        } else {
+            !pathfinding::attack_line_blocked(cache, x, z, self.target.x, self.target.z, floor)
+        }
+    }
+
+    fn face(&self, player: &mut Player) {
+        if let Some(rot) = player.position.bearing_xz_to(&self.target) {
+            player.rotation = rot;
+        }
+    }
+}
+
 fn advance_plan(
     player: &mut Player,
     plan: &mut Plan,
     cache: &PassabilityCache,
     decks: &std::sync::RwLock<passability::BridgeDeckIndex>,
     mut distance: f32,
+    chase_stop: Option<ChaseStop>,
     mut settle: impl FnMut(&mut Player),
 ) -> (MoveStatus, f32) {
     let mut travelled = 0.0;
     while let Some(waypoint) = plan.waypoints.get_mut(plan.next) {
         let from = player.position;
+        let mut floor_cache = None;
+        let mut floor_at = || {
+            *floor_cache
+                .get_or_insert_with(|| pathfinding::start_floor_at(cache, from.x, from.z, from.y))
+        };
+        if let Some(stop) = chase_stop {
+            if from.dist_xz_sq(&stop.target) <= stop.range * stop.range
+                && stop.line_clear(cache, from.x, from.z, floor_at())
+            {
+                stop.face(player);
+                return (MoveStatus::Arrived, travelled);
+            }
+        }
         let dx = shortest_world_delta_x(from.x, waypoint.position.x);
         let dz = waypoint.position.z - from.z;
         let length = dx.hypot(dz);
@@ -1000,7 +1222,7 @@ fn advance_plan(
         } else {
             (distance / cost).min(1.0)
         };
-        let floor = pathfinding::start_floor_at(cache, from.x, from.z, from.y);
+        let floor = floor_at();
         if floor == 0 && passability::too_steep(cache, decks, floor, &from, &waypoint.position) {
             return (MoveStatus::Blocked, travelled);
         }
@@ -1020,6 +1242,35 @@ fn advance_plan(
         } else {
             fraction
         };
+        if let Some(stop) = chase_stop {
+            let seg_len = length * safe;
+            if let Some(d) = ray_circle_entry(
+                from.x,
+                from.z,
+                dx * safe,
+                dz * safe,
+                seg_len,
+                &stop.target,
+                stop.range,
+            ) {
+                let stop_t = d / length;
+                let stop_x = wrap_world_x(from.x + dx * stop_t);
+                let stop_z = from.z + dz * stop_t;
+                if stop.line_clear(cache, stop_x, stop_z, floor) {
+                    player.position = Position {
+                        x: stop_x,
+                        y: from.y + (waypoint.position.y - from.y) * stop_t,
+                        z: stop_z,
+                    };
+                    stop.face(player);
+                    if player.floor_level >= 0 && waypoint.floor_level >= 0 {
+                        player.floor_level = passability::storey_at(cache, &player.position);
+                    }
+                    settle(player);
+                    return (MoveStatus::Arrived, travelled + d);
+                }
+            }
+        }
         player.position = Position {
             x: wrap_world_x(from.x + dx * safe),
             y: from.y + (waypoint.position.y - from.y) * safe,

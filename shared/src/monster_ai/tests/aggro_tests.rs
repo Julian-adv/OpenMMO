@@ -37,6 +37,8 @@ fn player(id: u64, z: f32, drank_recently: bool) -> NearbyPlayer {
     NearbyPlayer {
         id: id.into(),
         position: Position { x: 0.0, y: 0.0, z },
+        vx: 0.0,
+        vz: 0.0,
         health: 100,
         drank_recently,
         petrified: false,

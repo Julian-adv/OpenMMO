@@ -770,6 +770,10 @@ pub enum ClientMessage {
         #[serde(default)]
         stop_at_entrance: bool,
         client_position: Option<[f32; 2]>,
+        #[serde(default)]
+        chase_monster_id: Option<String>,
+        #[serde(default)]
+        stop_range: Option<f32>,
     },
     PlayerMoveStop {
         request_id: u32,

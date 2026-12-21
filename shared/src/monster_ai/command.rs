@@ -67,6 +67,8 @@ pub enum SwingReach {
 pub struct NearbyPlayer {
     pub id: PlayerId,
     pub position: Position,
+    pub vx: f32,
+    pub vz: f32,
     pub health: u32,
     /// Drank a potion in the last few seconds.
     pub drank_recently: bool,

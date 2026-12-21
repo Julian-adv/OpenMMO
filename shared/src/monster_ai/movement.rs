@@ -4,7 +4,7 @@
 
 use super::{AiCommand, AiState, MonsterBrain, PathProvider, ENGAGE_CLAMP_INSET};
 use crate::pathfinding::PathWaypoint;
-use crate::world::{bearing_xz, shortest_world_delta_x, wrap_world_x};
+use crate::world::{bearing_xz, ray_circle_entry, shortest_world_delta_x, wrap_world_x};
 use crate::Position;
 use rand::Rng;
 
@@ -302,44 +302,48 @@ impl MonsterBrain {
         self.follow_path_gated(delta_ms, false).0
     }
 
-    /// Gated follow, but a step that enters `range` of `target` stops
-    /// right at the entry point — the same point remote clients walk to
-    /// (`path_lookahead`), so the attack transition doesn't jolt the model.
     pub(super) fn follow_path_engaging(
         &mut self,
         delta_ms: f32,
         target: Position,
         range: Option<f32>,
-    ) -> (bool, bool) {
+    ) -> (bool, bool, bool) {
+        let Some(range) = range.filter(|&r| r > ENGAGE_CLAMP_INSET) else {
+            let (reached, held) = self.follow_path_gated(delta_ms, true);
+            return (reached, held, false);
+        };
         let before = self.position;
         let waypoint_idx = self.current_waypoint_idx;
         let pending_bend_sync = self.pending_bend_sync;
-        let range = range.unwrap_or(0.0);
         let outside = before.dist_xz_sq(&target) > range * range;
         let mut result = self.follow_path_gated(delta_ms, true);
-        if outside && self.position.dist_xz_sq(&target) <= range * range {
+        let mut clamped = false;
+        if outside && !result.1 {
             let dx = shortest_world_delta_x(before.x, self.position.x);
             let dz = self.position.z - before.z;
             let dist = (dx * dx + dz * dz).sqrt();
-            // A hair inside the circle, not on it: landing exactly on the
-            // boundary leaves the next tick's `outside` test to float error,
-            // and a walk that reads outside re-enters and re-clamps to the
-            // same point, parking there.
             let entry_range = range - ENGAGE_CLAMP_INSET;
             if let Some(d) =
                 ray_circle_entry(before.x, before.z, dx, dz, dist, &target, entry_range)
             {
-                self.position.x = wrap_world_x(before.x + dx / dist * d);
-                self.position.z = before.z + dz / dist * d;
-                if d < dist && self.current_waypoint_idx != waypoint_idx {
-                    // The clamp stopped before the waypoint that was snapped.
-                    self.current_waypoint_idx = waypoint_idx;
-                    self.pending_bend_sync = pending_bend_sync;
-                    result.0 = false;
+                let cx = wrap_world_x(before.x + dx / dist * d);
+                let cz = before.z + dz / dist * d;
+                let clamp_cell = super::cell_of(cx, cz);
+                if clamp_cell == super::cell_of(before.x, before.z)
+                    || !self.occupancy.blocks_walk(clamp_cell)
+                {
+                    self.position.x = cx;
+                    self.position.z = cz;
+                    clamped = true;
+                    if d < dist && self.current_waypoint_idx != waypoint_idx {
+                        self.current_waypoint_idx = waypoint_idx;
+                        self.pending_bend_sync = pending_bend_sync;
+                        result.0 = false;
+                    }
                 }
             }
         }
-        result
+        (result.0, result.1, clamped)
     }
 
     /// Like `follow_path`, but when `gated` refuses to step into a cell in
@@ -423,31 +427,4 @@ impl MonsterBrain {
             Some(last) => last.dist_xz_sq(target_pos) > threshold * threshold,
         }
     }
-}
-
-/// Distance along the ray from (x, z) in direction (dx, dz)/`dist` at which
-/// it first enters the circle of radius `r` around `center`; None if it never
-/// does within `dist`.
-pub(super) fn ray_circle_entry(
-    x: f32,
-    z: f32,
-    dx: f32,
-    dz: f32,
-    dist: f32,
-    center: &Position,
-    r: f32,
-) -> Option<f32> {
-    if dist <= 0.0 {
-        return None;
-    }
-    let (ux, uz) = (dx / dist, dz / dist);
-    let cx = shortest_world_delta_x(x, center.x);
-    let cz = center.z - z;
-    let proj = cx * ux + cz * uz;
-    let perp_sq = cx * cx + cz * cz - proj * proj;
-    if r * r < perp_sq {
-        return None;
-    }
-    let d = proj - (r * r - perp_sq).sqrt();
-    (d >= 0.0 && d <= dist).then_some(d)
 }

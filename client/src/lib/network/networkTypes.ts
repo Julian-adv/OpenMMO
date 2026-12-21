@@ -848,6 +848,8 @@ export type MoveGoal = {
   y: number | null
   sprinting: boolean
   stop_at_entrance?: boolean
+  chase_monster_id?: string | null
+  stop_range?: number | null
 }
 export type MoveDirection = {
   request_id: number

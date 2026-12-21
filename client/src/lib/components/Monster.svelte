@@ -97,6 +97,7 @@
     position: { x: number; y: number; z: number }
     rotation: number
     monsterState: MonsterData['state']
+    combatIdle?: boolean
     attackCounter?: number
     attackFromLeft?: boolean
     hitCounter?: number
@@ -123,6 +124,7 @@
     position,
     rotation,
     monsterState,
+    combatIdle = false,
     attackCounter,
     attackFromLeft = false,
     hitCounter,
@@ -257,6 +259,8 @@
   let isDeadAnimationFinished = $state(untrack(() => monsterState) === 'dead')
   let isAttackAnimationFinished = $state(true)
   let lastMonsterState = $state<MonsterData['state'] | undefined>(undefined)
+  let lastCombatIdle = false
+  let holdingFirstFrame = false
   let lastDeadAnimFinished = $state(false)
   let lastAttackAnimFinished = $state(true)
   let lastAttackCounter = $state<number | undefined>(undefined)
@@ -426,6 +430,19 @@
     }
 
     let clipName = def?.animIdle ?? 'Idle'
+    const wasHoldingFirstFrame = holdingFirstFrame
+    holdingFirstFrame = false
+    if (monsterState === 'idle' && combatIdle && !dormant) {
+      if (def?.animAttackIdle && def.animAttackIdle !== def.animIdle) {
+        clipName = def.animAttackIdle
+      } else {
+        const firstAttackClip = attackClipNames(def, false)[0]
+        if (firstAttackClip) {
+          clipName = firstAttackClip
+          holdingFirstFrame = true
+        }
+      }
+    }
     if (monsterState === 'walk') clipName = def?.animWalk ?? 'Walk'
     if (monsterState === 'run') clipName = def?.animRun ?? 'Run'
     if (monsterState === 'attack') {
@@ -444,7 +461,11 @@
 
     if (clip) {
       const newAction = mixer.clipAction(clip)
-      if (newAction !== currentAction || forceRestart) {
+      if (
+        newAction !== currentAction ||
+        forceRestart ||
+        holdingFirstFrame !== wasHoldingFirstFrame
+      ) {
         const fadeDuration =
           monsterState === 'hit'
             ? 0.03
@@ -468,7 +489,10 @@
         } else if (monsterState === 'hit') {
           newAction.setLoop(THREE.LoopOnce, 1)
           newAction.clampWhenFinished = true
-        } else if (monsterState === 'attack' && clipName === attackClip) {
+        } else if (
+          (monsterState === 'attack' && clipName === attackClip) ||
+          holdingFirstFrame
+        ) {
           newAction.setLoop(THREE.LoopOnce, 1)
           newAction.clampWhenFinished = true
         } else {
@@ -481,6 +505,7 @@
           planCorpseShift(newAction, clip)
         }
         newAction.reset()
+        posedAction = undefined
         if (monsterState === 'dead' && !currentAction) {
           // Already dead on our very first play (AOI re-entry corpse): every
           // def reuses the die clip as the dead pose, so jump to its final
@@ -631,6 +656,7 @@
       if (skill && startSkill(skill)) {
         lastAttackCounter = attackCounter
         lastMonsterState = monsterState
+        lastCombatIdle = combatIdle
         lastAttackAnimFinished = isAttackAnimationFinished
         playAnimation(true)
       }
@@ -639,6 +665,7 @@
       lastAttackCounter !== attackCounter ||
       lastHitCounter !== hitCounter ||
       lastMonsterState !== monsterState ||
+      lastCombatIdle !== combatIdle ||
       lastDeadAnimFinished !== isDeadAnimationFinished ||
       lastAttackAnimFinished !== isAttackAnimationFinished
     ) {
@@ -658,6 +685,7 @@
       lastAttackCounter = attackCounter
       lastHitCounter = hitCounter
       lastMonsterState = monsterState
+      lastCombatIdle = combatIdle
       lastDeadAnimFinished = isDeadAnimationFinished
       lastAttackAnimFinished = isAttackAnimationFinished
       playAnimation(
@@ -694,14 +722,13 @@
       corpseTimer = 0
     }
 
-    // 4. Update mixer; a dormant statue runs it only until its clip's
-    //    first pose has fully faded in, then holds that pose.
-    const posed = dormant && !!currentAction && currentAction === posedAction
+    const holdPose = dormant || holdingFirstFrame
+    const posed = holdPose && !!currentAction && currentAction === posedAction
     if (mixer && !posed) {
-      if (dormant && currentAction) currentAction.time = 0
+      if (holdPose && currentAction) currentAction.time = 0
       mixer.update(deltaTime)
       posedAction =
-        dormant && currentAction && currentAction.getEffectiveWeight() >= 1
+        holdPose && currentAction && currentAction.getEffectiveWeight() >= 1
           ? currentAction
           : undefined
       if (monsterState !== 'dead') bodyTrail?.pose(displayedYaw, rotation)

@@ -12,8 +12,8 @@ use super::{
     FLEE_SAFE_DIST_MARGIN, MAX_SLOT_PATH_TRIES, MIN_PARTIAL_PROGRESS_METERS,
     NETWORK_SYNC_INTERVAL_MS, SIDESTEP_MAX_PATH_METERS,
 };
-use crate::occupancy::{ranked_cells, OVERLAP_M};
-use crate::world::{shortest_world_delta_x, wrap_world_x};
+use crate::occupancy::{ranked_cells, BODY_RADIUS_M, OVERLAP_M};
+use crate::world::{closing_speed_xz, shortest_world_delta_x, wrap_world_x};
 use rand::Rng;
 use std::collections::HashMap;
 
@@ -21,11 +21,18 @@ use std::collections::HashMap;
 /// longer wait after finding no free slot to step to.
 const OVERLAP_CHECK_MS: f32 = 1000.0;
 const OVERLAP_RETRY_MS: f32 = 4000.0;
+const HEAD_ON_CLOSING_MIN_MPS: f32 = 0.1;
 
-/// How close a chase closes before it swings: well inside the reach, so a
-/// monster doesn't stop and flail at the edge of it.
 fn engage_limit(range: f32) -> f32 {
     range * ENGAGE_FRACTION
+}
+
+fn head_on_engage_lead(closing_speed: f32) -> f32 {
+    if closing_speed <= HEAD_ON_CLOSING_MIN_MPS {
+        0.0
+    } else {
+        closing_speed * 0.30
+    }
 }
 
 impl MonsterBrain {
@@ -368,7 +375,7 @@ impl MonsterBrain {
         let mut reach = SwingReach::Melee;
         if self.swing_left_ms <= 0.0 {
             let ground = self.ground_reach(self.aggro.as_ref().is_some_and(|a| a.far));
-            match self.swing_reach(range, &target.position, ground, path_provider) {
+            match self.swing_reach(range, target, ground, path_provider) {
                 Some(r) => reach = r,
                 None => return BehaviorStatus::Failure,
             }
@@ -413,32 +420,42 @@ impl MonsterBrain {
         BehaviorStatus::Running
     }
 
-    /// True when we stay out of the attack to re-slot. A smaller-id monster
-    /// in our cell always makes us yield. A player, or a smaller-id monster
-    /// overlapping us from the next cell, only when a free slot is reachable:
-    /// players never yield back, and a forced yield there could hold forever.
+    fn player_clearance(&self) -> f32 {
+        (self.radius + BODY_RADIUS_M).max(OVERLAP_M)
+    }
+
+    fn min_engage_range(&self, range: f32) -> f32 {
+        engage_limit(range).max((self.player_clearance() + 0.1).min(range - 0.1))
+    }
+
+    fn target_closing_speed(&self, target: &NearbyPlayer) -> f32 {
+        closing_speed_xz(&target.position, target.vx, target.vz, &self.position)
+    }
+
     fn leave_overlap(
         &mut self,
         target_pos: &crate::Position,
         nearby_players: &[NearbyPlayer],
         path_provider: &dyn PathProvider,
     ) -> bool {
-        if self.cell_yield {
+        if self.run_speed <= 0.0 {
+            return false;
+        }
+        let attacking = self.state == AiState::Attack;
+        if self.cell_yield || (!attacking && self.reslotting) {
             self.reslotting = true;
             return true;
         }
-        if self.state != AiState::Attack {
-            // Still walking to the new slot: stopping at the first cell
-            // boundary would leave us overlapped.
-            return self.reslotting;
-        }
-        if self.overlap_check_left_ms > 0.0 {
+        if (!attacking && self.state != AiState::Chase) || self.overlap_check_left_ms > 0.0 {
             return false;
         }
-        self.overlap_check_left_ms = OVERLAP_CHECK_MS;
-        let crowded = self.body_yield
+        if attacking {
+            self.overlap_check_left_ms = OVERLAP_CHECK_MS;
+        }
+        let clearance = self.player_clearance();
+        let crowded = (attacking && self.body_yield)
             || nearby_players.iter().any(|p| {
-                p.health > 0 && p.position.dist_xz_sq(&self.position) < OVERLAP_M * OVERLAP_M
+                p.health > 0 && p.position.dist_xz_sq(&self.position) < clearance * clearance
             });
         if !crowded {
             return false;
@@ -451,26 +468,22 @@ impl MonsterBrain {
         true
     }
 
-    /// How a swing from here reaches `to`, if it does; a ground strike reaches
-    /// out to `ground_reach` (0 for none).
-    /// Engage well inside `range`, release further out (see
-    /// doc/MONSTER_SEPARATION.md 접근 거리, ATTACK_RELEASE_MARGIN_METERS). A wall
-    /// between the two refuses the blow the way distance does, so the chase is
-    /// the only way left to reach the target.
     pub(super) fn swing_reach(
         &self,
         range: f32,
-        to: &crate::Position,
+        target: &NearbyPlayer,
         ground_reach: f32,
         path_provider: &dyn PathProvider,
     ) -> Option<SwingReach> {
+        let to = &target.position;
         let attacking = self.state == AiState::Attack;
         let limit = if attacking {
             range + ATTACK_RELEASE_MARGIN_METERS
         } else if self.as_close_as_we_get() {
             range
         } else {
-            engage_limit(range)
+            (self.min_engage_range(range) + head_on_engage_lead(self.target_closing_speed(target)))
+                .min(range - 0.1)
         };
         let origin = self.strike_origin(to);
         let dist_sq = origin.dist_xz_sq(to);
@@ -504,6 +517,7 @@ impl MonsterBrain {
         };
 
         let target_pos = target.position;
+        let closing_speed = self.target_closing_speed(target);
         let path_recalc_ms = param(params, "pathRecalcMs", DEFAULT_PATH_RECALC_MS);
         let target_move_threshold =
             param(params, "targetMoveThreshold", DEFAULT_TARGET_MOVE_THRESHOLD);
@@ -516,17 +530,36 @@ impl MonsterBrain {
         // Failed routes back off until the target or door state changes.
         let exhausted = self.current_waypoint_idx >= self.waypoints.len();
         let target_moved = self.target_moved_significantly_by(&target_pos, target_move_threshold);
-        if target_moved {
+        let close_reach = self.attack_range + self.step_speed() * 0.25;
+        let slot_behind_target = !self.reslotting
+            && self.detour_goal.is_none()
+            && self
+                .last_known_target_pos
+                .is_some_and(|last| last.dist_xz_sq(&target_pos) > 0.25)
+            && self.position.dist_xz_sq(&target_pos) <= close_reach * close_reach
+            && self.chase_goal_cell.is_some_and(|cell| {
+                let (cx, cz) = cell_center(cell);
+                let gdx = shortest_world_delta_x(target_pos.x, cx);
+                let gdz = cz - target_pos.z;
+                let mdx = shortest_world_delta_x(target_pos.x, self.position.x);
+                let mdz = self.position.z - target_pos.z;
+                gdx * mdx + gdz * mdz < 0.0
+            });
+        if target_moved || slot_behind_target {
             self.clear_chase_backoff();
         }
         let needs_repath = self.chase_retry_left_ms <= 0.0
             && ((exhausted && self.state != AiState::Hold)
                 || self.path_elapsed_ms > path_recalc_ms
-                || target_moved);
+                || target_moved
+                || slot_behind_target);
 
         if needs_repath {
             if target_moved {
                 self.detour_goal = None;
+            }
+            if slot_behind_target {
+                self.chase_goal_cell = None;
             }
             self.last_known_target_pos = Some(target_pos);
             if !self.continue_detour(path_provider)
@@ -553,14 +586,27 @@ impl MonsterBrain {
             return BehaviorStatus::Running;
         }
 
-        // A chase transition or a mid-leg repath syncs before the step; it
-        // also stands in for this tick's interval sync.
+        let stop_range = self.chase_stop_range_with_closing(closing_speed);
+        let wait_for_head_on = closing_speed > HEAD_ON_CLOSING_MIN_MPS
+            && stop_range.is_some_and(|r| self.position.dist_xz_sq(&target_pos) <= r * r)
+            && !path_provider.attack_line_blocked(
+                self.position.x,
+                self.position.z,
+                target_pos.x,
+                target_pos.z,
+                self.path_floor,
+            );
+        if wait_for_head_on {
+            self.set_facing(self.position.bearing_xz_to(&target_pos));
+            self.clear_chase_backoff();
+            self.enter_hold(commands);
+            return BehaviorStatus::Running;
+        }
         let pre_synced = self.state == AiState::Chase && self.sync_due_before_step();
         if pre_synced {
-            self.sync_chase(target_pos, commands);
+            self.sync_chase(target_pos, stop_range, commands);
         }
-        let (reached, held) =
-            self.follow_path_engaging(delta_ms, target_pos, self.chase_stop_range());
+        let (reached, held, clamped) = self.follow_path_engaging(delta_ms, target_pos, stop_range);
         if held {
             // Flow around the blocker, or back out and round the queue, when
             // possible; retry at repath cadence, not every tick.
@@ -571,7 +617,11 @@ impl MonsterBrain {
                 self.state = AiState::Chase;
                 self.clear_chase_backoff();
                 if !pre_synced {
-                    self.sync_chase(target_pos, commands);
+                    self.sync_chase(
+                        target_pos,
+                        self.chase_stop_range_with_closing(closing_speed),
+                        commands,
+                    );
                 }
                 return BehaviorStatus::Running;
             }
@@ -581,37 +631,36 @@ impl MonsterBrain {
             self.enter_hold(commands);
             return BehaviorStatus::Running;
         }
-        // A Hold that got a path again resumes; the state change makes
-        // `should_sync_move` report the transition at once.
         self.state = AiState::Chase;
         self.clear_chase_backoff();
         if reached {
             self.reslotting = false;
             self.detour_goal = None;
         }
+        if clamped {
+            self.set_facing(self.position.bearing_xz_to(&target_pos));
+        }
         if !pre_synced {
-            self.sync_chase(target_pos, commands);
+            self.sync_chase(target_pos, stop_range, commands);
         }
         BehaviorStatus::Running
     }
 
-    /// Radius the walk (and the position it reports to remote clients) stops
-    /// on, `None` while walking to a standing cell: that path runs to the
-    /// cell, since stopping short leaves us mid-cell, in someone else's. Just
-    /// inside `engage_limit` so the attack's range check is not a float
-    /// coin-flip at the boundary.
     pub(super) fn chase_stop_range(&self) -> Option<f32> {
-        if self.chase_goal_cell.is_some() {
-            None
-        } else {
-            Some(self.engage_stop_range())
-        }
+        (!self.reslotting && self.detour_goal.is_none()).then(|| self.engage_stop_range())
     }
 
-    /// Radius the chase means to fight at, independent of whether this leg
-    /// walks the ring or a standing cell near it.
+    fn chase_stop_range_with_closing(&self, closing_speed: f32) -> Option<f32> {
+        let base = self.chase_stop_range()?;
+        if closing_speed <= HEAD_ON_CLOSING_MIN_MPS {
+            return Some(base);
+        }
+        let lead = (closing_speed * 0.40).min(self.attack_range);
+        Some(base + lead)
+    }
+
     pub(super) fn engage_stop_range(&self) -> f32 {
-        engage_limit(self.attack_range) - ENGAGE_INSET_METERS
+        self.min_engage_range(self.attack_range) - ENGAGE_INSET_METERS
     }
 
     /// No closer approach is coming — standing at the cell the separation grid
@@ -624,9 +673,14 @@ impl MonsterBrain {
                     || self.chase_goal_cell == Some(cell_of(self.position.x, self.position.z))))
     }
 
-    fn sync_chase(&mut self, target_pos: crate::Position, commands: &mut Vec<AiCommand>) {
+    fn sync_chase(
+        &mut self,
+        target_pos: crate::Position,
+        stop_range: Option<f32>,
+        commands: &mut Vec<AiCommand>,
+    ) {
         if self.should_sync_move() {
-            commands.push(self.make_chase_move_cmd(target_pos));
+            commands.push(self.make_chase_move_cmd(target_pos, stop_range));
         }
     }
 
@@ -650,13 +704,13 @@ impl MonsterBrain {
             (base_ms * 2.0_f32.powi(i32::from(self.chase_failures.min(4)) - 1)).min(4000.0);
     }
 
-    /// Remote clients walk toward `target_position` until the next sync, so
-    /// it must lie on the path, a couple of sync intervals ahead — aiming
-    /// them at the target itself overshoots the standing cell the chase
-    /// actually stops at, and every sync yanks the model back.
-    fn make_chase_move_cmd(&mut self, target_pos: crate::Position) -> AiCommand {
+    fn make_chase_move_cmd(
+        &mut self,
+        target_pos: crate::Position,
+        stop_range: Option<f32>,
+    ) -> AiCommand {
         let lookahead = self.step_speed() * NETWORK_SYNC_INTERVAL_MS / 1000.0 * 2.0;
-        let engage = self.chase_stop_range().map(|r| (target_pos, r));
+        let engage = stop_range.map(|r| (target_pos, r));
         let aim = self.path_lookahead(lookahead, engage);
         self.move_cmd_to(aim)
     }
@@ -825,12 +879,13 @@ impl MonsterBrain {
             self.chase_goal_cell = None;
             return false;
         }
-        let reach_sq = (max_d + 1.0 + OVERLAP_M) * (max_d + 1.0 + OVERLAP_M);
+        let clearance = self.player_clearance();
+        let reach_sq = (max_d + 1.0 + clearance) * (max_d + 1.0 + clearance);
         self.occupancy.set_others(
             nearby_players
                 .iter()
                 .filter(|p| p.health > 0 && p.position.dist_xz_sq(target_pos) <= reach_sq)
-                .map(|p| (p.position.x, p.position.z, OVERLAP_M)),
+                .map(|p| (p.position.x, p.position.z, clearance)),
         );
 
         if let Some(cell) = self.chase_goal_cell {
@@ -842,23 +897,24 @@ impl MonsterBrain {
         }
 
         let target_cell = cell_of(target_pos.x, target_pos.z);
-        // Our side of the target first (side 0), nearest the engage distance
-        // within that side: ranking the whole ring by our own distance let a
-        // chaser settle on the first cell that merely had the target in reach
-        // and swing from the edge of its range, and ranking by closeness alone
-        // walks a long-reach monster into the target's lap. Cells past the
-        // target rank last, by our distance — reaching one means rounding the
-        // target, and the leg would cross its cell.
-        let engage = engage_limit(self.attack_range);
+        let engage = self.min_engage_range(self.attack_range);
         let approach_x = shortest_world_delta_x(target_pos.x, self.position.x);
         let approach_z = self.position.z - target_pos.z;
+        let approach_len = approach_x.hypot(approach_z);
         let candidates = ranked_cells(target_cell, max_d.ceil() as i32, |cell| {
             let target_d_sq = self.chase_cell_open(cell, target_cell, target_pos, max_d)?;
             let (cx, cz) = cell_center(cell);
             let tdx = shortest_world_delta_x(target_pos.x, cx);
             let tdz = cz - target_pos.z;
-            Some(if tdx * approach_x + tdz * approach_z >= 0.0 {
-                (0, (target_d_sq.sqrt() - engage).abs())
+            let dot = tdx * approach_x + tdz * approach_z;
+            Some(if dot >= 0.0 {
+                let target_d = target_d_sq.sqrt();
+                let align = if approach_len > 1e-4 && target_d > 1e-4 {
+                    (dot / (approach_len * target_d)).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                (0, (target_d - engage).abs() + 0.1 * (1.0 - align))
             } else {
                 let dx = shortest_world_delta_x(self.position.x, cx);
                 let dz = cz - self.position.z;

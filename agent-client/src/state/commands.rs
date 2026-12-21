@@ -324,6 +324,8 @@ impl SharedState {
                 y,
                 sprinting,
                 stop_at_entrance,
+                chase_monster_id,
+                stop_range,
                 ..
             } => {
                 self.active_auto_attack = None;
@@ -340,6 +342,8 @@ impl SharedState {
                         .self_player
                         .as_ref()
                         .map(|p| [p.position.x, p.position.z]),
+                    chase_monster_id,
+                    stop_range,
                 }
             }
             other @ ClientMessage::PlayerMoveDirection { .. } => {

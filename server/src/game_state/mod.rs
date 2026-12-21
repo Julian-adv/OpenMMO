@@ -385,6 +385,36 @@ impl ServerGroundItem {
 /// `field_raid` → `inventories` → `mana`. `families` and `maid_office` are
 /// leaves: nothing else is taken while one is held. tokio's fair `RwLock` turns one inversion into
 /// a server-wide stall.
+#[derive(Clone, Copy)]
+pub(super) struct LiveMonsterPose {
+    pub(super) position: Position,
+    pub(super) rotation: f32,
+    pub(super) vx: f32,
+    pub(super) vz: f32,
+    pub(super) updated_at: std::time::Instant,
+}
+
+impl LiveMonsterPose {
+    pub(super) fn extrapolated(&self, now: std::time::Instant) -> Position {
+        let dt = now
+            .saturating_duration_since(self.updated_at)
+            .as_secs_f32()
+            .min(0.25);
+        Position {
+            x: onlinerpg_shared::wrap_world_x(self.position.x + self.vx * dt),
+            y: self.position.y,
+            z: self.position.z + self.vz * dt,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LiveVelocity {
+    pub(super) vx: f32,
+    pub(super) vz: f32,
+    pub(super) updated_at: std::time::Instant,
+}
+
 #[derive(Clone)]
 pub struct GameState {
     interest: Arc<std::sync::Mutex<interest::Interest>>,
@@ -411,6 +441,8 @@ pub struct GameState {
     monsters: Arc<RwLock<monster::MonsterRegistry>>,
     /// Server-driven monster brains.
     monster_brains: Arc<Mutex<monster_ai::ServerBrains>>,
+    chase_poses: Arc<std::sync::RwLock<HashMap<String, LiveMonsterPose>>>,
+    player_velocities: Arc<std::sync::RwLock<HashMap<PlayerId, LiveVelocity>>>,
     /// player_id → (resolved track title, performance start). Source of the
     /// `elapsed_secs` sent to players entering earshot mid-performance;
     /// cleared with the `MUSIC_EMOTE` interaction.
@@ -898,6 +930,8 @@ impl GameState {
             ambient_spawns_enabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             logins_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             monster_brains: Arc::new(Mutex::new(monster_ai::ServerBrains::new())),
+            chase_poses: Arc::default(),
+            player_velocities: Arc::default(),
             housing_io,
             cape_textures,
             dirty_players: Arc::new(RwLock::new(HashSet::new())),

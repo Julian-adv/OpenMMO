@@ -386,6 +386,8 @@ fn attacker_at(x: f32, z: f32) -> Vec<NearbyPlayer> {
     vec![NearbyPlayer {
         id: 1.into(),
         position: Position { x, y: 0.0, z },
+        vx: 0.0,
+        vz: 0.0,
         health: 10,
         drank_recently: false,
         petrified: false,
@@ -2706,5 +2708,166 @@ fn stagger_expiry_without_targets_emits_idle_move() {
             }] if *position == brain.position && *target_position == brain.position
         ),
         "expected Idle sync after stagger ended, got {after_expiry:?}"
+    );
+}
+
+#[test]
+fn head_on_chaser_clamps_before_passing_approaching_player() {
+    let mut brain = brain_at("orc_1", 10.0, 10.0);
+    brain.run_speed = 6.0;
+    brain.attack_range = 2.0;
+    let tree = chase_attack_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+    let mut player_x = 2.0f32;
+
+    for _ in 0..20 {
+        let players = attacker_at(player_x, 10.0);
+        brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        assert!(
+            brain.position.x >= player_x,
+            "monster crossed past player: monster.x={} player_x={}",
+            brain.position.x,
+            player_x
+        );
+        if brain.state() == AiState::Attack {
+            break;
+        }
+        if brain.position.x - player_x > 1.75 {
+            player_x = (player_x + 0.9).min(brain.position.x - 1.75);
+        }
+    }
+    assert_eq!(brain.state(), AiState::Attack);
+    assert!(
+        brain.position.x > player_x,
+        "monster should attack from in front of player: monster.x={} player_x={}",
+        brain.position.x,
+        player_x
+    );
+}
+
+#[test]
+fn fast_chaser_clamps_instead_of_stepping_clean_through_engage_circle() {
+    let mut brain = brain_at("fast_1", 12.0, 10.0);
+    brain.state = AiState::Chase;
+    brain.run_speed = 20.0;
+    brain.move_speed = 20.0;
+    brain.attack_range = 2.0;
+    brain.install_path(vec![PathWaypoint {
+        x: 5.0,
+        z: 10.0,
+        floor: 0,
+    }]);
+    let target = Position {
+        x: 10.0,
+        y: 0.0,
+        z: 10.0,
+    };
+
+    let (_, _, clamped) = brain.follow_path_engaging(200.0, target, Some(1.15));
+    assert!(clamped);
+    assert!(
+        brain.position.x > target.x + 1.0 && brain.position.x < target.x + 1.2,
+        "expected clamp on entry side of target, got {:?}",
+        brain.position
+    );
+}
+
+#[test]
+fn head_on_chaser_gives_approaching_player_room_before_attacking() {
+    let mut brain = brain_at("orc_lead", 10.0, 10.0);
+    brain.run_speed = 5.0;
+    brain.attack_range = 2.0;
+    let tree = chase_attack_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+    let mut player_x = 2.0f32;
+
+    for _ in 0..20 {
+        let mut players = attacker_at(player_x, 10.0);
+        players[0].vx = 4.5;
+        brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        if brain.state() == AiState::Attack {
+            break;
+        }
+        player_x += 0.9;
+    }
+    assert_eq!(brain.state(), AiState::Attack);
+    let gap_at_attack = brain.position.x - player_x;
+    assert!(
+        gap_at_attack >= 1.1,
+        "monster engaged too close to approaching player: monster.x={} player_x={} gap={gap_at_attack:.2}",
+        brain.position.x,
+        player_x
+    );
+    let gap_after_lag = brain.position.x - (player_x + 0.45);
+    assert!(
+        gap_after_lag >= crate::occupancy::OVERLAP_M,
+        "monster overlapped after 100ms player lag: monster.x={} player_after={} gap={gap_after_lag:.2}",
+        brain.position.x,
+        player_x + 0.45
+    );
+}
+
+#[test]
+fn chaser_overlapping_player_reslots_before_attacking() {
+    let mut brain = brain_at("overlap_1", 10.2, 10.5);
+    brain.state = AiState::Chase;
+    brain.target_player_id = Some(1.into());
+    brain.attack_range = 2.0;
+    let players = attacker_at(10.0, 10.5);
+    let tree = chase_attack_tree();
+    let mut rng = SmallRng::seed_from_u64(7);
+
+    let first = brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+    assert!(
+        !first.iter().any(|c| matches!(c, AiCommand::Attack { .. })),
+        "overlapping chaser must step off before swinging"
+    );
+    assert_eq!(brain.state(), AiState::Chase);
+
+    for _ in 0..10 {
+        brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        if brain.state() == AiState::Attack {
+            break;
+        }
+    }
+    assert_eq!(brain.state(), AiState::Attack);
+    let gap = brain.position.dist_xz_sq(&players[0].position).sqrt();
+    assert!(
+        gap >= crate::occupancy::OVERLAP_M,
+        "reslotted monster still overlapped player at {gap:.2}m"
+    );
+}
+
+#[test]
+fn head_on_hold_reports_idle_facing_player_not_running_in_place() {
+    let mut brain = brain_at("hold_face", 7.0, 10.0);
+    brain.state = AiState::Chase;
+    brain.run_speed = 5.0;
+    brain.move_speed = 5.0;
+    brain.attack_range = 2.0;
+    brain.target_player_id = Some(1.into());
+    brain.install_path(vec![PathWaypoint {
+        x: 4.0,
+        z: 10.0,
+        floor: 0,
+    }]);
+    let mut players = attacker_at(4.7, 10.0);
+    players[0].vx = 4.5;
+    let tree = chase_attack_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+
+    let cmds = brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+    let expected_rot = brain.position.bearing_xz_to(&players[0].position).unwrap();
+    assert_eq!(brain.state(), AiState::Hold);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            AiCommand::Move {
+                state: MonsterState::Idle,
+                rotation,
+                ..
+            } if (*rotation - expected_rot).abs() < 1e-3
+        )),
+        "expected Idle move facing player, got {cmds:?}"
     );
 }

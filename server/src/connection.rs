@@ -1047,6 +1047,8 @@ async fn handle_combat_move_message(
             sprinting,
             stop_at_entrance,
             client_position,
+            chase_monster_id,
+            stop_range,
         } => {
             if let Some(id) = state.player_id {
                 let goal = MoveGoal {
@@ -1056,6 +1058,8 @@ async fn handle_combat_move_message(
                     y,
                     sprinting,
                     stop_at_entrance,
+                    chase_monster_id,
+                    stop_range,
                 };
                 game_state
                     .request_move_goal_to(id, goal, client_position)

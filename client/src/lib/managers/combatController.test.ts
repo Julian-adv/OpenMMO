@@ -418,5 +418,61 @@ describe('CombatController', () => {
       ).toEqual({ action: 'idle' })
       expect(controller.isInCombat).toBe(false)
     })
+
+    it('stops earlier when chasing head-on but drops the lead after a range rejection', () => {
+      const controller = new CombatController()
+      controller.beginCombat('m1', false)
+      const headOnPos = { x: 2.3, y: 0, z: 0 }
+      expect(
+        controller.update(
+          16,
+          player,
+          { state: 'run' },
+          headOnPos,
+          true,
+          1533,
+          'run',
+          false,
+          2,
+          0.4
+        )
+      ).toEqual({ action: 'reached_attack_range' })
+
+      controller.beginCombat('m1', true)
+      reject(controller)
+      expect(tick(controller).action).toBe('chasing')
+      expect(
+        controller.update(
+          16,
+          player,
+          { state: 'run' },
+          { x: 1.8, y: 0, z: 0 },
+          true,
+          1533,
+          'run',
+          false,
+          2,
+          0.4
+        )
+      ).toEqual({ action: 'chasing' })
+    })
+
+    it('requests an attack when server movement stops in range before an attack was sent', () => {
+      const controller = new CombatController()
+      controller.beginCombat('m1', false)
+      expect(
+        controller.update(
+          16,
+          player,
+          { state: 'idle' },
+          monster,
+          false,
+          1533,
+          'idle',
+          false,
+          2
+        )
+      ).toEqual({ action: 'reached_attack_range' })
+    })
   })
 })

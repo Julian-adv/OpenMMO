@@ -130,7 +130,14 @@
     {heightManager}
     position={displayPosition(monster)}
     rotation={monster.rotation}
-    monsterState={monster.state}
+    monsterState={monster.standingStill &&
+    (monster.state === 'walk' || monster.state === 'run')
+      ? 'idle'
+      : monster.state}
+    combatIdle={Boolean(
+      (monster.standingStill && monster.chaseAim) ||
+      (monster.state === 'idle' && monster.combatIdleUntil !== undefined)
+    )}
     attackCounter={monster.attackCounter}
     attackFromLeft={monster.attackFromLeft}
     skill={monster.skill}

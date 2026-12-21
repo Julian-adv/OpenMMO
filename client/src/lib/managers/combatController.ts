@@ -182,6 +182,12 @@ export class CombatController {
     }
   }
 
+  effectiveReach(attackRange: number): number {
+    return this._rangeRetries < RANGE_RETRIES
+      ? attackRange - RETRY_CLOSER_M
+      : attackRange
+  }
+
   update(
     deltaTime: number,
     playerPos: Position,
@@ -191,7 +197,8 @@ export class CombatController {
     cooldownMs: number,
     currentPlayerState: string,
     lineBlocked: boolean,
-    attackRange: number
+    attackRange: number,
+    chaseStopLead = 0
   ): CombatUpdateResult {
     if (!this._targetMonsterId) return { action: 'none' }
     if (this._serverStopped) {
@@ -227,17 +234,17 @@ export class CombatController {
       return this.startChase(monsterObjPos)
     }
 
-    const reach =
-      this._rangeRetries < RANGE_RETRIES
-        ? attackRange - RETRY_CLOSER_M
-        : attackRange
+    const reach = this.effectiveReach(attackRange)
     const dx = monsterObjPos.x - playerPos.x
     const dz = monsterObjPos.z - playerPos.z
     const dist = Math.sqrt(dx * dx + dz * dz)
-    const inRange = dist <= reach && !lineBlocked
 
     if (isMoving) {
-      if (inRange) {
+      const stopReach =
+        this._rangeRetries === RANGE_RETRIES
+          ? reach + Math.max(0, chaseStopLead)
+          : reach
+      if (dist <= stopReach && !lineBlocked) {
         return { action: 'reached_attack_range' }
       }
 
@@ -248,8 +255,14 @@ export class CombatController {
       return { action: 'chasing' }
     }
 
+    const inRange = dist <= reach && !lineBlocked
+
     if (!inRange && !isFinishingAttack) {
       return this.startChase(monsterObjPos)
+    }
+
+    if (!this._attackRequested && !isFinishingAttack) {
+      return { action: 'reached_attack_range' }
     }
 
     const rotation = Math.atan2(dx, dz)

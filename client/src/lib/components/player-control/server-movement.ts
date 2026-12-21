@@ -50,7 +50,8 @@ export class ServerMovement {
     z: number,
     sprinting: boolean,
     stopAtEntrance = false,
-    y: number | null = null
+    y: number | null = null,
+    chase: { monsterId: string; stopRange: number } | null = null
   ) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return
     if (this.directionInput || this.stopping || !this.active) this.clear(false)
@@ -62,6 +63,9 @@ export class ServerMovement {
       y,
       sprinting,
       stop_at_entrance: stopAtEntrance,
+      ...(chase
+        ? { chase_monster_id: chase.monsterId, stop_range: chase.stopRange }
+        : {}),
     }
     const delay = this.nextSendAt - performance.now()
     if (delay <= 0) this.flush()

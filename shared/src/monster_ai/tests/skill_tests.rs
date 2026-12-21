@@ -188,6 +188,8 @@ fn raider(id: u64, x: f32, z: f32) -> NearbyPlayer {
     NearbyPlayer {
         id: id.into(),
         position: Position { x, y: 0.0, z },
+        vx: 0.0,
+        vz: 0.0,
         health: 100,
         drank_recently: false,
         petrified: false,

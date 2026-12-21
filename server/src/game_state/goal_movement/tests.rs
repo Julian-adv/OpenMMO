@@ -433,6 +433,7 @@ async fn latest_goal_wins_and_stop_invalidates_an_inflight_search() {
             .as_ref()
             .unwrap()
             .pending
+            .as_ref()
             .unwrap()
             .request_id,
         20
@@ -2567,4 +2568,99 @@ fn swept_blocked_allows_exiting_center_of_sealed_furniture_cell_but_not_walls() 
     // Stepping south toward or across the non-yielding wall remains blocked.
     assert!(swept_blocked(&cache, center, 0.0, 0.35, 0));
     assert!(swept_blocked(&cache, center, 0.0, 0.6, 0));
+}
+
+#[tokio::test]
+async fn chase_move_goal_stops_at_stop_range_in_front_of_monster() {
+    let game = make_flat_world_game_state("chase_stop_range");
+    let monster_pos = Position {
+        x: 5.5,
+        y: 5.0,
+        z: 1.5,
+    };
+    let monster = make_monster("m1", monster_pos, 0);
+    game.monsters.write().await.insert("m1".into(), monster);
+    let mut player = make_player("Chaser", 1.5, 1.5);
+    player.position.y = 5.0;
+    let id = player.id;
+    game.add_player(player).await;
+    let mut rx = game.register_connection_channel(&id).await;
+
+    let goal = MoveGoal {
+        request_id: 1,
+        x: 10.5,
+        z: 1.5,
+        sprinting: true,
+        chase_monster_id: Some("m1".into()),
+        stop_range: Some(1.75),
+        ..MoveGoal::default()
+    };
+    game.request_move_goal_to(id, goal, None).await;
+    next_path(&mut rx).await;
+    advance(&game, id, 5.0).await;
+
+    let after = game.players.read().await[&id].position;
+    assert!(
+        after.x < monster_pos.x,
+        "chaser passed the monster: {after:?}"
+    );
+    let gap = xz_gap(after, monster_pos);
+    assert!(
+        (gap - 1.75).abs() < 0.05,
+        "expected stop near 1.75m from monster, got {gap:.3}m at {after:?}"
+    );
+    assert_eq!(last_status(&mut rx).await, (0, Some(MoveStatus::Arrived)));
+}
+
+#[tokio::test]
+async fn chase_move_goal_uses_live_chase_pose_when_monster_registry_is_stale() {
+    let game = make_flat_world_game_state("chase_live_pose");
+    let stale_pos = Position {
+        x: 9.0,
+        y: 5.0,
+        z: 1.5,
+    };
+    let live_pos = Position {
+        x: 5.5,
+        y: 5.0,
+        z: 1.5,
+    };
+    let monster = make_monster("m1", stale_pos, 0);
+    game.monsters.write().await.insert("m1".into(), monster);
+    game.chase_poses.write().unwrap().insert(
+        "m1".into(),
+        crate::game_state::LiveMonsterPose {
+            position: live_pos,
+            rotation: -std::f32::consts::FRAC_PI_2,
+            vx: -4.5,
+            vz: 0.0,
+            updated_at: std::time::Instant::now(),
+        },
+    );
+    let mut player = make_player("Chaser", 1.5, 1.5);
+    player.position.y = 5.0;
+    let id = player.id;
+    game.add_player(player).await;
+    let mut rx = game.register_connection_channel(&id).await;
+
+    let goal = MoveGoal {
+        request_id: 1,
+        x: 10.5,
+        z: 1.5,
+        sprinting: true,
+        chase_monster_id: Some("m1".into()),
+        stop_range: Some(1.75),
+        ..MoveGoal::default()
+    };
+    game.request_move_goal_to(id, goal, None).await;
+    next_path(&mut rx).await;
+    advance(&game, id, 5.0).await;
+
+    let after = game.players.read().await[&id].position;
+    let gap_to_live = live_pos.x - after.x;
+    assert!(
+        gap_to_live >= 1.75,
+        "player ran too close to live chasing monster: after={after:?} live={live_pos:?} gap={gap_to_live:.3}"
+    );
+    assert_eq!(last_status(&mut rx).await, (0, Some(MoveStatus::Arrived)));
 }

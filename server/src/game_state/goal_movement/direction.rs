@@ -108,6 +108,14 @@ impl GameState {
             expires_at: now + INPUT_LEASE,
         };
         let sprinting = direction.sprinting && allowed;
+        if forward != 0 {
+            let speed = move_speed(mult, sprinting)
+                * player.mount.map_or(1.0, |mount| mount.speed_mult())
+                * f32::from(forward);
+            self.set_player_velocity(id, rotation.sin() * speed, rotation.cos() * speed);
+        } else {
+            self.clear_player_velocity(&id);
+        }
         state.direction = Some(direction);
         let prediction = DirectionPrediction::new(player, state, mult, sprinting);
         self.bump_action_version(&id).await;
@@ -193,6 +201,7 @@ impl GameState {
         let mut steps = Vec::new();
         let mut activities = Vec::new();
         let mut predictions = Vec::new();
+        let mut velocities = Vec::new();
         for &id in ids {
             if self
                 .goal_moves
@@ -296,6 +305,11 @@ impl GameState {
                 ));
             }
             if status == MoveStatus::Moving {
+                if let Some(vel) =
+                    super::step_velocity(old_position, player.position, dt, travelled)
+                {
+                    velocities.push((id, Some(vel)));
+                }
                 predictions.push(DirectionPrediction::new(
                     player.clone(),
                     state,
@@ -303,6 +317,7 @@ impl GameState {
                     sprinting,
                 ));
             } else {
+                velocities.push((id, None));
                 self.send_direct_message(
                     &id,
                     progress(&player, direction.request_id, 0, 0.0, status),
@@ -322,6 +337,7 @@ impl GameState {
                     .await;
             }
         }
+        self.flush_player_velocities(&velocities);
         self.record_movement_activity(&activities).await;
         self.spawn_along_movement(&steps).await;
         self.soak_movers(&steps).await;

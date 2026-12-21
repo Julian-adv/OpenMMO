@@ -791,18 +791,26 @@
     }
   }
 
-  /** Reach of the wielded weapon. The server gates on the same items.json
-   *  column, so click-to-attack, the chase break-off and the rejection all
-   *  agree on one distance. */
+  // Matches the server's items.json reach check.
   function equippedAttackRange(): number {
     const range = weaponRangeMeters(
       $inventoryStore.equipped.main_hand?.item_def_id
     )
-    // Eyes covered and no telepathy: the server lets nothing reach further.
     const blind =
       coversEyes($inventoryStore.equipped.head?.item_def_id) &&
       !$skillsStore.learned.includes('telepathy')
     return blind ? Math.min(range, weaponRangeMeters(null)) : range
+  }
+
+  const HEAD_ON_STOP_LEAD_M = 0.4
+  const CHASE_STOP_INSET_M = 0.25
+
+  function chaseStopRangeMeters(): number {
+    return Math.max(
+      0.5,
+      combatController.effectiveReach(equippedAttackRange()) -
+        CHASE_STOP_INSET_M
+    )
   }
 
   function attackCooldownMs(): number {
@@ -1097,23 +1105,30 @@
     }
     const targetId = combatController.targetMonsterId
     if (!targetId || !officialPosition) return
+    const playerPos =
+      serverMovement.active && pose ? pose.position : officialPosition
     const monster = monsterManager.monsters.get(targetId)
     const mesh = monsterManager.findMeshPosition(targetId, monsterMeshes)
     const target =
-      mesh && monsterManager.engagePosition(targetId, officialPosition, mesh)
+      mesh && monsterManager.engagePosition(targetId, playerPos, mesh)
     const blocked =
       !!target &&
-      attackLineBlocked(officialPosition, target, currentPassabilityFloor())
+      attackLineBlocked(playerPos, target, currentPassabilityFloor())
+    const headOn =
+      serverMovement.active &&
+      monster?.state === 'run' &&
+      monster.chaseAim?.playerId === currentPlayer.id
     const result = combatController.update(
       deltaTime,
-      officialPosition,
+      playerPos,
       monster,
       target,
       serverMovement.active,
       attackCooldownMs(),
       playerState.state,
       blocked,
-      equippedAttackRange()
+      equippedAttackRange(),
+      headOn ? HEAD_ON_STOP_LEAD_M : 0
     )
     switch (result.action) {
       case 'idle':
@@ -1222,12 +1237,18 @@
     clickSprinting = sprinting
     playerControlMachine.transition({ name: 'moving', approach })
     settlingCartPush = null
+    const chaseMonsterId = preserveCombatTarget
+      ? combatController.targetMonsterId
+      : null
     serverMovement.request(
       target.x,
       target.z,
       sprinting,
       stopAtEntrance,
-      target.y
+      target.y,
+      chaseMonsterId
+        ? { monsterId: chaseMonsterId, stopRange: chaseStopRangeMeters() }
+        : null
     )
     updatePlayerState()
   }

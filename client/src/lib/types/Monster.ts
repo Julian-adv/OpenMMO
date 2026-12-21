@@ -10,6 +10,8 @@ export interface MonsterData {
   syncCorrection?: { x: number; z: number } // server offset still to absorb
   targetPlayerId?: number // Who the monster is attacking
   chaseAim?: { playerId: number; stopRange: number } // engage-ring chase leg from the last Move sync
+  standingStill?: boolean // Movement state already reached its local aim
+  combatIdleUntil?: number // Epoch ms to keep combat-ready idle after chasing/fighting
   moveSpeed: number
   attackCounter?: number
   attackFromLeft?: boolean // Last swing's target was on the monster's left
