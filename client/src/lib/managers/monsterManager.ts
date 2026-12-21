@@ -64,6 +64,17 @@ const SYNC_COMBAT_ABSORB_MPS = 5.0
 // Backstop for a pending death whose hit clip never reports completion.
 const DEAD_PENDING_TIMEOUT_MS = 2000
 
+function bearingTo(
+  from: Pick<Position, 'x' | 'z'>,
+  to: Pick<Position, 'x' | 'z'>
+): number | undefined {
+  const dx = shortestWrappedDeltaX(from.x, to.x)
+  const dz = to.z - from.z
+  return Math.hypot(dx, dz) > MONSTER_POSITION_EPSILON
+    ? Math.atan2(dx, dz)
+    : undefined
+}
+
 class MonsterManager {
   monsters = new SvelteMap<string, MonsterData>()
   heightManager: TerrainHeightManager | null = null
@@ -773,7 +784,11 @@ class MonsterManager {
         combatIdleExpired = true
       }
 
+      const pinnedToSelf = monster.targetPosition === monster.position
       const blended = this.absorbSyncCorrection(monster, deltaTime)
+      if (pinnedToSelf && blended) {
+        monster.targetPosition = monster.position
+      }
       if (
         monster.state !== 'dead' &&
         !monster.isDeadPending &&
@@ -789,11 +804,8 @@ class MonsterManager {
         const reached = this.moveTowards(monster, aim, deltaTime)
         monster.standingStill = reached
         if (reached && liveTarget && !this.bodies.has(monster.id)) {
-          const ldx = shortestWrappedDeltaX(monster.position.x, liveTarget.x)
-          const ldz = liveTarget.z - monster.position.z
-          if (Math.hypot(ldx, ldz) > MONSTER_POSITION_EPSILON) {
-            monster.rotation = Math.atan2(ldx, ldz)
-          }
+          const facing = bearingTo(monster.position, liveTarget)
+          if (facing !== undefined) monster.rotation = facing
         }
         if (
           !reached ||
@@ -928,26 +940,49 @@ class MonsterManager {
       const snappedPosition = soften
         ? monster.position
         : (this.snapToMonsterGround(monster, position) ?? position)
-      const serverStationary =
-        Math.hypot(
-          shortestWrappedDeltaX(position.x, targetPosition.x),
-          targetPosition.z - position.z
-        ) <= MONSTER_POSITION_EPSILON
-      const snappedTargetPosition =
-        soften && serverStationary
-          ? snappedPosition
-          : (this.snapToMonsterGround(monster, targetPosition) ??
-            targetPosition)
-      monster.standingStill = false
-      // Authoritative update: apply position/target directly (no movement gate).
-      // When the hit is delayed, omit `state` so the current state is kept until
-      // the pending impact resolves.
+      let pinTarget = false
+      if (soften) {
+        const segDx = shortestWrappedDeltaX(position.x, targetPosition.x)
+        const segDz = targetPosition.z - position.z
+        if (Math.hypot(segDx, segDz) <= MONSTER_POSITION_EPSILON) {
+          pinTarget = true
+        } else {
+          const remDx = shortestWrappedDeltaX(
+            snappedPosition.x,
+            targetPosition.x
+          )
+          const remDz = targetPosition.z - snappedPosition.z
+          pinTarget = remDx * segDx + remDz * segDz <= 0
+        }
+      }
+      const snappedTargetPosition = pinTarget
+        ? snappedPosition
+        : (this.snapToMonsterGround(monster, targetPosition) ?? targetPosition)
       this.applyMonsterPose(monster, {
         position: snappedPosition,
         rotation,
         state: shouldDelayNetworkHit ? undefined : state,
         targetPosition: snappedTargetPosition,
       })
+      monster.standingStill = false
+      if (this.isMovementState(state)) {
+        const liveTarget = monster.chaseAim
+          ? this.liveChaseTarget(monster, get(gameStore))
+          : undefined
+        const aim =
+          (liveTarget && this.liveChaseAim(monster, liveTarget)) ??
+          snappedTargetPosition
+        const aimFacing = bearingTo(snappedPosition, aim)
+        if (aimFacing === undefined) {
+          monster.standingStill = true
+          if (liveTarget && !this.bodies.has(id)) {
+            const facing = bearingTo(snappedPosition, liveTarget)
+            if (facing !== undefined) monster.rotation = facing
+          }
+        } else if (liveTarget && !this.bodies.has(id)) {
+          monster.rotation = aimFacing
+        }
+      }
       this.monsters.set(id, { ...monster })
     }
   }

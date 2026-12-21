@@ -2822,6 +2822,19 @@ fn chaser_overlapping_player_reslots_before_attacking() {
         !first.iter().any(|c| matches!(c, AiCommand::Attack { .. })),
         "overlapping chaser must step off before swinging"
     );
+    assert!(
+        first.iter().any(|c| matches!(
+            c,
+            AiCommand::Move {
+                state: MonsterState::Run,
+                chasing: None,
+                position,
+                target_position,
+                ..
+            } if position.dist_xz_sq(target_position) > 0.01
+        )),
+        "reslotting move must omit chasing so the client animates to the free slot, got {first:?}"
+    );
     assert_eq!(brain.state(), AiState::Chase);
 
     for _ in 0..10 {

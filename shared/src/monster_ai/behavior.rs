@@ -628,6 +628,7 @@ impl MonsterBrain {
             if needs_repath || self.state != AiState::Hold {
                 self.defer_chase(path_recalc_ms);
             }
+            self.set_facing(self.position.bearing_xz_to(&target_pos));
             self.enter_hold(commands);
             return BehaviorStatus::Running;
         }
@@ -637,7 +638,7 @@ impl MonsterBrain {
             self.reslotting = false;
             self.detour_goal = None;
         }
-        if clamped {
+        if clamped || reached {
             self.set_facing(self.position.bearing_xz_to(&target_pos));
         }
         if !pre_synced {
@@ -712,6 +713,9 @@ impl MonsterBrain {
         let lookahead = self.step_speed() * NETWORK_SYNC_INTERVAL_MS / 1000.0 * 2.0;
         let engage = stop_range.map(|r| (target_pos, r));
         let aim = self.path_lookahead(lookahead, engage);
+        if aim.dist_xz_sq(&self.position) <= 1e-6 {
+            self.set_facing(self.position.bearing_xz_to(&target_pos));
+        }
         self.move_cmd_to(aim)
     }
 

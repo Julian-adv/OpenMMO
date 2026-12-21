@@ -194,7 +194,7 @@ describe('party melee sounds', () => {
 })
 
 describe('chase arrival visuals', () => {
-  it('stands still facing the live player instead of running in place when reaching stopRange', async () => {
+  async function withCurrentPlayer(x: number, z: number, fn: () => void) {
     const { gameStore } = await import('../stores/gameStore')
     const THREE = await import('three')
     gameStore.update((s) => ({
@@ -202,7 +202,7 @@ describe('chase arrival visuals', () => {
       currentPlayer: {
         id: 42,
         name: 'Hero',
-        position: new THREE.Vector3(0, 0, 0),
+        position: new THREE.Vector3(x, 0, z),
         rotation: 0,
         level: 1,
         health: 100,
@@ -212,6 +212,14 @@ describe('chase arrival visuals', () => {
       },
     }))
     try {
+      fn()
+    } finally {
+      gameStore.update((s) => ({ ...s, currentPlayer: null }))
+    }
+  }
+
+  it('stands still facing the live player instead of running in place when reaching stopRange', async () => {
+    await withCurrentPlayer(0, 0, () => {
       const m = spawn('chase_idle_face', 'orc')
       monsterManager.updateMonsterFromNetwork(
         m.id,
@@ -225,9 +233,7 @@ describe('chase arrival visuals', () => {
       const updated = monsterManager.monsters.get(m.id)!
       expect(updated.standingStill).toBe(true)
       expect(updated.rotation).toBeCloseTo(-Math.PI / 2, 3)
-    } finally {
-      gameStore.update((s) => ({ ...s, currentPlayer: null }))
-    }
+    })
   })
 
   it('does not turn backwards toward a softened stationary server pose', () => {
@@ -278,5 +284,44 @@ describe('chase arrival visuals', () => {
       null
     )
     expect(monsterManager.monsters.get(m.id)!.combatIdleUntil).toBeUndefined()
+  })
+
+  it('does not flash a sideways server waypoint rotation on chase sync arrival', async () => {
+    await withCurrentPlayer(10, 0, () => {
+      const m = spawn('chase_no_sideways_flash', 'orc')
+      m.position = { x: 8.8, y: 0, z: 0 }
+      m.rotation = Math.PI / 2
+      m.state = 'run'
+      monsterManager.updateMonsterFromNetwork(
+        m.id,
+        { x: 8.5, y: 0, z: 0 },
+        Math.PI,
+        'run',
+        { x: 8.7, y: 0, z: -0.6 },
+        { player_id: 42, stop_range: 1.3 }
+      )
+      const immediate = monsterManager.monsters.get(m.id)!
+      expect(immediate.standingStill).toBe(true)
+      expect(immediate.rotation).toBeCloseTo(Math.PI / 2, 3)
+    })
+  })
+
+  it('does not turn backwards-sideways toward a softened target the client already passed', () => {
+    const m = spawn('soften_passed_target', 'orc')
+    m.position = { x: 10.4, y: 0, z: 0.1 }
+    m.rotation = Math.PI / 2
+    m.state = 'run'
+    monsterManager.updateMonsterFromNetwork(
+      m.id,
+      { x: 10.0, y: 0, z: 0.0 },
+      Math.PI / 2,
+      'run',
+      { x: 10.3, y: 0, z: 0.0 },
+      null
+    )
+    monsterManager.update(16)
+    const updated = monsterManager.monsters.get(m.id)!
+    expect(updated.standingStill).toBe(true)
+    expect(updated.rotation).toBeCloseTo(Math.PI / 2, 3)
   })
 })
