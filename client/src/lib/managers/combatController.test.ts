@@ -173,7 +173,7 @@ describe('CombatController', () => {
       controller: CombatController,
       deltaTime = 16,
       monsterPos = monster,
-      { moving = false, blocked = false } = {}
+      { moving = false, blocked = false, chaseStopLead = 0 } = {}
     ) =>
       controller.update(
         deltaTime,
@@ -184,7 +184,8 @@ describe('CombatController', () => {
         1533,
         moving ? 'run' : 'attack',
         blocked,
-        2
+        2,
+        chaseStopLead
       )
 
     it('sends one start request under repeated clicks and never schedules its own swings', () => {
@@ -422,19 +423,12 @@ describe('CombatController', () => {
     it('stops earlier when chasing head-on but drops the lead after a range rejection', () => {
       const controller = new CombatController()
       controller.beginCombat('m1', false)
-      const headOnPos = { x: 2.3, y: 0, z: 0 }
       expect(
-        controller.update(
+        tick(
+          controller,
           16,
-          player,
-          { state: 'run' },
-          headOnPos,
-          true,
-          1533,
-          'run',
-          false,
-          2,
-          0.4
+          { x: 2.3, y: 0, z: 0 },
+          { moving: true, chaseStopLead: 0.4 }
         )
       ).toEqual({ action: 'reached_attack_range' })
 
@@ -442,17 +436,11 @@ describe('CombatController', () => {
       reject(controller)
       expect(tick(controller).action).toBe('chasing')
       expect(
-        controller.update(
+        tick(
+          controller,
           16,
-          player,
-          { state: 'run' },
           { x: 1.8, y: 0, z: 0 },
-          true,
-          1533,
-          'run',
-          false,
-          2,
-          0.4
+          { moving: true, chaseStopLead: 0.4 }
         )
       ).toEqual({ action: 'chasing' })
     })
@@ -473,6 +461,50 @@ describe('CombatController', () => {
           2
         )
       ).toEqual({ action: 'reached_attack_range' })
+    })
+
+    it('keeps the pending first swing alive across a head-on stop until server confirmation arrives', () => {
+      const controller = new CombatController()
+      controller.beginCombat('m1', false)
+      expect(
+        tick(
+          controller,
+          16,
+          { x: 2.3, y: 0, z: 0 },
+          { moving: true, chaseStopLead: 0.4 }
+        )
+      ).toEqual({ action: 'reached_attack_range' })
+
+      controller.beginCombat('m1', true)
+      expect(tick(controller, 16, { x: 2.25, y: 0, z: 0 }).action).toBe(
+        'attacking'
+      )
+      expect(controller.attackRequested).toBe(true)
+
+      controller.attackConfirmed('m1')
+      expect(controller.attackCounter).toBe(1)
+      expect(tick(controller, 16, { x: 2.1, y: 0, z: 0 })).toEqual({
+        action: 'attack_cycle',
+        rotation: Math.PI / 2,
+      })
+    })
+
+    it('resumes chasing if the target flees past the stop-lead window before confirmation', () => {
+      const controller = new CombatController()
+      controller.beginCombat('m1', false)
+      expect(
+        tick(
+          controller,
+          16,
+          { x: 2.3, y: 0, z: 0 },
+          { moving: true, chaseStopLead: 0.4 }
+        )
+      ).toEqual({ action: 'reached_attack_range' })
+
+      controller.beginCombat('m1', true)
+      expect(tick(controller, 16, { x: 3.2, y: 0, z: 0 }).action).toBe(
+        'chasing'
+      )
     })
   })
 })

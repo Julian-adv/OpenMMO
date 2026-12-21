@@ -37,8 +37,12 @@ export class ServerMovement {
   get stopping() {
     return (
       this.stopBlend !== null ||
-      (this.directionInput !== null && this.stopId !== null)
+      (this.directionInput !== null && this.awaitingStop)
     )
+  }
+
+  get awaitingStop() {
+    return this.stopId !== null
   }
 
   isCurrentRequest(requestId: number) {

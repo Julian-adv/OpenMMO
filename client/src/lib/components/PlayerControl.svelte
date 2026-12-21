@@ -906,6 +906,7 @@
       faceTowards(monsterInfo.position.x, monsterInfo.position.z)
     }
 
+    const wasMoving = serverMovement.active
     const result = beginAttack({
       monsterId,
       monsterInfo,
@@ -924,6 +925,7 @@
     })
 
     if (result.kind === 'ignored_unattackable_target') return
+    if (wasMoving) combatController.holdInitialStopLead()
 
     currentSpeed = 0
     setPlayerState(result.nextPlayerState)
@@ -1106,7 +1108,11 @@
     const targetId = combatController.targetMonsterId
     if (!targetId || !officialPosition) return
     const playerPos =
-      serverMovement.active && pose ? pose.position : officialPosition
+      serverMovement.active && pose
+        ? pose.position
+        : serverMovement.awaitingStop
+          ? currentPlayer.position
+          : officialPosition
     const monster = monsterManager.monsters.get(targetId)
     const mesh = monsterManager.findMeshPosition(targetId, monsterMeshes)
     const target =

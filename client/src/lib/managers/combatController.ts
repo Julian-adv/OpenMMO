@@ -21,10 +21,10 @@ export interface CombatStart {
   startRequested: boolean
 }
 
-/** Out-of-range retries per target; a landed swing refills them. */
 const RANGE_RETRIES = 2
-/** Retries swing from this much closer so the same view lag cannot miss again. */
 const RETRY_CLOSER_M = 0.5
+const STOP_SETTLE_LEAD_M = 0.5
+const STOP_LEAD_HOLD_MS = 350
 
 export class CombatController {
   private _targetMonsterId: string | null = null
@@ -38,6 +38,8 @@ export class CombatController {
   private _rejected: { monsterId: string; reason: string } | null = null
   private _rangeRejected = false
   private _rangeRetries = RANGE_RETRIES
+  private _pendingStopLead = 0
+  private _pendingStopLeadMs = 0
   readonly attackStopRequested = createEvent<(requestId: number) => void>()
 
   get attackRequested(): boolean {
@@ -84,12 +86,14 @@ export class CombatController {
     const startRequested = inRange && (targetChanged || !this._attackRequested)
     if (!inRange) {
       this.stopAttack(false)
+      this.clearStopLead()
       this._lastChaseUpdate = Date.now()
     }
     if (targetChanged) {
       this._attackCounter = 0
       this._attackTimer = 0
       this._pendingSwing = false
+      this.clearStopLead()
       this.resetRangeRetries()
     }
     this._targetMonsterId = monsterId
@@ -123,8 +127,19 @@ export class CombatController {
     this._attackTimer = 0
     this._pendingSwing = false
     this._serverStopped = false
+    this.clearStopLead()
     this.resetRangeRetries()
     if (wasInCombat) stopBattleMusic()
+  }
+
+  holdInitialStopLead(lead = STOP_SETTLE_LEAD_M) {
+    this._pendingStopLead = Math.max(this._pendingStopLead, lead)
+    this._pendingStopLeadMs = STOP_LEAD_HOLD_MS
+  }
+
+  private clearStopLead() {
+    this._pendingStopLead = 0
+    this._pendingStopLeadMs = 0
   }
 
   private resetRangeRetries() {
@@ -137,6 +152,7 @@ export class CombatController {
     this._attackCounter++
     this._attackTimer = 0
     this._pendingSwing = true
+    this.clearStopLead()
     this.resetRangeRetries()
   }
 
@@ -158,6 +174,7 @@ export class CombatController {
     )
       return
     this.stopAttack(false)
+    this.clearStopLead()
     if (rejected === 'out_of_range' && this._rangeRetries > 0) {
       this._rangeRetries--
       this._rangeRejected = true
@@ -171,6 +188,7 @@ export class CombatController {
     now = Date.now()
   ): CombatUpdateResult {
     this.stopAttack(false)
+    this.clearStopLead()
     this._lastChaseUpdate = now
     return {
       action: 'chasing',
@@ -207,7 +225,7 @@ export class CombatController {
     }
 
     const isFinishingAttack =
-      currentPlayerState === 'attack' &&
+      (currentPlayerState === 'attack' || this._pendingSwing) &&
       this._attackCounter > 0 &&
       this._attackTimer < cooldownMs
 
@@ -245,6 +263,9 @@ export class CombatController {
           ? reach + Math.max(0, chaseStopLead)
           : reach
       if (dist <= stopReach && !lineBlocked) {
+        this.holdInitialStopLead(
+          Math.max(STOP_SETTLE_LEAD_M, stopReach - reach)
+        )
         return { action: 'reached_attack_range' }
       }
 
@@ -255,7 +276,22 @@ export class CombatController {
       return { action: 'chasing' }
     }
 
-    const inRange = dist <= reach && !lineBlocked
+    const rotation = Math.atan2(dx, dz)
+
+    if (this._pendingSwing) {
+      this._attackTimer += deltaTime
+      this._pendingSwing = false
+      return { action: 'attack_cycle', rotation }
+    }
+
+    let holdLead = 0
+    if (this._attackRequested && this._pendingStopLeadMs > 0) {
+      this._pendingStopLeadMs = Math.max(0, this._pendingStopLeadMs - deltaTime)
+      if (this._pendingStopLeadMs > 0) holdLead = this._pendingStopLead
+      else this._pendingStopLead = 0
+    }
+
+    const inRange = dist <= reach + holdLead && !lineBlocked
 
     if (!inRange && !isFinishingAttack) {
       return this.startChase(monsterObjPos)
@@ -265,13 +301,8 @@ export class CombatController {
       return { action: 'reached_attack_range' }
     }
 
-    const rotation = Math.atan2(dx, dz)
     this._attackTimer += deltaTime
 
-    if (this._pendingSwing) {
-      this._pendingSwing = false
-      return { action: 'attack_cycle', rotation }
-    }
     if (!inRange && this._attackTimer >= cooldownMs) {
       return this.startChase(monsterObjPos)
     }
