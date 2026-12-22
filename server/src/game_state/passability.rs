@@ -7,7 +7,7 @@
 //! renders, and every toggle rebuilds the floor's cells.
 
 use crate::terrain::io::TerrainIO;
-use onlinerpg_shared::dungeon::{dungeon_cache_key, generate_dungeon_variant, set_floor_cells};
+use onlinerpg_shared::dungeon::{generate_dungeon_variant, register_passability, set_floor_cells};
 use onlinerpg_shared::furniture::{self, FurniturePlacement};
 use onlinerpg_shared::housing::{HouseData, MAX_FLOOR_LEVEL};
 use onlinerpg_shared::pathfinding;
@@ -407,8 +407,7 @@ impl super::GameState {
             self.interest_lock()
                 .seed_dungeon(&def.id, &def.position(), &layouts);
             let rp = dungeon_passability_with_doorways(&def.position(), &layouts);
-            self.passability_write()
-                .insert(dungeon_cache_key(&def.id), rp);
+            register_passability(&mut self.passability_write(), &def.id, rp);
             dungeons += 1;
         }
         // Counts are cache entries, not files scanned: most region files hold

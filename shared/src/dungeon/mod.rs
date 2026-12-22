@@ -33,6 +33,7 @@ mod stairs;
 mod statues;
 #[cfg(test)]
 mod tests;
+mod yard;
 
 pub use doors::{
     closed_door_segs, door_position, interior_doors, locked_door_ids, InteriorDoorSpec,
@@ -51,6 +52,7 @@ pub use stairs::{
     on_stair_shaft, shaft_run_pos, FLOOR_CHANGE_LEG_MAX, LANDING_CELLS, SHAFT_CHANGE_MARGIN,
 };
 pub use statues::{statue_capacity, statue_cells};
+pub use yard::{register_passability, unregister_passability};
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -1239,6 +1241,23 @@ fn or_edge_bit(cells: &mut [u8], x: i32, z: i32, bit: u8) {
     }
 }
 
+/// Seal axis-aligned `[ax, az, bx, bz]` grid lines from both sides.
+fn seal_segs(cells: &mut [u8], segs: &[[i32; 4]]) {
+    for &[ax, az, bx, bz] in segs {
+        if az == bz {
+            for x in ax..bx {
+                or_edge_bit(cells, x, az, EDGE_N);
+                or_edge_bit(cells, x, az - 1, EDGE_S);
+            }
+        } else if ax == bx {
+            for z in az..bz {
+                or_edge_bit(cells, ax - 1, z, EDGE_E);
+                or_edge_bit(cells, ax, z, EDGE_W);
+            }
+        }
+    }
+}
+
 /// Like [`floor_passability_cells`] but leaves the cells of broken props open
 /// and seals shut interior doors. `broken` holds indices into `layout.props`
 /// whose 1×1 collision pillar has been destroyed, restoring movement through
@@ -1404,24 +1423,7 @@ fn floor_passability_cells_inner(
     // east-wall door seals EDGE_E / EDGE_W across the two columns. ORing both
     // cells' bits is what `is_*_blocked` checks, so sealing one side suffices,
     // but we seal both for symmetry with the carve pass.
-    for q in closed_door_segs.as_chunks::<4>().0 {
-        let (ax, az, bx, bz) = (q[0], q[1], q[2], q[3]);
-        if az == bz {
-            // North-wall door: opening spans x in [ax, bx) on wall line z = az.
-            let z = az;
-            for x in ax..bx {
-                or_edge_bit(&mut cells, x, z, EDGE_N);
-                or_edge_bit(&mut cells, x, z - 1, EDGE_S);
-            }
-        } else if ax == bx {
-            // East-wall door: opening spans z in [az, bz) on wall line x = ax.
-            let x = ax;
-            for z in az..bz {
-                or_edge_bit(&mut cells, x - 1, z, EDGE_E);
-                or_edge_bit(&mut cells, x, z, EDGE_W);
-            }
-        }
-    }
+    seal_segs(&mut cells, closed_door_segs.as_chunks().0);
 
     cells
 }

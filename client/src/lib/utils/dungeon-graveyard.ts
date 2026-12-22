@@ -1,6 +1,9 @@
 import type { DungeonShaft } from '../managers/dungeonManager'
 import { dungeonCaveSeed } from './dungeon-cave-themes'
-import type { EntranceDecorTransform } from './dungeon-entrance-decor'
+import type {
+  EntranceDecorTransform,
+  EntranceYard,
+} from './dungeon-entrance-decor'
 import { computeEntranceFrame, type EntranceFrame } from './dungeon-geo-shaft'
 import type { DungeonGeoCtx } from './dungeon-geo-constants'
 import { createRng } from './simplex-noise'
@@ -33,6 +36,7 @@ export interface GraveyardLayout {
   props: GraveyardPropPlacement[]
   flagstones: GraveyardFlagstone[]
   braziers: { x: number; z: number }[]
+  yard: EntranceYard
 }
 
 const GRAVEYARD_DUNGEONS = new Set([
@@ -274,5 +278,10 @@ export function buildGraveyardLayout(
     })
   }
 
-  return { props, flagstones, braziers }
+  return {
+    props,
+    flagstones,
+    braziers,
+    yard: { gateHalf, halfW, frontF, backF },
+  }
 }

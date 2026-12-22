@@ -38,15 +38,24 @@ interface EntranceDecorShell {
   yaw: number
 }
 
+/** Fence line in the entrance frame, open for `gateHalf` each side of the walkway. */
+export interface EntranceYard {
+  gateHalf: number
+  halfW: number
+  frontF: number
+  backF: number
+}
+
 export interface EntranceDecorLayout {
   shell?: EntranceDecorShell
   props: EntranceDecorPlacement[]
   lights: EntranceDecorLight[]
+  yard: EntranceYard
 }
 
 const BRAZIER_FLAME_Y = 1.48
 
-const ENTRANCE_SHELL_MODELS = {
+export const ENTRANCE_SHELL_MODELS = {
   crypt: 'objects/entrance_shell_crypt.glb',
   mine: 'objects/entrance_shell_mine.glb',
 } as const
@@ -241,6 +250,7 @@ function buildBlackveinMineLayout(frame: EntranceFrame): EntranceDecorLayout {
     shell: { model: ENTRANCE_SHELL_MODELS.mine, x: cx, z: cz, yaw: baseYaw },
     props,
     lights,
+    yard: { gateHalf, halfW, frontF, backF },
   }
 }
 
@@ -276,6 +286,7 @@ export function buildEntranceDecorLayout(
         z: b.z,
         flameY: BRAZIER_FLAME_Y,
       })),
+      yard: g.yard,
     }
   }
   if (dungeonId === 'blackvein_mine') {

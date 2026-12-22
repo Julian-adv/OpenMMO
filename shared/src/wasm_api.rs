@@ -889,13 +889,13 @@ pub fn dungeon_add_passability(
         &dungeon_layouts(entrance_id),
     );
     with_cache_mut(|c| {
-        c.insert(crate::dungeon::dungeon_cache_key(entrance_id), rp);
+        crate::dungeon::register_passability(c, entrance_id, rp);
     });
 }
 
 #[wasm_bindgen]
 pub fn dungeon_remove_passability(entrance_id: &str) {
-    with_cache_mut(|c| c.remove(&crate::dungeon::dungeon_cache_key(entrance_id)));
+    with_cache_mut(|c| crate::dungeon::unregister_passability(c, entrance_id));
 }
 
 /// Run one of the shared stair-shaft geometry queries for a registry dungeon,

@@ -286,8 +286,11 @@ impl WorldCache {
     /// paths the entrance walls the server already collides against.
     pub fn register_dungeons(&mut self) {
         for dungeon in crate::dungeon::build_all() {
-            self.passability_cache
-                .insert(dungeon_cache_key(&dungeon.id), dungeon.passability());
+            onlinerpg_shared::dungeon::register_passability(
+                &mut self.passability_cache,
+                &dungeon.id,
+                dungeon.passability(),
+            );
             self.dungeons.push(Arc::new(dungeon));
         }
     }
