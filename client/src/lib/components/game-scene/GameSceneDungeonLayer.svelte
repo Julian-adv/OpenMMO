@@ -19,6 +19,7 @@
     ENTRANCE_DOOR_DEPTH,
     cartRollSpeed,
     ENTRANCE_DOOR_ID,
+    LIFT_FACTS,
     MINABLE_PROP_KINDS,
     TREASURE_CHEST_PROP_ID,
     type DungeonFloorLayout,
@@ -54,6 +55,9 @@
     buildDungeonFloorGroup,
     disposeDungeonGroup,
     UP_SHAFT_GROUP_NAME,
+    LEVER_LABEL_Y,
+    poseDungeonLift,
+    type DungeonLift,
     type WallRun,
   } from '../../utils/dungeon-geometry'
   import { getGhostHousingMaterial } from '../../utils/housing-textures'
@@ -69,6 +73,7 @@
   import { translucentClone } from '../../utils/translucentMaterial'
   import {
     playCartRollSound,
+    playLiftSound,
     playDungeonDripSound,
     stopCartSounds,
     stopDungeonDripSounds,
@@ -374,6 +379,46 @@
   const interiorDoorGroup = new THREE.Group()
   root.add(interiorDoorGroup)
 
+  // ── Mine lifts ───────────────────────────────────────────
+  let lifts: DungeonLift[] = []
+  /** Levers, apart from the floor group so clicks reach them first. */
+  const liftLeverGroup = new THREE.Group()
+  root.add(liftLeverGroup)
+
+  function addLifts(built: DungeonLift[], origin: THREE.Vector3) {
+    lifts = built
+    liftLeverGroup.position.copy(origin)
+    for (const lift of built) {
+      lift.lever.userData = {
+        liftDepth: lift.depth,
+        propEntranceId: dungeonManager.dungeonId,
+        hoverName: translate('prop.liftLever'),
+        hoverLabelY: LEVER_LABEL_Y,
+        hoverRingRadius: 0.5,
+        hoverCenter: { x: 0, y: 0, z: 0 },
+        hoverFloorLevel: -(lift.onUpperFloor ? lift.depth : lift.depth + 1),
+      }
+      liftLeverGroup.add(lift.lever)
+      updateLift(lift, 1)
+    }
+  }
+
+  function updateLift(lift: DungeonLift, ease: number) {
+    const { upper, moving, down } =
+      LIFT_FACTS[dungeonManager.liftState(lift.depth)]
+    const height = dungeonManager.liftHeight(lift.depth)
+    const { floorHeight } = dungeonManager.consts
+    poseDungeonLift(
+      lift,
+      lift.onUpperFloor ? height - floorHeight : height,
+      !moving && upper === lift.onUpperFloor,
+      down,
+      ease
+    )
+    // From below, a car waiting upstairs is out of sight.
+    lift.car.visible = lift.onUpperFloor || height < floorHeight
+  }
+
   /** World box of a door's leaves, taken after they moved. */
   function refreshDoorBox(door: InteriorDoor) {
     door.aabb.makeEmpty()
@@ -401,6 +446,11 @@
       interiorDoorGroup.remove(c)
     }
     interiorDoors = []
+    for (const lift of lifts) {
+      liftLeverGroup.remove(lift.lever)
+      disposeDungeonGroup(lift.lever)
+    }
+    lifts = []
   }
 
   /** Detach the current floor's props. Their GLB geometry/materials are shared
@@ -1581,6 +1631,7 @@
       for (const leaf of door.leaves) interiorDoorGroup.add(leaf.pivot)
       refreshDoorBox(door)
     }
+    addLifts(built.lifts, currentGroup.position)
     void buildProps(layout, key, depth)
   })
 
@@ -1731,6 +1782,23 @@
       }
     }
 
+    for (const lift of lifts) {
+      updateLift(lift, 1 - Math.exp(-deltaMs / 90))
+      const left = dungeonManager.liftSecondsLeft(lift.depth)
+      const running = left > 0
+      if (running && !lift.sounding && !document.hidden) {
+        const at = lift.lever.position
+        playLiftSound(
+          left,
+          Math.hypot(
+            playerX - liftLeverGroup.position.x - at.x,
+            playerZ - liftLeverGroup.position.z - at.z
+          )
+        )
+      }
+      lift.sounding = running
+    }
+
     // Advance one-shot GLB clips; clamped actions hold their final poses.
     if (propMixers.length > 0) {
       const dt = deltaMs / 1000
@@ -1756,13 +1824,19 @@
       }
     }
 
+    // Walls fade as if a lift's rider stood on this floor, or they would pop
+    // back in mid-ride.
+    const wallViewY =
+      dungeonManager.liftAt($currentDungeonDepth, playerX, playerZ) === null
+        ? playerY
+        : dungeonManager.floorY($currentDungeonDepth)
     // Fade occluding walls together with their room or corridor corner group.
     fadedWallGroups.clear()
     for (const w of wallRuns) {
       w.occluded = isoCameraOccludesNearPlayer(
         w.aabb,
         playerX,
-        playerY,
+        wallViewY,
         playerZ,
         WALL_RUN_MIN_OCCLUSION,
         WALL_RUN_OCCLUSION_MARGIN
@@ -1819,7 +1893,7 @@
       const occ = isoCameraOccludesPlayer(
         door.aabb,
         playerX,
-        playerY,
+        wallViewY,
         playerZ,
         WALL_RUN_MIN_OCCLUSION
       )
@@ -1909,7 +1983,7 @@
   /** Raycast targets for clicking breakable props (barrels/crates). Only the
    *  breakable clones have raycast enabled, so chests/debris won't intercept. */
   export function getPropMeshes(): THREE.Object3D[] {
-    return [propsGroup]
+    return [propsGroup, liftLeverGroup]
   }
 
   /**

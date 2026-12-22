@@ -255,8 +255,9 @@ pub fn dungeon_floor_cells(
     broken: &[u32],
     open_doors: Option<&std::collections::HashSet<u32>>,
     carts: &[(u32, i32)],
+    lifts: crate::dungeon::FloorLifts,
 ) -> Option<Vec<u8>> {
-    let mut cells = crate::dungeon::floor_cells(layouts, depth, broken, open_doors, carts)?;
+    let mut cells = crate::dungeon::floor_cells(layouts, depth, broken, open_doors, carts, lifts)?;
     mark_dungeon_doorways(&mut cells, layouts.get(usize::from(depth) - 1)?);
     Some(cells)
 }
@@ -488,7 +489,15 @@ mod tests {
         };
         assert!(marked(&cache));
         let open = doors.iter().map(|door| door.door_id).collect();
-        let cells = dungeon_floor_cells(&layouts, layout.depth, &[], Some(&open), &[]).unwrap();
+        let cells = dungeon_floor_cells(
+            &layouts,
+            layout.depth,
+            &[],
+            Some(&open),
+            &[],
+            Default::default(),
+        )
+        .unwrap();
         crate::dungeon::set_floor_cells(&mut cache, &entrance.id, layout.depth, cells);
         assert!(marked(&cache));
     }

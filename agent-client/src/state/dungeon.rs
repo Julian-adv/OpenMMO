@@ -168,6 +168,11 @@ impl SharedState {
                     let me = world_to_cell(&d.entrance, p.position.x, p.position.z);
                     let up_cell = layout.up_shaft.exit_cell();
                     let down_cell = layout.down_shaft.map(|shaft| shaft.entry_cell());
+                    let way = |lift: bool| if lift { "lift" } else { "stairs" };
+                    let up_way = way(layout.up_shaft.lift);
+                    let down_way = way(layout.down_shaft.is_some_and(|s| s.lift));
+                    let up_tag = format!(" [{up_way} up]");
+                    let down_tag = format!(" [{down_way} down]");
                     use std::fmt::Write as _;
                     line.push_str("\nRooms on this floor: ");
                     for (i, room) in layout.rooms.iter().enumerate() {
@@ -186,8 +191,8 @@ impl SharedState {
                         );
                         let inside = |(x, z)| room.contains(x, z);
                         for (cell, tag) in [
-                            (Some(up_cell), " [stairs up]"),
-                            (down_cell, " [stairs down]"),
+                            (Some(up_cell), up_tag.as_str()),
+                            (down_cell, down_tag.as_str()),
                             (layout.chest, " [great chest]"),
                             (Some(me), " (you are here)"),
                         ] {
@@ -197,14 +202,25 @@ impl SharedState {
                         }
                     }
                     let up = cell_center(&d.entrance, depth, up_cell);
-                    let _ = write!(line, "\nStairs up at ({:.1}, {:.1})", up.x, up.z);
+                    let up_name = if layout.up_shaft.lift {
+                        "Lift"
+                    } else {
+                        "Stairs"
+                    };
+                    let _ = write!(line, "\n{up_name} up at ({:.1}, {:.1})", up.x, up.z);
                     if let Some(cell) = down_cell {
                         let dn = cell_center(&d.entrance, depth, cell);
-                        let _ = write!(line, "; stairs down at ({:.1}, {:.1})", dn.x, dn.z);
+                        let _ = write!(line, "; {down_way} down at ({:.1}, {:.1})", dn.x, dn.z);
+                    }
+                    if layout.lifts().next().is_some() {
+                        line.push_str(
+                            "\nMoving to another floor works the lift's lever and rides it \
+                             on its own.",
+                        );
                     }
                     line.push_str(
                         "\nEverything outside rooms and corridors is solid rock — aim \
-                         moves at room centers or stairs.",
+                         moves at room centers, stairs or lifts.",
                     );
                 }
             }

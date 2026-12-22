@@ -219,8 +219,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
 
 - Go into a dungeon. The world state shows nearby entrances. Use info with topic
   "dungeons" for the full list. Name the dungeon and the floor you want with "depth" — 1 is the first
-  floor below ground — and you walk to the entrance and down the stairs on
-  your own, opening any doors in the way:
+  floor below ground — and you walk to the entrance and take the stairs or
+  lifts down on your own, opening any doors in the way:
   {"type": "move", "target": "Old Crypt", "depth": 1}
   Without a depth you walk to the entrance and stop outside:
   {"type": "move", "target": "Old Crypt"}

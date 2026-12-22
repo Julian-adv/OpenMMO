@@ -56,6 +56,58 @@ export interface DungeonShaft {
   z: number
   alongZ: boolean
   reversed: boolean
+  /** Set on a lift: its square car and the cells it is worked from. */
+  lift?: {
+    size: number
+    boarding: [number, number]
+    landing: [number, number]
+    lever: [number, number]
+  } | null
+}
+
+/** Where a lift's car is (shared `dungeon::LiftState`). */
+export type LiftState =
+  | 'Upper'
+  | 'Lower'
+  | 'BoardingUpper'
+  | 'BoardingLower'
+  | 'DescendingUpper'
+  | 'DescendingLower'
+  | 'AscendingLower'
+  | 'AscendingUpper'
+
+interface LiftFacts {
+  /** The floor the car counts as on. */
+  upper: boolean
+  moving: boolean
+  /** Bound for the lower floor, or resting there. */
+  down: boolean
+}
+
+const facts = (upper: boolean, moving: boolean, down: boolean): LiftFacts => ({
+  upper,
+  moving,
+  down,
+})
+
+export const LIFT_FACTS: Record<LiftState, LiftFacts> = {
+  Upper: facts(true, false, false),
+  Lower: facts(false, false, true),
+  BoardingUpper: facts(true, false, true),
+  BoardingLower: facts(false, false, false),
+  DescendingUpper: facts(true, true, true),
+  DescendingLower: facts(false, true, true),
+  AscendingLower: facts(false, true, false),
+  AscendingUpper: facts(true, true, false),
+}
+
+interface LiftView {
+  entranceId: string
+  /** The lift's upper floor. */
+  depth: number
+  state: LiftState
+  /** `performance.now()` when the car set off. */
+  movedAt: number
 }
 
 export interface DungeonSpawn {
@@ -171,6 +223,7 @@ export interface DungeonConstants {
   pathMaxNodes: number
   eventDeliveryRadius: number
   cartRollSpeed: number
+  liftTravelMs: number
 }
 
 export interface DungeonEntrance {
@@ -252,6 +305,7 @@ export function dungeonCellCenter(
 
 /** Grid cell of a shaft's exit landing (deeper floor). */
 function shaftExitCell(shaft: DungeonShaft): { x: number; z: number } {
+  if (shaft.lift) return { x: shaft.lift.landing[0], z: shaft.lift.landing[1] }
   const run = shaft.reversed ? 0 : constants().shaftLen - 1
   return shaft.alongZ
     ? { x: shaft.x, z: shaft.z + run }
@@ -426,6 +480,18 @@ function segmentBlocksMovement(
   return dTo < r2 && dFrom >= r2
 }
 
+function onLift(
+  shaft: DungeonShaft | null | undefined,
+  x: number,
+  z: number
+): boolean {
+  if (!shaft?.lift) return false
+  const dx = x - shaft.x
+  const dz = z - shaft.z
+  const { size } = shaft.lift
+  return dx >= 0 && dx < size && dz >= 0 && dz < size
+}
+
 class DungeonManager {
   private id: string | null = null
   private entrance: DungeonEntrance | null = null
@@ -445,6 +511,8 @@ class DungeonManager {
   /** Pushed rail carts per depth: prop index → cells along the rail. Same
    *  lifetime/scope as `brokenProps`. */
   private cartOffsets = new Map<number, Map<number, number>>()
+  /** Lifts by `entrance:upper depth`, kept across dungeons like the subjects. */
+  private lifts = new Map<string, LiftView>()
   /** A prop the player clicked and is walking toward; the dungeon layer fires
    *  the action once the player is within range (see GameSceneDungeonLayer
    *  update). Cleared on arrival, a new movement click, or leaving the dungeon. */
@@ -478,6 +546,7 @@ class DungeonManager {
   resetDynamicView() {
     this.doorSubjects.clear()
     this.propSubjects.clear()
+    this.lifts.clear()
     this.openDoors.clear()
     this.brokenProps.clear()
     this.openedProps.clear()
@@ -519,6 +588,11 @@ class DungeonManager {
 
   floorY(depth: number): number {
     return dungeonFloorY(this.entrance!, depth)
+  }
+
+  /** World-space centre of a cell of the active dungeon. */
+  cellCenter(depth: number, cell: { x: number; z: number }) {
+    return dungeonCellCenter(this.entrance!, depth, cell)
   }
 
   /** World point `height` above the middle of prop `propId`'s footprint. */
@@ -605,7 +679,7 @@ class DungeonManager {
     const depth = get(currentDungeonDepth)
     if (depth < 1) return null
     const shaft = this.layoutAt(depth)?.downShaft
-    if (!shaft) return null
+    if (!shaft || shaft.lift) return null
     if (y >= this.floorY(depth) - SHAFT_SNAP_Y_EPS) return null
     const r = shaftRect(shaft, constants())
     const x0 = this.originX + r.x
@@ -693,6 +767,10 @@ class DungeonManager {
           prop.opened,
           prop.offset
         )
+    }
+    for (const lift of this.lifts.values()) {
+      if (lift.entranceId === id)
+        this.rebuildLiftFloors(lift.depth, 'Upper', lift.state)
     }
   }
 
@@ -891,8 +969,89 @@ class DungeonManager {
       broken,
       open,
       Uint32Array.from(carts.keys()),
-      Int32Array.from(carts.values())
+      Int32Array.from(carts.values()),
+      this.liftState(depth - 1),
+      this.liftState(depth)
     )
+  }
+
+  private lift(depth: number): LiftView | undefined {
+    return this.lifts.get(`${this.id}:${depth}`)
+  }
+
+  /** State of the lift whose upper floor is `depth`. */
+  liftState(depth: number): LiftState {
+    return this.lift(depth)?.state ?? 'Upper'
+  }
+
+  setLift(
+    entranceId: string,
+    depth: number,
+    state: LiftState,
+    active: boolean
+  ) {
+    const key = `${entranceId}:${depth}`
+    const old = this.lifts.get(key)
+    const was = old?.state ?? 'Upper'
+    if (!active) this.lifts.delete(key)
+    else {
+      const underway = LIFT_FACTS[was].moving && LIFT_FACTS[state].moving
+      this.lifts.set(key, {
+        entranceId,
+        depth,
+        state,
+        movedAt: old && underway ? old.movedAt : performance.now(),
+      })
+    }
+    if (entranceId === this.id) this.rebuildLiftFloors(depth, was, state)
+  }
+
+  /** Rebuild the floors a lift's change opens, shuts or clears. */
+  private rebuildLiftFloors(depth: number, from: LiftState, to: LiftState) {
+    const a = LIFT_FACTS[from]
+    const b = LIFT_FACTS[to]
+    const moved = a.upper !== b.upper
+    const gateMoved = a.moving !== b.moving
+    if (moved || (gateMoved && b.upper)) this.rebuildFloorPassability(depth)
+    if (moved || (gateMoved && !b.upper))
+      this.rebuildFloorPassability(depth + 1)
+  }
+
+  /** How far the car of the lift under `depth` stands above its lower floor. */
+  liftHeight(depth: number): number {
+    const { floorHeight, liftTravelMs } = constants()
+    const { upper, moving, down } = LIFT_FACTS[this.liftState(depth)]
+    if (!moving) return upper ? floorHeight : 0
+    const elapsed = performance.now() - this.lift(depth)!.movedAt
+    const t = Math.min(1, elapsed / liftTravelMs)
+    const eased = t * t * (3 - 2 * t)
+    return floorHeight * (down ? 1 - eased : eased)
+  }
+
+  /** Seconds left of a ride under way, else 0. */
+  liftSecondsLeft(depth: number): number {
+    const lift = this.lift(depth)
+    if (!lift || !LIFT_FACTS[lift.state].moving) return 0
+    const left = constants().liftTravelMs - (performance.now() - lift.movedAt)
+    return Math.max(0, left / 1000)
+  }
+
+  /** Upper floor of the lift whose footprint covers this point of `depth`. */
+  liftAt(depth: number, x: number, z: number): number | null {
+    const layout = this.layoutAt(depth)
+    if (!layout || !this.entrance) return null
+    const cx = x - this.originX
+    const cz = z - this.originZ
+    if (onLift(layout.downShaft, cx, cz)) return depth
+    return onLift(layout.upShaft, cx, cz) ? depth - 1 : null
+  }
+
+  /** Height of the lift car under (x, z), or null off every lift. */
+  liftGroundAt(depth: number, x: number, z: number): number | null {
+    const upper = this.liftAt(depth, x, z)
+    return upper === null
+      ? null
+      : this.floorY(upper + 1) + this.liftHeight(upper)
   }
 
   get pendingProp(): PendingPropAction | null {
@@ -913,6 +1072,7 @@ class DungeonManager {
 
   /** Grid cell of a shaft's entry landing (shallower floor). */
   shaftEntryCell(shaft: DungeonShaft): { x: number; z: number } {
+    if (shaft.lift) return shaftExitCell(shaft)
     const run = shaft.reversed ? constants().shaftLen - 1 : 0
     return shaft.alongZ
       ? { x: shaft.x, z: shaft.z + run }
@@ -1171,6 +1331,8 @@ class DungeonManager {
    */
   floorHeightAt(depth: number, x: number, z: number): number | null {
     if (!this.id) return null
+    const liftY = this.liftGroundAt(depth, x, z)
+    if (liftY !== null) return liftY
     const y = dungeon_floor_height_at(this.id, depth, x, z)
     return Number.isNaN(y) ? null : y
   }

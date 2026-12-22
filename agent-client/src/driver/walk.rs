@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use onlinerpg_shared::door::DoorId;
+use onlinerpg_shared::dungeon::{LiftGate, LiftState};
 use onlinerpg_shared::housing::WallDirection;
 use onlinerpg_shared::messages::MoveStatus;
 use onlinerpg_shared::pathfinding;
@@ -14,7 +15,7 @@ use tokio::time::Instant;
 
 use super::long_route::{toward, LongRoute, MAX_LEG};
 use super::skill_dodge::{try_auto_drink_potion, AutoPotion};
-use crate::dungeon::{DoorApproach, Dungeon};
+use crate::dungeon::{DoorApproach, Dungeon, LiftStop};
 use crate::geom::PlanarDelta;
 use crate::state::{SharedState, WorldCache};
 
@@ -562,6 +563,26 @@ async fn walk_inner(
                 PlanarDelta::to_xz(&me.position, x, z).dist <= REROUTE_THRESHOLD
             });
         let schedule_failed = schedule && terminal && (request_is_final || stuck);
+        if let Some(stop) = lift_ahead(&s, target_floor) {
+            drop(s);
+            let ridden = Box::pin(ride_lift(
+                state,
+                stop,
+                door_opts,
+                warned_no_potion,
+                owned_request,
+            ))
+            .await;
+            if ridden != Walked::Arrived {
+                return ridden;
+            }
+            doors_opened = 0;
+            request_id = None;
+            last_goal = None;
+            last_target = None;
+            last_floor = None;
+            continue;
+        }
         let target_moved = moving
             && sent_at.elapsed() >= Duration::from_millis(200)
             && (last_floor != Some(current_floor)
@@ -735,23 +756,171 @@ async fn walk_inner(
     }
 }
 
-/// Immediate next-floor stair landing when crossing dungeon floors.
-fn dungeon_step_dest(s: &SharedState, target_floor: u8) -> Option<(f32, f32, u8)> {
+/// Longest wait for the car, others' rides included.
+const LIFT_WAIT: Duration = Duration::from_secs(45);
+/// Kept inside the server's 2.5 m.
+const LEVER_REACH: f32 = 2.2;
+/// Between two pulls of a lever nothing answered.
+const LIFT_PULL_RETRY: Duration = Duration::from_secs(2);
+
+/// The dungeon we are in, our depth, and the depth toward `target_floor`
+/// (0 for the surface).
+fn dungeon_leg(s: &SharedState, target_floor: u8) -> Option<(Arc<Dungeon>, u8, u8)> {
     if s.self_floor_level >= 0 {
         return None;
     }
-    let target_level = onlinerpg_shared::dungeon::floor_level_for_passability(target_floor);
-    if target_level == s.self_floor_level {
-        return None;
+    let target = onlinerpg_shared::dungeon::floor_level_for_passability(target_floor);
+    Some((
+        s.dungeon_here()?,
+        s.self_floor_level.unsigned_abs(),
+        target.min(0).unsigned_abs(),
+    ))
+}
+
+/// The lift that leads from our dungeon floor toward `target_floor`.
+fn lift_ahead(s: &SharedState, target_floor: u8) -> Option<LiftStop> {
+    let (dungeon, here, target) = dungeon_leg(s, target_floor)?;
+    dungeon.lift_towards(here, target)
+}
+
+/// Where we are with a lift.
+enum LiftWait {
+    /// Off to the car, or to its lever while the car is away.
+    Walk(Position),
+    Pull(String),
+    Ride,
+}
+
+fn lift_state(s: &SharedState, dungeon: &Dungeon, stop: &LiftStop) -> LiftState {
+    s.world_cache
+        .read()
+        .unwrap()
+        .dungeon_lift(&dungeon.id, stop.depth)
+}
+
+fn lift_docked(s: &SharedState, stop: &LiftStop) -> bool {
+    s.dungeon_here()
+        .is_none_or(|dungeon| lift_state(s, &dungeon, stop).pulled().is_some())
+}
+
+fn lift_wait(s: &SharedState, stop: &LiftStop) -> Option<LiftWait> {
+    let me = s.self_player.as_ref()?;
+    let dungeon = s.dungeon_here()?;
+    let lift = lift_state(s, &dungeon, stop);
+    let (x, z) =
+        onlinerpg_shared::dungeon::world_to_cell(&dungeon.entrance, me.position.x, me.position.z);
+    let aboard = stop.shaft.contains(x, z);
+    let docked = lift.pulled().is_some();
+    if aboard && !docked {
+        return Some(LiftWait::Ride);
     }
-    let target_depth = if target_level < 0 {
-        target_level.unsigned_abs()
+    let open = lift.gate(stop.from_upper) == LiftGate::Open;
+    let in_reach = PlanarDelta::between(&me.position, &stop.lever).dist <= LEVER_REACH;
+    Some(if in_reach && (aboard || !open) {
+        if docked {
+            LiftWait::Pull(dungeon.id.clone())
+        } else {
+            LiftWait::Ride
+        }
     } else {
-        0
-    };
-    let (_, pos, floor) = s
-        .dungeon_here()?
-        .step_towards(s.self_floor_level.unsigned_abs(), target_depth)?;
+        LiftWait::Walk(if open { stop.boarding } else { stop.landing })
+    })
+}
+
+/// Walk to the lift, call its car if needed, step on and ride one floor.
+async fn ride_lift(
+    state: &Arc<Mutex<SharedState>>,
+    stop: LiftStop,
+    opts: DoorWalkOpts<'_>,
+    warned_no_potion: &mut bool,
+    owned_request: &mut Option<u32>,
+) -> Walked {
+    let mut pulled_at: Option<Instant> = None;
+    let mut waiting_since: Option<Instant> = None;
+    let start = state.lock().await.self_floor_level;
+    loop {
+        let (spot, floor) = {
+            let mut s = state.lock().await;
+            try_auto_drink_potion(&mut s, opts.auto_potion, warned_no_potion).await;
+            if s.self_floor_level != start && lift_docked(&s, &stop) {
+                return Walked::Arrived;
+            }
+            if let Some(reason) = opts.stop_reason(&s) {
+                return Walked::Lost(reason);
+            }
+            if s.self_player.as_ref().is_none_or(|p| p.health == 0) {
+                return Walked::Lost(LostReason::PlayerDied);
+            }
+            if opts.expired(Instant::now())
+                || waiting_since.is_some_and(|at| at.elapsed() >= LIFT_WAIT)
+            {
+                return Walked::Lost(LostReason::Timeout);
+            }
+            let wait = if s.self_floor_level == start {
+                lift_wait(&s, &stop)
+            } else {
+                Some(LiftWait::Ride)
+            };
+            let spot = match wait {
+                None => return Walked::Lost(LostReason::Desynced),
+                Some(LiftWait::Walk(spot)) => Some(spot),
+                Some(LiftWait::Ride) => {
+                    waiting_since.get_or_insert_with(Instant::now);
+                    None
+                }
+                Some(LiftWait::Pull(entrance_id)) => {
+                    waiting_since.get_or_insert_with(Instant::now);
+                    if pulled_at.is_none_or(|at| at.elapsed() >= LIFT_PULL_RETRY) {
+                        pulled_at = Some(Instant::now());
+                        let pull = ClientMessage::PullDungeonLift {
+                            entrance_id,
+                            depth: stop.depth,
+                        };
+                        if s.send_flagged_command(pull, opts.background).await.is_err() {
+                            return Walked::Error;
+                        }
+                    }
+                    None
+                }
+            };
+            (spot, s.passability_floor())
+        };
+        if let Some(spot) = spot {
+            let to = WalkTo::Place {
+                x: spot.x,
+                z: spot.z,
+                floor,
+            };
+            let walk_opts = WalkOpts {
+                background: opts.background,
+                sprint: opts.sprint,
+                stop_after: opts.stop_after,
+                auto_potion: opts.auto_potion,
+                warned_no_potion: Some(&mut *warned_no_potion),
+                ..Default::default()
+            };
+            let walked = walk_inner(state, &to, walk_opts, owned_request).await;
+            if walked == Walked::Lost(LostReason::NoPath) {
+                // The car left as we walked, or someone stands on the spot.
+                let s = state.lock().await;
+                let reached = waiting_since.is_some()
+                    || !matches!(lift_wait(&s, &stop), Some(LiftWait::Walk(_)));
+                if !reached {
+                    return walked;
+                }
+            } else if walked != Walked::Arrived {
+                return walked;
+            }
+            pulled_at = None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Immediate next-floor stair landing when crossing dungeon floors.
+fn dungeon_step_dest(s: &SharedState, target_floor: u8) -> Option<(f32, f32, u8)> {
+    let (dungeon, here, target) = dungeon_leg(s, target_floor)?;
+    let (_, pos, floor) = dungeon.step_towards(here, target)?;
     Some((pos.x, pos.z, floor))
 }
 
@@ -1504,6 +1673,89 @@ mod tests {
 
     fn move_progress(request_id: u32, x: f32, status: MoveStatus) -> ServerMessage {
         move_progress_at(request_id, p(x, 0.0, 0.0), 0, status)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_walk_to_another_mine_floor_calls_the_lift_and_rides_it() {
+        let (mut s, _, mut rx) = dungeon_state();
+        let mine = s
+            .world_cache
+            .read()
+            .unwrap()
+            .dungeon_by_id("blackvein_mine")
+            .unwrap();
+        let stop = mine.lift_towards(2, 1).unwrap();
+        assert!(mine.lift_towards(1, 0).is_none(), "stairs lead outside");
+        stand_at(&mut s, &mine, 2, stop.shaft.lift_landing_cell());
+        let state = Arc::new(Mutex::new(s));
+        let driver = state.clone();
+        let above = Position {
+            y: mine.arrival_position(1).unwrap().y,
+            ..stop.landing
+        };
+        let task = tokio::spawn(async move {
+            let id = "blackvein_mine".to_string();
+            let lift = |state| ServerMessage::DungeonLift {
+                entrance_id: id.clone(),
+                depth: 1,
+                state,
+                active: true,
+            };
+            let Some(ClientMessage::PullDungeonLift { depth: 1, .. }) = rx.recv().await else {
+                panic!("expected a call for the lift");
+            };
+            driver.lock().await.push_event(lift(LiftState::Lower));
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected a step onto the car");
+            };
+            driver.lock().await.push_event(move_progress_at(
+                request_id,
+                stop.boarding,
+                -2,
+                MoveStatus::Arrived,
+            ));
+            let Some(ClientMessage::PullDungeonLift { depth: 1, .. }) = rx.recv().await else {
+                panic!("expected a pull from aboard");
+            };
+            let on_car = Position {
+                y: above.y,
+                ..stop.boarding
+            };
+            {
+                let mut s = driver.lock().await;
+                s.push_event(lift(LiftState::AscendingLower));
+                s.push_event(lift(LiftState::AscendingUpper));
+                s.push_event(ServerMessage::DungeonLiftFloor {
+                    position: on_car,
+                    floor_level: -1,
+                });
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(rx.try_recv().is_err(), "must not walk before the car stops");
+            driver.lock().await.push_event(lift(LiftState::Upper));
+            let Some(ClientMessage::PlayerMoveGoal { request_id, .. }) = rx.recv().await else {
+                panic!("expected a step off the car");
+            };
+            driver.lock().await.push_event(move_progress_at(
+                request_id,
+                above,
+                -1,
+                MoveStatus::Arrived,
+            ));
+        });
+        let walked = walk(
+            &state,
+            &WalkTo::Place {
+                x: above.x,
+                z: above.z,
+                floor: mine.passability_floor(1),
+            },
+            false,
+            None,
+        )
+        .await;
+        task.await.unwrap();
+        assert_eq!(walked, Walked::Arrived);
     }
 
     #[tokio::test(start_paused = true)]

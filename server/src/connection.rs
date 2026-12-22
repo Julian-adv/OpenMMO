@@ -692,6 +692,7 @@ async fn handle_client_message(
         | ClientMessage::BreakDungeonProp { .. }
         | ClientMessage::MineDungeonProp { .. }
         | ClientMessage::PushDungeonCart { .. }
+        | ClientMessage::PullDungeonLift { .. }
         | ClientMessage::OpenDungeonProp { .. }
         | ClientMessage::DebugTeleport { .. }
         | ClientMessage::DebugDropItem { .. }
@@ -1278,6 +1279,12 @@ async fn handle_dungeon_and_interaction_message(
                 game_state
                     .push_dungeon_cart(id, &entrance_id, depth, prop_id, Some(auth_service))
                     .await;
+            }
+        }
+
+        ClientMessage::PullDungeonLift { entrance_id, depth } => {
+            if let Some(id) = &state.require_in_game("lift pull") {
+                game_state.pull_dungeon_lift(id, &entrance_id, depth).await;
             }
         }
 

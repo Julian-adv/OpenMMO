@@ -2,6 +2,10 @@ import type { DungeonShaft } from '../managers/dungeonManager'
 import type { DungeonGeoCtx } from './dungeon-geo-constants'
 
 export function shaftRect(shaft: DungeonShaft, ctx: DungeonGeoCtx) {
+  if (shaft.lift) {
+    const { size } = shaft.lift
+    return { x: shaft.x, z: shaft.z, w: size, d: size }
+  }
   return shaft.alongZ
     ? { x: shaft.x, z: shaft.z, w: ctx.shaftW, d: ctx.shaftLen }
     : { x: shaft.x, z: shaft.z, w: ctx.shaftLen, d: ctx.shaftW }

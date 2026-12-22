@@ -24,9 +24,11 @@
 //! same cells on both adjacent floors; the entry landing belongs to the
 //! shallower floor, the exit landing to the deeper one, and A* walks
 //! them via the existing housing stairwell intermediate-key machinery.
+//! Mine floors join through lifts instead (`lift`), which no path crosses.
 
 mod doors;
 mod gen;
+mod lift;
 mod rail;
 mod registry;
 mod stairs;
@@ -39,6 +41,7 @@ pub use doors::{
     closed_door_segs, door_position, interior_doors, locked_door_ids, InteriorDoorSpec,
     ENTRANCE_DOOR_ID,
 };
+pub use lift::{FloorLifts, LiftGate, LiftState, LIFT_BOARDING_MS, LIFT_SIZE, LIFT_TRAVEL_MS};
 pub use rail::{
     cart_push_target, cart_push_target_with_tracks, cart_rail_run, cart_track_ref, current_spec,
     current_spec_with_tracks, rail_runs, rail_tracks, CartPush, CartTrackRef, RailRun, RailTrack,
@@ -188,8 +191,7 @@ impl Room {
 /// A vertical stair shaft connecting two adjacent floors. The footprint
 /// is identical on both floors; `reversed` selects which physical end is
 /// the entry landing (on the shallower floor).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct StairShaft {
     /// Min-corner cell of the footprint.
     pub x: i32,
@@ -198,11 +200,35 @@ pub struct StairShaft {
     pub along_z: bool,
     /// false = entry (shallow) landing at the min end, true = at the max end.
     pub reversed: bool,
+    /// A `LIFT_SIZE` square lift instead of a flight of stairs.
+    pub lift: bool,
+}
+
+/// `lift` shows only when set: [`layout_hash`] reads this form.
+impl std::fmt::Debug for StairShaft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut st = f.debug_struct("StairShaft");
+        st.field("x", &self.x)
+            .field("z", &self.z)
+            .field("along_z", &self.along_z)
+            .field("reversed", &self.reversed);
+        if self.lift {
+            st.field("lift", &true);
+        }
+        st.finish()
+    }
 }
 
 impl StairShaft {
     pub fn rect(&self) -> Room {
-        if self.along_z {
+        if self.lift {
+            Room {
+                x: self.x,
+                z: self.z,
+                w: LIFT_SIZE,
+                d: LIFT_SIZE,
+            }
+        } else if self.along_z {
             Room {
                 x: self.x,
                 z: self.z,
@@ -233,13 +259,20 @@ impl StairShaft {
         }
     }
 
-    /// Entry landing cell (shallower floor), first lateral column.
+    /// Entry landing cell (shallower floor), first lateral column. A lift has
+    /// one landing on both floors, in front of the car.
     pub fn entry_cell(&self) -> (i32, i32) {
+        if self.lift {
+            return self.lift_landing_cell();
+        }
         self.step_cell(0, 0)
     }
 
     /// Exit landing cell (deeper floor), first lateral column.
     pub fn exit_cell(&self) -> (i32, i32) {
+        if self.lift {
+            return self.lift_landing_cell();
+        }
         self.step_cell(SHAFT_LEN - 1, 0)
     }
 
@@ -516,8 +549,11 @@ impl FloorLayout {
     }
 
     /// Where a mover stands to reach `cell`: the cell itself, unless the chest
-    /// seals it for good — then a neighbour.
+    /// seals it for good — then a neighbour — or a lift comes and goes there.
     pub fn stand_cell(&self, cell: (i32, i32)) -> (i32, i32) {
+        if let Some(lift) = self.lift_at(cell.0, cell.1) {
+            return lift.lift_landing_cell();
+        }
         if self.chest != Some(cell) {
             return cell;
         }
@@ -827,7 +863,7 @@ impl FloorLayout {
         if let Some(g) = grid {
             (g[(x + z * GRID) as usize] & EDGE_ALL) == EDGE_ALL
         } else {
-            self.chest == Some((x, z)) || self.has_solid_prop(x, z)
+            self.chest == Some((x, z)) || self.has_solid_prop(x, z) || self.is_lift_lever(x, z)
         }
     }
 
@@ -1230,7 +1266,7 @@ pub(crate) const EDGE_ALL: u8 = EDGE_N | EDGE_E | EDGE_S | EDGE_W;
 /// Floor edge bits: only this floor's stair landings open to the room.
 /// Ramp sides and the far run-end stay sealed; lengthwise stair movement stays open.
 pub fn floor_passability_cells(layout: &FloorLayout) -> Vec<u8> {
-    floor_passability_cells_inner(layout, &[], &[], &[])
+    floor_passability_cells_full(layout, &[], &[], &[], FloorLifts::default())
 }
 
 /// OR an edge bit into a floor cell, ignoring out-of-grid coordinates. Shared by
@@ -1275,15 +1311,7 @@ pub fn floor_passability_cells_full(
     broken: &[u32],
     closed_door_segs: &[i32],
     carts: &[(u32, i32)],
-) -> Vec<u8> {
-    floor_passability_cells_inner(layout, broken, closed_door_segs, carts)
-}
-
-fn floor_passability_cells_inner(
-    layout: &FloorLayout,
-    broken: &[u32],
-    closed_door_segs: &[i32],
-    carts: &[(u32, i32)],
+    lifts: FloorLifts,
 ) -> Vec<u8> {
     let mut cells = vec![0u8; (GRID * GRID) as usize];
 
@@ -1335,6 +1363,9 @@ fn floor_passability_cells_inner(
 
     // Open only this floor's landing to the room; keep the ramp walkable lengthwise.
     let mut wall_shaft = |shaft: &StairShaft, legit_is_exit: bool| {
+        if shaft.lift {
+            return;
+        }
         let r = shaft.rect();
         let (own, far) = if legit_is_exit {
             (shaft.exit_cell(), shaft.entry_cell())
@@ -1384,6 +1415,26 @@ fn floor_passability_cells_inner(
     wall_shaft(&layout.up_shaft, true);
     if let Some(ref down) = layout.down_shaft {
         wall_shaft(down, false);
+    }
+
+    for (lift, upper) in layout.lifts() {
+        let state = if upper { lifts.below } else { lifts.above };
+        let sides = lift.lift_sides();
+        match state.gate(upper) {
+            LiftGate::Open => seal_segs(&mut cells, &sides[..2]),
+            LiftGate::Shut => seal_segs(&mut cells, &sides),
+            LiftGate::Absent => {
+                let r = lift.rect();
+                for z in r.z..r.z + r.d {
+                    for x in r.x..r.x + r.w {
+                        or_edge_bit(&mut cells, x, z, EDGE_ALL);
+                    }
+                }
+            }
+        }
+        if let Some((x, z)) = lift.lift_lever_cell() {
+            or_edge_bit(&mut cells, x, z, EDGE_ALL);
+        }
     }
 
     // Decorative props are solid obstacles: seal every edge of their cell so a
@@ -1466,7 +1517,13 @@ pub fn dungeon_passability(entrance: &Position, layouts: &[FloorLayout]) -> Runt
             depth: GRID as u8,
             y_base: floor_world_y(entrance.y, layout.depth),
             wall_height: DUNGEON_WALL_HEIGHT,
-            cells: floor_passability_cells_full(layout, &[], &closed_door_segs(layout, None), &[]),
+            cells: floor_passability_cells_full(
+                layout,
+                &[],
+                &closed_door_segs(layout, None),
+                &[],
+                FloorLifts::default(),
+            ),
         })
         .collect();
 
@@ -1505,7 +1562,7 @@ pub fn dungeon_passability(entrance: &Position, layouts: &[FloorLayout]) -> Runt
         ));
     }
     for layout in layouts {
-        if let Some(ref down) = layout.down_shaft {
+        if let Some(down) = layout.down_shaft.as_ref().filter(|s| !s.lift) {
             stairwells.push(shaft_info(
                 down,
                 passability_floor_for_depth(layout.depth),
@@ -1547,6 +1604,7 @@ pub fn floor_cells(
     broken: &[u32],
     open_doors: Option<&HashSet<u32>>,
     carts: &[(u32, i32)],
+    lifts: FloorLifts,
 ) -> Option<Vec<u8>> {
     let layout = layouts.get(depth.checked_sub(1)? as usize)?;
     Some(floor_passability_cells_full(
@@ -1554,6 +1612,7 @@ pub fn floor_cells(
         broken,
         &closed_door_segs(layout, open_doors),
         carts,
+        lifts,
     ))
 }
 

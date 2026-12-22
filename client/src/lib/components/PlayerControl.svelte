@@ -172,6 +172,8 @@
     PICKUP_APPROACH,
     PROP_APPROACH,
     CART_PUSH_APPROACH,
+    LIFT_APPROACH,
+    LIFT_LEVER_REACH,
     ALTAR_APPROACH,
     OBJECT_DOOR_APPROACH,
     STALL_TRADE_APPROACH,
@@ -2016,6 +2018,51 @@
     )
   }
 
+  /** Click a lift's lever: step onto the car if it is here, else go to the
+   *  lever to call it, then pull. */
+  function pullLift(intent: Extract<ClickIntent, { type: 'pull_lift' }>) {
+    if (!currentPlayer) return
+    const depth = get(currentDungeonDepth)
+    const layout = dungeonManager.layoutAt(depth)
+    const upper = depth === intent.depth
+    const lift = (upper ? layout?.downShaft : layout?.upShaft)?.lift
+    const state = dungeonManager.liftState(intent.depth)
+    if (!lift || (state !== 'Upper' && state !== 'Lower')) return
+    const carHere = (state === 'Upper') === upper
+    const [x, z] = carHere ? lift.boarding : lift.landing
+    const ready = (at: Pick<Position, 'x' | 'z'>) =>
+      (!carHere || dungeonManager.liftAt(depth, at.x, at.z) !== null) &&
+      Math.hypot(
+        shortestWrappedDeltaX(intent.position.x, at.x),
+        at.z - intent.position.z
+      ) <= LIFT_LEVER_REACH
+    const pull = () => {
+      if (!currentPlayer) return
+      if (!serverMovement.active) {
+        faceTowards(intent.position.x, intent.position.z)
+        turnInPlace(playerRotation)
+      }
+      networkManager.sendPullDungeonLift(intent.entranceId, intent.depth)
+    }
+    if (
+      ready(currentPlayer.position) &&
+      getInteractionExitKind(playerState) === 'none'
+    ) {
+      if (serverMovement.active) stopMovement()
+      pull()
+      return
+    }
+    approachAndAct(
+      {
+        position: dungeonManager.cellCenter(depth, { x, z }),
+        ...LIFT_APPROACH,
+      },
+      pull,
+      false,
+      ready
+    )
+  }
+
   /** Face `rotation` while standing, on screen and for others. */
   function turnInPlace(rotation: number) {
     playerRotation = rotation
@@ -2607,6 +2654,7 @@
       breakProp,
       mineProp,
       pushCart,
+      pullLift,
       openProp,
       moveToGround: (position, sprinting) => {
         const snapped = dungeonManager.snapDescentWallClick(
@@ -2725,6 +2773,24 @@
   }
 
   export function updatePlayerControl(
+    deltaTime: number,
+    options: PlayerControlUpdateOptions
+  ) {
+    stepPlayerControl(deltaTime, options)
+    rideLift()
+  }
+
+  /** Keep the player's feet on a lift's car; the server's Y has none. */
+  function rideLift() {
+    const depth = get(currentDungeonDepth)
+    if (!currentPlayer || depth < 1) return
+    const { x, y, z } = currentPlayer.position
+    const liftY = dungeonManager.liftGroundAt(depth, x, z)
+    if (liftY !== null && Math.abs(liftY - y) > 1e-4)
+      writePlayerPosition({ x, y: liftY, z }, currentPlayer.rotation)
+  }
+
+  function stepPlayerControl(
     deltaTime: number,
     options: PlayerControlUpdateOptions
   ) {

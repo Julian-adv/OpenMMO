@@ -354,6 +354,9 @@ export type ClientMessage =
   | {
       PushDungeonCart: { entrance_id: string; depth: number; prop_id: number }
     }
+  | {
+      PullDungeonLift: { entrance_id: string; depth: number }
+    }
   | { DebugTeleport: { position: Position } }
   | { DebugDropItem: { item_def_id: string } }
   | { DebugSetTime: { hour: number; minute: number } }

@@ -1,6 +1,7 @@
 use onlinerpg_shared::door::DoorId;
 use onlinerpg_shared::dungeon::{
-    cart_track_ref, cell_center, door_position, interior_doors, rail_tracks, FloorLayout, PropKind,
+    cart_track_ref, cell_center, door_position, interior_doors, rail_tracks, FloorLayout,
+    LiftState, PropKind, StairShaft,
 };
 use onlinerpg_shared::interest::{Bounds, Space, SubjectArea};
 use onlinerpg_shared::{Position, ServerMessage};
@@ -33,7 +34,30 @@ fn prop_gone(id: &str, depth: u8, prop_id: u32) -> ServerMessage {
     }
 }
 
+fn lift_message(id: &str, depth: u8, state: LiftState, active: bool) -> ServerMessage {
+    ServerMessage::DungeonLift {
+        entrance_id: id.to_owned(),
+        depth,
+        state,
+        active,
+    }
+}
+
+/// Each lift with its upper floor.
+fn lifts(layouts: &[FloorLayout]) -> impl Iterator<Item = (u8, StairShaft)> + '_ {
+    layouts
+        .iter()
+        .filter_map(|l| Some((l.depth, l.down_shaft.filter(|s| s.lift)?)))
+}
+
 impl Interest {
+    pub(super) fn publish_lift(&mut self, id: &str, depth: u8, state: LiftState) {
+        let message = lift_message(id, depth, state, true);
+        self.update_snapshot(&format!("lift:{id}:{depth}"), message.clone(), |snapshot| {
+            *snapshot = vec![message]
+        });
+    }
+
     pub(super) fn reset_dungeon_props(
         &mut self,
         id: &str,
@@ -65,6 +89,12 @@ impl Interest {
 
     /// Drop the interior door and prop subjects of a maze being replaced.
     pub(super) fn remove_dungeon_floors(&mut self, id: &str, layouts: &[FloorLayout]) {
+        for (depth, _) in lifts(layouts) {
+            self.remove(
+                &format!("lift:{id}:{depth}"),
+                vec![lift_message(id, depth, LiftState::Upper, false)],
+            );
+        }
         for layout in layouts {
             let depth = layout.depth;
             for door in interior_doors(layout) {
@@ -106,6 +136,23 @@ impl Interest {
                 vec![area(id, depth, Bounds::Point(position))],
                 vec![state.clone()],
                 vec![door.state(None)],
+                vec![state],
+            );
+        }
+        for (depth, shaft) in lifts(layouts) {
+            let key = format!("lift:{id}:{depth}");
+            if self.has_subject(&key) {
+                continue;
+            }
+            let state = lift_message(id, depth, LiftState::Upper, true);
+            let cell = shaft.lift_landing_cell();
+            self.publish(
+                key,
+                [depth, depth + 1]
+                    .map(|d| area(id, d, Bounds::Point(cell_center(entrance, d, cell))))
+                    .to_vec(),
+                vec![state.clone()],
+                vec![lift_message(id, depth, LiftState::Upper, false)],
                 vec![state],
             );
         }

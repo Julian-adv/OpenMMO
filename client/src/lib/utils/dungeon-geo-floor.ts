@@ -27,6 +27,7 @@ import {
   shaftStepCell,
   collectShaftStairs,
 } from './dungeon-geo-shaft'
+import { buildDungeonLift, type DungeonLift } from './dungeon-geo-lift'
 import { buildInteriorDoor, type InteriorDoor } from './dungeon-geo-doors'
 import { buildWallShadowCaster } from './dungeon-geo-shadow'
 import {
@@ -64,6 +65,8 @@ export interface DungeonFloorGroup {
   wallRuns: WallRun[]
   /** Interior room doors at corridor mouths, animated by the layer. */
   doors: InteriorDoor[]
+  /** Lifts to the floors above and below, posed by the layer. */
+  lifts: DungeonLift[]
 }
 
 export function buildDungeonFloorGroup(
@@ -101,6 +104,7 @@ export function buildDungeonFloorGroup(
   const downEntry = down ? shaftStepCell(down, ctx, 0, 0) : null
   const inDownHole = (x: number, z: number): boolean => {
     if (!down || !shaftContains(down, ctx, x, z)) return false
+    if (down.lift) return true
     const onEntryRow = down.alongZ ? z === downEntry!.z : x === downEntry!.x
     return !onEntryRow
   }
@@ -191,7 +195,7 @@ export function buildDungeonFloorGroup(
   }
   for (const [tex, slab] of slabs) slab.finish(entries, tex)
 
-  if (down) {
+  if (down && !down.lift) {
     collectShaftStairs(entries, down, ctx, 0, -ctx.floorHeight, false, true)
   }
 
@@ -214,16 +218,17 @@ export function buildDungeonFloorGroup(
 
   // Keep the up-shaft separate for occlusion fading.
   const upEntries: GeoEntry[] = []
-  collectShaftStairs(
-    upEntries,
-    layout.upShaft,
-    ctx,
-    ctx.floorHeight,
-    0,
-    true, // top landing: neighbour floor's slab is not rendered
-    false, // bottom landing: this floor's slab covers the exit row
-    false // no side wall
-  )
+  if (!layout.upShaft.lift)
+    collectShaftStairs(
+      upEntries,
+      layout.upShaft,
+      ctx,
+      ctx.floorHeight,
+      0,
+      true, // top landing: neighbour floor's slab is not rendered
+      false, // bottom landing: this floor's slab covers the exit row
+      false // no side wall
+    )
   const upGroup = new THREE.Group()
   upGroup.name = UP_SHAFT_GROUP_NAME
   // Visual lift; collision follows the server ramp.
@@ -591,5 +596,17 @@ export function buildDungeonFloorGroup(
     new THREE.Vector3(ur.x, 0, ur.z),
     new THREE.Vector3(ur.x + ur.w, ctx.floorHeight, ur.z + ur.d)
   )
-  return { group, upShaftAABB, wallRuns, doors }
+  const lifts = [
+    buildDungeonLift(
+      group,
+      layout.upShaft,
+      layout.depth - 1,
+      false,
+      ctx,
+      cave.wallTexture
+    ),
+    down &&
+      buildDungeonLift(group, down, layout.depth, true, ctx, cave.wallTexture),
+  ].filter((lift) => !!lift)
+  return { group, upShaftAABB, wallRuns, doors, lifts }
 }

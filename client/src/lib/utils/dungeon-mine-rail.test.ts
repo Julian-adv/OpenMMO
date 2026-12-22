@@ -267,7 +267,9 @@ describe('mine rail corner curves', () => {
             new Uint32Array(),
             new Uint32Array(),
             Uint32Array.from([propId]),
-            Int32Array.from([offset])
+            Int32Array.from([offset]),
+            'Upper',
+            'Upper'
           )
           const floorCells = dungeon_passability_floor_cells(
             'blackvein_mine',

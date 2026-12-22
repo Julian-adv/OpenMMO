@@ -249,6 +249,13 @@ export type ClickIntent =
       alongX: boolean
     }
   | {
+      /** A lift's lever; `depth` is the lift's upper floor. */
+      type: 'pull_lift'
+      entranceId: string
+      depth: number
+      position: Position
+    }
+  | {
       type: 'move_to_ground'
       position: Position
       sprinting: boolean
@@ -813,6 +820,16 @@ class InputHandler {
     if (context.propMeshes.length > 0) {
       const propHits = raycaster.intersectObjects(context.propMeshes, true)
       if (propHits.length > 0) {
+        const lever = findAncestorWithUserData(propHits[0].object, 'liftDepth')
+        if (lever) {
+          const { x, y, z } = lever.getWorldPosition(new THREE.Vector3())
+          return {
+            type: 'pull_lift',
+            entranceId: lever.userData.propEntranceId as string,
+            depth: lever.userData.liftDepth as number,
+            position: { x, y, z },
+          }
+        }
         const owner = findAncestorWithUserData(propHits[0].object, 'propId')
         if (owner) {
           const wp = new THREE.Vector3()

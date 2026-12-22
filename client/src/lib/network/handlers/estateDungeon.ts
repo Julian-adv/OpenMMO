@@ -17,6 +17,8 @@ import { PROP_SWING_IMPACT_MS } from '../../data/combatTiming'
 import { monsterManager } from '../../managers/monsterManager'
 import { housingManager } from '../../managers/housingManager'
 import { playerVisualFloorLevel } from '../../stores/housingStore'
+import { syncOwnFloor } from '../ownFloor'
+import { watchMode } from '../../stores/watchStore'
 import { cartRollSpeed, dungeonManager } from '../../managers/dungeonManager'
 import { cartRollDistance } from '../../utils/dungeon-mine-rail'
 import { setDoorState } from '../../stores/objectDoorStore'
@@ -439,6 +441,20 @@ export const estateDungeonHandlers: HandlerMap = {
       data.opened,
       data.offset
     )
+  },
+  DungeonLift(data) {
+    dungeonManager.setLift(
+      data.entrance_id,
+      data.depth,
+      data.state,
+      data.active
+    )
+  },
+  DungeonLiftFloor(data, ctx) {
+    const player = getGameState().currentPlayer
+    if (watchMode || !player) return
+    syncOwnFloor(data.floor_level, data.position.x, data.position.z)
+    ctx.events.playerRelocated.emit(data.position, player.rotation)
   },
   CartStruckPlayer(data) {
     reactToMonsterBlow(data.player_id, true, data.damage, data.health, 0)

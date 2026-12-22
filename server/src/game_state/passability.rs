@@ -674,6 +674,7 @@ impl super::GameState {
                 &broken,
                 rt.open_doors.get(&depth),
                 &carts,
+                onlinerpg_shared::dungeon::FloorLifts::at(depth, |d| rt.lift(d)),
             )
         };
         let Some(cells) = cells else {

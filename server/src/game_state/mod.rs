@@ -245,6 +245,7 @@ mod interest_subjects;
 mod inventory;
 mod land;
 mod landscaping;
+mod lift;
 mod localization;
 mod mail;
 mod mana;

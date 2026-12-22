@@ -13,7 +13,8 @@ use super::doors::wall_openings;
 use super::registry::LayoutStyle;
 use super::{
     is_locked_depth, FloorLayout, PropKind, PropSpec, Room, SpawnEntry, SpawnSpec, StairShaft,
-    BOSS_MONSTER_TYPE, GRID, MAX_DRAWN_FLOORS, MAX_FLOORS, MIN_DRAWN_FLOORS, SHAFT_LEN, SHAFT_W,
+    BOSS_MONSTER_TYPE, GRID, LIFT_SIZE, MAX_DRAWN_FLOORS, MAX_FLOORS, MIN_DRAWN_FLOORS, SHAFT_LEN,
+    SHAFT_W,
 };
 use crate::housing::WallDirection;
 
@@ -73,6 +74,7 @@ fn entrance_meta(seed: u64, entrance_dir: Option<WallDirection>) -> (u8, StairSh
             z: if reversed { half - SHAFT_LEN + 1 } else { half },
             along_z,
             reversed,
+            lift: false,
         }
     } else {
         StairShaft {
@@ -80,6 +82,7 @@ fn entrance_meta(seed: u64, entrance_dir: Option<WallDirection>) -> (u8, StairSh
             z: half - 1,
             along_z,
             reversed,
+            lift: false,
         }
     };
     (drawn, shaft)
@@ -198,6 +201,7 @@ fn try_generate_floor(
         corridors,
         end_room,
         down_along_z,
+        lift_down: false,
         extra_spawns: 0,
         max_mouths: None,
         pillars: Vec::new(),
@@ -270,6 +274,8 @@ struct FloorPlan {
     /// Holds the down shaft, or the chest on the final floor.
     end_room: usize,
     down_along_z: bool,
+    /// The way down is a lift.
+    lift_down: bool,
     extra_spawns: usize,
     /// Most corridor mouths each room may show.
     max_mouths: Option<Vec<usize>>,
@@ -295,6 +301,7 @@ fn finish_floor(
         corridors,
         end_room,
         down_along_z,
+        lift_down,
         extra_spawns,
         max_mouths,
         pillars,
@@ -302,6 +309,8 @@ fn finish_floor(
     } = plan;
     let down_shaft = if is_last {
         None
+    } else if lift_down {
+        Some(place_lift_in_room(rng, &rooms[end_room], down_along_z))
     } else {
         Some(place_shaft_in_room(rng, &rooms[end_room], down_along_z))
     };
@@ -436,6 +445,17 @@ fn place_shaft_in_room(rng: &mut ChaCha8Rng, room: &Room, along_z: bool) -> Stai
         z,
         along_z,
         reversed: rng.gen_range(0..2) == 1,
+        lift: false,
+    }
+}
+
+fn place_lift_in_room(rng: &mut ChaCha8Rng, room: &Room, along_z: bool) -> StairShaft {
+    StairShaft {
+        x: rng.gen_range(room.x + 1..room.x + room.w - LIFT_SIZE),
+        z: rng.gen_range(room.z + 1..room.z + room.d - LIFT_SIZE),
+        along_z,
+        reversed: false,
+        lift: true,
     }
 }
 
@@ -519,6 +539,9 @@ fn carve_corridor(carved: &mut [bool], from: (i32, i32), to: (i32, i32), x_first
 }
 
 fn is_shaft_interior(layout: &FloorLayout, x: i32, z: i32) -> bool {
+    if layout.lift_at(x, z).is_some() {
+        return true;
+    }
     if layout.up_shaft.contains(x, z) {
         let exit = layout.up_shaft.exit_cell();
         let on_exit_row = if layout.up_shaft.along_z {
@@ -698,7 +721,7 @@ fn floor_targets_reachable(layout: &FloorLayout, visited: &[bool]) -> bool {
     };
 
     for room in &layout.rooms {
-        if !reachable(room.center()) {
+        if !reachable(layout.stand_cell(room.center())) {
             return false;
         }
     }
@@ -745,7 +768,7 @@ fn roll_spawns(
             if cell_in_stair_room(layout, x, z) {
                 continue;
             }
-            if layout.chest == Some((x, z)) {
+            if layout.chest == Some((x, z)) || layout.is_lift_lever(x, z) {
                 continue;
             }
             candidates.push((x, z));
@@ -895,7 +918,7 @@ fn prop_cell_ok(
     x: i32,
     z: i32,
 ) -> bool {
-    if !layout.is_carved(x, z) || cell_in_any_shaft(layout, x, z) {
+    if !layout.is_carved(x, z) || cell_in_any_shaft(layout, x, z) || layout.is_lift_lever(x, z) {
         return false;
     }
     if layout.chest == Some((x, z)) || taken[(x + z * GRID) as usize] {
@@ -916,18 +939,17 @@ fn prop_cell_ok(
     true
 }
 
-/// Stair-landing cells to keep clear of props: this floor's up-shaft exit row
-/// and the down-shaft entry row. A prop dropped in front of one would wall off
-/// the stairs.
+/// Cells to keep clear of props: stair landings and the rows at a lift's ends.
 fn collect_landing_cells(layout: &FloorLayout) -> Vec<(i32, i32)> {
     let mut landings: Vec<(i32, i32)> = Vec::new();
-    for w in 0..SHAFT_W {
-        landings.push(layout.up_shaft.step_cell(SHAFT_LEN - 1, w));
+    for (lift, _) in layout.lifts() {
+        landings.extend(lift.lift_ends());
     }
-    if let Some(ref down) = layout.down_shaft {
-        for w in 0..SHAFT_W {
-            landings.push(down.step_cell(0, w));
-        }
+    if !layout.up_shaft.lift {
+        landings.extend((0..SHAFT_W).map(|w| layout.up_shaft.step_cell(SHAFT_LEN - 1, w)));
+    }
+    if let Some(down) = layout.down_shaft.as_ref().filter(|s| !s.lift) {
+        landings.extend((0..SHAFT_W).map(|w| down.step_cell(0, w)));
     }
     landings
 }
@@ -1246,6 +1268,7 @@ fn fallback_floor(
                     z,
                     along_z: true,
                     reversed: false,
+                    lift: false,
                 };
                 if !cand.rect().expanded(1).intersects(&up_zone) {
                     found = Some(cand);

@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use onlinerpg_shared::dungeon::{
     cell_center, dungeon_origin, entrances, generate_dungeon_variant, interior_doors,
     passability_floor_for_depth, shaft_run_pos, world_to_cell, DungeonEntranceDef, FloorLayout,
-    InteriorDoorSpec, PropKind, Room, LANDING_CELLS, SHAFT_LEN,
+    InteriorDoorSpec, PropKind, Room, StairShaft, LANDING_CELLS, SHAFT_LEN,
 };
 use onlinerpg_shared::pathfinding::RuntimePassability;
 use onlinerpg_shared::Position;
@@ -37,6 +37,20 @@ pub struct DoorApproach {
     pub sides: [(f32, f32); 2],
     /// Opens only with the floor's key (`Dungeon::key_item_id`).
     pub locked: bool,
+}
+
+/// The lift to take from the current floor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiftStop {
+    /// The lift's upper floor.
+    pub depth: u8,
+    pub from_upper: bool,
+    pub shaft: StairShaft,
+    /// On the car, beside the lever.
+    pub boarding: Position,
+    /// In front of the car, within reach of the lever.
+    pub landing: Position,
+    pub lever: Position,
 }
 
 /// Which chest a sighting is. The two render differently, so the agent is
@@ -166,6 +180,30 @@ impl Dungeon {
         };
         let floor = onlinerpg_shared::dungeon::passability_floor_for_level(-(next as i8));
         Some((next, pos, floor))
+    }
+
+    /// The lift that leads from `current_depth` toward `target_depth`; `None`
+    /// where stairs do.
+    pub fn lift_towards(&self, current_depth: u8, target_depth: u8) -> Option<LiftStop> {
+        let layout = self.layout_at(current_depth)?;
+        let (from_upper, shaft) = match target_depth.cmp(&current_depth) {
+            std::cmp::Ordering::Greater => (true, layout.down_shaft?),
+            std::cmp::Ordering::Less => (false, layout.up_shaft),
+            std::cmp::Ordering::Equal => return None,
+        };
+        let at = |cell| cell_center(&self.entrance, current_depth, cell);
+        shaft.lift_lever_cell().map(|lever| LiftStop {
+            depth: if from_upper {
+                current_depth
+            } else {
+                current_depth - 1
+            },
+            from_upper,
+            shaft,
+            boarding: at(shaft.lift_boarding_cell()),
+            landing: at(shaft.lift_landing_cell()),
+            lever: at(lever),
+        })
     }
 
     /// Snap floor-changing stair steps on `depth` back to this floor's own landing.

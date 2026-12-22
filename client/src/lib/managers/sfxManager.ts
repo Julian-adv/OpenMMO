@@ -403,22 +403,46 @@ function laterCartSound(ms: number, fn: () => void) {
   cartSoundTimers.add(id)
 }
 
-/** A cart rolling `seconds` and stopping dead `distance` metres away. */
-export function playCartRollSound(seconds: number, distance: number) {
+/** Roll for `seconds`, `distance` metres away, then crash `lead` s early. */
+function playRollThenCrash(
+  seconds: number,
+  distance: number,
+  { rollGain = 1, rollRate = 1, crashGain = 1, crashRate = 1, lead = 0 } = {}
+) {
   const gain = distanceGain(distance, CART_SOUND_RANGE)
   if (gain <= 0 || getSfxMultiplier() <= 0 || !canUseAudio()) return
   const { roll, crash } = CART_SOUNDS
   const rolling = playAudioFromPool(
     roll.url,
-    roll.volume * gain,
+    roll.volume * gain * rollGain,
     roll.pool,
-    1,
+    rollRate,
     true
   )
   if (rolling) laterCartSound(seconds * 1000, rolling.stop)
-  laterCartSound(Math.max(0, seconds - CART_CRASH_LEAD_S) * 1000, () =>
-    playAudioFromPool(crash.url, crash.volume * gain, crash.pool)
+  laterCartSound(Math.max(0, seconds - lead) * 1000, () =>
+    playAudioFromPool(
+      crash.url,
+      crash.volume * gain * crashGain,
+      crash.pool,
+      crashRate
+    )
   )
+}
+
+/** A cart rolling `seconds` and stopping dead `distance` metres away. */
+export function playCartRollSound(seconds: number, distance: number) {
+  playRollThenCrash(seconds, distance, { lead: CART_CRASH_LEAD_S })
+}
+
+/** A mine lift running for `seconds`, `distance` metres away. */
+export function playLiftSound(seconds: number, distance: number) {
+  playRollThenCrash(seconds, distance, {
+    rollGain: 0.8,
+    rollRate: 0.7,
+    crashGain: 0.35,
+    crashRate: 0.8,
+  })
 }
 
 export function stopCartSounds() {
