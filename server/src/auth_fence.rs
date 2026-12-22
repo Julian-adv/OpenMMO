@@ -137,7 +137,7 @@ impl AuthService {
         let existing: Option<bool> = tx
             .query_row(
                 &format!(
-                    "SELECT CASE WHEN e.id IS NULL THEN f.installer_id=?4 ELSE {access} END
+                    "SELECT CASE WHEN e.id IS NULL THEN f.installer_id=?4 ELSE COALESCE({access}, 0) END
                      FROM land_fences f
                      LEFT JOIN land_estates e ON e.id=f.estate_id
                      WHERE f.x=?1 AND f.z=?2 AND f.axis=?3"
