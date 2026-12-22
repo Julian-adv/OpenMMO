@@ -3,6 +3,7 @@
   import * as THREE from 'three'
   import { onDestroy } from 'svelte'
   import { activeDebuffs } from '../../stores/debuffStore'
+  import { currentDungeonDepth } from '../../stores/dungeonStore'
   import { isMounted } from '../../utils/mounts'
   import { housingManager } from '../../managers/housingManager'
   import { debuffDurationMs } from '../../data/debuffPresentation'
@@ -101,9 +102,23 @@
     last.walked += moved
     if (last.walked < STRIDE_M) return last
     last.walked = 0
-    // Underwater prints are invisible.
-    if ((waterSurfaceAt?.(x, z) ?? -Infinity) - y > SUBMERGED_M) return last
-    system.emit(x, y, z, dx, dz, last.side, strength, snow)
+    // Underwater prints are invisible. Dungeon floors lie below sea level but dry.
+    if (
+      $currentDungeonDepth === 0 &&
+      (waterSurfaceAt?.(x, z) ?? -Infinity) - y > SUBMERGED_M
+    )
+      return last
+    system.emit(
+      x,
+      y,
+      z,
+      dx,
+      dz,
+      last.side,
+      strength,
+      snow,
+      $currentDungeonDepth
+    )
     last.side = -last.side
     return last
   }
@@ -121,7 +136,7 @@
 
   /** Called from GameScene's game loop each frame (deltaTime in ms). */
   export function update(deltaTime: number, snowCover = 0) {
-    system.update(deltaTime / 1000)
+    system.update(deltaTime / 1000, $currentDungeonDepth)
     const snowStrength = 0.35 + 0.45 * Math.min(snowCover, 1)
 
     if (playerPosition && !mounted) {
@@ -147,7 +162,11 @@
     if (remotePlayers && otherPlayers) {
       for (const [id, pose] of remotePlayers) {
         const other = otherPlayers.get(id)
-        if (!other || isMounted(other)) {
+        if (
+          !other ||
+          isMounted(other) ||
+          Math.max(0, -other.floorLevel) !== $currentDungeonDepth
+        ) {
           remoteStrides.delete(id)
           continue
         }

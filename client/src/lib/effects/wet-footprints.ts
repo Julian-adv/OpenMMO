@@ -35,6 +35,8 @@ interface Footprint {
   life: number
   /** Opacity at birth — a nearly-dry player leaves fainter prints. */
   strength: number
+  /** Dungeon depth it was left on, 0 above ground. */
+  depth: number
 }
 
 /** Stylized wet boot print (sole + heel), one canvas texture shared by all. */
@@ -140,6 +142,7 @@ export class WetFootprints {
       age: PRINT_LIFETIME_S,
       life: PRINT_LIFETIME_S,
       strength: 0,
+      depth: 0,
     }))
 
     const geom = new THREE.PlaneGeometry(1, 1)
@@ -178,7 +181,8 @@ export class WetFootprints {
     dirZ: number,
     side: number,
     strength: number,
-    snow = false
+    snow = false,
+    depth = 0
   ) {
     const len = Math.hypot(dirX, dirZ)
     if (len < 1e-4) return
@@ -206,6 +210,7 @@ export class WetFootprints {
     print.age = 0
     print.life = snow ? SNOW_PRINT_LIFETIME_S : PRINT_LIFETIME_S
     print.strength = strength
+    print.depth = depth
     ;(this.snowAttr.array as Float32Array)[slot] = snow ? 1 : 0
     this.snowAttr.needsUpdate = true
     // A print never moves again, so the matrix is written once here and the
@@ -216,8 +221,9 @@ export class WetFootprints {
     this.mesh.instanceMatrix.needsUpdate = true
   }
 
-  /** Age every live print; `deltaTime` in seconds. */
-  update(deltaTime: number) {
+  /** Age every live print, showing only those on the viewed `depth`;
+   *  `deltaTime` in seconds. */
+  update(deltaTime: number, depth = 0) {
     if (this.live === 0) return
     const dt = Math.min(deltaTime, 0.1)
     const opacityArr = this.opacityAttr.array as Float32Array
@@ -240,7 +246,7 @@ export class WetFootprints {
       // Damp at full strength for a while, then evaporate.
       const t = print.age / print.life
       const fade = t < PRINT_HOLD ? 1 : (1 - t) / (1 - PRINT_HOLD)
-      opacityArr[i] = print.strength * fade * fade
+      opacityArr[i] = print.depth === depth ? print.strength * fade * fade : 0
     }
 
     if (matricesDirty) this.mesh.instanceMatrix.needsUpdate = true
