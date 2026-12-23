@@ -16,7 +16,8 @@ async fn unique_activity_records_short_visits_and_excludes_official_npcs() {
         game.attach_player_to_account_session(account, session, id)
             .await;
         game.add_player(player).await;
-        game.begin_account_activity(id, account, "KR", &auth).await;
+        game.begin_account_activity(id, account, "KR", [203, 0, 113, 1].into(), &auth)
+            .await;
         ids.push((account, session));
     }
     assert_eq!(game.account_activity_snapshot().await.len(), 1);
@@ -42,7 +43,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
     let auth = make_test_auth("concurrent_accounts");
 
     assert_eq!(
-        game.concurrent_account_counts().await,
+        game.concurrent_account_counts().await.0,
         ConcurrentCounts::default()
     );
     for (account, enter, npc, kind) in [
@@ -66,7 +67,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
         }
     }
     game.add_player(make_player("unattached", 0.0, 0.0)).await;
-    let counts = game.concurrent_account_counts().await;
+    let (counts, _) = game.concurrent_account_counts().await;
     assert_eq!(
         counts,
         ConcurrentCounts {
@@ -81,7 +82,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let session = game.register_account_session("browser", tx, &auth).await;
     assert_eq!(
-        game.concurrent_account_counts().await,
+        game.concurrent_account_counts().await.0,
         ConcurrentCounts {
             web_accounts: 0,
             agent_accounts: 1,
@@ -95,7 +96,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
         .await;
     game.add_player(player).await;
     assert_eq!(
-        game.concurrent_account_counts().await,
+        game.concurrent_account_counts().await.0,
         ConcurrentCounts {
             web_accounts: 0,
             agent_accounts: 2,
@@ -105,7 +106,7 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
     );
     game.end_account_session("browser", session, &auth).await;
     assert_eq!(
-        game.concurrent_account_counts().await,
+        game.concurrent_account_counts().await.0,
         ConcurrentCounts {
             web_accounts: 0,
             agent_accounts: 1,
@@ -113,4 +114,36 @@ async fn concurrent_counts_only_accounts_in_game_and_excludes_official_npcs() {
             other_accounts: 2
         }
     );
+}
+
+#[tokio::test]
+async fn concurrent_ips_group_accounts_sharing_an_address_and_skip_npcs() {
+    let game = make_test_game_state("concurrent_ips");
+    let auth = make_test_auth("concurrent_ips");
+    let mut sessions = Vec::new();
+    for (account, ip, npc) in [
+        ("first", "203.0.113.1", false),
+        ("second", "::ffff:203.0.113.1", false),
+        ("third", "203.0.113.2", false),
+        ("npc", "203.0.113.3", true),
+    ] {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let session = game.register_account_session(account, tx, &auth).await;
+        let mut player = make_player(account, 0.0, 0.0);
+        player.is_official_npc = npc;
+        let id = player.id;
+        game.attach_player_to_account_session(account, session, id)
+            .await;
+        game.add_player(player).await;
+        game.begin_account_activity(id, account, "KR", ip.parse().unwrap(), &auth)
+            .await;
+        sessions.push(session);
+    }
+    let (counts, ip_count) = game.concurrent_account_counts().await;
+    assert_eq!((counts.total(), ip_count), (3, 2));
+
+    game.end_account_session("first", sessions[0], &auth).await;
+    assert_eq!(game.concurrent_account_counts().await.1, 2);
+    game.end_account_session("second", sessions[1], &auth).await;
+    assert_eq!(game.concurrent_account_counts().await.1, 1);
 }

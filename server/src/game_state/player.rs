@@ -626,8 +626,8 @@ impl super::GameState {
                 "Cannot delete a character while it is in game",
             ));
         }
-        let persistence = self.persistence_lock.lock().await;
         let due = {
+            let _persistence = self.persistence_lock.lock().await;
             let auth = auth.clone();
             let account = account.to_string();
             let cancel = confirm_name.is_none();
@@ -644,7 +644,7 @@ impl super::GameState {
             return Ok(CharacterDeletionChange::Scheduled(due));
         }
         match self
-            .finalize_character_deletion_locked(auth, account, character_id, false, persistence)
+            .finalize_character_deletion_locked(auth, account, character_id, false)
             .await
         {
             Ok(true) => Ok(CharacterDeletionChange::Deleted),
@@ -682,8 +682,7 @@ impl super::GameState {
         if self.character_in_game(character_id).await {
             return Ok(false);
         }
-        let persistence = self.persistence_lock.lock().await;
-        self.finalize_character_deletion_locked(auth, account_name, character_id, true, persistence)
+        self.finalize_character_deletion_locked(auth, account_name, character_id, true)
             .await
     }
 
@@ -694,8 +693,8 @@ impl super::GameState {
         account_name: &str,
         character_id: i64,
         notify_session: bool,
-        persistence: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AuthError> {
+        let persistence = self.persistence_lock.lock().await;
         let Some((replacement, estates, removed_furniture)) = ({
             let auth_copy = auth.clone();
             let account_copy = account_name.to_string();

@@ -384,7 +384,8 @@ impl ServerGroundItem {
 /// `character_session_lock` → `persistence_lock` → `lingering_bodies` → `players` →
 /// `player_characters` → `xp_recovery` → `stalls`/`fences` → `player_gold` → `hunger` →
 /// `field_raid` → `inventories` → `mana`. `families` and `maid_office` are
-/// leaves: nothing else is taken while one is held. tokio's fair `RwLock` turns one inversion into
+/// leaves: nothing else is taken while one is held. A player's movement lock comes before
+/// `persistence_lock`, so never move a player while holding the latter. tokio's fair `RwLock` turns one inversion into
 /// a server-wide stall.
 #[derive(Clone, Copy)]
 pub(super) struct LiveMonsterPose {
@@ -600,6 +601,8 @@ pub struct GameState {
     land_tax_last_month: Arc<tokio::sync::Mutex<Option<i64>>>,
     estate_chests: Arc<RwLock<estate_storage::EstateChestIndex>>,
     pending_estate_evictions: Arc<RwLock<HashSet<PlayerId>>>,
+    /// Official maids of removed estates, sent home once `persistence_lock` is free.
+    pending_maid_recalls: Arc<std::sync::Mutex<Vec<crate::auth::MaidContractRow>>>,
     fences: Arc<RwLock<fence::FenceIndex>>,
     roads: Arc<std::sync::OnceLock<crate::road_index::RoadIndex>>,
     guard_notices_checked: Arc<std::sync::atomic::AtomicI64>,
@@ -974,6 +977,7 @@ impl GameState {
             land_tax_last_month: Arc::new(tokio::sync::Mutex::new(None)),
             estate_chests: Arc::new(RwLock::new(estate_storage::EstateChestIndex::default())),
             pending_estate_evictions: Arc::new(RwLock::new(HashSet::new())),
+            pending_maid_recalls: Arc::default(),
             fences: Arc::new(RwLock::new(fence::FenceIndex::default())),
             roads: Arc::new(std::sync::OnceLock::new()),
             guard_notices_checked: Arc::default(),

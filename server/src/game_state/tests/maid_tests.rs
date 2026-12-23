@@ -641,3 +641,54 @@ async fn official_maid_dispatch_prefers_hearthbound_rug_and_falls_back_to_pot_pl
         "expected fallback on soup-pot plot [32..64, 0..32), got {fallback:?}"
     );
 }
+
+#[tokio::test]
+async fn foreclosure_sends_the_official_maid_home_to_terrain_nobody_has_loaded() {
+    let estate = hired("foreclosed_recall").await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    let maid = pid("Tessaly");
+    let home = pos3(500.0, 0.0, 500.0);
+    let account = auth.login_npc("npc_maid_tessaly").unwrap();
+    let maid_character = estate_owner(game, auth, &account, "Tessaly", POT, vec![]).await;
+    game.players
+        .write()
+        .await
+        .get_mut(&maid)
+        .unwrap()
+        .is_official_npc = true;
+    assert!(
+        game.sign_maid_contract(
+            &pid("Keeper"),
+            pid("Keeper").character_id(),
+            maid_character,
+            MaidShift::Night,
+            2,
+            true,
+            auth,
+        )
+        .await
+    );
+    game.npc_schedules.write().unwrap().insert(
+        "Tessaly".to_string(),
+        vec![serde_json::from_value(
+            serde_json::json!({ "at": "00:00", "pos": [500.0, 0.0, 500.0] }),
+        )
+        .unwrap()],
+    );
+    let _rx = game.register_direct_channel(&maid).await;
+    game.reset_world_view(&maid).await;
+    estate
+        .db
+        .execute_batch("UPDATE land_estates SET missed=6")
+        .unwrap();
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        game.tick_land_taxes(auth),
+    )
+    .await
+    .expect("foreclosure deadlocked");
+
+    let at = game.players.read().await[&maid].position;
+    assert!(at.dist_xz_sq(&home) < 0.01, "{at:?}");
+}

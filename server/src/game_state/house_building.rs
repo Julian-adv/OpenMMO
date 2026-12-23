@@ -353,7 +353,9 @@ impl GameState {
         Ok(())
     }
 
+    /// Moves players, so never call it while holding `persistence_lock`.
     pub(crate) async fn evacuate_estate_occupants(&self) {
+        self.recall_foreclosed_maids().await;
         let occupants: Vec<_> = self
             .pending_estate_evictions
             .write()

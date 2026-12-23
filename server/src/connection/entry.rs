@@ -66,7 +66,7 @@ async fn bind_entered_player(
         state.next_ip_notice = Some(std::time::Instant::now());
     }
     game_state
-        .begin_account_activity(id, account, &state.country, auth_service)
+        .begin_account_activity(id, account, &state.country, state.client_ip, auth_service)
         .await;
 }
 

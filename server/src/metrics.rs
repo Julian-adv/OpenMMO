@@ -377,6 +377,8 @@ pub struct AccountActivity {
     pub started_at: i64,
     pub last_seen_at: i64,
     pub country: String,
+    /// Only counted in memory; never saved.
+    pub ip: std::net::IpAddr,
     pub client_kind: ClientKind,
 }
 
@@ -438,6 +440,7 @@ impl ConcurrentCounts {
 pub struct ConcurrentSample {
     pub timestamp: i64,
     pub accounts: u32,
+    pub ip_count: u32,
     #[serde(flatten)]
     pub counts: ConcurrentCounts,
 }
@@ -450,6 +453,8 @@ pub struct ConcurrentHistorySample {
     pub agent_accounts: f64,
     pub mcp_accounts: f64,
     pub other_accounts: f64,
+    /// `None` before IP collection began.
+    pub ip_count: Option<f64>,
     pub peak_accounts: u32,
     pub peak_timestamp: i64,
     pub sample_count: u32,
@@ -648,12 +653,12 @@ fn metrics_routes(game: Arc<GameState>, auth: Arc<AuthService>) -> Router {
 }
 
 pub async fn record_minute_samples(game: &GameState, auth: Arc<AuthService>) {
-    let counts = game.concurrent_account_counts().await;
+    let (counts, ip_count) = game.concurrent_account_counts().await;
     let floors = game.dungeon_floor_population().await;
     let now = unix_now();
     let concurrent_auth = Arc::clone(&auth);
     if let Err(error) =
-        auth_db(move || concurrent_auth.record_concurrent_accounts(now, counts)).await
+        auth_db(move || concurrent_auth.record_concurrent_accounts(now, counts, ip_count)).await
     {
         warn!("Concurrent account snapshot failed: {error}");
     }
@@ -889,11 +894,13 @@ async fn concurrent_history(
         return invalid_hours();
     };
 
-    let counts = state.game.concurrent_account_counts().await;
+    let (counts, ip_count) = state.game.concurrent_account_counts().await;
     let until = unix_now();
     let from = until - i64::from(hours) * 3600;
     let samples = auth_db(move || {
-        state.auth.record_concurrent_accounts(until, counts)?;
+        state
+            .auth
+            .record_concurrent_accounts(until, counts, ip_count)?;
         state.auth.concurrent_account_samples(from, until, interval)
     })
     .await;
@@ -905,6 +912,7 @@ async fn concurrent_history(
             current: ConcurrentSample {
                 timestamp: until,
                 accounts: counts.total(),
+                ip_count,
                 counts,
             },
             samples,
@@ -2261,6 +2269,7 @@ mod tests {
                 mcp_accounts: 1,
                 other_accounts: 0,
             },
+            0,
         )
         .unwrap();
         auth.record_concurrent_accounts(
@@ -2269,6 +2278,7 @@ mod tests {
                 other_accounts: 12,
                 ..Default::default()
             },
+            0,
         )
         .unwrap();
         for (hours, interval) in [
@@ -2354,6 +2364,7 @@ mod tests {
                 started_at: now - 364 * 86400,
                 last_seen_at: now - 364 * 86400,
                 country: "KR".into(),
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
                 client_kind: ClientKind::Web,
             },
             AccountActivity {
@@ -2362,6 +2373,7 @@ mod tests {
                 started_at: now - 7200,
                 last_seen_at: now - 7100,
                 country: "KR".into(),
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
                 client_kind: ClientKind::Web,
             },
             AccountActivity {
@@ -2370,6 +2382,7 @@ mod tests {
                 started_at: now - 30,
                 last_seen_at: now - 30,
                 country: "KR".into(),
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
                 client_kind: ClientKind::Web,
             },
         ])

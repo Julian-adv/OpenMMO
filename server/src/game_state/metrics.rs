@@ -4,7 +4,8 @@ use crate::metrics::{
     GoldSourceRecord,
 };
 use crate::types::{ClientKind, PlayerId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use tracing::warn;
 
 fn current_hour() -> i64 {
@@ -276,6 +277,7 @@ impl super::GameState {
         player_id: PlayerId,
         account_name: &str,
         country: &str,
+        ip: IpAddr,
         auth: &AuthService,
     ) {
         let Some(client_kind) = self
@@ -300,6 +302,7 @@ impl super::GameState {
                 started_at: now,
                 last_seen_at: now,
                 country: country.to_owned(),
+                ip: ip.to_canonical(),
                 client_kind,
             })
             .clone();
@@ -348,7 +351,8 @@ impl super::GameState {
         counts
     }
 
-    pub(crate) async fn concurrent_account_counts(&self) -> ConcurrentCounts {
+    /// Accounts in game by client kind, and the number of distinct IPs they play from.
+    pub(crate) async fn concurrent_account_counts(&self) -> (ConcurrentCounts, u32) {
         let _sessions = self.lock_character_sessions().await;
         let player_ids: Vec<_> = self
             .account_sessions
@@ -359,10 +363,15 @@ impl super::GameState {
             .collect();
         let players = self.players.read().await;
         let mut counts = ConcurrentCounts::default();
-        for player in player_ids.iter().filter_map(|id| players.get(id)) {
+        let mut counted = Vec::with_capacity(player_ids.len());
+        for (id, player) in player_ids
+            .iter()
+            .filter_map(|id| Some((id, players.get(id)?)))
+        {
             if player.is_official_npc {
                 continue;
             }
+            counted.push(id);
             match player.client_kind {
                 ClientKind::Web => counts.web_accounts += 1,
                 ClientKind::Cli => counts.agent_accounts += 1,
@@ -370,7 +379,13 @@ impl super::GameState {
                 ClientKind::Other | ClientKind::Unknown => counts.other_accounts += 1,
             }
         }
-        counts
+        drop(players);
+        let activities = self.account_activities.read().await;
+        let ips: HashSet<_> = counted
+            .into_iter()
+            .filter_map(|id| Some(activities.get(id)?.ip))
+            .collect();
+        (counts, ips.len() as u32)
     }
 
     /// Players on each occupied dungeon floor, official NPCs excluded.

@@ -763,18 +763,29 @@ impl GameState {
     }
 
     async fn end_maid_contract(&self, id: i64, reason: MaidEndReason, auth: &AuthService) {
+        if let Some(row) = self.close_maid_contract(id, reason, auth).await {
+            if row.official {
+                self.recall_official_maid(&row).await;
+            }
+        }
+    }
+
+    /// Ends the contract but leaves an official maid where she stands.
+    async fn close_maid_contract(
+        &self,
+        id: i64,
+        reason: MaidEndReason,
+        auth: &AuthService,
+    ) -> Option<MaidContractRow> {
         let auth_copy = auth.clone();
         let refund = match auth_db(move || auth_copy.end_maid_contract(id, reason)).await {
             Ok(refund) => refund.unwrap_or(0),
             Err(error) => {
                 warn!(%error, contract = id, "Failed to end a maid contract");
-                return;
+                return None;
             }
         };
-        let Some(contract) = self.maid_office.lock().await.contracts.remove(&id) else {
-            return;
-        };
-        let row = contract.row;
+        let row = self.maid_office.lock().await.contracts.remove(&id)?.row;
         info!(
             contract = id,
             estate = row.estate_id,
@@ -789,9 +800,6 @@ impl GameState {
                 .await;
         }
         self.remove_maid_items(&maid, &MAID_CLEAR_ITEMS).await;
-        if row.official {
-            self.recall_official_maid(&row).await;
-        }
         self.send_direct_message(
             &maid,
             ServerMessage::UniformWardrobeState {
@@ -841,6 +849,7 @@ impl GameState {
                 .with_param("amount", refund.to_string());
             self.send_system_message(&owner, message).await;
         }
+        Some(row)
     }
 
     /// The account's character in the world now, if any.
@@ -1650,6 +1659,8 @@ impl GameState {
     }
 
     /// An estate left to foreclosure takes its maids' contracts with it.
+    /// The caller holds `persistence_lock`, so official maids wait for
+    /// `recall_foreclosed_maids`.
     pub(super) async fn end_maid_contracts_of_estate(&self, estate_id: i64, auth: &AuthService) {
         let ids: Vec<i64> = self
             .maid_office
@@ -1661,8 +1672,36 @@ impl GameState {
             .map(|c| c.row.id)
             .collect();
         for id in ids {
-            self.end_maid_contract(id, MaidEndReason::Foreclosed, auth)
+            let closed = self
+                .close_maid_contract(id, MaidEndReason::Foreclosed, auth)
                 .await;
+            if let Some(row) = closed.filter(|row| row.official) {
+                self.pending_maid_recalls
+                    .lock()
+                    .expect("pending maid recalls lock poisoned")
+                    .push(row);
+            }
+        }
+    }
+
+    pub(super) async fn recall_foreclosed_maids(&self) {
+        let recalls = std::mem::take(
+            &mut *self
+                .pending_maid_recalls
+                .lock()
+                .expect("pending maid recalls lock poisoned"),
+        );
+        for row in recalls {
+            let rehired = self
+                .maid_office
+                .lock()
+                .await
+                .contracts
+                .values()
+                .any(|c| c.row.maid_character_id == row.maid_character_id);
+            if !rehired {
+                self.recall_official_maid(&row).await;
+            }
         }
     }
 

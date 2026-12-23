@@ -144,7 +144,7 @@ impl TrafficMetrics {
                 biased;
                 _ = shutdown.changed() => break,
                 _ = interval.tick() => {
-                    let accounts = game.concurrent_account_counts().await.total();
+                    let accounts = game.concurrent_account_counts().await.0.total();
                     let request = SampleRequest { accounts, captured_at: Instant::now() };
                     if let Err(mpsc::TrySendError::Disconnected(_)) = sender.try_send(request) { break; }
                 }

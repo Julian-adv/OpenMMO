@@ -1253,7 +1253,7 @@ impl AuthService {
                 [],
             )?;
         }
-        for column in ["observed_at", "peak_accounts", "peak_timestamp"] {
+        for column in ["observed_at", "peak_accounts", "peak_timestamp", "ip_count"] {
             if !columns.contains(column) {
                 conn.execute(
                     &format!("ALTER TABLE concurrent_account_samples ADD COLUMN {column} INTEGER"),
@@ -1273,13 +1273,14 @@ impl AuthService {
         &self,
         now: i64,
         counts: ConcurrentCounts,
+        ip_count: u32,
     ) -> Result<(), AuthError> {
         let timestamp = now - now.rem_euclid(CONCURRENT_SAMPLE_INTERVAL_SECONDS);
         self.open_connection()?.execute(
             "INSERT INTO concurrent_account_samples
                 (timestamp, accounts, web_accounts, agent_accounts, mcp_accounts,
-                 observed_at, peak_accounts, peak_timestamp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?6)
+                 observed_at, peak_accounts, peak_timestamp, ip_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?6, ?7)
              ON CONFLICT(timestamp) DO UPDATE SET
                 accounts = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
                     THEN excluded.accounts ELSE accounts END,
@@ -1289,6 +1290,8 @@ impl AuthService {
                     THEN excluded.agent_accounts ELSE agent_accounts END,
                 mcp_accounts = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
                     THEN excluded.mcp_accounts ELSE mcp_accounts END,
+                ip_count = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
+                    THEN excluded.ip_count ELSE ip_count END,
                 observed_at = MAX(COALESCE(observed_at, timestamp), excluded.observed_at),
                 peak_timestamp = CASE
                     WHEN excluded.accounts > COALESCE(peak_accounts, accounts)
@@ -1303,7 +1306,8 @@ impl AuthService {
                 counts.web_accounts,
                 counts.agent_accounts,
                 counts.mcp_accounts,
-                now
+                now,
+                ip_count
             ],
         )?;
         Ok(())
@@ -1327,7 +1331,7 @@ impl AuthService {
         let mut statement = conn.prepare(
             "WITH observations AS (
                 SELECT COALESCE(observed_at, timestamp) AS timestamp,
-                       accounts, web_accounts, agent_accounts, mcp_accounts,
+                       accounts, web_accounts, agent_accounts, mcp_accounts, ip_count,
                        CASE WHEN COALESCE(peak_timestamp, timestamp) >= ?1
                            THEN COALESCE(peak_accounts, accounts) ELSE accounts END AS peak_accounts,
                        CASE WHEN COALESCE(peak_timestamp, timestamp) >= ?1
@@ -1337,11 +1341,17 @@ impl AuthService {
                 WHERE timestamp >= ?1 - ?1 % 60 AND timestamp <= ?2
                   AND COALESCE(observed_at, timestamp) BETWEEN ?1 AND ?2
                 UNION ALL
-                SELECT timestamp, 0, 0, 0, 0, 0, timestamp FROM concurrent_account_shutdowns
+                SELECT timestamp, 0, 0, 0, 0,
+                       (SELECT samples.ip_count * 0 FROM concurrent_account_samples AS samples
+                        WHERE samples.timestamp <= concurrent_account_shutdowns.timestamp
+                        ORDER BY samples.timestamp DESC LIMIT 1),
+                       0, timestamp
+                FROM concurrent_account_shutdowns
                 WHERE timestamp BETWEEN ?1 AND ?2
              ), points AS (
                 SELECT timestamp, MIN(accounts) AS accounts, MIN(web_accounts) AS web_accounts,
                        MIN(agent_accounts) AS agent_accounts, MIN(mcp_accounts) AS mcp_accounts,
+                       MIN(ip_count) AS ip_count,
                        MAX(peak_accounts) AS peak_accounts,
                        MIN(peak_timestamp) AS peak_timestamp,
                        CASE WHEN ?3 = 60 THEN timestamp ELSE timestamp / ?3 END AS bucket
@@ -1350,7 +1360,7 @@ impl AuthService {
                 SELECT bucket, AVG(accounts) AS accounts,
                        MAX(peak_accounts) AS peak_accounts, COUNT(*) AS sample_count,
                        AVG(web_accounts) AS web_accounts, AVG(agent_accounts) AS agent_accounts,
-                       AVG(mcp_accounts) AS mcp_accounts,
+                       AVG(mcp_accounts) AS mcp_accounts, AVG(ip_count) AS ip_count,
                        AVG(accounts - web_accounts - agent_accounts - mcp_accounts) AS other_accounts
                 FROM points GROUP BY bucket
              )
@@ -1358,7 +1368,8 @@ impl AuthService {
                     accounts, peak_accounts,
                     (SELECT MIN(peak_timestamp) FROM points
                      WHERE points.bucket = buckets.bucket AND points.peak_accounts = buckets.peak_accounts),
-                    sample_count, web_accounts, agent_accounts, mcp_accounts, other_accounts
+                    sample_count, web_accounts, agent_accounts, mcp_accounts, other_accounts,
+                    ip_count
              FROM buckets
              ORDER BY bucket",
         )?;
@@ -1373,6 +1384,7 @@ impl AuthService {
                 agent_accounts: row.get(6)?,
                 mcp_accounts: row.get(7)?,
                 other_accounts: row.get(8)?,
+                ip_count: row.get(9)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -2354,6 +2366,7 @@ mod tests {
             started_at: start,
             last_seen_at: end,
             country: "KR".into(),
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
             client_kind: ClientKind::Web,
         }
     }
@@ -3007,6 +3020,7 @@ mod tests {
                     mcp_accounts,
                     other_accounts,
                 },
+                0,
             )
             .unwrap();
         }
@@ -3024,6 +3038,7 @@ mod tests {
                     agent_accounts: 1.5,
                     mcp_accounts: 0.0,
                     other_accounts: 0.5,
+                    ip_count: Some(0.0),
                     peak_accounts: 4,
                     peak_timestamp: 7140,
                     sample_count: 2,
@@ -3035,6 +3050,7 @@ mod tests {
                     agent_accounts: 0.0,
                     mcp_accounts: 0.0,
                     other_accounts: 0.0,
+                    ip_count: Some(0.0),
                     peak_accounts: 0,
                     peak_timestamp: 7260,
                     sample_count: 1,
@@ -3046,6 +3062,7 @@ mod tests {
                     agent_accounts: 3.0,
                     mcp_accounts: 1.0,
                     other_accounts: 0.0,
+                    ip_count: Some(0.0),
                     peak_accounts: 7,
                     peak_timestamp: 18300,
                     sample_count: 1,
@@ -3079,12 +3096,13 @@ mod tests {
                     mcp_accounts: 0,
                     other_accounts: 0,
                 },
+                0,
             )
             .unwrap();
         }
         drop(auth);
         let auth = AuthService::new(path).unwrap();
-        auth.record_concurrent_accounts(3670, ConcurrentCounts::default())
+        auth.record_concurrent_accounts(3670, ConcurrentCounts::default(), 0)
             .unwrap();
         for interval in [3600, 21600, 86400] {
             let samples = auth
@@ -3127,13 +3145,13 @@ mod tests {
             web_accounts,
             ..Default::default()
         };
-        auth.record_concurrent_accounts(3605, web(42)).unwrap();
+        auth.record_concurrent_accounts(3605, web(42), 0).unwrap();
         auth.record_concurrent_shutdown(3620).unwrap();
         auth.record_concurrent_shutdown(3620).unwrap();
         drop(auth);
         let auth = AuthService::new(path).unwrap();
-        auth.record_concurrent_accounts(3630, web(3)).unwrap();
-        auth.record_concurrent_accounts(3665, web(8)).unwrap();
+        auth.record_concurrent_accounts(3630, web(3), 0).unwrap();
+        auth.record_concurrent_accounts(3665, web(8), 0).unwrap();
 
         let minutes = auth.concurrent_account_samples(3600, 3700, 60).unwrap();
         assert_eq!(
@@ -3176,6 +3194,7 @@ mod tests {
                 web_accounts: 42,
                 ..Default::default()
             },
+            0,
         )
         .unwrap();
         auth.record_concurrent_shutdown(3605).unwrap();
@@ -3202,6 +3221,7 @@ mod tests {
                     web_accounts,
                     ..Default::default()
                 },
+                0,
             )
             .unwrap();
         }
@@ -3247,6 +3267,7 @@ mod tests {
                     agent_accounts: 2.0,
                     mcp_accounts: 0.0,
                     other_accounts: 0.0,
+                    ip_count: None,
                     peak_accounts: 6,
                     peak_timestamp: 180,
                     sample_count: 3,
@@ -3258,6 +3279,7 @@ mod tests {
                     agent_accounts: 1.0,
                     mcp_accounts: 0.0,
                     other_accounts: 1.0,
+                    ip_count: None,
                     peak_accounts: 3,
                     peak_timestamp: 1200,
                     sample_count: 1,
@@ -3292,6 +3314,7 @@ mod tests {
                 mcp_accounts: 1,
                 other_accounts: 0,
             },
+            0,
         )
         .unwrap();
         let samples = auth.concurrent_account_samples(0, 599, 600).unwrap();
@@ -3310,6 +3333,7 @@ mod tests {
                 web_accounts: 3,
                 ..Default::default()
             },
+            0,
         )
         .unwrap();
         let migrated = auth.concurrent_account_samples(60, 119, 60).unwrap();
@@ -3318,6 +3342,37 @@ mod tests {
         assert_eq!(migrated[0].web_accounts, 3.0);
         assert_eq!(migrated[0].peak_accounts, 8);
         assert_eq!(migrated[0].peak_timestamp, 60);
+    }
+
+    #[test]
+    fn concurrent_ip_counts_average_only_collected_samples() {
+        let path = crate::test_util::unique_temp_dir("concurrent_ips").join("game.db");
+        let auth = AuthService::new(path).unwrap();
+        let web = |web_accounts| ConcurrentCounts {
+            web_accounts,
+            ..Default::default()
+        };
+        auth.open_connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO concurrent_account_samples (timestamp, accounts) VALUES (3600, 9)",
+                [],
+            )
+            .unwrap();
+        auth.record_concurrent_shutdown(3650).unwrap();
+        auth.record_concurrent_accounts(3670, web(6), 4).unwrap();
+        auth.record_concurrent_accounts(3665, web(5), 5).unwrap();
+        auth.record_concurrent_accounts(3730, web(3), 2).unwrap();
+        auth.record_concurrent_shutdown(3750).unwrap();
+        let ips = |interval| {
+            auth.concurrent_account_samples(3600, 7199, interval)
+                .unwrap()
+                .iter()
+                .map(|sample| sample.ip_count)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ips(60), [None, None, Some(4.0), Some(2.0), Some(0.0)]);
+        assert_eq!(ips(3600), [Some(2.0)]);
     }
 
     #[test]
