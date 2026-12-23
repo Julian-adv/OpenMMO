@@ -509,6 +509,41 @@ async fn foreclosure_retries_failed_database_cleanup_in_the_same_month() {
 }
 
 #[tokio::test]
+async fn estate_removal_is_logged_only_after_it_commits() {
+    let (_, auth, path, account, _, _, _) = furnished_estate("foreclosure_log").await;
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute("UPDATE land_estates SET missed=6, treasury=900", [])
+        .unwrap();
+    let id = auth.foreclosed_estates().unwrap()[0].id;
+    conn.execute_batch("CREATE TRIGGER reject_foreclosure BEFORE DELETE ON land_estates BEGIN SELECT RAISE(ABORT, 'test failure'); END;").unwrap();
+    let (subscriber, buffer) = crate::test_util::capture_logs();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let logged = || String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+    assert!(auth.remove_estates(&[id]).is_err());
+    assert!(!logged().contains("Estate removed"));
+    conn.execute_batch("DROP TRIGGER reject_foreclosure;")
+        .unwrap();
+    auth.remove_estates(&[id]).unwrap();
+    let logs = logged();
+    let line = logs
+        .lines()
+        .find(|line| line.contains("Estate removed"))
+        .unwrap();
+    for field in [
+        format!("estate_id={id}"),
+        format!("account={account:?}"),
+        "owner=\"Builder\"".into(),
+        "foreclosed=true".into(),
+        "missed=6".into(),
+        "treasury=900".into(),
+        "plots=1".into(),
+        "chest_items=1".into(),
+    ] {
+        assert!(line.contains(&field), "{field}: {line}");
+    }
+}
+
+#[tokio::test]
 async fn foreclosure_preserves_nearby_estates_and_evacuates_house_occupants() {
     let (game, auth, path, _, character, _, _) = furnished_estate("foreclosure_neighbor").await;
     let mut house = game.housing_io.read_all_houses().await.unwrap().remove(0);

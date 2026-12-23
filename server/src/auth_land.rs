@@ -346,7 +346,28 @@ impl AuthService {
         let mut conn = self.open_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut removed = Vec::new();
+        let mut records = Vec::new();
         for id in ids {
+            let owner = tx
+                .query_row(
+                    "SELECT e.account_name, c.character_name,
+                            (SELECT COUNT(*) FROM items i JOIN estate_chests h ON h.id=i.chest_id
+                             WHERE h.estate_id=e.id)
+                     FROM land_estates e JOIN characters c ON c.id=e.owner_id
+                     WHERE e.id=?1",
+                    [id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if let Some(owner) = owner {
+                records.push((*id, owner, Self::read_estate_account(&tx, *id)?));
+            }
             let mut stmt = tx.prepare("SELECT id FROM estate_chests WHERE estate_id=?1")?;
             removed.extend(
                 stmt.query_map([id], |row| row.get::<_, i64>(0))?
@@ -356,6 +377,19 @@ impl AuthService {
             tx.execute("DELETE FROM land_estates WHERE id=?1", [id])?;
         }
         tx.commit()?;
+        for (estate_id, (account, owner, chest_items), land) in records {
+            tracing::info!(
+                estate_id,
+                account,
+                owner,
+                foreclosed = land.missed >= LAND_FORECLOSURE_MISSED,
+                missed = land.missed,
+                treasury = land.treasury,
+                plots = land.plots,
+                chest_items,
+                "Estate removed"
+            );
+        }
         Ok(removed)
     }
 
