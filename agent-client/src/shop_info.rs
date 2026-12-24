@@ -351,7 +351,10 @@ pub fn resident_trade_prompt_for(
     };
     let held: Vec<(&str, &str, i64)> = trader
         .offerable_keepsake_ids()
-        .filter(|id| bag.iter().any(|item| item.item_def_id == *id))
+        .filter(|id| {
+            bag.iter()
+                .any(|item| item.item_def_id == *id && !item.locked && !item.lent)
+        })
         .filter_map(|id| {
             let item = crate::item_defs::get(id)?;
             Some((id, item.name.as_str(), item.base_price?))
@@ -577,12 +580,14 @@ mod tests {
         );
     }
 
-    /// Signe's keepsake mandolin: the offer exists only while it is in her
-    /// bag — the inverse of wishlist satiation — and only while a player
-    /// who has earned it stands nearby. Her own worn mandolin has no
-    /// price, so it never shows up as something to offer.
     #[test]
     fn signe_offers_her_spare_mandolin_only_while_she_still_has_it() {
+        let mut restricted = bag(&["mandolin", "mandolin"]);
+        restricted[0].lent = true;
+        restricted[1].locked = true;
+        assert!(
+            resident_trade_prompt_for("Signe", &restricted, true, &regulars(&["jake1"])).is_none()
+        );
         let section = resident_trade_prompt_for(
             "Signe",
             &bag(&["mandolin", "worn_mandolin"]),

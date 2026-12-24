@@ -277,13 +277,12 @@ pub(super) async fn try_handle(
         }
         AgentAction::Drop { item, qty } => {
             let mut s = state.lock().await;
-            let (def_id, lines, locked) = match resolve_bag_lines(
+            let (def_id, lines, skipped) = match resolve_bag_lines(
                 &s,
                 item,
                 qty.as_ref(),
                 &ctx.spent_units,
-                "worn gear cannot be dropped",
-                Some("dropped"),
+                super::BagAction::Drop,
             ) {
                 Ok(resolved) => resolved,
                 Err(reason) => {
@@ -311,10 +310,8 @@ pub(super) async fn try_handle(
                 let mut s = state.lock().await;
                 if dropped(&s) {
                     ctx.spent_units.clear();
-                    if locked > 0 && !rejected(&s) {
-                        s.push_agent_event(format!(
-                            "[Dropped] {def_id} x{total}; kept {locked} locked"
-                        ));
+                    if !skipped.is_empty() && !rejected(&s) {
+                        s.push_agent_event(format!("[Dropped] {def_id} x{total}; kept {skipped}"));
                     }
                 } else if !rejected(&s) {
                     ctx.spend_lines(&lines);

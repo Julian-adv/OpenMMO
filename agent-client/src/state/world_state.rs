@@ -1,5 +1,15 @@
 use super::*;
 use onlinerpg_shared::ability::BATTLE_HYMN_SPEED_MULT;
+use onlinerpg_shared::inventory::ItemInstance;
+
+fn item_status(item: &ItemInstance) -> &'static str {
+    match (item.locked, item.lent) {
+        (true, true) => " [locked] [lent]",
+        (true, false) => " [locked]",
+        (false, true) => " [lent]",
+        (false, false) => "",
+    }
+}
 
 pub struct BuffAbility {
     pub tag: &'static str,
@@ -582,24 +592,25 @@ impl SharedState {
         self.format_mailboxes(&mut lines, full, facilities);
         self.format_family_chests(&mut lines);
         if !self.self_bag.is_empty() {
-            let items: Vec<String> = self
-                .self_bag
-                .iter()
-                .map(|i| {
-                    if i.quantity > 1 {
-                        format!("{} x{}", i.item_def_id, i.quantity)
-                    } else {
-                        i.item_def_id.clone()
-                    }
-                })
-                .collect();
-            lines.push(format!("Your bag: {}", items.join(", ")));
+            use std::fmt::Write as _;
+            let mut bag = String::from("Your bag: ");
+            for (index, item) in self.self_bag.iter().enumerate() {
+                if index > 0 {
+                    bag.push_str(", ");
+                }
+                bag.push_str(&item.item_def_id);
+                if item.quantity > 1 {
+                    let _ = write!(bag, " x{}", item.quantity);
+                }
+                bag.push_str(item_status(item));
+            }
+            lines.push(bag);
         }
         if !self.self_equipped.is_empty() {
             let mut worn: Vec<String> = self
                 .self_equipped
                 .iter()
-                .map(|(slot, i)| format!("{}: {}", slot.as_str(), i.item_def_id))
+                .map(|(slot, i)| format!("{}: {}{}", slot.as_str(), i.item_def_id, item_status(i)))
                 .collect();
             worn.sort();
             lines.push(format!("You are wearing: {}", worn.join(", ")));

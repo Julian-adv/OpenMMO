@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
-use crate::state::{CarriedBagCopies, SharedState};
+use crate::state::{CarriedBagCopies, SharedState, SkippedBagUnits};
 use onlinerpg_shared::messages::BagLineItem;
 
 use super::action::{action_to_command, parse_turn_tolerant, AgentAction, ParsedTurn, Qty};
@@ -81,33 +81,52 @@ fn resolve_qty_lines(copies: &[(u64, u32)], qty: Option<&Qty>) -> Result<Vec<Bag
     Ok(lines)
 }
 
+#[derive(Clone, Copy)]
+enum BagAction {
+    Sell,
+    Drop,
+    Deposit,
+}
+
 fn resolve_bag_lines(
     s: &SharedState,
     item: &str,
     qty: Option<&Qty>,
     spent: &HashMap<u64, u32>,
-    worn_reason: &str,
-    skip_locked_verb: Option<&str>,
-) -> Result<(String, Vec<BagLineItem>, u32), String> {
-    match s.find_carried_bag_copies(item, spent, skip_locked_verb.is_some()) {
+    action: BagAction,
+) -> Result<(String, Vec<BagLineItem>, SkippedBagUnits), String> {
+    let (verb, worn_reason) = match action {
+        BagAction::Sell => ("sold", "worn gear is not for sale"),
+        BagAction::Drop => ("dropped", "worn gear cannot be dropped"),
+        BagAction::Deposit => ("deposited", "take it off first"),
+    };
+    match s.find_carried_bag_copies(item, spent, !matches!(action, BagAction::Deposit)) {
         Some(CarriedBagCopies::InBag {
             def_id,
             copies,
-            locked,
+            skipped,
         }) => {
+            if copies.is_empty() {
+                if skipped.lent > 0 {
+                    return Err(format!(
+                        "{def_id}: {skipped}, none {verb} (lent uniforms can only be worn or returned to the wardrobe)"
+                    ));
+                }
+                return Err(format!(
+                    "{def_id}: all {skipped}, none {verb} (only the owner can unlock items)"
+                ));
+            }
             let lines = resolve_qty_lines(&copies, qty).map_err(|reason| {
-                if locked > 0 {
-                    format!("{def_id}: {reason} ({locked} more locked)")
+                if skipped.lent > 0 {
+                    format!("{def_id}: {reason} ({skipped})")
+                } else if skipped.locked > 0 {
+                    format!("{def_id}: {reason} ({} more locked)", skipped.locked)
                 } else {
                     format!("{def_id}: {reason}")
                 }
             })?;
-            Ok((def_id, lines, locked))
+            Ok((def_id, lines, skipped))
         }
-        Some(CarriedBagCopies::AllLocked { def_id, units }) => Err(format!(
-            "{def_id}: all {units} locked, none {} (only the owner can unlock items)",
-            skip_locked_verb.unwrap_or_default()
-        )),
         Some(CarriedBagCopies::WornOnly { def_id }) => {
             Err(format!("{def_id} is equipped — {worn_reason}"))
         }
@@ -416,6 +435,19 @@ pub(in crate::driver) async fn run_turn(
         }
 
         let mut s = state.lock().await;
+        if let AgentAction::SellToStall { instance_id, .. }
+        | AgentAction::ListStallItem { instance_id, .. } = action
+        {
+            if s.self_bag
+                .iter()
+                .any(|i| i.instance_id == *instance_id && (i.locked || i.lent))
+            {
+                s.push_agent_event(format!(
+                    "[StallFailed] Locked or lent items cannot be sold (instance_id {instance_id})."
+                ));
+                continue;
+            }
+        }
         if let AgentAction::Info { topic } = action {
             let result = s.game_info(topic.as_deref());
             s.push_agent_event(format!("[Info] {result}"));

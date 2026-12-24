@@ -57,6 +57,7 @@ impl SharedState {
         }
         for item in &self.self_bag {
             if !item.locked
+                && !item.lent
                 && (panel.owned
                     || panel.buy_orders.iter().any(|order| {
                         order.item_def_id == item.item_def_id && order.enchant == item.enchant

@@ -39,7 +39,10 @@ struct Plan {
 fn plan(bag: &[ItemInstance]) -> Plan {
     let mut plan = Plan::default();
     let mut sellable: Vec<(&ItemInstance, bool, i64)> = Vec::new();
-    for item in bag.iter().filter(|i| i.quantity > 0 && !i.locked) {
+    for item in bag
+        .iter()
+        .filter(|i| i.quantity > 0 && !i.locked && !i.lent)
+    {
         let Some(def) = item_defs::get(&item.item_def_id) else {
             continue;
         };
@@ -222,11 +225,13 @@ mod tests {
     }
 
     #[test]
-    fn plan_leaves_locked_items_alone() {
+    fn plan_leaves_locked_and_lent_items_alone() {
         let mut pouch = bag_item(1, "sunken_coin_pouch", 1);
         pouch.locked = true;
         let mut trout = bag_item(2, "raw_trout", 5);
         trout.locked = true;
-        assert_eq!(plan(&[pouch, trout]), Plan::default());
+        let mut boot = bag_item(3, "old_boot", 1);
+        boot.lent = true;
+        assert_eq!(plan(&[pouch, trout, boot]), Plan::default());
     }
 }
