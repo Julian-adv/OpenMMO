@@ -19,6 +19,7 @@ import {
   type PlayerState,
 } from '../utils/movementUtils'
 import { entityGroundY } from './entity-ground'
+import { dungeonManager } from './dungeonManager'
 import { FishingAnimationName, SitAnimationName } from '../types/animations'
 import { shortestWrappedDeltaX, wrapWorldX } from '../terrain/world-wrap'
 import type { TerrainHeightManager } from './terrainHeightManager'
@@ -238,11 +239,23 @@ class PlayerStateManager {
         return
       }
 
-      if (FROZEN_STATES.has(currentPlayer.state)) return
-
       const currentPos = currentPlayer.position
       const sprinting = this.targetSprinting.has(playerId)
       const other = otherPlayers.get(playerId)
+      if (FROZEN_STATES.has(currentPlayer.state)) {
+        const level = other?.floorLevel ?? 0
+        const y =
+          level < 0
+            ? dungeonManager.liftGroundAt(-level, currentPos.x, currentPos.z)
+            : null
+        if (y !== null && y !== currentPos.y)
+          this.players.set(playerId, {
+            ...currentPlayer,
+            position: { ...currentPos, y },
+          })
+        return
+      }
+
       const mount = other?.mount ?? null
       const floor = other?.floorLevel ?? 0
       const hasTorch = isTorchItemDefId(other?.gear.off_hand)

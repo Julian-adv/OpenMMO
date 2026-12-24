@@ -3,9 +3,9 @@ import { render } from 'svelte/server'
 import ConcurrentChart from './ConcurrentChart.svelte'
 
 describe('concurrent chart presentation', () => {
-  const sample = { timestamp: 125, accounts: 0, web_accounts: 0, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0,
+  const sample = { timestamp: 125, accounts: 0, web_accounts: 0, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0, ip_count: 0,
     peak_accounts: 42, peak_timestamp: 120, sample_count: 1 }
-  const current = { timestamp: 86400, accounts: 0, web_accounts: 0, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0 }
+  const current = { timestamp: 86400, accounts: 0, web_accounts: 0, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0, ip_count: 0 }
 
   it('shows minute observations and the period peak for the recent day', () => {
     const history = { from: 0, until: 86400, sample_interval_seconds: 60, current, samples: [sample] }
@@ -13,6 +13,13 @@ describe('concurrent chart presentation', () => {
     expect(body).toContain('접속 계정 수 그래프')
     expect(body).toContain('기간 최고 접속 42')
     expect(body).not.toContain('평균 합계')
+    expect(body).toContain('IP 수')
+  })
+
+  it('omits the IP line when no sample recorded IPs', () => {
+    const history = { from: 0, until: 86400, sample_interval_seconds: 60, current, samples: [{ ...sample, ip_count: null }] }
+    const { body } = render(ConcurrentChart, { props: { history, peak: 42 } })
+    expect(body).not.toContain('IP 수')
   })
 
   it('shows only averages without a peak reference on longer ranges', () => {

@@ -1091,14 +1091,13 @@ impl MonsterBrain {
         self.sync_elapsed_ms = 0.0;
         self.last_synced_state = self.state;
         self.pending_bend_sync = false;
-        // Derived here, not threaded in: every chase leg carries its live aim.
-        // Standing-cell legs end near the ring too, so the sync correction
-        // absorbs the cell-vs-ring difference.
         let chasing = if self.state == AiState::Chase {
-            self.target_player_id.map(|player_id| ChaseAim {
-                player_id,
-                stop_range: self.engage_stop_range(),
-            })
+            self.target_player_id
+                .zip(self.chase_stop_range())
+                .map(|(player_id, stop_range)| ChaseAim {
+                    player_id,
+                    stop_range,
+                })
         } else {
             None
         };

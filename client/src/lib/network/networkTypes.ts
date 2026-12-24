@@ -354,6 +354,9 @@ export type ClientMessage =
   | {
       PushDungeonCart: { entrance_id: string; depth: number; prop_id: number }
     }
+  | {
+      PullDungeonLift: { entrance_id: string; depth: number }
+    }
   | { DebugTeleport: { position: Position } }
   | { DebugDropItem: { item_def_id: string } }
   | { DebugSetTime: { hour: number; minute: number } }
@@ -848,6 +851,8 @@ export type MoveGoal = {
   y: number | null
   sprinting: boolean
   stop_at_entrance?: boolean
+  chase_monster_id?: string | null
+  stop_range?: number | null
 }
 export type MoveDirection = {
   request_id: number

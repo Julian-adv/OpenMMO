@@ -308,11 +308,16 @@ async fn fences_cannot_be_stolen_and_overdue_land_can_only_recover() {
     let (auth, path) = make_test_auth_with_path("fence_owner");
     let (character_id, _) = owner(&game, &auth, "Builder").await;
     claim(&game, &auth, "Builder").await;
-    owner(&game, &auth, "Visitor").await;
+    let (_, mut visitor_rx) = owner(&game, &auth, "Visitor").await;
     game.edit_fence(&pid("Builder"), EDGE, true, &auth, false)
         .await;
     game.edit_fence(&pid("Visitor"), EDGE, false, &auth, false)
         .await;
+    assert!(drain(&mut visitor_rx).iter().any(|m| matches!(
+        m,
+        ServerMessage::FenceEditResult { error: Some(error) }
+            if error == "You can only recover your own fences."
+    )));
     assert_eq!(quantity(&game, "Visitor").await, 100);
     assert!(blocked(&game));
     let db = rusqlite::Connection::open(path).unwrap();

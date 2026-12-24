@@ -219,8 +219,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
 
 - Go into a dungeon. The world state shows nearby entrances. Use info with topic
   "dungeons" for the full list. Name the dungeon and the floor you want with "depth" — 1 is the first
-  floor below ground — and you walk to the entrance and down the stairs on
-  your own, opening any doors in the way:
+  floor below ground — and you walk to the entrance and take the stairs or
+  lifts down on your own, opening any doors in the way:
   {"type": "move", "target": "Old Crypt", "depth": 1}
   Without a depth you walk to the entrance and stop outside:
   {"type": "move", "target": "Old Crypt"}
@@ -353,7 +353,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   the merchant is optional — without one you sell to the nearest merchant.
   Defaults to 1 unit; add "qty" for more, or "qty": "all" to sell every
   unit you have. Selling more than you actually own fails outright —
-  nothing is sold. Equipped gear must be taken off before selling:
+  nothing is sold. Locked items are skipped and the result says how many
+  stayed; if every copy is locked, nothing is sold. Equipped gear must be
+  taken off before selling:
   {"type": "sell", "item": "goblin_sword"}
   {"type": "sell", "item": "healing_potion", "target": "Rica", "qty": 5}
   {"type": "sell", "item": "healing_potion", "target": "Rica", "qty": "all"}"#,
@@ -375,8 +377,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   to shed weight for better loot), and anyone can pick it up afterwards.
   Defaults to 1 unit; add "qty" for more, or "qty": "all" to drop every
   unit you have. Dropping more than you actually own fails outright —
-  nothing is dropped. One drop makes at most 10 piles on the ground (a
-  stack is one pile, each non-stackable item is its own):
+  nothing is dropped. Locked items are skipped the same way. One drop
+  makes at most 10 piles on the ground (a stack is one pile, each
+  non-stackable item is its own):
   {"type": "drop", "target": "goblin_sword"}
   {"type": "drop", "target": "old_boot", "qty": 2}
   {"type": "drop", "target": "old_boot", "qty": "all"}"#,

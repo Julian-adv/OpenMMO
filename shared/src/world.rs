@@ -141,6 +141,40 @@ pub const PLAYER_MOVE_SPEED: f32 = 3.0;
 /// clients sending long forced moves must split them into shorter legs.
 pub const MAX_MOVE_TARGET_DISTANCE: f32 = 60.0;
 
+pub fn ray_circle_entry(
+    x: f32,
+    z: f32,
+    dx: f32,
+    dz: f32,
+    dist: f32,
+    center: &Position,
+    r: f32,
+) -> Option<f32> {
+    if dist <= 0.0 || r <= 0.0 {
+        return None;
+    }
+    let (ux, uz) = (dx / dist, dz / dist);
+    let cx = shortest_world_delta_x(x, center.x);
+    let cz = center.z - z;
+    let proj = cx * ux + cz * uz;
+    let perp_sq = cx * cx + cz * cz - proj * proj;
+    if r * r < perp_sq {
+        return None;
+    }
+    let d = proj - (r * r - perp_sq).sqrt();
+    (d >= 0.0 && d <= dist).then_some(d)
+}
+
+pub fn closing_speed_xz(from: &Position, vx: f32, vz: f32, toward: &Position) -> f32 {
+    let dx = shortest_world_delta_x(from.x, toward.x);
+    let dz = toward.z - from.z;
+    let dist = dx.hypot(dz);
+    if dist <= 1e-4 {
+        return 0.0;
+    }
+    ((vx * dx + vz * dz) / dist).max(0.0)
+}
+
 /// Axis-aligned rectangular zone where monsters must not spawn (e.g. towns).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

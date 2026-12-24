@@ -1,6 +1,7 @@
 use onlinerpg_shared::door::DoorId;
 use onlinerpg_shared::dungeon::{
-    cart_rail_run, cell_center, door_position, interior_doors, FloorLayout, PropKind,
+    cart_track_ref, cell_center, door_position, interior_doors, rail_tracks, FloorLayout,
+    LiftState, PropKind, StairShaft,
 };
 use onlinerpg_shared::interest::{Bounds, Space, SubjectArea};
 use onlinerpg_shared::{Position, ServerMessage};
@@ -33,7 +34,30 @@ fn prop_gone(id: &str, depth: u8, prop_id: u32) -> ServerMessage {
     }
 }
 
+fn lift_message(id: &str, depth: u8, state: LiftState, active: bool) -> ServerMessage {
+    ServerMessage::DungeonLift {
+        entrance_id: id.to_owned(),
+        depth,
+        state,
+        active,
+    }
+}
+
+/// Each lift with its upper floor.
+fn lifts(layouts: &[FloorLayout]) -> impl Iterator<Item = (u8, StairShaft)> + '_ {
+    layouts
+        .iter()
+        .filter_map(|l| Some((l.depth, l.down_shaft.filter(|s| s.lift)?)))
+}
+
 impl Interest {
+    pub(super) fn publish_lift(&mut self, id: &str, depth: u8, state: LiftState) {
+        let message = lift_message(id, depth, state, true);
+        self.update_snapshot(&format!("lift:{id}:{depth}"), message.clone(), |snapshot| {
+            *snapshot = vec![message]
+        });
+    }
+
     pub(super) fn reset_dungeon_props(
         &mut self,
         id: &str,
@@ -65,6 +89,12 @@ impl Interest {
 
     /// Drop the interior door and prop subjects of a maze being replaced.
     pub(super) fn remove_dungeon_floors(&mut self, id: &str, layouts: &[FloorLayout]) {
+        for (depth, _) in lifts(layouts) {
+            self.remove(
+                &format!("lift:{id}:{depth}"),
+                vec![lift_message(id, depth, LiftState::Upper, false)],
+            );
+        }
         for layout in layouts {
             let depth = layout.depth;
             for door in interior_doors(layout) {
@@ -109,7 +139,25 @@ impl Interest {
                 vec![state],
             );
         }
+        for (depth, shaft) in lifts(layouts) {
+            let key = format!("lift:{id}:{depth}");
+            if self.has_subject(&key) {
+                continue;
+            }
+            let state = lift_message(id, depth, LiftState::Upper, true);
+            let cell = shaft.lift_landing_cell();
+            self.publish(
+                key,
+                [depth, depth + 1]
+                    .map(|d| area(id, d, Bounds::Point(cell_center(entrance, d, cell))))
+                    .to_vec(),
+                vec![state.clone()],
+                vec![lift_message(id, depth, LiftState::Upper, false)],
+                vec![state],
+            );
+        }
         for layout in layouts {
+            let mut tracks = None;
             for (index, prop) in layout
                 .props
                 .iter()
@@ -131,20 +179,37 @@ impl Interest {
                     opened: false,
                     offset: 0,
                 };
-                // A cart is heard anywhere along the rail it slides on.
-                let run = (prop.kind == PropKind::MineRailCart)
-                    .then(|| cart_rail_run(layout, prop))
-                    .flatten();
-                let bounds = match run {
-                    Some(run) => Bounds::Segment(
-                        cell_center(entrance, depth, run.cell(run.start)),
-                        cell_center(entrance, depth, run.cell(run.end - 1)),
-                    ),
-                    None => Bounds::Point(cell_center(entrance, depth, (prop.x, prop.z))),
+                // A cart is heard anywhere along the connected track it slides on.
+                let areas = match (prop.kind == PropKind::MineRailCart)
+                    .then(|| {
+                        cart_track_ref(tracks.get_or_insert_with(|| rail_tracks(layout)), prop)
+                    })
+                    .flatten()
+                {
+                    Some(pos) => pos
+                        .track
+                        .legs
+                        .iter()
+                        .map(|leg| {
+                            area(
+                                id,
+                                depth,
+                                Bounds::Segment(
+                                    cell_center(entrance, depth, leg.run.cell(leg.run.start)),
+                                    cell_center(entrance, depth, leg.run.cell(leg.run.end - 1)),
+                                ),
+                            )
+                        })
+                        .collect(),
+                    None => vec![area(
+                        id,
+                        depth,
+                        Bounds::Point(cell_center(entrance, depth, (prop.x, prop.z))),
+                    )],
                 };
                 self.publish(
                     key,
-                    vec![area(id, depth, bounds)],
+                    areas,
                     vec![state.clone()],
                     vec![prop_gone(id, depth, prop_id)],
                     vec![state],

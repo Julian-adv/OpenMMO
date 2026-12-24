@@ -59,7 +59,8 @@ fn floor_maps_show_landmarks_and_reachable_coordinates() {
             let layout = &dungeon.layouts()[depth as usize - 1];
             orientations.insert(layout.up_shaft.reversed);
             let floor = dungeon.passability_floor(depth);
-            stand_at(&mut s, &dungeon, depth, layout.rooms[0].center());
+            let middle = layout.stand_cell(layout.rooms[0].center());
+            stand_at(&mut s, &dungeon, depth, middle);
 
             let line = s.format_dungeon_state().expect("underground state line");
             let where_ = format!("{} floor {depth}", dungeon.id);
@@ -72,15 +73,15 @@ fn floor_maps_show_landmarks_and_reachable_coordinates() {
             assert_eq!(labels.len(), layout.rooms.len(), "{where_}");
             let up = layout.up_shaft.exit_cell();
             let down = layout.down_shaft.map(|shaft| shaft.entry_cell());
+            let way =
+                |lift: bool, to: &str| format!("[{} {to}]", if lift { "lift" } else { "stairs" });
+            let up_tag = way(layout.up_shaft.lift, "up");
+            let down_tag = way(layout.down_shaft.is_some_and(|s| s.lift), "down");
             for (room, label) in layout.rooms.iter().zip(labels) {
                 let inside = |(x, z)| room.contains(x, z);
+                assert_eq!(label.contains(&up_tag), inside(up), "{where_}: {label}");
                 assert_eq!(
-                    label.contains("[stairs up]"),
-                    inside(up),
-                    "{where_}: {label}"
-                );
-                assert_eq!(
-                    label.contains("[stairs down]"),
+                    label.contains(&down_tag),
                     down.is_some_and(inside),
                     "{where_}: {label}"
                 );

@@ -250,7 +250,7 @@ fn blackvein_mine_has_twenty_five_floors_and_its_own_monsters() {
 const GOLDEN_OLD_CRYPT_HASH: u64 = 0x216b_8cee_51ff_2b67;
 const GOLDEN_THIEVES_DEN_HASH: u64 = 0x1d9e_c735_df9d_e607;
 const GOLDEN_SHADOW_GUILD_HASH: u64 = 0x2e1f_1554_a751_5c10;
-const GOLDEN_BLACKVEIN_MINE_HASH: u64 = 0x0b0a_1ba4_a26e_ae61;
+const GOLDEN_BLACKVEIN_MINE_HASH: u64 = 0xd9ed_6b08_9577_3c66;
 
 /// The client's wasm build checks the same fixture (`dungeonLayouts.test.ts`),
 /// so any draw that differs between wasm32 and native fails one side.
@@ -298,6 +298,14 @@ fn mine_floors_keep_their_shape_over_many_seeds() {
         }
         for f in &floors {
             let at = format!("seed {seed} depth {}", f.depth);
+            assert_eq!(f.up_shaft.lift, f.depth > 1, "{at}");
+            assert!(f.down_shaft.is_none_or(|s| s.lift), "{at}");
+            for (lift, _) in f.lifts() {
+                for (x, z) in lift.lift_ends().chain(lift.lift_lever_cell()) {
+                    assert!(f.is_carved(x, z) && !f.in_shaft(x, z), "{at}: lift side");
+                    assert!(!f.has_solid_prop(x, z), "{at}: prop at the lift");
+                }
+            }
             for (i, a) in f.rooms.iter().enumerate() {
                 for b in &f.rooms[i + 1..] {
                     assert!(
@@ -967,8 +975,13 @@ fn interior_doors_seal_corridor_mouths_until_opened() {
             let doors = interior_doors(layout);
             total += doors.len();
             let base = floor_passability_cells(layout);
-            let sealed =
-                floor_passability_cells_full(layout, &[], &closed_door_segs(layout, None), &[]);
+            let sealed = floor_passability_cells_full(
+                layout,
+                &[],
+                &closed_door_segs(layout, None),
+                &[],
+                FloorLifts::default(),
+            );
             let all_open: std::collections::HashSet<u32> =
                 doors.iter().map(|d| d.door_id).collect();
             let reopened = floor_passability_cells_full(
@@ -976,6 +989,7 @@ fn interior_doors_seal_corridor_mouths_until_opened() {
                 &[],
                 &closed_door_segs(layout, Some(&all_open)),
                 &[],
+                FloorLifts::default(),
             );
             assert_eq!(reopened, base, "seed {seed} depth {}", layout.depth);
 
@@ -1187,8 +1201,13 @@ fn walkable_drop_never_lands_on_a_stair_shaft() {
 
     for floors in &dungeon_sets {
         for layout in floors {
-            let cells =
-                floor_passability_cells_full(layout, &[], &closed_door_segs(layout, None), &[]);
+            let cells = floor_passability_cells_full(
+                layout,
+                &[],
+                &closed_door_segs(layout, None),
+                &[],
+                FloorLifts::default(),
+            );
             let shafts: Vec<(StairShaft, i32)> = std::iter::once((layout.up_shaft, SHAFT_LEN - 1))
                 .chain(layout.down_shaft.map(|d| (d, 0)))
                 .collect();
@@ -1315,7 +1334,8 @@ fn walkable_drop_does_not_cross_thin_wall_or_closed_door() {
         if closed_segs.is_empty() {
             continue;
         }
-        let closed_cells = floor_passability_cells_full(layout, &[], &closed_segs, &[]);
+        let closed_cells =
+            floor_passability_cells_full(layout, &[], &closed_segs, &[], FloorLifts::default());
         let open_cells = floor_passability_cells(layout);
         for q in closed_segs.as_chunks::<4>().0 {
             let (ax, az, _, bz) = (q[0], q[1], q[2], q[3]);
@@ -1620,6 +1640,7 @@ fn stair_landings_allow_side_and_diagonal_entry_in_every_direction() {
                 z: 20,
                 along_z,
                 reversed,
+                lift: false,
             };
             floors[0].up_shaft = StairShaft {
                 x: 10,
@@ -1930,6 +1951,94 @@ fn a_rail_cart_strikes_a_monster_on_its_spawn() {
 }
 
 #[test]
+fn rail_cart_rolls_around_corners_and_back() {
+    let floors = generate_dungeon_for("blackvein_mine");
+    let mut crossed_any = false;
+    for f in &floors {
+        let tracks = rail_tracks(f);
+        for (i, c) in f.props.iter().enumerate() {
+            if c.kind != PropKind::MineRailCart {
+                continue;
+            }
+            let Some(pos) = cart_track_ref(&tracks, c) else {
+                continue;
+            };
+            if pos.track.legs.len() < 2 {
+                continue;
+            }
+            let prop_id = i as u32;
+            let home_leg = pos.track.stops[pos.home_idx].leg_idx;
+            // Try pushing in both directions until the cart crosses into another leg.
+            for first_pusher_side in [-1, 1] {
+                let mut offset = 0;
+                let mut moved_other_leg = false;
+                for _ in 0..8 {
+                    let cur = current_spec(f, c, prop_id, &[(prop_id, offset)]);
+                    let cur_idx = pos.stop_index(offset).unwrap();
+                    let cur_leg = pos.track.stops[cur_idx].leg_idx;
+                    if cur_leg != home_leg {
+                        assert_ne!(cur.along_x(), c.along_x(), "orientation turns at corner");
+                        // Passability seals the cart's new cells and frees its original cells.
+                        let cells = floor_passability_cells_full(
+                            f,
+                            &[],
+                            &[],
+                            &[(prop_id, offset)],
+                            FloorLifts::default(),
+                        );
+                        for (x, z) in cur.cells() {
+                            assert_eq!(cells[(x + z * GRID) as usize] & EDGE_ALL, EDGE_ALL);
+                        }
+                        for (x, z) in c.cells() {
+                            assert_ne!(cells[(x + z * GRID) as usize] & EDGE_ALL, EDGE_ALL);
+                        }
+                        // Push back toward home_leg from the far end of the cart.
+                        let dir_back = if cur_idx > pos.home_idx { -1 } else { 1 };
+                        let back_world_dir = dir_back * pos.track.legs[cur_leg].forward_dir;
+                        let back_push = cart_push_target(
+                            f,
+                            prop_id,
+                            offset,
+                            -back_world_dir,
+                            &[],
+                            &[(prop_id, offset)],
+                            |_| false,
+                        )
+                        .expect("cart rolls back toward its corner");
+                        assert_ne!(back_push.to, offset);
+                        moved_other_leg = true;
+                        break;
+                    }
+                    let Some(push) = cart_push_target(
+                        f,
+                        prop_id,
+                        offset,
+                        first_pusher_side,
+                        &[],
+                        &[(prop_id, offset)],
+                        |_| false,
+                    ) else {
+                        break;
+                    };
+                    if push.to == offset {
+                        break;
+                    }
+                    offset = push.to;
+                }
+                if moved_other_leg {
+                    crossed_any = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        crossed_any,
+        "at least one Blackvein Mine cart rolls around a corner"
+    );
+}
+
+#[test]
 fn variants_redraw_the_floors_behind_the_same_entrance() {
     let mut usable = 0;
     for def in entrances() {
@@ -2151,5 +2260,89 @@ fn a_route_out_that_cannot_reach_the_goal_never_ends_deeper() {
                 result.waypoints
             );
         }
+    }
+}
+
+#[test]
+fn a_lift_opens_only_where_its_car_stands() {
+    let entrance = test_entrance();
+    let floors = generate_dungeon_for("blackvein_mine");
+    let lift = floors[0].down_shaft.unwrap();
+    let mut cache = PassabilityCache::new();
+    crate::dungeon::register_passability(&mut cache, "t", dungeon_passability(&entrance, &floors));
+    let states = [
+        (LiftState::Upper, [true, false]),
+        (LiftState::BoardingUpper, [true, false]),
+        (LiftState::DescendingUpper, [false, false]),
+        (LiftState::DescendingLower, [false, false]),
+        (LiftState::Lower, [false, true]),
+        (LiftState::BoardingLower, [false, true]),
+        (LiftState::AscendingLower, [false, false]),
+        (LiftState::AscendingUpper, [false, false]),
+    ];
+    for (state, open) in states {
+        for depth in [1, 2] {
+            let lifts = FloorLifts::at(depth, |d| if d == 1 { state } else { LiftState::Upper });
+            let cells = floor_cells(&floors, depth, &[], None, &[], lifts).unwrap();
+            set_floor_cells(&mut cache, "t", depth, cells);
+            let floor = passability_floor_for_depth(depth);
+            let blocked = |from: (i32, i32), to: (i32, i32)| {
+                let (a, b) = (
+                    cell_center(&entrance, depth, from),
+                    cell_center(&entrance, depth, to),
+                );
+                crate::pathfinding::is_movement_blocked(
+                    &cache,
+                    a.x,
+                    a.z,
+                    b.x,
+                    b.z,
+                    floor,
+                    Some(a.y),
+                )
+            };
+            let (car, front) = (lift.lift_boarding_cell(), lift.lift_landing_cell());
+            let open = open[depth as usize - 1];
+            assert_eq!(!blocked(front, car), open, "{state:?} depth {depth}");
+            assert_eq!(!blocked(car, front), open, "{state:?} depth {depth}");
+            let (far_front, far_car) = if lift.along_z {
+                ((lift.x, lift.z - 1), (lift.x, lift.z))
+            } else {
+                (
+                    (lift.x + LIFT_SIZE, lift.z),
+                    (lift.x + LIFT_SIZE - 1, lift.z),
+                )
+            };
+            assert_eq!(
+                !blocked(far_front, far_car),
+                open,
+                "{state:?} depth {depth}"
+            );
+            assert_eq!(
+                !blocked(far_car, far_front),
+                open,
+                "{state:?} depth {depth}"
+            );
+            assert!(blocked(lift.lift_lever_cell().unwrap(), car));
+            let inner = (car.0 + 1, car.1);
+            let aboard = state.gate(depth == 1) != LiftGate::Absent;
+            assert_eq!(!blocked(car, inner), aboard, "{state:?} depth {depth}");
+        }
+    }
+}
+
+#[test]
+fn a_lift_ride_ends_on_the_other_floor() {
+    for (from, to) in [
+        (LiftState::Upper, LiftState::Lower),
+        (LiftState::Lower, LiftState::Upper),
+    ] {
+        let mut state = from.pulled().unwrap();
+        for _ in 0..3 {
+            assert_eq!(state.pulled(), None);
+            state = state.advanced().unwrap();
+        }
+        assert_eq!(state, to);
+        assert_eq!(state.advanced(), None);
     }
 }

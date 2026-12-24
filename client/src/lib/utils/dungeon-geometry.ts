@@ -17,6 +17,9 @@ export { shaftStepCell } from './dungeon-geo-shaft'
 
 export type { DoorLeaf, InteriorDoor } from './dungeon-geo-doors'
 
+export { LEVER_LABEL_Y, poseDungeonLift } from './dungeon-geo-lift'
+export type { DungeonLift } from './dungeon-geo-lift'
+
 export { buildDungeonFloorGroup } from './dungeon-geo-floor'
 export type { WallRun, DungeonFloorGroup } from './dungeon-geo-floor'
 

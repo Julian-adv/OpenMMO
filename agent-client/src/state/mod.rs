@@ -1029,7 +1029,7 @@ impl SharedState {
 
     pub fn chase_monster_location(&self, monster_id: &str) -> Option<(Position, i8, bool)> {
         if let Some(m) = self.live_monster(monster_id) {
-            return Some((m.position, m.floor_level, true));
+            return Some((self.monster_reach_point(m), m.floor_level, true));
         }
         self.recent_monster(monster_id)
             .map(|(pos, floor)| (pos, floor, false))

@@ -1,4 +1,5 @@
 use super::*;
+use onlinerpg_shared::dungeon::{floor_world_y, world_to_cell, LiftState};
 
 /// Mine variants retain their Bastion counterparts' combat stats.
 #[tokio::test]
@@ -294,4 +295,153 @@ async fn rail_carts_roll_into_bodies_until_sunset() {
     }
     let now = game_state.monsters.read().await[&monster.id].position;
     assert!(now.dist_xz_sq(&at(-1)) < start, "it comes for the pusher");
+}
+
+struct LiftScene {
+    game_state: GameState,
+    origin: Position,
+    lift: onlinerpg_shared::dungeon::StairShaft,
+}
+
+impl LiftScene {
+    async fn new(name: &str) -> Self {
+        let game_state = make_test_game_state(name);
+        let origin = game_state
+            .dungeon_defs
+            .get("blackvein_mine")
+            .unwrap()
+            .position();
+        game_state.ensure_dungeon_runtime("blackvein_mine").await;
+        let layouts = game_state.dungeons.read().await["blackvein_mine"]
+            .layouts
+            .clone();
+        onlinerpg_shared::dungeon::register_passability(
+            &mut game_state.passability_write(),
+            "blackvein_mine",
+            onlinerpg_shared::dungeon::dungeon_passability(&origin, &layouts),
+        );
+        let lift = layouts[0].down_shaft.unwrap();
+        Self {
+            game_state,
+            origin,
+            lift,
+        }
+    }
+
+    async fn stand(&self, name: &str, depth: u8, cell: (i32, i32)) -> PlayerId {
+        let at = cell_center(&self.origin, depth, cell);
+        let mut player = make_player(name, at.x, at.z);
+        player.position = at;
+        player.floor_level = -(depth as i8);
+        let id = player.id;
+        self.game_state.add_player(player).await;
+        id
+    }
+
+    async fn pull(&self, id: &PlayerId) {
+        self.game_state
+            .pull_dungeon_lift(id, "blackvein_mine", 1)
+            .await;
+    }
+
+    async fn state(&self) -> LiftState {
+        self.game_state.dungeons.read().await["blackvein_mine"].lift(1)
+    }
+
+    async fn wait_for(&self, state: LiftState) {
+        for _ in 0..200 {
+            if self.state().await == state {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("lift never reached {state:?}");
+    }
+
+    async fn pose(&self, id: &PlayerId) -> (i8, f32) {
+        let p = self.game_state.players.read().await[id].clone();
+        (p.floor_level, p.position.y)
+    }
+}
+
+/// The car takes everyone on it, leaves bystanders, and puts monsters off.
+#[tokio::test]
+async fn a_lift_carries_its_riders_down_and_back() {
+    let scene = LiftScene::new("mine_lift_ride").await;
+    let (x, z) = scene.lift.lift_boarding_cell();
+    let puller = scene.stand("Puller", 1, (x, z)).await;
+    let friend = scene.stand("Friend", 1, (x + 2, z - 2)).await;
+    let bystander = scene
+        .stand("Bystander", 1, scene.lift.lift_landing_cell())
+        .await;
+    let monster = scene
+        .game_state
+        .spawn_monster(
+            "mine_remnant".to_string(),
+            cell_center(&scene.origin, 1, (x + 1, z - 1)),
+            0.0,
+            -1,
+            crate::types::MonsterLifecycle::DungeonSlot,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+
+    scene.pull(&puller).await;
+    assert_eq!(scene.state().await, LiftState::BoardingUpper);
+    scene.pull(&friend).await;
+    scene.wait_for(LiftState::DescendingUpper).await;
+    let at = scene.game_state.monsters.read().await[monster.id.as_str()].position;
+    let (mx, mz) = world_to_cell(&scene.origin, at.x, at.z);
+    assert!(!scene.lift.contains(mx, mz), "monster stayed on the car");
+    assert_eq!(scene.pose(&puller).await.0, -1);
+
+    scene.wait_for(LiftState::Lower).await;
+    let below = floor_world_y(scene.origin.y, 2);
+    assert_eq!(scene.pose(&puller).await, (-2, below));
+    assert_eq!(scene.pose(&friend).await, (-2, below));
+    assert_eq!(scene.pose(&bystander).await.0, -1);
+
+    // Called back from above, it brings its riders along.
+    scene.pull(&bystander).await;
+    scene.wait_for(LiftState::Upper).await;
+    assert_eq!(
+        scene.pose(&puller).await,
+        (-1, floor_world_y(scene.origin.y, 1))
+    );
+}
+
+#[tokio::test]
+async fn a_lift_lever_needs_someone_beside_it_on_its_floors() {
+    let scene = LiftScene::new("mine_lift_reach").await;
+    let (x, z) = scene.lift.lift_landing_cell();
+    let far = scene.stand("Far", 1, (x + 5, z + 5)).await;
+    let deep = scene.stand("Deep", 3, (x, z)).await;
+    scene.pull(&far).await;
+    scene.pull(&deep).await;
+    assert_eq!(scene.state().await, LiftState::Upper);
+}
+
+/// A saved spot on a car that has since left is put beside the lift.
+#[tokio::test]
+async fn a_relog_on_an_absent_lift_lands_beside_it() {
+    let scene = LiftScene::new("mine_lift_relog").await;
+    let at = cell_center(&scene.origin, 2, scene.lift.lift_boarding_cell());
+    let mut player = make_player("Relog", at.x, at.z);
+    player.position = at;
+    player.floor_level = -2;
+    let epoch = scene.game_state.dungeon_save_epoch().await;
+    assert!(
+        scene
+            .game_state
+            .rehydrate_dungeon_player(&mut player, Some(epoch))
+            .await
+    );
+    assert_eq!(player.floor_level, -2);
+    assert_eq!(
+        player.position,
+        cell_center(&scene.origin, 2, scene.lift.lift_landing_cell())
+    );
 }

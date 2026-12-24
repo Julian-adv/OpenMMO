@@ -113,7 +113,8 @@ impl InviteBlock {
 /// SQL predicate: character `param` may use estate `e` — their account owns
 /// it, or (with `family_bits`) it is attached to their family and their rank
 /// holds one of the bits. `None` keeps the estate to its own account. Both
-/// arms compare against a constant, so each keeps its index.
+/// arms compare against a constant, so each keeps its index. May be NULL
+/// instead of false; COALESCE it when selecting it as a value.
 pub(super) fn estate_access_sql(param: &str, family_bits: Option<u32>) -> String {
     let account = format!("e.account_name=(SELECT account_name FROM characters WHERE id={param})");
     match family_bits {

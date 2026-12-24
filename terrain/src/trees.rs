@@ -1,6 +1,10 @@
 use std::io;
 
-use crate::{coords, io::TerrainIO};
+use crate::{
+    coords,
+    io::TerrainIO,
+    tile_cache::{TileCache, TILE_CACHE_CAPACITY},
+};
 use onlinerpg_shared::tree_format::{
     TREE_V1_BYTES_PER_INSTANCE, TREE_V1_HEADER_BYTES, TREE_V1_MAGIC,
 };
@@ -32,46 +36,16 @@ fn read_u32_le(data: &[u8], offset: usize) -> io::Result<u32> {
     Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
 }
 
-fn should_remove_tree(
-    tile_x: i32,
-    tile_z: i32,
-    instance: &[u8],
-    exclusion_rects: &[TreeExclusionRect],
-) -> io::Result<bool> {
-    let local_x = u16::from_le_bytes(
-        instance[0..2]
-            .try_into()
-            .map_err(|_| invalid_tree_data("tree instance is truncated"))?,
-    ) as f32
-        * TILE_SIZE
-        / 65535.0;
-    let local_z = u16::from_le_bytes(
-        instance[2..4]
-            .try_into()
-            .map_err(|_| invalid_tree_data("tree instance is truncated"))?,
-    ) as f32
-        * TILE_SIZE
-        / 65535.0;
-    let world_x = tile_min_world(tile_x) + local_x;
-    let world_z = tile_min_world(tile_z) + local_z;
-
-    Ok(exclusion_rects.iter().any(|[min_x, min_z, max_x, max_z]| {
-        world_x >= *min_x && world_x <= *max_x && world_z >= *min_z && world_z <= *max_z
-    }))
+fn local_tree_position(instance: &[u8]) -> (f32, f32) {
+    let x = u16::from_le_bytes([instance[0], instance[1]]);
+    let z = u16::from_le_bytes([instance[2], instance[3]]);
+    (
+        x as f32 * TILE_SIZE / 65535.0,
+        z as f32 * TILE_SIZE / 65535.0,
+    )
 }
 
-/// Filter V1 tree placement data by world-space exclusion rectangles.
-///
-/// Returns `Ok(None)` when no tree instances were removed.
-pub fn filter_tree_v1_bytes_in_rects(
-    tile_x: i32,
-    tile_z: i32,
-    data: &[u8],
-    exclusion_rects: &[TreeExclusionRect],
-) -> io::Result<Option<(Vec<u8>, usize)>> {
-    if exclusion_rects.is_empty() {
-        return Ok(None);
-    }
+fn tree_counts(data: &[u8]) -> io::Result<[usize; 2]> {
     if data.len() < TREE_V1_HEADER_BYTES {
         return Err(invalid_tree_data("tree data header is truncated"));
     }
@@ -96,6 +70,92 @@ pub fn filter_tree_v1_bytes_in_rects(
         )));
     }
 
+    Ok(original_counts)
+}
+
+pub struct TreeSampler {
+    cache: TileCache<Vec<(f32, f32)>>,
+    revision: tokio::sync::RwLock<u64>,
+}
+
+impl Default for TreeSampler {
+    fn default() -> Self {
+        Self {
+            cache: TileCache::new(TILE_CACHE_CAPACITY),
+            revision: Default::default(),
+        }
+    }
+}
+
+impl TreeSampler {
+    pub async fn nearest_sq(&self, io: &TerrainIO, x: f32, z: f32) -> io::Result<f32> {
+        let tx = coords::world_to_tile(x);
+        let tz = coords::world_to_tile(z);
+        let key = (coords::wrap_tile_x(tx), tz);
+        let x = x - tile_min_world(tx);
+        let z = z - tile_min_world(tz);
+        loop {
+            if let Some(trees) = self.cache.read().await.get(&key) {
+                return Ok(trees
+                    .iter()
+                    .map(|(u, v)| (x - u).powi(2) + (z - v).powi(2))
+                    .fold(f32::INFINITY, f32::min));
+            }
+            let before = *self.revision.read().await;
+            let trees = if let Some(data) = io.read_trees(key.0, key.1).await? {
+                tree_counts(&data)?;
+                data[TREE_V1_HEADER_BYTES..]
+                    .chunks_exact(TREE_V1_BYTES_PER_INSTANCE)
+                    .map(local_tree_position)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let revision = self.revision.read().await;
+            if *revision == before {
+                self.cache.insert_if_absent(key, trees).await;
+            }
+        }
+    }
+
+    pub async fn invalidate_tile(&self, x: i32, z: i32) {
+        let mut revision = self.revision.write().await;
+        *revision += 1;
+        self.cache.remove(&(coords::wrap_tile_x(x), z)).await;
+    }
+
+    pub async fn sweep_stale_tiles(&self) -> usize {
+        self.cache.sweep_stale().await
+    }
+}
+
+fn should_remove_tree(
+    tile_x: i32,
+    tile_z: i32,
+    instance: &[u8],
+    exclusion_rects: &[TreeExclusionRect],
+) -> bool {
+    let (u, v) = local_tree_position(instance);
+    let world_x = tile_min_world(tile_x) + u;
+    let world_z = tile_min_world(tile_z) + v;
+    exclusion_rects.iter().any(|[min_x, min_z, max_x, max_z]| {
+        world_x >= *min_x && world_x <= *max_x && world_z >= *min_z && world_z <= *max_z
+    })
+}
+
+/// Filter V1 tree placement data by world-space exclusion rectangles.
+///
+/// Returns `Ok(None)` when no tree instances were removed.
+pub fn filter_tree_v1_bytes_in_rects(
+    tile_x: i32,
+    tile_z: i32,
+    data: &[u8],
+    exclusion_rects: &[TreeExclusionRect],
+) -> io::Result<Option<(Vec<u8>, usize)>> {
+    if exclusion_rects.is_empty() {
+        return Ok(None);
+    }
+    let original_counts = tree_counts(data)?;
     let mut out = Vec::with_capacity(data.len());
     out.extend_from_slice(&TREE_V1_MAGIC.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
@@ -108,7 +168,7 @@ pub fn filter_tree_v1_bytes_in_rects(
         for _ in 0..original_counts[tree_type] {
             let instance = &data[offset..offset + TREE_V1_BYTES_PER_INSTANCE];
             offset += TREE_V1_BYTES_PER_INSTANCE;
-            if should_remove_tree(tile_x, tile_z, instance, exclusion_rects)? {
+            if should_remove_tree(tile_x, tile_z, instance, exclusion_rects) {
                 removed += 1;
                 continue;
             }

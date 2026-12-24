@@ -154,6 +154,7 @@ pub(super) fn try_generate_floor(
         corridors,
         end_room,
         down_along_z,
+        lift_down: false,
         extra_spawns: 0,
         max_mouths: Some(max_mouths),
         pillars,

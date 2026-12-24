@@ -233,20 +233,19 @@ async fn a_swing_is_judged_on_the_brain_not_the_synced_registry() {
         .add_player(make_player("swinger", 0.0, 0.0))
         .await;
     let mut rx = game_state.register_direct_channel(&player_id).await;
-    let goblin = spawn_goblin(&game_state, 4.2).await;
+    let goblin = spawn_goblin(&game_state, 3.8).await;
 
-    // Melee reach is 2m + 1m tolerance: wait for a tick that leaves the brain
+    // Melee reach is 2m + 0.5m slack: wait for a tick that leaves the brain
     // inside it while the registry still holds a pose outside it.
     let mut staggered = false;
     for _ in 0..10 {
         game_state.tick_monster_ai_by(200.0).await;
-        let brain_x = game_state
+        let brain_pos = game_state
             .brain_position_now(&goblin)
             .await
-            .expect("the goblin has a brain")
-            .x;
+            .expect("the goblin has a brain");
         let registry_x = monster_x(&game_state, &goblin).await;
-        if brain_x <= 2.9 && registry_x > 3.0 {
+        if brain_pos.x.hypot(brain_pos.z) <= 2.45 && registry_x > 2.6 {
             staggered = true;
             break;
         }
@@ -922,5 +921,130 @@ async fn medusas_gaze_strikes_those_in_sight_in_the_fan() {
     assert!(game_state.is_petrified(&pid("open")).await);
     for spared in ["hidden", "side", "far"] {
         assert!(!game_state.is_petrified(&pid(spared)).await, "{spared}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn mine_monsters_head_on_combat_never_overlaps() {
+    use crate::game_state::goal_movement::MoveGoal;
+    use onlinerpg_shared::monster_ai::AiState;
+    use onlinerpg_shared::occupancy::BODY_RADIUS_M;
+    use std::time::Duration;
+
+    let mine_types = [
+        "mine_remnant",
+        "mine_crystal",
+        "mine_twisted",
+        "mine_veinfused",
+        "mine_predator",
+        "mine_foreman",
+    ];
+    for monster_type in mine_types {
+        for phase_ms in [0u64, 40, 80, 120, 160] {
+            let game =
+                make_flat_world_game_state(&format!("mine_head_on_{monster_type}_{phase_ms}"));
+            let mut player = make_player("miner", 0.5, 0.5);
+            player.position.y = 5.0;
+            player.health = 5000;
+            player.max_health = 5000;
+            let pid = player.id;
+            game.add_player(player).await;
+            let mut rx = game.register_direct_channel(&pid).await;
+
+            let monster = game
+                .spawn_monster(
+                    monster_type.to_string(),
+                    Position {
+                        x: 12.5,
+                        y: 5.0,
+                        z: 0.5,
+                    },
+                    0.0,
+                    0,
+                    MonsterLifecycle::Ambient,
+                    None,
+                    true,
+                )
+                .await
+                .expect("mine monster spawns");
+            let mid = monster.id;
+            let monster_radius = game.monster_defs.standing_radius(monster_type);
+            let min_clearance = BODY_RADIUS_M + monster_radius;
+
+            // Wake past reaction_ms by provoking with a miss from afar.
+            game.tick_monster_ai_by(200.0).await;
+            game.brain_hit(&mid, &pid, false, 0).await;
+
+            let goal = MoveGoal {
+                request_id: 1,
+                x: 12.5,
+                z: 0.5,
+                sprinting: true,
+                chase_monster_id: Some(mid.clone()),
+                stop_range: Some(1.75),
+                ..MoveGoal::default()
+            };
+            game.request_move_goal_to(pid, goal, None).await;
+            loop {
+                match rx.recv().await.expect("open direct channel") {
+                    ServerMessage::PlayerMovePath { .. } => break,
+                    ServerMessage::PlayerMoveProgress { status, .. }
+                        if status != onlinerpg_shared::messages::MoveStatus::Searching =>
+                    {
+                        panic!(
+                            "{monster_type} phase={phase_ms}: unexpected move status {status:?}"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut next_player_tick = phase_ms;
+            let mut next_ai_tick = 0u64;
+            let mut now_ms = 0u64;
+            let mut engaged = false;
+            for _ in 0..80 {
+                let target_ms = next_player_tick.min(next_ai_tick);
+                let step = target_ms.saturating_sub(now_ms);
+                if step > 0 {
+                    tokio::time::advance(Duration::from_millis(step)).await;
+                    now_ms = target_ms;
+                }
+                if now_ms == next_player_tick {
+                    game.tick_player_movement(0.2).await;
+                    next_player_tick += 200;
+                }
+                if now_ms == next_ai_tick {
+                    game.tick_monster_ai_by(200.0).await;
+                    next_ai_tick += 200;
+                }
+                if game.brain_state(&mid).await == Some(AiState::Attack) {
+                    // Let one more settle tick run for the player.
+                    tokio::time::advance(Duration::from_millis(200)).await;
+                    game.tick_player_movement(0.2).await;
+                    engaged = true;
+                    break;
+                }
+            }
+            assert!(
+                engaged,
+                "{monster_type} phase={phase_ms}: never reached Attack"
+            );
+            let p_pos = game.players.read().await[&pid].position;
+            let m_pos = game.monsters.read().await[&mid].position;
+            let gap = p_pos.dist_xz_sq(&m_pos).sqrt();
+            assert!(
+                p_pos.x > 0.6,
+                "{monster_type} phase={phase_ms}: player never moved! p={p_pos:?}"
+            );
+            assert!(
+                m_pos.x > p_pos.x,
+                "{monster_type} phase={phase_ms}: passed through! p={p_pos:?} m={m_pos:?}"
+            );
+            assert!(
+                gap >= min_clearance,
+                "{monster_type} phase={phase_ms}: overlapped! gap={gap:.3} < clearance={min_clearance:.3} p={p_pos:?} m={m_pos:?}"
+            );
+        }
     }
 }

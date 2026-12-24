@@ -155,6 +155,8 @@ pub(in crate::driver) fn action_to_command(
                 sprinting: false,
                 stop_at_entrance: false,
                 client_position: None,
+                chase_monster_id: None,
+                stop_range: None,
             })
         }
         AgentAction::Respawn { at } => match at.as_deref() {

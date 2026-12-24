@@ -7,8 +7,8 @@ use std::time::Duration;
 use onlinerpg_shared::door::DoorId;
 use onlinerpg_shared::dungeon::{
     cell_center, dungeon_origin, floor_world_y, generate_dungeon_variant, interior_doors,
-    key_depth_for, locked_depths, locked_door_ids, world_to_cell, FloorLayout, PropKind, PropSpec,
-    ENTRANCE_DOOR_ID, GRID,
+    key_depth_for, locked_depths, locked_door_ids, world_to_cell, FloorLayout, LiftState, PropKind,
+    PropSpec, ENTRANCE_DOOR_ID, GRID,
 };
 use onlinerpg_shared::inventory::GroundItem;
 use onlinerpg_shared::{wrap_world_x, Position, ServerMessage};
@@ -56,7 +56,7 @@ pub(super) struct DungeonResetState {
 
 /// How close a player must stand to a prop to break (barrel/crate) or open
 /// (chest, the treasure chest included) it.
-const PROP_INTERACT_RANGE: f32 = 2.5;
+pub(super) const PROP_INTERACT_RANGE: f32 = 2.5;
 /// How close a player must stand to a doorway to work it; the client gates the
 /// click at 2m from the leaf it hit. `toggle_dungeon_door` adds half the
 /// opening on top, the reach of a leaf standing open.
@@ -127,6 +127,10 @@ pub(super) struct DungeonRuntime {
     /// Rail carts pushed off their spot per depth: prop id → cells moved
     /// along the rail. Same lifetime as `broken_props`; sunset puts them back.
     pub cart_offsets: HashMap<u8, HashMap<u32, i32>>,
+    /// Lifts off their upper floor, keyed by it.
+    pub lifts: HashMap<u8, LiftState>,
+    /// Counts redraws, so a ride outlived by one stops.
+    pub lift_generation: u64,
     /// Key-gated door ids per floor (index = depth - 1); empty on unlocked floors.
     pub locked_doors: Vec<Vec<u32>>,
     /// Which opening each open locked door is on, so the timed close can
@@ -145,9 +149,15 @@ impl DungeonRuntime {
             opened_props: HashMap::new(),
             open_doors: HashMap::new(),
             cart_offsets: HashMap::new(),
+            lifts: HashMap::new(),
+            lift_generation: 0,
             locked_door_opens: HashMap::new(),
             locked_door_generation: 0,
         }
+    }
+
+    pub(super) fn lift(&self, depth: u8) -> LiftState {
+        self.lifts.get(&depth).copied().unwrap_or_default()
     }
 
     /// Floor `depth`'s broken props and pushed carts, as `floor_cells` and
@@ -187,6 +197,7 @@ impl DungeonRuntime {
         let mut old = std::mem::replace(self, Self::new(layouts));
         self.open_doors.extend(old.open_doors.remove_entry(&0));
         self.locked_door_generation = old.locked_door_generation;
+        self.lift_generation = old.lift_generation + 1;
         old.layouts
     }
 }
@@ -1971,7 +1982,21 @@ impl GameState {
             onlinerpg_shared::dungeon::passability_floor_for_level(player.floor_level),
             None,
         );
-        if sealed {
+        // The lift left, or the restart sent it back up.
+        let beside_lift = if sealed {
+            let dungeons = self.dungeons.read().await;
+            let origin = entrance.position();
+            let (x, z) = world_to_cell(&origin, player.position.x, player.position.z);
+            dungeons
+                .get(&entrance.id)
+                .and_then(|d| d.layouts[depth - 1].lift_at(x, z))
+                .map(|lift| cell_center(&origin, depth as u8, lift.lift_landing_cell()))
+        } else {
+            None
+        };
+        if let Some(landing) = beside_lift {
+            player.position = landing;
+        } else if sealed {
             info!(
                 player = %player.name,
                 dungeon = %entrance.id,

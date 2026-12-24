@@ -19,6 +19,7 @@ struct MapLabel {
     z: f32,
 }
 
+#[derive(Clone, Copy)]
 struct Anchor {
     x: f32,
     z: f32,
@@ -40,13 +41,26 @@ fn anchor(x: f32, z: f32, kind: &str) -> Option<Anchor> {
     ring(kind).map(|(inner, outer)| Anchor { x, z, inner, outer })
 }
 
-static ANCHORS: LazyLock<Vec<Anchor>> = LazyLock::new(|| {
+static SETTLEMENTS: LazyLock<Vec<Anchor>> = LazyLock::new(|| {
     let labels: std::collections::HashMap<String, MapLabel> =
         serde_json::from_str(include_str!("../../data/map_labels.json"))
             .expect("data/map_labels.json");
     labels
         .values()
         .filter_map(|l| anchor(l.x, l.z, &l.kind))
+        .collect()
+});
+
+pub(crate) fn near_settlement(x: f32, z: f32, radius: f32) -> bool {
+    SETTLEMENTS
+        .iter()
+        .any(|a| shortest_world_delta_x(a.x, x).powi(2) + (a.z - z).powi(2) < radius * radius)
+}
+
+static ANCHORS: LazyLock<Vec<Anchor>> = LazyLock::new(|| {
+    SETTLEMENTS
+        .iter()
+        .copied()
         .chain(
             entrances()
                 .iter()

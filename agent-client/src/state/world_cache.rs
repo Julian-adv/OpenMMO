@@ -1,5 +1,6 @@
 use super::*;
 use onlinerpg_shared::door::DoorId;
+use onlinerpg_shared::dungeon::{FloorLifts, LiftState};
 use onlinerpg_shared::estate_storage::EstateChest;
 
 #[derive(Debug, Clone)]
@@ -22,6 +23,8 @@ pub struct WorldCache {
     dungeon_broken_props: HashMap<(String, u8), Vec<u32>>,
     /// Pushed rail carts: prop id → cells along the rail.
     dungeon_cart_offsets: HashMap<(String, u8), HashMap<u32, i32>>,
+    /// Lifts off their upper floor, keyed by it.
+    dungeon_lifts: HashMap<(String, u8), LiftState>,
     /// Opened chests stay solid but are no longer offered for looting.
     dungeon_opened_props: HashMap<(String, u8), HashSet<u32>>,
     house_views: HashMap<PlayerId, HashSet<String>>,
@@ -88,6 +91,7 @@ impl WorldCache {
         self.dungeon_doors.clear();
         self.dungeon_broken_props.clear();
         self.dungeon_cart_offsets.clear();
+        self.dungeon_lifts.clear();
         self.dungeon_opened_props.clear();
         for dungeon in &self.dungeons {
             self.passability_cache
@@ -246,6 +250,24 @@ impl WorldCache {
             self.rebuild_dungeon_floor(id, depth);
         }
     }
+
+    pub fn set_dungeon_lift(&mut self, id: &str, depth: u8, state: LiftState) {
+        let was = self
+            .dungeon_lifts
+            .insert((id.to_owned(), depth), state)
+            .unwrap_or_default();
+        for floor in was.changed_floors(state, depth) {
+            self.rebuild_dungeon_floor(id, floor);
+        }
+    }
+
+    pub fn dungeon_lift(&self, id: &str, depth: u8) -> LiftState {
+        self.dungeon_lifts
+            .get(&(id.to_owned(), depth))
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn new() -> Self {
         Self {
             collision_revision: 0,
@@ -255,6 +277,7 @@ impl WorldCache {
             dungeon_doors: HashMap::new(),
             dungeon_broken_props: HashMap::new(),
             dungeon_cart_offsets: HashMap::new(),
+            dungeon_lifts: HashMap::new(),
             dungeon_opened_props: HashMap::new(),
             house_views: HashMap::new(),
             house_revisions: HashMap::new(),
@@ -286,8 +309,11 @@ impl WorldCache {
     /// paths the entrance walls the server already collides against.
     pub fn register_dungeons(&mut self) {
         for dungeon in crate::dungeon::build_all() {
-            self.passability_cache
-                .insert(dungeon_cache_key(&dungeon.id), dungeon.passability());
+            onlinerpg_shared::dungeon::register_passability(
+                &mut self.passability_cache,
+                &dungeon.id,
+                dungeon.passability(),
+            );
             self.dungeons.push(Arc::new(dungeon));
         }
     }
@@ -312,6 +338,7 @@ impl WorldCache {
                 .retain(|(d, depth), _| *d != id || *depth == 0);
             self.dungeon_broken_props.retain(|(d, _), _| *d != id);
             self.dungeon_cart_offsets.retain(|(d, _), _| *d != id);
+            self.dungeon_lifts.retain(|(d, _), _| *d != id);
             self.dungeon_opened_props.retain(|(d, _), _| *d != id);
             self.collision_revision = self.collision_revision.wrapping_add(1);
         }
@@ -449,6 +476,7 @@ impl WorldCache {
             broken,
             Some(open),
             &carts,
+            FloorLifts::at(depth, |d| self.dungeon_lift(id, d)),
         )
     }
 

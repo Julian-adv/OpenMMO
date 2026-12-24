@@ -120,6 +120,7 @@ export interface AccountSample extends TimestampSample {
 export interface Sample extends AccountSample, ConnectionCounts {}
 
 export interface HistorySample extends Sample {
+  ip_count: number | null
   peak_accounts: number
   peak_timestamp: number
   sample_count: number
@@ -133,7 +134,7 @@ export interface ChartHistory<T extends TimestampSample = AccountSample> {
 }
 
 export interface ConcurrentHistory extends ChartHistory<HistorySample> {
-  current: Sample
+  current: Sample & { ip_count: number }
 }
 
 export interface UniqueSample extends AccountSample {
@@ -249,9 +250,11 @@ export function parseHistory(value: unknown, hours: Hours): ConcurrentHistory {
   if (!Number.isSafeInteger(data.from) || !Number.isSafeInteger(data.until) ||
     data.until - data.from !== hours * 3600 || data.sample_interval_seconds !== interval ||
     !isSample(data.current) || data.current.timestamp !== data.until ||
+    !Number.isSafeInteger(data.current.ip_count) || data.current.ip_count < 0 || data.current.ip_count > data.current.accounts ||
     !Array.isArray(data.samples) || data.samples.length > maxPoints ||
     !data.samples.every((sample, index) => sample && Number.isSafeInteger(sample.timestamp) &&
       Number.isFinite(sample.accounts) && sample.accounts >= 0 && hasValidCounts(sample, false) &&
+      (sample.ip_count === null || Number.isFinite(sample.ip_count) && sample.ip_count >= 0) &&
       Number.isSafeInteger(sample.peak_accounts) && sample.peak_accounts >= sample.accounts &&
       Number.isSafeInteger(sample.peak_timestamp) && sample.peak_timestamp >= Math.max(data.from, Math.floor(sample.timestamp / interval) * interval) &&
       sample.peak_timestamp < (Math.floor(sample.timestamp / interval) + 1) * interval && sample.peak_timestamp <= data.until &&

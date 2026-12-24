@@ -84,16 +84,16 @@ fn compute_slope(heights: &[f32], cx: usize, cz: usize) -> f32 {
 /// The JS implementation returns an f64 in [0, 1), and downstream comparisons
 /// (`rand() < 0.08` etc.) are all performed in f64. We mirror that here so
 /// tree/grass placements are deterministic against the same tile seeds.
-struct Rng {
+pub struct Rng {
     s: u32,
 }
 
 impl Rng {
-    fn new(seed_i32: i32) -> Self {
+    pub fn new(seed_i32: i32) -> Self {
         Self { s: seed_i32 as u32 }
     }
 
-    fn next_f64(&mut self) -> f64 {
+    pub fn next_f64(&mut self) -> f64 {
         self.s = self.s.wrapping_add(0x6d2b_79f5);
         let mut t = (self.s ^ (self.s >> 15)).wrapping_mul(1 | self.s);
         t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
@@ -112,7 +112,7 @@ fn tile_seed_trees(tx: i32, tz: i32) -> i32 {
 /// `grass-data.ts`. These factors overflow i32 for |tile| ≳ 30, but JS's
 /// `a * b | 0` truncates to the low 32 bits, which is exactly what
 /// `wrapping_mul` gives us.
-fn tile_seed_grass(tx: i32, tz: i32) -> i32 {
+pub fn tile_seed_grass(tx: i32, tz: i32) -> i32 {
     tx.wrapping_mul(73_856_093) ^ tz.wrapping_mul(19_349_663)
 }
 
@@ -122,8 +122,8 @@ fn tile_seed_grass(tx: i32, tz: i32) -> i32 {
 
 const SHORT_GRASS_R_MIN: u8 = 230;
 const SHORT_GRASS_R_MAX: u8 = 239;
-const TALL_GRASS_R_MIN: u8 = 240;
-const TALL_GRASS_R_MAX: u8 = 249;
+pub const TALL_GRASS_R_MIN: u8 = 240;
+pub const TALL_GRASS_R_MAX: u8 = 249;
 
 /// Inverse of `short_grass_veg` / `tall_grass_veg` in the splat baker:
 /// returns the 0..=9 density encoded in `r_val`. Caller is responsible for

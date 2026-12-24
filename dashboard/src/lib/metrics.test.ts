@@ -115,7 +115,7 @@ describe('hourly gold history', () => {
 })
 
 describe('concurrent account history', () => {
-  const webCount = (accounts: number) => ({ accounts, web_accounts: accounts, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0 })
+  const webCount = (accounts: number) => ({ accounts, ip_count: Math.min(accounts, 1), web_accounts: accounts, agent_accounts: 0, mcp_accounts: 0, other_accounts: 0 })
   const samples = [
     { timestamp: 60, accounts: 0 },
     { timestamp: 120, accounts: 4 },
@@ -214,17 +214,17 @@ describe('concurrent account history', () => {
   })
 
   it('rejects component counts that disagree with the total or have invalid values', () => {
-    const current = { timestamp: 3600, accounts: 3, web_accounts: 1, agent_accounts: 1, mcp_accounts: 1, other_accounts: 0 }
+    const current = { timestamp: 3600, accounts: 3, ip_count: 2, web_accounts: 1, agent_accounts: 1, mcp_accounts: 1, other_accounts: 0 }
     const data = { from: 0, until: 3600, sample_interval_seconds: 60, current, samples: samples.slice(0, 2) }
     expect(parseHistory(data, 1)).toEqual(data)
-    for (const invalid of [{ web_accounts: -1 }, { agent_accounts: NaN }, { other_accounts: undefined }, { mcp_accounts: undefined }, { mcp_accounts: 2 }, { web_accounts: 2 }, { web_accounts: 0.5, agent_accounts: 1.5 }]) {
+    for (const invalid of [{ web_accounts: -1 }, { agent_accounts: NaN }, { other_accounts: undefined }, { mcp_accounts: undefined }, { mcp_accounts: 2 }, { web_accounts: 2 }, { web_accounts: 0.5, agent_accounts: 1.5 }, { ip_count: 4 }, { ip_count: null }, { ip_count: undefined }]) {
       expect(() => parseHistory({ ...data, current: { ...current, ...invalid } }, 1)).toThrow()
     }
     expect(() => parseHistory({ ...data, samples: [{ ...samples[1], agent_accounts: 1 }] }, 1)).toThrow()
   })
 
   it('accepts fractional aggregate components without changing the total or weighting', () => {
-    const sample = { timestamp: 0, accounts: 6, web_accounts: 2 / 3, agent_accounts: 1, mcp_accounts: 1 / 3, other_accounts: 4,
+    const sample = { timestamp: 0, accounts: 6, ip_count: 2.5, web_accounts: 2 / 3, agent_accounts: 1, mcp_accounts: 1 / 3, other_accounts: 4,
       peak_accounts: 8, peak_timestamp: 60, sample_count: 3 }
     const data = { from: 0, until: 168 * 3600, sample_interval_seconds: 3600,
       current: { timestamp: 168 * 3600, ...webCount(0) }, samples: [sample] }

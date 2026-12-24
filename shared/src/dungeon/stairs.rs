@@ -13,8 +13,11 @@ use crate::world::Position;
 pub const LANDING_CELLS: f32 = 1.0;
 
 /// Run position along `shaft` in `[0, SHAFT_LEN)` measured from the entry
-/// (shallow) end, or `None` off the shaft footprint.
+/// (shallow) end, or `None` off the shaft footprint and on lifts.
 pub fn shaft_run_pos(entrance: &Position, shaft: &StairShaft, x: f32, z: f32) -> Option<f32> {
+    if shaft.lift {
+        return None;
+    }
     let (ox, oz) = dungeon_origin(entrance.x, entrance.z);
     let lx = x - ox - shaft.x as f32;
     let lz = z - oz - shaft.z as f32;

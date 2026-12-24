@@ -283,6 +283,9 @@ pub enum MonsterLifecycle {
     /// once no player is near.
     #[default]
     Ambient,
+    Wildlife {
+        cell: (i32, i32),
+    },
     /// A dungeon floor slot owns its removal (floor exit, slot respawn).
     DungeonSlot,
     /// An altar-summoned field boss; the raid removes it when it ends.
@@ -306,7 +309,7 @@ impl MonsterLifecycle {
     /// Whether abandonment despawns this monster when nobody is inside its
     /// AOI, or leaves it for its own lifecycle to remove.
     pub fn despawns_when_unattended(self) -> bool {
-        matches!(self, Self::Ambient)
+        matches!(self, Self::Ambient | Self::Wildlife { .. })
     }
 }
 

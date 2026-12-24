@@ -360,6 +360,10 @@ impl super::GameState {
         let (roster, underground, ghosts) = {
             let now = Self::now_ms();
             let players = self.players.read().await;
+            let velocities = self
+                .player_velocities
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
             let mut roster = Roster::default();
             let mut underground = Vec::new();
             let mut ghosts: HashMap<super::SpatialCell, Vec<(Position, i8)>> = HashMap::new();
@@ -377,6 +381,13 @@ impl super::GameState {
                         .push((p.position, p.floor_level));
                     continue;
                 }
+                let (vx, vz) = velocities
+                    .get(id)
+                    .filter(|v| {
+                        started.saturating_duration_since(v.updated_at)
+                            <= Duration::from_millis(300)
+                    })
+                    .map_or((0.0, 0.0), |v| (v.vx, v.vz));
                 roster
                     .entry(super::SpatialCell::from_position(&p.position))
                     .or_default()
@@ -385,6 +396,8 @@ impl super::GameState {
                         NearbyPlayer {
                             id: *id,
                             position: p.position,
+                            vx,
+                            vz,
                             health: p.health,
                             drank_recently: now.saturating_sub(p.drank_at)
                                 < monster_ai::DRANK_RECENTLY_MS,
@@ -614,10 +627,23 @@ impl super::GameState {
             }
         }
         if active.is_empty() && commands.is_empty() {
+            if !self
+                .chase_poses
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            {
+                self.chase_poses
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
+            }
             return;
         }
 
-        {
+        let mut live_chases: Vec<(&str, super::LiveMonsterPose)> = Vec::new();
+        let mut stopped_chases: Vec<&str> = Vec::new();
+        let completed_all = {
             let cache = self.passability_read();
             let geometry = cache.token();
             let tick_remaining = Cell::new(TICK_PATH_NODE_BUDGET);
@@ -705,6 +731,29 @@ impl super::GameState {
                     brains.cursor = (start + i) % n;
                     break;
                 }
+                if entry.brain.state() == AiState::Chase {
+                    let dt = delta_ms / 1000.0;
+                    let (vx, vz) = if dt > 1e-3 {
+                        (
+                            shortest_world_delta_x(position.x, entry.brain.position.x) / dt,
+                            (entry.brain.position.z - position.z) / dt,
+                        )
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    live_chases.push((
+                        a.id.as_str(),
+                        super::LiveMonsterPose {
+                            position: entry.brain.position,
+                            rotation: entry.brain.rotation,
+                            vx,
+                            vz,
+                            updated_at: brain_started,
+                        },
+                    ));
+                } else {
+                    stopped_chases.push(a.id.as_str());
+                }
                 ticked += 1;
                 commands.extend(result.into_iter().map(|c| (a.id.clone(), a.floor_level, c)));
             }
@@ -716,6 +765,39 @@ impl super::GameState {
             s.over_budget += (tick_elapsed > TICK_BUDGET) as u32;
             s.node_budget_ticks += node_budget_exhausted as u32;
             s.worst_ms = s.worst_ms.max(tick_elapsed.as_secs_f32() * 1000.0);
+            ticked == n
+        };
+        if completed_all {
+            if !live_chases.is_empty()
+                || !self
+                    .chase_poses
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty()
+            {
+                let mut poses = self.chase_poses.write().unwrap_or_else(|e| e.into_inner());
+                poses.clear();
+                poses.extend(live_chases.into_iter().map(|(id, p)| (id.to_owned(), p)));
+            }
+        } else if !live_chases.is_empty()
+            || (!stopped_chases.is_empty()
+                && !self
+                    .chase_poses
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty())
+        {
+            let mut poses = self.chase_poses.write().unwrap_or_else(|e| e.into_inner());
+            for id in stopped_chases {
+                poses.remove(id);
+            }
+            for (id, p) in live_chases {
+                if let Some(slot) = poses.get_mut(id) {
+                    *slot = p;
+                } else {
+                    poses.insert(id.to_owned(), p);
+                }
+            }
         }
         if brains.stats_since.elapsed() >= STATS_LOG_PERIOD {
             let s = std::mem::take(&mut brains.stats);
@@ -894,6 +976,23 @@ impl super::GameState {
         .await;
     }
 
+    /// Put a live monster down at `to` on its own floor; its brain re-plans.
+    pub(super) async fn relocate_monster(&self, monster_id: &str, to: Position) {
+        if let Some(entry) = self.monster_brains.lock().await.entries.get_mut(monster_id) {
+            entry.brain.apply_authoritative_position(to);
+        }
+        let mut monsters = self.monsters.write().await;
+        if let Some(m) = monsters.set_position(monster_id, to) {
+            self.interest_lock()
+                .publish_monster_movement(m, stationary_monster_moved(m));
+        }
+        drop(monsters);
+        self.chase_poses
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(monster_id);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn apply_ai_move(
         &self,
@@ -1013,6 +1112,18 @@ impl super::GameState {
             if let Some(entry) = brains.entries.get_mut(monster_id) {
                 entry.brain.position.y = position.y;
             }
+        }
+        if state != MonsterState::Run
+            && self
+                .chase_poses
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(monster_id)
+        {
+            self.chase_poses
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(monster_id);
         }
         if despawns_when_unattended {
             self.despawn_unwatched_monsters(&[monster_id.to_owned()])

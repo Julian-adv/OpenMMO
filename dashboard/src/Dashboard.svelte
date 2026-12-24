@@ -252,6 +252,7 @@
             <div class="stat-label">{error && history ? '마지막 확인 접속' : '현재 접속'}<span class="live-tag">{error ? '갱신 중단' : loading ? '연결 중' : '1분 갱신'}</span></div>
             <div class="stat-value">{count(history?.current.accounts)}<span>계정</span></div>
             <div class="stat-detail"><span class="tiny-dot"></span>{history ? `${formatTime(history.until)} KST 기준` : '월드에 입장한 계정 기준'}</div>
+            {#if history}<div class="ip-count">IP 기준 <strong>{count(history.current.ip_count)}</strong>개</div>{/if}
             {#if history}<ConnectionBreakdown sample={history.current} />{/if}
           </article>
           <article class="stat-card">

@@ -454,6 +454,23 @@ impl DirectRx {
             }
         }
     }
+
+    pub(crate) async fn recv(&mut self) -> Option<ServerMessage> {
+        loop {
+            if let Some(message) = self.1.pop_front() {
+                return Some(message);
+            }
+            let bytes = self.0.recv().await?;
+            let message =
+                onlinerpg_shared::deserialize_server_msg(&bytes).expect("direct payload decodes");
+            if let ServerMessage::WorldUpdate { events, .. } = message {
+                self.1
+                    .extend(events.into_iter().flat_map(|event| event.messages));
+            } else {
+                return Some(message);
+            }
+        }
+    }
 }
 
 /// Test-side name for the connection channel, wrapped in the decoder.

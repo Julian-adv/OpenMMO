@@ -1,0 +1,171 @@
+import { crocodileBite, crocodileRun, crocodileStride } from './crocodileMotion'
+import { bearMotion, bearStride, bearSwipe } from './bearMotion'
+import * as THREE from 'three'
+import type { MonsterDefinition } from '../../../data/monsterDefs'
+import { sculptAnimal, species, type Species } from './models'
+import { rabbitHop, rabbitStride } from './rabbitHop'
+import { wolfStride, wolfStrides } from './wolfMotion'
+
+const tau = 2 * Math.PI
+const strideLengths: Record<Species, [number, number]> = {
+  rabbit: [rabbitStride, rabbitStride],
+  fox: [0.48, 1.1],
+  wolf: wolfStrides,
+  bear: [1, bearStride],
+  crocodile: [0.36, crocodileStride],
+}
+
+function stride(
+  kind: Species,
+  bones: THREE.Bone[],
+  phase: number,
+  running: boolean
+) {
+  const [body, head, tail] = bones
+  if (kind === 'rabbit') return rabbitHop(bones, phase)
+  if (kind === 'wolf') return wolfStride(bones, phase, running)
+  if (kind === 'bear') return bearMotion(bones, phase, running)
+  if (kind === 'crocodile' && running) return crocodileRun(bones, phase)
+
+  const low = kind === 'crocodile'
+  const t = phase * tau
+  const swing = running ? 0.56 : 0.32
+  const height = bones[3].position.y
+  for (let i = 3; i < 7; i++) {
+    const leg = bones[i]
+    const step = t + (i === 3 || i === 6 ? 0 : Math.PI)
+    leg.rotation.x = swing * Math.sin(step)
+    leg.position.y +=
+      height *
+      (Math.cos(leg.rotation.x) - 1 + 0.17 * Math.max(0, -Math.cos(step)))
+  }
+  head.rotation.x = 0.05 * Math.cos(2 * t)
+  tail.rotation.y = (low ? 0.22 : 0.14) * Math.sin(t)
+  if (low) {
+    body.rotation.y = -0.08 * Math.sin(t)
+    head.rotation.y = tail.rotation.y
+  }
+}
+
+function buildModel(kind: Species, def: MonsterDefinition) {
+  const { geometry, pivots, parents, map } = sculptAnimal(kind)
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 1,
+    map,
+  })
+  const mesh = new THREE.SkinnedMesh(geometry, material)
+  const bones = pivots.map((_, i) => {
+    const bone = new THREE.Bone()
+    bone.name = `joint${i}`
+    return bone
+  })
+  const [body, head, tail] = bones
+  const reset = () => {
+    bones.forEach((bone, i) => {
+      bone.position.fromArray(pivots[i]).multiplyScalar(0.01)
+      bone.quaternion.identity()
+    })
+  }
+  reset()
+  mesh.add(body)
+  for (let i = 1; i < bones.length; i++) bones[parents[i]].add(bones[i])
+  mesh.bind(new THREE.Skeleton(bones))
+  mesh.boundingSphere = geometry.boundingSphere!.clone()
+  mesh.boundingSphere.radius += 0.35
+  const scene = new THREE.Group()
+  scene.add(mesh)
+
+  // Sample the rig once per species. Monster instances share immutable clips.
+  function clip(name: string, duration: number, pose: (phase: number) => void) {
+    const frames = Math.max(32, Math.ceil(duration * 30))
+    const times = new Float32Array(frames + 1)
+    const tracks = bones.map((bone) => ({
+      bone,
+      position: new Float32Array(times.length * 3),
+      rotation: new Float32Array(times.length * 4),
+    }))
+    for (let i = 0; i <= frames; i++) {
+      times[i] = (duration * i) / frames
+      reset()
+      pose(i / frames)
+      for (const { bone, position, rotation } of tracks) {
+        bone.position.toArray(position, i * 3)
+        bone.quaternion.toArray(rotation, i * 4)
+      }
+    }
+    reset()
+    const keys: THREE.KeyframeTrack[] = []
+    for (const { bone, position, rotation } of tracks) {
+      if (position.some((value, i) => value !== position[i % 3]))
+        keys.push(
+          new THREE.VectorKeyframeTrack(
+            bone.name + '.position',
+            times,
+            position
+          )
+        )
+      if (rotation.some((value, i) => value !== rotation[i % 4]))
+        keys.push(
+          new THREE.QuaternionKeyframeTrack(
+            bone.name + '.quaternion',
+            times,
+            rotation
+          )
+        )
+    }
+    return new THREE.AnimationClip(name, duration, keys).optimize()
+  }
+
+  const [walk, run] = strideLengths[kind]
+  const low = kind === 'crocodile'
+  const height = head.position.y
+  const animations = [
+    clip('Idle', 6, (p) => {
+      const t = p * tau
+      head.rotation.x =
+        (low ? -0.05 : 0.36) * Math.max(0, Math.sin(t)) ** 3 +
+        0.04 * Math.sin(t * 4)
+      head.rotation.y = (low ? 0.12 : 0.45) * Math.sin(t * 2) * Math.sin(t)
+      tail.rotation.y = (low ? 0.06 : 0.27) * Math.sin(t * 3)
+    }),
+    clip('Walk', walk / def.walkSpeed, (p) => stride(kind, bones, p, false)),
+    clip('Run', run / def.runSpeed, (p) => stride(kind, bones, p, true)),
+    clip('Attack', (def.attackImpactDelay * 2) / 1000, (p) => {
+      if (kind === 'crocodile') return crocodileBite(bones, p)
+      if (kind === 'bear') return bearSwipe(bones, p)
+      const thrust = Math.sin(Math.PI * p) ** 5
+      const windup = Math.sin(tau * p)
+      body.position.z = 0.28 * thrust - 0.08 * windup
+      body.position.y = height * 0.06 * thrust
+      head.rotation.x = 0.28 * thrust - 0.19 * windup
+      tail.rotation.y = 0.32 * windup
+    }),
+    clip('Hit', 0.28, (p) => {
+      const recoil = Math.sin(Math.PI * p)
+      body.position.z = -0.1 * recoil
+      head.rotation.x = -0.25 * recoil
+    }),
+    clip('Die', 0.72, (p) => {
+      const fall = THREE.MathUtils.smoothstep(p, 0, 0.9)
+      body.rotation.z = (fall * Math.PI) / 2
+      body.position.y = Math.sin(body.rotation.z) * (low ? 0.43 : height * 0.36)
+      body.position.x = fall * height * 0.6
+      head.rotation.x = 0.28 * fall
+    }),
+  ]
+  return { scene, animations }
+}
+
+const templates = new Map<Species, ReturnType<typeof buildModel>>()
+
+export function wildlifeModel(def: MonsterDefinition | undefined) {
+  if (!def?.model.startsWith('wildlife/')) return
+  const kind = species.find((s) => def.model === 'wildlife/' + s)
+  if (!kind) throw new Error(`Unknown animal model: ${def.model}`)
+  const existing = templates.get(kind)
+  if (existing) return existing
+  const model = buildModel(kind, def)
+  templates.set(kind, model)
+  return model
+}

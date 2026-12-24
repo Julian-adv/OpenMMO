@@ -17,7 +17,10 @@ import { PROP_SWING_IMPACT_MS } from '../../data/combatTiming'
 import { monsterManager } from '../../managers/monsterManager'
 import { housingManager } from '../../managers/housingManager'
 import { playerVisualFloorLevel } from '../../stores/housingStore'
+import { syncOwnFloor } from '../ownFloor'
+import { watchMode } from '../../stores/watchStore'
 import { cartRollSpeed, dungeonManager } from '../../managers/dungeonManager'
+import { cartRollDistance } from '../../utils/dungeon-mine-rail'
 import { setDoorState } from '../../stores/objectDoorStore'
 import { parseDoorId } from '../doorId'
 import { recordCartPush } from '../../stores/cartPushStore'
@@ -439,28 +442,48 @@ export const estateDungeonHandlers: HandlerMap = {
       data.offset
     )
   },
+  DungeonLift(data) {
+    dungeonManager.setLift(
+      data.entrance_id,
+      data.depth,
+      data.state,
+      data.active
+    )
+  },
+  DungeonLiftFloor(data, ctx) {
+    const player = getGameState().currentPlayer
+    if (watchMode || !player) return
+    syncOwnFloor(data.floor_level, data.position.x, data.position.z)
+    ctx.events.playerRelocated.emit(data.position, player.rotation)
+  },
   CartStruckPlayer(data) {
     reactToMonsterBlow(data.player_id, true, data.damage, data.health, 0)
   },
   DungeonCartPushed(data) {
     recordCartPush(data.pusher_id)
-    const rolled = Math.abs(
-      data.offset - dungeonManager.cartOffset(data.depth, data.prop_id)
-    )
+    const oldOffset = dungeonManager.cartOffset(data.depth, data.prop_id)
     dungeonManager.setCartOffset(
       data.entrance_id,
       data.depth,
       data.prop_id,
       data.offset
     )
-    const impactMs = (rolled / cartRollSpeed()) * 1000
-    if (data.struck_monster)
+    if (data.struck_monster) {
+      const rolled = cartRollDistance(
+        dungeonManager.layoutAt(data.depth),
+        dungeonManager.consts.grid,
+        data.prop_id,
+        oldOffset,
+        data.offset
+      )
+      const impactMs = (rolled / cartRollSpeed()) * 1000
       monsterManager.handleStruck(
         data.struck_monster,
         data.pusher_id,
         data.damage,
         impactMs
       )
+    }
   },
   DungeonDiscoveries(data) {
     discoveredDungeonIds.set(new Set(data.entrance_ids as string[]))

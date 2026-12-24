@@ -911,6 +911,7 @@
   "prop.oreHeap": "鉱石の山",
   "prop.crystalCluster": "水晶の群れ",
   "prop.railCart": "鉱石トロッコ",
+  "prop.liftLever": "昇降機のレバー",
   "combat.monster": "モンスター",
   "combat.monsterHit": "出目{{roll}}：{{name}}に命中！{{damage}}ダメージ！",
   "combat.skillStruck": "{{count}}人に命中！",

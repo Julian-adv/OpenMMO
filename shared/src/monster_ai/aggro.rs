@@ -108,7 +108,7 @@ impl super::MonsterBrain {
         let range = self.attack_range;
         let roll = aggro.roll_due && self.attack_cooldown_left_ms <= 0.0;
         let reach = |p: &NearbyPlayer, far| {
-            self.swing_reach(range, &p.position, self.ground_reach(far), path_provider)
+            self.swing_reach(range, p, self.ground_reach(far), path_provider)
         };
         let current_ok = self
             .current_target(nearby_players)

@@ -11,6 +11,7 @@ fn main() {
     let mut inputs = vec![
         std::path::PathBuf::from("../data-src/dungeons.csv"),
         std::path::PathBuf::from("../data-src/dungeon_spawns.csv"),
+        std::path::PathBuf::from("src/dungeon/yards.json"),
     ];
     println!("cargo:rerun-if-changed=src/dungeon");
     let dir = std::fs::read_dir("src/dungeon").expect("shared/src/dungeon");

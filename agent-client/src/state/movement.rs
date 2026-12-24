@@ -301,6 +301,8 @@ impl SharedState {
                 sprinting: self.sprint_allowed(sprint),
                 stop_at_entrance: false,
                 client_position: None,
+                chase_monster_id: None,
+                stop_range: None,
             },
             background,
         )

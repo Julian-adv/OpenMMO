@@ -21,6 +21,12 @@ pub fn capture_logs() -> (
         }
     }
 
+    // While only one dispatcher exists, tracing lets whichever thread reaches a log line
+    // first disable it for all; a second one makes every thread check its own.
+    static SECOND_DISPATCHER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND_DISPATCHER
+        .get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+
     let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let writer = Writer(buffer.clone());
     let subscriber = tracing_subscriber::fmt()
@@ -89,4 +95,18 @@ pub async fn serve(router: axum::Router) -> String {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     base
+}
+
+#[test]
+fn captured_logs_keep_lines_another_thread_reached_first() {
+    fn shared_line() {
+        tracing::info!("shared line");
+    }
+    let (subscriber, buffer) = capture_logs();
+    tracing::subscriber::with_default(subscriber, || {
+        std::thread::spawn(shared_line).join().unwrap();
+        shared_line();
+    });
+    let logs = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+    assert_eq!(logs.matches("shared line").count(), 1, "{logs}");
 }

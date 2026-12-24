@@ -426,7 +426,7 @@ impl GameState {
             auth_db(move || auth.save_fence_edit(&character, &rows, &saved, place, is_admin))
                 .await
                 .map_err(|error| {
-                    tracing::warn!(%error, "Failed to save fence edit");
+                    tracing::warn!(%error, %player_id, ?edge, place, "Failed to save fence edit");
                     "The fence edit could not be saved. Your inventory was not changed."
                 })
                 .flatten();

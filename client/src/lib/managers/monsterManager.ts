@@ -56,12 +56,24 @@ const MONSTER_POSITION_EPSILON = 0.001
 const SYNC_BLEND_MAX_METERS = 2.5
 const SYNC_CATCHUP_FRACTION = 0.5 // of move speed, while moving
 const SYNC_IDLE_ABSORB_MPS = 2.0
+const COMBAT_IDLE_HOLD_MS = 2500
 // Engagement corrections (hit/attack) absorb fast: the model is already in a
 // combat pose, so lingering meters from where it fights reads worse than a
 // quick slide.
 const SYNC_COMBAT_ABSORB_MPS = 5.0
 // Backstop for a pending death whose hit clip never reports completion.
 const DEAD_PENDING_TIMEOUT_MS = 2000
+
+function bearingTo(
+  from: Pick<Position, 'x' | 'z'>,
+  to: Pick<Position, 'x' | 'z'>
+): number | undefined {
+  const dx = shortestWrappedDeltaX(from.x, to.x)
+  const dz = to.z - from.z
+  return Math.hypot(dx, dz) > MONSTER_POSITION_EPSILON
+    ? Math.atan2(dx, dz)
+    : undefined
+}
 
 class MonsterManager {
   monsters = new SvelteMap<string, MonsterData>()
@@ -763,19 +775,62 @@ class MonsterManager {
         }
       }
 
+      let combatIdleExpired = false
+      if (
+        monster.combatIdleUntil !== undefined &&
+        now >= monster.combatIdleUntil
+      ) {
+        monster.combatIdleUntil = undefined
+        combatIdleExpired = true
+      }
+
+      const pinnedToSelf = monster.targetPosition === monster.position
       const blended = this.absorbSyncCorrection(monster, deltaTime)
+      if (pinnedToSelf && blended) {
+        monster.targetPosition = monster.position
+      }
       if (
         monster.state !== 'dead' &&
         !monster.isDeadPending &&
         this.isMovementState(monster.state) &&
         monster.targetPosition
       ) {
+        const wasStanding = monster.standingStill
+        const prevPos = monster.position
+        const prevRot = monster.rotation
+        const liveTarget = this.liveChaseTarget(monster, gameState)
         const aim =
-          this.liveChaseAim(monster, gameState) ?? monster.targetPosition
-        this.moveTowards(monster, aim, deltaTime)
-        this.monsters.set(monster.id, { ...monster })
-      } else if (blended || impactJustExpired || damageTextFired) {
-        this.monsters.set(monster.id, { ...monster })
+          this.liveChaseAim(monster, liveTarget) ?? monster.targetPosition
+        const reached = this.moveTowards(monster, aim, deltaTime)
+        monster.standingStill = reached
+        if (reached && liveTarget && !this.bodies.has(monster.id)) {
+          const facing = bearingTo(monster.position, liveTarget)
+          if (facing !== undefined) monster.rotation = facing
+        }
+        if (
+          !reached ||
+          !wasStanding ||
+          monster.position !== prevPos ||
+          monster.rotation !== prevRot ||
+          blended ||
+          impactJustExpired ||
+          damageTextFired ||
+          combatIdleExpired
+        ) {
+          this.monsters.set(monster.id, { ...monster })
+        }
+      } else {
+        const wasStanding = monster.standingStill
+        monster.standingStill = false
+        if (
+          blended ||
+          impactJustExpired ||
+          damageTextFired ||
+          wasStanding ||
+          combatIdleExpired
+        ) {
+          this.monsters.set(monster.id, { ...monster })
+        }
       }
     }
   }
@@ -854,13 +909,24 @@ class MonsterManager {
       if (monster.state === 'dead' && state !== 'dead') {
         return
       }
-      monster.chaseAim = chasing
-        ? { playerId: chasing.player_id, stopRange: chasing.stop_range }
-        : undefined
-
       const hasPendingImpact =
         monster.impactDelay !== undefined && monster.impactDelay > 0
       const shouldDelayNetworkHit = hasPendingImpact && state === 'hit'
+
+      const wasChasing = Boolean(monster.chaseAim)
+      const prevState = monster.state
+      monster.chaseAim = chasing
+        ? { playerId: chasing.player_id, stopRange: chasing.stop_range }
+        : undefined
+      if (state === 'idle') {
+        if (wasChasing || prevState === 'attack' || prevState === 'hit') {
+          monster.combatIdleUntil = Date.now() + COMBAT_IDLE_HOLD_MS
+        } else if (prevState === 'walk') {
+          monster.combatIdleUntil = undefined
+        }
+      } else if (!shouldDelayNetworkHit) {
+        monster.combatIdleUntil = undefined
+      }
 
       const jumpDx = shortestWrappedDeltaX(monster.position.x, position.x)
       const jumpDz = position.z - monster.position.z
@@ -874,36 +940,71 @@ class MonsterManager {
       const snappedPosition = soften
         ? monster.position
         : (this.snapToMonsterGround(monster, position) ?? position)
-      const snappedTargetPosition =
-        this.snapToMonsterGround(monster, targetPosition) ?? targetPosition
-      // Authoritative update: apply position/target directly (no movement gate).
-      // When the hit is delayed, omit `state` so the current state is kept until
-      // the pending impact resolves.
+      let pinTarget = false
+      if (soften) {
+        const segDx = shortestWrappedDeltaX(position.x, targetPosition.x)
+        const segDz = targetPosition.z - position.z
+        if (Math.hypot(segDx, segDz) <= MONSTER_POSITION_EPSILON) {
+          pinTarget = true
+        } else {
+          const remDx = shortestWrappedDeltaX(
+            snappedPosition.x,
+            targetPosition.x
+          )
+          const remDz = targetPosition.z - snappedPosition.z
+          pinTarget = remDx * segDx + remDz * segDz <= 0
+        }
+      }
+      const snappedTargetPosition = pinTarget
+        ? snappedPosition
+        : (this.snapToMonsterGround(monster, targetPosition) ?? targetPosition)
       this.applyMonsterPose(monster, {
         position: snappedPosition,
         rotation,
         state: shouldDelayNetworkHit ? undefined : state,
         targetPosition: snappedTargetPosition,
       })
+      monster.standingStill = false
+      if (this.isMovementState(state)) {
+        const liveTarget = monster.chaseAim
+          ? this.liveChaseTarget(monster, get(gameStore))
+          : undefined
+        const aim =
+          (liveTarget && this.liveChaseAim(monster, liveTarget)) ??
+          snappedTargetPosition
+        const aimFacing = bearingTo(snappedPosition, aim)
+        if (aimFacing === undefined) {
+          monster.standingStill = true
+          if (liveTarget && !this.bodies.has(id)) {
+            const facing = bearingTo(snappedPosition, liveTarget)
+            if (facing !== undefined) monster.rotation = facing
+          }
+        } else if (liveTarget && !this.bodies.has(id)) {
+          monster.rotation = aimFacing
+        }
+      }
       this.monsters.set(id, { ...monster })
     }
   }
 
-  // A chasing monster walks at its target's live local position — exact for
-  // the current player, interpolated for remotes — instead of the sync-old
-  // leg target, so a head-on engagement starts where both actually stand.
-  private liveChaseAim(
+  private liveChaseTarget(
     monster: MonsterData,
     gameState: GameState
   ): { x: number; y: number; z: number } | undefined {
     const chase = monster.chaseAim
+    if (!chase) return undefined
+    return gameState.currentPlayer?.id === chase.playerId
+      ? gameState.currentPlayer.position
+      : remotePlayerManager.players.get(chase.playerId)?.position
+  }
+
+  private liveChaseAim(
+    monster: MonsterData,
+    live: { x: number; y: number; z: number } | undefined
+  ): { x: number; y: number; z: number } | undefined {
+    const chase = monster.chaseAim
     const legTarget = monster.targetPosition
-    if (!chase || !legTarget) return undefined
-    const live =
-      gameState.currentPlayer?.id === chase.playerId
-        ? gameState.currentPlayer.position
-        : remotePlayerManager.players.get(chase.playerId)?.position
-    if (!live) return undefined
+    if (!chase || !legTarget || !live) return undefined
     const aim = computeChaseAim(
       monster.position,
       legTarget,
@@ -965,11 +1066,10 @@ class MonsterManager {
     const dx = shortestWrappedDeltaX(monster.position.x, target.x)
     const dz = target.z - monster.position.z
     const distance = Math.sqrt(dx * dx + dz * dz)
-    if (
-      face &&
-      distance > MONSTER_POSITION_EPSILON &&
-      !this.bodies.has(monster.id)
-    ) {
+    if (distance <= MONSTER_POSITION_EPSILON) {
+      return true
+    }
+    if (face && !this.bodies.has(monster.id)) {
       monster.rotation = Math.atan2(dx, dz)
     }
 

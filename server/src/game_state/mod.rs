@@ -199,6 +199,7 @@ mod chat;
 mod cooldowns;
 mod dance;
 pub(crate) mod watch;
+mod wildlife;
 pub(crate) use chat::{parse_admin_command, parse_notice_command, GOD_ON_MESSAGE};
 mod auto_attack;
 mod combat;
@@ -245,6 +246,7 @@ mod interest_subjects;
 mod inventory;
 mod land;
 mod landscaping;
+mod lift;
 mod localization;
 mod mail;
 mod mana;
@@ -383,8 +385,39 @@ impl ServerGroundItem {
 /// `character_session_lock` → `persistence_lock` → `lingering_bodies` → `players` →
 /// `player_characters` → `xp_recovery` → `stalls`/`fences` → `player_gold` → `hunger` →
 /// `field_raid` → `inventories` → `mana`. `families` and `maid_office` are
-/// leaves: nothing else is taken while one is held. tokio's fair `RwLock` turns one inversion into
+/// leaves: nothing else is taken while one is held. A player's movement lock comes before
+/// `persistence_lock`, so never move a player while holding the latter. tokio's fair `RwLock` turns one inversion into
 /// a server-wide stall.
+#[derive(Clone, Copy)]
+pub(super) struct LiveMonsterPose {
+    pub(super) position: Position,
+    pub(super) rotation: f32,
+    pub(super) vx: f32,
+    pub(super) vz: f32,
+    pub(super) updated_at: std::time::Instant,
+}
+
+impl LiveMonsterPose {
+    pub(super) fn extrapolated(&self, now: std::time::Instant) -> Position {
+        let dt = now
+            .saturating_duration_since(self.updated_at)
+            .as_secs_f32()
+            .min(0.25);
+        Position {
+            x: onlinerpg_shared::wrap_world_x(self.position.x + self.vx * dt),
+            y: self.position.y,
+            z: self.position.z + self.vz * dt,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LiveVelocity {
+    pub(super) vx: f32,
+    pub(super) vz: f32,
+    pub(super) updated_at: std::time::Instant,
+}
+
 #[derive(Clone)]
 pub struct GameState {
     interest: Arc<std::sync::Mutex<interest::Interest>>,
@@ -411,6 +444,8 @@ pub struct GameState {
     monsters: Arc<RwLock<monster::MonsterRegistry>>,
     /// Server-driven monster brains.
     monster_brains: Arc<Mutex<monster_ai::ServerBrains>>,
+    chase_poses: Arc<std::sync::RwLock<HashMap<String, LiveMonsterPose>>>,
+    player_velocities: Arc<std::sync::RwLock<HashMap<PlayerId, LiveVelocity>>>,
     /// player_id → (resolved track title, performance start). Source of the
     /// `elapsed_secs` sent to players entering earshot mid-performance;
     /// cleared with the `MUSIC_EMOTE` interaction.
@@ -482,12 +517,10 @@ pub struct GameState {
     /// with `height_sampler` so fishing's water check covers rivers, whose
     /// beds sit above sea level, not just the ocean.
     water_sampler: Arc<onlinerpg_terrain::water::WaterSampler>,
-    /// Server-side ground material (tile-cached). Keeps move-coupled ambient
-    /// spawns on grassland, the check the client used to make.
     splat_sampler: Arc<onlinerpg_terrain::splat::SplatSampler>,
-    /// Test-only: move-coupled ambient spawning is off unless a test asks for
-    /// it, so tests that walk players around are not perturbed by monsters
-    /// arriving at random.
+    tree_sampler: Arc<onlinerpg_terrain::trees::TreeSampler>,
+    #[cfg(test)]
+    wildlife_enabled: bool,
     #[cfg(test)]
     ambient_spawns_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// Set by the pre-deploy notice; new characters cannot enter until restart.
@@ -567,6 +600,8 @@ pub struct GameState {
     land_tax_last_month: Arc<tokio::sync::Mutex<Option<i64>>>,
     estate_chests: Arc<RwLock<estate_storage::EstateChestIndex>>,
     pending_estate_evictions: Arc<RwLock<HashSet<PlayerId>>>,
+    /// Official maids of removed estates, sent home once `persistence_lock` is free.
+    pending_maid_recalls: Arc<std::sync::Mutex<Vec<crate::auth::MaidContractRow>>>,
     fences: Arc<RwLock<fence::FenceIndex>>,
     roads: Arc<std::sync::OnceLock<crate::road_index::RoadIndex>>,
     guard_notices_checked: Arc<std::sync::atomic::AtomicI64>,
@@ -894,10 +929,15 @@ impl GameState {
             height_sampler,
             water_sampler,
             splat_sampler,
+            tree_sampler: Arc::default(),
+            #[cfg(test)]
+            wildlife_enabled: false,
             #[cfg(test)]
             ambient_spawns_enabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             logins_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             monster_brains: Arc::new(Mutex::new(monster_ai::ServerBrains::new())),
+            chase_poses: Arc::default(),
+            player_velocities: Arc::default(),
             housing_io,
             cape_textures,
             dirty_players: Arc::new(RwLock::new(HashSet::new())),
@@ -939,6 +979,7 @@ impl GameState {
             land_tax_last_month: Arc::new(tokio::sync::Mutex::new(None)),
             estate_chests: Arc::new(RwLock::new(estate_storage::EstateChestIndex::default())),
             pending_estate_evictions: Arc::new(RwLock::new(HashSet::new())),
+            pending_maid_recalls: Arc::default(),
             fences: Arc::new(RwLock::new(fence::FenceIndex::default())),
             roads: Arc::new(std::sync::OnceLock::new()),
             guard_notices_checked: Arc::default(),
@@ -1007,6 +1048,7 @@ impl GameState {
         self.height_sampler.sweep_stale_tiles().await
             + self.water_sampler.sweep_stale_tiles().await
             + self.splat_sampler.sweep_stale_tiles().await
+            + self.tree_sampler.sweep_stale_tiles().await
     }
 
     pub fn subscribe(&self) -> GameStateReceiver {

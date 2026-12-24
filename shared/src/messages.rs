@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::character::{
     Character, CharacterAppearance, CharacterAttributes, CharacterClass, Gender,
 };
+use crate::dungeon::LiftState;
 use crate::entity::{Monster, MonsterState, Player};
 use crate::world::{GameDateTime, Position};
 use crate::{fishing, housing, inventory, skills};
@@ -770,6 +771,10 @@ pub enum ClientMessage {
         #[serde(default)]
         stop_at_entrance: bool,
         client_position: Option<[f32; 2]>,
+        #[serde(default)]
+        chase_monster_id: Option<String>,
+        #[serde(default)]
+        stop_range: Option<f32>,
     },
     PlayerMoveStop {
         request_id: u32,
@@ -840,6 +845,11 @@ pub enum ClientMessage {
         entrance_id: String,
         depth: u8,
         prop_id: u32,
+    },
+    /// Pull the lever of the lift joining `depth` and the floor below it.
+    PullDungeonLift {
+        entrance_id: String,
+        depth: u8,
     },
     /// Open an interactive dungeon chest prop (plays its lid animation). The
     /// server validates floor, proximity and prop kind, records the open for
@@ -1702,6 +1712,7 @@ impl ClientMessage {
             | BreakDungeonProp { .. }
             | MineDungeonProp { .. }
             | PushDungeonCart { .. }
+            | PullDungeonLift { .. }
             | OpenDungeonProp { .. }
             | InteractObject { .. }
             | InspectAltar { .. }
@@ -1966,6 +1977,18 @@ pub enum ServerMessage {
         pusher_id: PlayerId,
         struck_monster: Option<String>,
         damage: u32,
+    },
+    /// The lift joining `depth` and the floor below it, for viewers of either.
+    DungeonLift {
+        entrance_id: String,
+        depth: u8,
+        state: LiftState,
+        active: bool,
+    },
+    /// To a rider: the car passed halfway, so you now count as on this floor.
+    DungeonLiftFloor {
+        position: Position,
+        floor_level: i8,
     },
     /// Nearby: a rolling cart reached `player_id`, still in its path.
     CartStruckPlayer {
@@ -3462,6 +3485,7 @@ impl ServerMessage {
         match self {
             Self::DoorState { .. }
             | Self::DungeonPropState { .. }
+            | Self::DungeonLift { .. }
             | Self::PlayerJoined { .. }
             | Self::PlayerLeft { .. }
             | Self::PlayerAppeared { .. }
@@ -3579,6 +3603,7 @@ impl ServerMessage {
             | Self::CharacterRenamed { .. }
             | Self::CharacterError { .. }
             | Self::DungeonDiscoveries { .. }
+            | Self::DungeonLiftFloor { .. }
             | Self::WhisperMessage { .. }
             | Self::ShoutMessage { .. }
             | Self::SystemMessage { .. }

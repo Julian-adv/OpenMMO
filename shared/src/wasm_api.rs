@@ -7,6 +7,7 @@ use std::rc::Rc;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
+use crate::dungeon::LiftState;
 use crate::furniture;
 use crate::housing;
 use crate::messages::{deserialize_server_msg, serialize_client_msg, ClientMessage};
@@ -854,6 +855,7 @@ pub fn dungeon_constants() -> Result<JsValue, JsError> {
         max_depth: u8,
         path_max_nodes: u32,
         cart_roll_speed: f32,
+        lift_travel_ms: u32,
     }
     to_js(&DungeonConstants {
         grid: crate::dungeon::GRID,
@@ -866,6 +868,7 @@ pub fn dungeon_constants() -> Result<JsValue, JsError> {
         max_depth: crate::dungeon::MAX_FLOORS,
         path_max_nodes: crate::dungeon::DUNGEON_PATH_MAX_NODES as u32,
         cart_roll_speed: crate::dungeon::CART_ROLL_SPEED,
+        lift_travel_ms: crate::dungeon::LIFT_TRAVEL_MS,
     })
 }
 
@@ -889,13 +892,13 @@ pub fn dungeon_add_passability(
         &dungeon_layouts(entrance_id),
     );
     with_cache_mut(|c| {
-        c.insert(crate::dungeon::dungeon_cache_key(entrance_id), rp);
+        crate::dungeon::register_passability(c, entrance_id, rp);
     });
 }
 
 #[wasm_bindgen]
 pub fn dungeon_remove_passability(entrance_id: &str) {
-    with_cache_mut(|c| c.remove(&crate::dungeon::dungeon_cache_key(entrance_id)));
+    with_cache_mut(|c| crate::dungeon::unregister_passability(c, entrance_id));
 }
 
 /// Run one of the shared stair-shaft geometry queries for a registry dungeon,
@@ -961,8 +964,10 @@ pub fn dungeon_shaft_run_pos(entrance_id: &str, depth: u8, down: bool, x: f32, z
 /// segments are derived from the layout, same as the server). Both the
 /// broken-prop set and the open-door set route the full current state through
 /// here (on-entry snapshots and live toggles alike), so the two never clobber
-/// each other. Pushed rail carts come as parallel `cart_ids`/`cart_offsets`.
+/// each other. Pushed rail carts come as parallel `cart_ids`/`cart_offsets`;
+/// `lift_above`/`lift_below` name the floor's `LiftState`s.
 #[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
 pub fn dungeon_rebuild_floor(
     entrance_id: &str,
     depth: u8,
@@ -970,7 +975,17 @@ pub fn dungeon_rebuild_floor(
     open_door_ids: &[u32],
     cart_ids: &[u32],
     cart_offsets: &[i32],
-) {
+    lift_above: JsValue,
+    lift_below: JsValue,
+) -> Result<(), JsError> {
+    let lift = |value| {
+        serde_wasm_bindgen::from_value::<LiftState>(value)
+            .map_err(|e| JsError::new(&format!("Invalid lift state: {e}")))
+    };
+    let lifts = crate::dungeon::FloorLifts {
+        above: lift(lift_above)?,
+        below: lift(lift_below)?,
+    };
     let open: HashSet<u32> = open_door_ids.iter().copied().collect();
     let carts: Vec<(u32, i32)> = cart_ids
         .iter()
@@ -983,10 +998,12 @@ pub fn dungeon_rebuild_floor(
         broken,
         Some(&open),
         &carts,
+        lifts,
     );
     if let Some(cells) = cells {
         with_cache_mut(|c| crate::dungeon::set_floor_cells(c, entrance_id, depth, cells));
     }
+    Ok(())
 }
 
 /// Debug: dump one floor's per-cell edge bitmask (N=1, E=2, S=4, W=8) plus

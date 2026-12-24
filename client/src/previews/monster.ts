@@ -1,3 +1,5 @@
+import { wildlifeModel } from '../lib/components/game-scene/wildlife/wildlife'
+import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
@@ -119,11 +121,13 @@ export async function showMonster(
   const weaponModel = def.weapon
     ? (getItemDef(def.weapon)?.worldModel ?? def.weapon)
     : undefined
+  const animal = wildlifeModel(def)
   const [gltf, player, weaponGltf] = await Promise.all([
-    load(
-      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder),
-      `/models/${def.model}`
-    ),
+    animal ??
+      load(
+        new GLTFLoader().setMeshoptDecoder(MeshoptDecoder),
+        `/models/${def.model}`
+      ),
     load(referenceLoader, '/__modular-character/parts/base.glb'),
     weaponModel
       ? load(
@@ -134,7 +138,7 @@ export async function showMonster(
   ])
   if (disposed()) return
   const scale = def.scale ?? 1
-  const model = gltf.scene
+  const model = animal ? (clone(animal.scene) as THREE.Group) : gltf.scene
   model.scale.setScalar(scale)
   const reference = player.scene
   reference.position.x = -1.75
@@ -155,7 +159,7 @@ export async function showMonster(
       joints = Math.max(joints, node.skeleton.bones.length)
   })
   el('stats').textContent =
-    `${def.model} · 배율 ${scale} · 키 ${modelBounds.getSize(new THREE.Vector3()).y.toFixed(2)}m · ${triangles.toLocaleString()}삼각형 · 뼈 ${joints}개 · ${def.sharedAnims ? '공용 동작 팩 리타게팅' : 'GLB 내장 동작'}`
+    `${def.model} · 배율 ${scale} · 키 ${modelBounds.getSize(new THREE.Vector3()).y.toFixed(2)}m · ${triangles.toLocaleString()}삼각형 · 뼈 ${joints}개 · ${animal ? '절차적 동작' : def.sharedAnims ? '공용 동작 팩 리타게팅' : 'GLB 내장 동작'}`
 
   const hand = def.weaponBone
     ? model.getObjectByName(def.weaponBone)

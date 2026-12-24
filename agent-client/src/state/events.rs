@@ -896,6 +896,29 @@ impl SharedState {
                     *prop_id,
                 );
             }
+            ServerMessage::DungeonLift {
+                ref entrance_id,
+                depth,
+                state,
+                active,
+                ..
+            } => {
+                if *active {
+                    self.world_cache
+                        .write()
+                        .unwrap()
+                        .set_dungeon_lift(entrance_id, *depth, *state);
+                }
+                return EventUrgency::Noise;
+            }
+            ServerMessage::DungeonLiftFloor {
+                position,
+                floor_level,
+            } => {
+                let rotation = self.self_player.as_ref().map_or(0.0, |p| p.rotation);
+                self.apply_move_progress(*position, rotation, *floor_level);
+                return EventUrgency::Noise;
+            }
             ServerMessage::DungeonCartPushed {
                 ref entrance_id,
                 depth,

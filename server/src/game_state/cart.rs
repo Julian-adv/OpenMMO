@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use onlinerpg_shared::dungeon::{
-    cart_push_target, current_spec, world_to_cell, CartPush, PropKind, CART_ROLL_SPEED,
+    cart_push_target_with_tracks, current_spec_with_tracks, rail_tracks, world_to_cell, CartPush,
+    PropKind, CART_ROLL_SPEED,
 };
 use onlinerpg_shared::messages::ServerMessage;
 use onlinerpg_shared::{PlayerId, Position};
@@ -46,7 +47,8 @@ fn push_target(
         .and_then(|m| m.get(&prop_id))
         .copied()
         .unwrap_or(0);
-    let now = current_spec(cart, prop_id, &carts);
+    let tracks = rail_tracks(layout);
+    let now = current_spec_with_tracks(&tracks, cart, prop_id, &carts);
     let (position, floor_level) = pusher;
     let center = match check_prop_reach(origin, depth, &now, &position, floor_level, "cart") {
         Ok(center) => center,
@@ -60,8 +62,9 @@ fn push_target(
     if delta.abs() < 1.0 {
         return Some(Err("Push the cart from one end".to_string()));
     }
-    Some(Ok(cart_push_target(
+    Some(Ok(cart_push_target_with_tracks(
         layout,
+        &tracks,
         prop_id,
         offset,
         delta.signum() as i32,

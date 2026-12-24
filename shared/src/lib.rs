@@ -367,7 +367,9 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v208: Inn orders and bills identify the selected dish.
 /// v209: companion pets.
 /// v210: shelter meals, affinity and pet hunger.
-pub const PROTOCOL_VERSION: u32 = 210;
+/// v211: PlayerMoveGoal carries optional chase_monster_id and stop_range.
+/// v212: mine lifts (`PullDungeonLift`, `DungeonLift`, `DungeonLiftFloor`).
+pub const PROTOCOL_VERSION: u32 = 212;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from
@@ -444,9 +446,9 @@ pub use messages::{
     TeleportPhase, INSTRUMENT_BATCH_MS, INSTRUMENT_MAX_EVENTS_PER_BATCH, INSTRUMENT_NOTE_COUNT,
 };
 pub use world::{
-    shortest_world_delta_x, wrap_world_x, GameDateTime, NoSpawnZone, Position,
-    EVENT_DELIVERY_RADIUS, MAX_MOVE_TARGET_DISTANCE, PLAYER_MOVE_SPEED, SHOUT_RADIUS, WORLD_MAX_X,
-    WORLD_MIN_X, WORLD_WIDTH_X,
+    closing_speed_xz, ray_circle_entry, shortest_world_delta_x, wrap_world_x, GameDateTime,
+    NoSpawnZone, Position, EVENT_DELIVERY_RADIUS, MAX_MOVE_TARGET_DISTANCE, PLAYER_MOVE_SPEED,
+    SHOUT_RADIUS, WORLD_MAX_X, WORLD_MIN_X, WORLD_WIDTH_X,
 };
 
 #[cfg(test)]
@@ -464,6 +466,8 @@ mod tests {
             sprinting: true,
             stop_at_entrance: true,
             client_position: Some([0.5, 2.5]),
+            chase_monster_id: Some("m1".to_string()),
+            stop_range: Some(1.75),
         };
         let bytes = serialize_client_msg(&msg).unwrap();
         let decoded = deserialize_client_msg(&bytes).unwrap();
@@ -477,7 +481,9 @@ mod tests {
                 sprinting: true,
                 stop_at_entrance: true,
                 client_position: Some([0.5, 2.5]),
-            }
+                chase_monster_id: Some(ref id),
+                stop_range: Some(1.75),
+            } if id == "m1"
         ));
     }
 

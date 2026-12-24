@@ -172,6 +172,8 @@
     PICKUP_APPROACH,
     PROP_APPROACH,
     CART_PUSH_APPROACH,
+    LIFT_APPROACH,
+    LIFT_LEVER_REACH,
     ALTAR_APPROACH,
     OBJECT_DOOR_APPROACH,
     STALL_TRADE_APPROACH,
@@ -791,18 +793,26 @@
     }
   }
 
-  /** Reach of the wielded weapon. The server gates on the same items.json
-   *  column, so click-to-attack, the chase break-off and the rejection all
-   *  agree on one distance. */
+  // Matches the server's items.json reach check.
   function equippedAttackRange(): number {
     const range = weaponRangeMeters(
       $inventoryStore.equipped.main_hand?.item_def_id
     )
-    // Eyes covered and no telepathy: the server lets nothing reach further.
     const blind =
       coversEyes($inventoryStore.equipped.head?.item_def_id) &&
       !$skillsStore.learned.includes('telepathy')
     return blind ? Math.min(range, weaponRangeMeters(null)) : range
+  }
+
+  const HEAD_ON_STOP_LEAD_M = 0.4
+  const CHASE_STOP_INSET_M = 0.25
+
+  function chaseStopRangeMeters(): number {
+    return Math.max(
+      0.5,
+      combatController.effectiveReach(equippedAttackRange()) -
+        CHASE_STOP_INSET_M
+    )
   }
 
   function attackCooldownMs(): number {
@@ -898,6 +908,7 @@
       faceTowards(monsterInfo.position.x, monsterInfo.position.z)
     }
 
+    const wasMoving = serverMovement.active
     const result = beginAttack({
       monsterId,
       monsterInfo,
@@ -916,6 +927,7 @@
     })
 
     if (result.kind === 'ignored_unattackable_target') return
+    if (wasMoving) combatController.holdInitialStopLead()
 
     currentSpeed = 0
     setPlayerState(result.nextPlayerState)
@@ -1097,23 +1109,34 @@
     }
     const targetId = combatController.targetMonsterId
     if (!targetId || !officialPosition) return
+    const playerPos =
+      serverMovement.active && pose
+        ? pose.position
+        : serverMovement.awaitingStop
+          ? currentPlayer.position
+          : officialPosition
     const monster = monsterManager.monsters.get(targetId)
     const mesh = monsterManager.findMeshPosition(targetId, monsterMeshes)
     const target =
-      mesh && monsterManager.engagePosition(targetId, officialPosition, mesh)
+      mesh && monsterManager.engagePosition(targetId, playerPos, mesh)
     const blocked =
       !!target &&
-      attackLineBlocked(officialPosition, target, currentPassabilityFloor())
+      attackLineBlocked(playerPos, target, currentPassabilityFloor())
+    const headOn =
+      serverMovement.active &&
+      monster?.state === 'run' &&
+      monster.chaseAim?.playerId === currentPlayer.id
     const result = combatController.update(
       deltaTime,
-      officialPosition,
+      playerPos,
       monster,
       target,
       serverMovement.active,
       attackCooldownMs(),
       playerState.state,
       blocked,
-      equippedAttackRange()
+      equippedAttackRange(),
+      headOn ? HEAD_ON_STOP_LEAD_M : 0
     )
     switch (result.action) {
       case 'idle':
@@ -1222,12 +1245,18 @@
     clickSprinting = sprinting
     playerControlMachine.transition({ name: 'moving', approach })
     settlingCartPush = null
+    const chaseMonsterId = preserveCombatTarget
+      ? combatController.targetMonsterId
+      : null
     serverMovement.request(
       target.x,
       target.z,
       sprinting,
       stopAtEntrance,
-      target.y
+      target.y,
+      chaseMonsterId
+        ? { monsterId: chaseMonsterId, stopRange: chaseStopRangeMeters() }
+        : null
     )
     updatePlayerState()
   }
@@ -1989,6 +2018,51 @@
     )
   }
 
+  /** Click a lift's lever: step onto the car if it is here, else go to the
+   *  lever to call it, then pull. */
+  function pullLift(intent: Extract<ClickIntent, { type: 'pull_lift' }>) {
+    if (!currentPlayer) return
+    const depth = get(currentDungeonDepth)
+    const layout = dungeonManager.layoutAt(depth)
+    const upper = depth === intent.depth
+    const lift = (upper ? layout?.downShaft : layout?.upShaft)?.lift
+    const state = dungeonManager.liftState(intent.depth)
+    if (!lift || (state !== 'Upper' && state !== 'Lower')) return
+    const carHere = (state === 'Upper') === upper
+    const [x, z] = carHere ? lift.boarding : lift.landing
+    const ready = (at: Pick<Position, 'x' | 'z'>) =>
+      (!carHere || dungeonManager.liftAt(depth, at.x, at.z) !== null) &&
+      Math.hypot(
+        shortestWrappedDeltaX(intent.position.x, at.x),
+        at.z - intent.position.z
+      ) <= LIFT_LEVER_REACH
+    const pull = () => {
+      if (!currentPlayer) return
+      if (!serverMovement.active) {
+        faceTowards(intent.position.x, intent.position.z)
+        turnInPlace(playerRotation)
+      }
+      networkManager.sendPullDungeonLift(intent.entranceId, intent.depth)
+    }
+    if (
+      ready(currentPlayer.position) &&
+      getInteractionExitKind(playerState) === 'none'
+    ) {
+      if (serverMovement.active) stopMovement()
+      pull()
+      return
+    }
+    approachAndAct(
+      {
+        position: dungeonManager.cellCenter(depth, { x, z }),
+        ...LIFT_APPROACH,
+      },
+      pull,
+      false,
+      ready
+    )
+  }
+
   /** Face `rotation` while standing, on screen and for others. */
   function turnInPlace(rotation: number) {
     playerRotation = rotation
@@ -2580,6 +2654,7 @@
       breakProp,
       mineProp,
       pushCart,
+      pullLift,
       openProp,
       moveToGround: (position, sprinting) => {
         const snapped = dungeonManager.snapDescentWallClick(
@@ -2698,6 +2773,24 @@
   }
 
   export function updatePlayerControl(
+    deltaTime: number,
+    options: PlayerControlUpdateOptions
+  ) {
+    stepPlayerControl(deltaTime, options)
+    rideLift()
+  }
+
+  /** Keep the player's feet on a lift's car; the server's Y has none. */
+  function rideLift() {
+    const depth = get(currentDungeonDepth)
+    if (!currentPlayer || depth < 1) return
+    const { x, y, z } = currentPlayer.position
+    const liftY = dungeonManager.liftGroundAt(depth, x, z)
+    if (liftY !== null && Math.abs(liftY - y) > 1e-4)
+      writePlayerPosition({ x, y: liftY, z }, currentPlayer.rotation)
+  }
+
+  function stepPlayerControl(
     deltaTime: number,
     options: PlayerControlUpdateOptions
   ) {

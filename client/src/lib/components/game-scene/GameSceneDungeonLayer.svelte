@@ -19,6 +19,7 @@
     ENTRANCE_DOOR_DEPTH,
     cartRollSpeed,
     ENTRANCE_DOOR_ID,
+    LIFT_FACTS,
     MINABLE_PROP_KINDS,
     TREASURE_CHEST_PROP_ID,
     type DungeonFloorLayout,
@@ -32,6 +33,18 @@
     type EntranceDecorPlacement,
   } from '../../utils/dungeon-entrance-decor'
   import { dungeonCaveTheme } from '../../utils/dungeon-cave-themes'
+  import {
+    buildFloorRailData,
+    buildMineRailCurvesMesh,
+    cartTrackArcS,
+    locateCartOnTracks,
+    railAlongX,
+    sampleRailTrack,
+    type MineRailCartRef,
+    type MineRailCorner,
+    type MineRailTrack,
+    type RailCurveSample,
+  } from '../../utils/dungeon-mine-rail'
   import { applyCrystalGlow } from '../../effects/crystal-glow'
   import { translate } from '../../i18n'
   import { rotatedRectAabb } from '../../utils/objectFootprint'
@@ -42,6 +55,9 @@
     buildDungeonFloorGroup,
     disposeDungeonGroup,
     UP_SHAFT_GROUP_NAME,
+    LEVER_LABEL_Y,
+    poseDungeonLift,
+    type DungeonLift,
     type WallRun,
   } from '../../utils/dungeon-geometry'
   import { getGhostHousingMaterial } from '../../utils/housing-textures'
@@ -57,6 +73,7 @@
   import { translucentClone } from '../../utils/translucentMaterial'
   import {
     playCartRollSound,
+    playLiftSound,
     playDungeonDripSound,
     stopCartSounds,
     stopDungeonDripSounds,
@@ -172,19 +189,24 @@
    *  no longer rendered here — it's a pickable ground item (see groundItem). */
   let propMixers: THREE.AnimationMixer[] = []
   /** Rail carts on the built floor; each eases toward its pushed spot. */
-  let railCarts: {
+  type RailCartState = {
     clone: THREE.Object3D
     prop: DungeonFloorLayout['props'][number]
     propId: number
     depth: number
-    /** The roll under way: start and end spots and seconds into it. */
+    trackRef: MineRailCartRef | null
+    currentS: number
+    /** The roll under way: start and end arc positions and seconds into it. */
     roll?: {
-      from: { x: number; z: number }
-      to: { x: number; z: number }
+      fromS: number
+      toS: number
       t: number
       duration: number
     }
-  }[] = []
+  }
+  let railCarts: RailCartState[] = []
+  const cartTrackSample: RailCurveSample = { x: 0, z: 0, tx: 0, tz: 0 }
+  let railCurveGeometry: THREE.BufferGeometry | null = null
 
   const root = new THREE.Group()
   let currentGroup: THREE.Group | null = null
@@ -357,6 +379,46 @@
   const interiorDoorGroup = new THREE.Group()
   root.add(interiorDoorGroup)
 
+  // ── Mine lifts ───────────────────────────────────────────
+  let lifts: DungeonLift[] = []
+  /** Levers, apart from the floor group so clicks reach them first. */
+  const liftLeverGroup = new THREE.Group()
+  root.add(liftLeverGroup)
+
+  function addLifts(built: DungeonLift[], origin: THREE.Vector3) {
+    lifts = built
+    liftLeverGroup.position.copy(origin)
+    for (const lift of built) {
+      lift.lever.userData = {
+        liftDepth: lift.depth,
+        propEntranceId: dungeonManager.dungeonId,
+        hoverName: translate('prop.liftLever'),
+        hoverLabelY: LEVER_LABEL_Y,
+        hoverRingRadius: 0.5,
+        hoverCenter: { x: 0, y: 0, z: 0 },
+        hoverFloorLevel: -(lift.onUpperFloor ? lift.depth : lift.depth + 1),
+      }
+      liftLeverGroup.add(lift.lever)
+      updateLift(lift, 1)
+    }
+  }
+
+  function updateLift(lift: DungeonLift, ease: number) {
+    const { upper, moving, down } =
+      LIFT_FACTS[dungeonManager.liftState(lift.depth)]
+    const height = dungeonManager.liftHeight(lift.depth)
+    const { floorHeight } = dungeonManager.consts
+    poseDungeonLift(
+      lift,
+      lift.onUpperFloor ? height - floorHeight : height,
+      !moving && upper === lift.onUpperFloor,
+      down,
+      ease
+    )
+    // From below, a car waiting upstairs is out of sight.
+    lift.car.visible = lift.onUpperFloor || height < floorHeight
+  }
+
   /** World box of a door's leaves, taken after they moved. */
   function refreshDoorBox(door: InteriorDoor) {
     door.aabb.makeEmpty()
@@ -384,6 +446,11 @@
       interiorDoorGroup.remove(c)
     }
     interiorDoors = []
+    for (const lift of lifts) {
+      liftLeverGroup.remove(lift.lever)
+      disposeDungeonGroup(lift.lever)
+    }
+    lifts = []
   }
 
   /** Detach the current floor's props. Their GLB geometry/materials are shared
@@ -393,6 +460,8 @@
       propsGroup.remove(c)
       disposeObjectTree(c)
     }
+    railCurveGeometry?.dispose()
+    railCurveGeometry = null
     propEntries = new Map()
     wallPosts = []
     wallTorchPositions = []
@@ -402,17 +471,31 @@
     railCarts = []
   }
 
-  /** Floor-local center of a rail cart slid `offset` cells along its rail. */
-  /** Rail pieces and carts run along X at yaw 90/270. */
-  const railAlongX = (prop: DungeonFloorLayout['props'][number]) =>
-    prop.rotation % 180 === 90
+  const cartTargetS = (trackRef: MineRailCartRef | null, offset: number) =>
+    trackRef ? cartTrackArcS(trackRef, offset) : offset
 
-  function cartSpot(prop: DungeonFloorLayout['props'][number], offset: number) {
-    const alongX = railAlongX(prop)
-    return {
-      x: prop.x + prop.w / 2 + (alongX ? offset : 0),
-      z: prop.z + prop.d / 2 + (alongX ? 0 : offset),
+  /** Positions and rotates a rail cart at `s` along its track (or straight offset)
+   *  and returns whether it currently aligns with the X axis. */
+  function applyCartPose(
+    clone: THREE.Object3D,
+    trackRef: MineRailCartRef | null,
+    prop: DungeonFloorLayout['props'][number],
+    s: number
+  ): boolean {
+    if (trackRef) {
+      const pt = sampleRailTrack(trackRef.track, s, cartTrackSample)
+      clone.position.set(pt.x, clone.position.y, pt.z)
+      clone.rotation.y = Math.atan2(pt.tx, pt.tz)
+      return Math.abs(pt.tx) > Math.abs(pt.tz)
     }
+    const alongX = railAlongX(prop)
+    clone.position.set(
+      prop.x + prop.w / 2 + (alongX ? s : 0),
+      clone.position.y,
+      prop.z + prop.d / 2 + (alongX ? 0 : s)
+    )
+    clone.rotation.y = (prop.rotation * Math.PI) / 180
+    return alongX
   }
 
   function postFade(root: THREE.Object3D): WallPostFade {
@@ -559,7 +642,9 @@
     key: string,
     depth: number,
     carvedAt: (x: number, z: number) => boolean,
-    torchPositions: THREE.Vector3[]
+    torchPositions: THREE.Vector3[],
+    railTracks: MineRailTrack[],
+    builtCarts: RailCartState[]
   ) {
     // Chests render from the animated GLB (lid rigged for the open clip); the
     // other props use their own catalog model, or the theme's stand-in.
@@ -627,11 +712,15 @@
     // Rail carts stand where the server last pushed them and are clicked to
     // push again.
     if (prop.kind === 'mine_rail_cart') {
-      const at = cartSpot(prop, dungeonManager.cartOffset(depth, index))
-      const clone = addDecor(at.x, 0, at.z)
-      tagInteractiveProp(clone, index, prop.kind, depth, m, {
-        alongX: railAlongX(prop),
-      })
+      const trackRef = locateCartOnTracks(railTracks, prop)
+      const currentS = cartTargetS(
+        trackRef,
+        dungeonManager.cartOffset(depth, index)
+      )
+      const clone = addDecor(0, 0, 0)
+      const alongX = applyCartPose(clone, trackRef, prop, currentS)
+      tagInteractiveProp(clone, index, prop.kind, depth, m, { alongX })
+      builtCarts.push({ clone, prop, propId: index, depth, trackRef, currentS })
       return
     }
 
@@ -1022,6 +1111,21 @@
     }
   }
 
+  async function addMineRailCurves(
+    group: THREE.Group,
+    corners: MineRailCorner[],
+    stale: () => boolean
+  ): Promise<THREE.BufferGeometry | null> {
+    if (corners.length === 0) return null
+    const template = await loadPropTemplate(themedModel('mine_rail'))
+    if (!template || stale()) return null
+    const mesh = buildMineRailCurvesMesh(template, corners)
+    if (!mesh) return null
+    tagDecorative(mesh, false)
+    group.add(mesh)
+    return mesh.geometry
+  }
+
   /** Load + seat a kind's broken-debris variant (single, cell-centered) clone.
    *  Returns null if the variant is missing, the GLB fails to load, or the floor
    *  changed mid-load. Shared by the initial build and the live swap. */
@@ -1100,8 +1204,13 @@
     )
     const entries = new Map<number, PropEntry>()
     const torchPositions: THREE.Vector3[] = []
+    const builtCarts: RailCartState[] = []
 
     const grid = dungeonManager.consts.grid
+    const { corners: railCorners, tracks: railTracks } = buildFloorRailData(
+      layout,
+      grid
+    )
     const carvedAt = (x: number, z: number) =>
       x >= 0 && x < grid && z >= 0 && z < grid && layout.carved[x + z * grid]
     const broken = dungeonManager.brokenPropsForDepth(depth)
@@ -1119,14 +1228,16 @@
           key,
           depth,
           carvedAt,
-          torchPositions
+          torchPositions,
+          railTracks,
+          builtCarts
         )
       }
       if (stale()) return // floor changed mid-load — abandon
     }
 
     const theme = dungeonCaveTheme(dungeonManager.dungeonId ?? '', depth)
-    await Promise.all([
+    const [, , railCurveGeo] = await Promise.all([
       layout.chest &&
         addTreasureChest(
           group,
@@ -1137,10 +1248,15 @@
           depth
         ),
       theme.hallColumn && addHallColumns(group, layout, theme.hallColumn),
+      addMineRailCurves(group, railCorners, stale),
     ])
 
-    if (stale()) return
+    if (stale()) {
+      railCurveGeo?.dispose()
+      return
+    }
     clearProps()
+    railCurveGeometry = railCurveGeo
     // Move the freshly built clones into the stable props group, matching its
     // offset to the temp group's so world positions are preserved.
     propsGroup.position.copy(group.position)
@@ -1149,14 +1265,7 @@
     wallPosts = [...entries.values()]
       .filter((e) => e.kind === 'mine_timber_post')
       .map((e) => postFade(e.clones[0]))
-    railCarts = [...entries.values()]
-      .filter((e) => e.kind === 'mine_rail_cart')
-      .map((e) => ({
-        clone: e.clones[0],
-        prop: layout.props[e.propId],
-        propId: e.propId,
-        depth,
-      }))
+    railCarts = builtCarts
     wallTorchPositions = torchPositions
     refreshCrystalGlow(depth)
     // Catch any breaks/opens that landed while the GLBs were loading. Chests
@@ -1522,6 +1631,7 @@
       for (const leaf of door.leaves) interiorDoorGroup.add(leaf.pivot)
       refreshDoorBox(door)
     }
+    addLifts(built.lifts, currentGroup.position)
     void buildProps(layout, key, depth)
   })
 
@@ -1632,19 +1742,17 @@
       }
     }
 
-    // Pushed carts speed up toward their synced spot and stop dead; no brakes.
+    // Pushed carts speed up toward their synced spot along the rail track and stop dead.
     for (const cart of railCarts) {
-      const to = cartSpot(
-        cart.prop,
-        dungeonManager.cartOffset(cart.depth, cart.propId)
-      )
+      const offset = dungeonManager.cartOffset(cart.depth, cart.propId)
+      const targetS = cartTargetS(cart.trackRef, offset)
+      if (!cart.roll && cart.currentS === targetS) continue
       const p = cart.clone.position
-      if (!cart.roll && p.x === to.x && p.z === to.z) continue
-      if (!cart.roll || cart.roll.to.x !== to.x || cart.roll.to.z !== to.z) {
-        const distance = Math.hypot(to.x - p.x, to.z - p.z)
+      if (!cart.roll || cart.roll.toS !== targetS) {
+        const distance = Math.abs(targetS - cart.currentS)
         cart.roll = {
-          from: { x: p.x, z: p.z },
-          to,
+          fromS: cart.currentS,
+          toS: targetS,
           t: 0,
           duration: Math.max(0.05, distance / cartRollSpeed()),
         }
@@ -1661,12 +1769,34 @@
       roll.t += deltaMs / 1000
       const u = Math.min(1, roll.t / roll.duration)
       const e = u * u
-      p.set(
-        roll.from.x + (roll.to.x - roll.from.x) * e,
-        p.y,
-        roll.from.z + (roll.to.z - roll.from.z) * e
+      cart.currentS = roll.fromS + (roll.toS - roll.fromS) * e
+      const alongX = applyCartPose(
+        cart.clone,
+        cart.trackRef,
+        cart.prop,
+        cart.currentS
       )
-      if (e >= 1) cart.roll = undefined
+      if (e >= 1) {
+        cart.clone.userData.propAlongX = alongX
+        cart.roll = undefined
+      }
+    }
+
+    for (const lift of lifts) {
+      updateLift(lift, 1 - Math.exp(-deltaMs / 90))
+      const left = dungeonManager.liftSecondsLeft(lift.depth)
+      const running = left > 0
+      if (running && !lift.sounding && !document.hidden) {
+        const at = lift.lever.position
+        playLiftSound(
+          left,
+          Math.hypot(
+            playerX - liftLeverGroup.position.x - at.x,
+            playerZ - liftLeverGroup.position.z - at.z
+          )
+        )
+      }
+      lift.sounding = running
     }
 
     // Advance one-shot GLB clips; clamped actions hold their final poses.
@@ -1694,13 +1824,19 @@
       }
     }
 
+    // Walls fade as if a lift's rider stood on this floor, or they would pop
+    // back in mid-ride.
+    const wallViewY =
+      dungeonManager.liftAt($currentDungeonDepth, playerX, playerZ) === null
+        ? playerY
+        : dungeonManager.floorY($currentDungeonDepth)
     // Fade occluding walls together with their room or corridor corner group.
     fadedWallGroups.clear()
     for (const w of wallRuns) {
       w.occluded = isoCameraOccludesNearPlayer(
         w.aabb,
         playerX,
-        playerY,
+        wallViewY,
         playerZ,
         WALL_RUN_MIN_OCCLUSION,
         WALL_RUN_OCCLUSION_MARGIN
@@ -1757,7 +1893,7 @@
       const occ = isoCameraOccludesPlayer(
         door.aabb,
         playerX,
-        playerY,
+        wallViewY,
         playerZ,
         WALL_RUN_MIN_OCCLUSION
       )
@@ -1847,7 +1983,7 @@
   /** Raycast targets for clicking breakable props (barrels/crates). Only the
    *  breakable clones have raycast enabled, so chests/debris won't intercept. */
   export function getPropMeshes(): THREE.Object3D[] {
-    return [propsGroup]
+    return [propsGroup, liftLeverGroup]
   }
 
   /**

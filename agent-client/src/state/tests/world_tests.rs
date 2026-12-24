@@ -768,6 +768,75 @@ fn self_defense_targets_the_nearest_monster_that_struck_within_reach() {
 }
 
 #[test]
+fn reach_to_a_solid_body_is_measured_at_its_nearest_face() {
+    use std::f32::consts::FRAC_PI_2;
+
+    let (mut s, _rx) = test_state();
+    let reach = s.attack_reach();
+    let center = p(100.0, 5.0, 200.0);
+    let mut boss = monster("boss");
+    boss.monster_type = "terraclash".into();
+    boss.position = center;
+    s.nearby_monsters.insert("boss".into(), boss);
+    // Footprint 4.8|3.2|3.0, engaged 0.8 m outside it.
+    for (side, rotation, (dx, dz), face) in [
+        ("front", 0.0, (0.0, 1.0), 4.0),
+        ("back", 0.0, (0.0, -1.0), 3.8),
+        ("flank", 0.0, (1.0, 0.0), 5.6),
+        ("front, turned", -FRAC_PI_2, (-1.0, 0.0), 4.0),
+        ("back, turned", -FRAC_PI_2, (1.0, 0.0), 3.8),
+        ("flank, turned", -FRAC_PI_2, (0.0, 1.0), 5.6),
+    ] {
+        s.nearby_monsters.get_mut("boss").unwrap().rotation = rotation;
+        let expected = p(center.x + dx * face, center.y, center.z + dz * face);
+        for (gap, in_reach) in [(reach - 0.1, true), (reach + 0.1, false)] {
+            s.self_player = Some(test_player(expected.x + dx * gap, expected.z + dz * gap));
+            assert_eq!(s.within_attack_reach("boss"), in_reach, "{side} {gap}");
+            let (goal, floor, live) = s.chase_monster_location("boss").unwrap();
+            assert!(goal.dist_xz_sq(&expected) < 1e-4, "{side}: {goal:?}");
+            assert_eq!((goal.y, floor, live), (expected.y, 0, true), "{side}");
+        }
+    }
+}
+
+#[test]
+fn reach_to_an_ordinary_monster_is_measured_at_its_centre() {
+    let (mut s, _rx) = test_state();
+    let reach = s.attack_reach();
+    let center = p(100.0, 5.0, 200.0);
+    let mut m = monster("m1");
+    m.position = center;
+    m.rotation = 0.6;
+    s.nearby_monsters.insert("m1".into(), m);
+    for (gap, in_reach) in [(reach - 0.1, true), (reach + 0.1, false)] {
+        s.self_player = Some(test_player(center.x, center.z + gap));
+        assert_eq!(s.within_attack_reach("m1"), in_reach, "{gap}");
+        assert_eq!(s.chase_monster_location("m1"), Some((center, 0, true)));
+    }
+}
+
+#[test]
+fn attack_reach_wraps_across_the_world_boundary() {
+    use onlinerpg_shared::{WORLD_MAX_X, WORLD_MIN_X};
+
+    let (mut s, _rx) = test_state();
+    for (kind, x) in [
+        ("goblin", WORLD_MAX_X - 0.5),
+        ("terraclash", WORLD_MAX_X - 6.0),
+    ] {
+        let mut m = monster("m1");
+        m.monster_type = kind.into();
+        m.position = p(x, 0.0, 0.0);
+        s.nearby_monsters.insert("m1".into(), m);
+
+        s.self_player = Some(test_player(WORLD_MIN_X + 1.0, 0.0));
+        assert!(s.within_attack_reach("m1"), "{kind}");
+        s.self_player = Some(test_player(WORLD_MIN_X + s.attack_reach(), 0.0));
+        assert!(!s.within_attack_reach("m1"), "{kind}");
+    }
+}
+
+#[test]
 fn self_defenders_and_protectors_stow_their_weapon() {
     let (mut s, _rx) = test_state();
     let mut me = test_player(0.0, 0.0);
