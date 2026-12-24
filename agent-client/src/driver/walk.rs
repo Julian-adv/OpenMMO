@@ -1863,6 +1863,73 @@ mod tests {
         task.await.unwrap();
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_solid_body_is_attacked_from_beside_it() {
+        use onlinerpg_shared::furniture::FurniturePlacement;
+        use std::f32::consts::FRAC_PI_2;
+        let body = crate::monster_defs::body_footprint("terraclash").unwrap();
+        for (side, rotation, from) in [
+            ("front", 0.0, (0.5, 20.5)),
+            ("back", 0.0, (0.5, -19.5)),
+            ("flank", 0.0, (20.5, 0.5)),
+            ("front, turned", -FRAC_PI_2, (-19.5, 0.5)),
+            ("back, turned", -FRAC_PI_2, (20.5, 0.5)),
+            ("corner, turned", 0.6, (15.5, 12.5)),
+        ] {
+            let (mut s, mut rx) = test_state();
+            let player = test_player(from.0, from.1);
+            s.self_player_id = Some(player.id);
+            s.self_player = Some(player);
+            let mut boss = monster("boss");
+            boss.monster_type = "terraclash".into();
+            boss.position = p(0.5, 0.0, 0.5);
+            boss.rotation = rotation;
+            s.nearby_monsters.insert("boss".into(), boss);
+            // Agents keep the sleeping boss's rock solid while it is awake.
+            s.world_cache.write().unwrap().sync_furniture(
+                0,
+                0,
+                vec![FurniturePlacement {
+                    id: 1,
+                    type_id: "terraclash_dormant".into(),
+                    x: 0.5,
+                    y: 0.0,
+                    z: 0.5,
+                    rotation_deg: rotation.to_degrees(),
+                    floor_level: 0,
+                    open_doors: 0,
+                }],
+            );
+            assert!(!s.within_attack_reach("boss"), "{side}");
+            let state = Arc::new(Mutex::new(s));
+
+            let sealed = body.cells(0.5, 0.5, rotation);
+            let simulate = async {
+                let Some(ClientMessage::PlayerMoveGoal {
+                    request_id, x, z, ..
+                }) = rx.recv().await
+                else {
+                    panic!("{side}: expected a goal")
+                };
+                assert!(
+                    !sealed.contains(&(x.floor() as i32, z.floor() as i32)),
+                    "{side}: goal ({x}, {z}) is inside the body"
+                );
+                state.lock().await.push_event(move_progress_at(
+                    request_id,
+                    p(x, 0.0, z),
+                    0,
+                    MoveStatus::Arrived,
+                ));
+            };
+            let target = WalkTo::Monster("boss");
+            let (walked, ()) = tokio::join!(walk(&state, &target, false, None), simulate);
+            assert_eq!(walked, Walked::Arrived, "{side}");
+            assert!(rx.try_recv().is_err(), "{side}");
+            assert!(state.lock().await.within_attack_reach("boss"), "{side}");
+        }
+    }
+
     #[test]
     fn blocking_door_picks_farther_door_on_route_over_closer_opposite_door() {
         let (mut s, _rx) = test_state();
