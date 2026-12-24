@@ -899,6 +899,9 @@ impl super::GameState {
     }
 
     pub(crate) async fn publish_terrain_tiles(&self, tiles: &[(i32, i32)]) -> std::io::Result<()> {
+        for &(x, z) in tiles {
+            self.tree_sampler.invalidate_tile(x, z).await;
+        }
         self.deliver_terrain_tiles(tiles, true).await
     }
 
@@ -1000,6 +1003,9 @@ impl super::GameState {
             return Ok(());
         }
         let center = player.position;
+        if player.floor_level == 0 && !player.is_official_npc && !self.is_defending(&player.id) {
+            self.spawn_wildlife(&center, None).await;
+        }
         let mut missing = Vec::new();
         {
             let interest = self.interest_lock();

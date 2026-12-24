@@ -1,21 +1,11 @@
-//! Move-coupled ambient spawning (doc/REPEAT_FARMING.md, part 1).
-//!
-//! Monsters are granted by distance walked, not by the clock: every movement
-//! tick rolls `1 - (1 - p)^d` over that tick's displacement, so standing still
-//! yields nothing and how the client chops its moves up does not matter. The
-//! server picks the position — just outside the screen, in a narrow cone
-//! around the heading — validates it and walks the line back to the player, so
-//! a monster never appears somewhere it could not walk in from.
+//! Movement discovers wildlife sites and rolls ambient spawns by distance.
 
 use crate::types::{MonsterLifecycle, PlayerId, Position};
 use onlinerpg_shared::{shortest_world_delta_x, wrap_world_x, MAX_MOVE_TARGET_DISTANCE};
 use rand::Rng;
 use tracing::debug;
 
-/// Chance of a spawn per metre walked: one monster per 12m. What throttles a
-/// hunt at this rate is how fast the player can kill, not this roll — the
-/// point of the move coupling is where monsters are met, not how many
-/// (doc/REPEAT_FARMING.md).
+/// Ambient spawn chance per metre (doc/REPEAT_FARMING.md).
 const SPAWN_CHANCE_PER_METER: f64 = 0.08;
 /// Half-edge of the screen-aligned square spawns land on. Covers the visible
 /// ground up to a 2.0 aspect ratio, and its corner stays inside AOI
@@ -80,6 +70,9 @@ impl super::GameState {
             if !distance.is_finite() || distance <= 0.0 || distance > MAX_MOVE_TARGET_DISTANCE {
                 continue;
             }
+            if !step.is_official_npc {
+                self.spawn_wildlife(&step.to, Some(&step.from)).await;
+            }
             let chance = 1.0 - (1.0 - SPAWN_CHANCE_PER_METER).powf(f64::from(distance));
             if !rand::thread_rng().gen_bool(chance) {
                 continue;
@@ -100,10 +93,8 @@ impl super::GameState {
     /// they run cheapest first: arithmetic, then locks, then terrain.
     async fn spawn_ahead_of(&self, step: &MoveStep, dx: f32, dz: f32) {
         let point = Self::screen_cone_point(&step.to, dx, dz);
-        for zone in &self.no_spawn_zones {
-            if zone.contains_with_margin(point.x, point.z, super::monster::NO_SPAWN_MARGIN) {
-                return;
-            }
+        if self.in_no_spawn_zone(&point) {
+            return;
         }
         let town_distance = self.town_distance(&point);
         // A haunting type keeps its own level however far from town it drifts.
@@ -111,13 +102,11 @@ impl super::GameState {
         let Some(monster_type) = haunting.or_else(|| self.pick_ambient_type(town_distance)) else {
             return;
         };
-        let max_nearby = crate::world_config::world_config().max_nearby_monsters as usize;
         if self
             .monsters
             .read()
             .await
-            .alive_near(&step.to, step.floor_level)
-            >= max_nearby
+            .at_spawn_cap(&step.to, step.floor_level)
         {
             return;
         }

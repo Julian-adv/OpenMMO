@@ -1,3 +1,4 @@
+import { wildlifeModel } from '../components/game-scene/wildlife/wildlife'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { getMonsterDef, splitClipNames } from '../data/monsterDefs'
 import type { MonsterDefinition } from '../data/monsterDefs'
@@ -27,7 +28,7 @@ export function preloadMonsterTypes(
 ) {
   for (const type of new Set(types)) {
     const def = getMonsterDef(type)
-    if (!def) continue
+    if (!def || wildlifeModel(def)) continue
     void Promise.resolve(load(`/models/${def.model}`))
       .then((gltf) =>
         def.sharedAnims

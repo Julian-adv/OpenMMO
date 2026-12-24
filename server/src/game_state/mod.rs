@@ -199,6 +199,7 @@ mod chat;
 mod cooldowns;
 mod dance;
 pub(crate) mod watch;
+mod wildlife;
 pub(crate) use chat::{parse_admin_command, parse_notice_command, GOD_ON_MESSAGE};
 mod auto_attack;
 mod combat;
@@ -516,12 +517,10 @@ pub struct GameState {
     /// with `height_sampler` so fishing's water check covers rivers, whose
     /// beds sit above sea level, not just the ocean.
     water_sampler: Arc<onlinerpg_terrain::water::WaterSampler>,
-    /// Server-side ground material (tile-cached). Keeps move-coupled ambient
-    /// spawns on grassland, the check the client used to make.
     splat_sampler: Arc<onlinerpg_terrain::splat::SplatSampler>,
-    /// Test-only: move-coupled ambient spawning is off unless a test asks for
-    /// it, so tests that walk players around are not perturbed by monsters
-    /// arriving at random.
+    tree_sampler: Arc<onlinerpg_terrain::trees::TreeSampler>,
+    #[cfg(test)]
+    wildlife_enabled: bool,
     #[cfg(test)]
     ambient_spawns_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// Set by the pre-deploy notice; new characters cannot enter until restart.
@@ -930,6 +929,9 @@ impl GameState {
             height_sampler,
             water_sampler,
             splat_sampler,
+            tree_sampler: Arc::default(),
+            #[cfg(test)]
+            wildlife_enabled: false,
             #[cfg(test)]
             ambient_spawns_enabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             logins_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1046,6 +1048,7 @@ impl GameState {
         self.height_sampler.sweep_stale_tiles().await
             + self.water_sampler.sweep_stale_tiles().await
             + self.splat_sampler.sweep_stale_tiles().await
+            + self.tree_sampler.sweep_stale_tiles().await
     }
 
     pub fn subscribe(&self) -> GameStateReceiver {

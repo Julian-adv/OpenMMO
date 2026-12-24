@@ -1,9 +1,12 @@
 {
   "barkan": 1542,
+  "bear": 920,
   "bugbear": 1533,
   "bugbear_enforcer": 1533,
+  "crocodile": 720,
   "cyclop": 1500,
   "floating_eye": 700,
+  "fox": 600,
   "garden_breaker": 1533,
   "garden_digger": 1500,
   "garden_excavator": 2915,
@@ -35,6 +38,7 @@
   "orc_boss": 1500,
   "orc_bruiser": 1500,
   "orc_female": 1500,
+  "rabbit": 500,
   "scp939": 4067,
   "shadow_master": 1020,
   "skeleton": 2625,
@@ -44,5 +48,6 @@
   "stone_golem": 1567,
   "terraclash": 2633,
   "thief_king": 1020,
-  "troll": 1433
+  "troll": 1433,
+  "wolf": 640
 }

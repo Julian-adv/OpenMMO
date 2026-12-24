@@ -1,6 +1,4 @@
-//! Server-side sampler for the splatmap (what the ground is made of), the
-//! twin of `HeightSampler`. Ambient spawns land on the vegetation base slot
-//! only — not on road, sand, cliff, river bed or snow (`doc/SPLATMAP_V2.md`).
+//! Server-side sampler for the dominant ground material.
 
 use crate::coords::world_to_tile;
 use crate::defaults::TILE_DIM;
@@ -25,9 +23,14 @@ impl SplatTiles for TerrainIO {
     }
 }
 
-/// Samples the baked splatmap with the shared per-tile cache. Cells are
-/// decoded to their dominant palette slot on the way in: a quarter of the raw
-/// bytes stay resident and the blend branch leaves the sample path.
+const TALL_GRASS: u8 = 0x10;
+
+#[derive(Clone, Copy)]
+pub struct GroundCover {
+    pub slot: u8,
+    pub tall_grass: bool,
+}
+
 pub struct SplatSampler {
     cache: TileCache<Vec<u8>>,
     tiles: Box<dyn SplatTiles>,
@@ -55,10 +58,16 @@ impl SplatSampler {
             .0
             .iter()
             .map(|cell| {
-                if cell[2] >= 128 {
+                use onlinerpg_shared::worldgen::vegetation::{TALL_GRASS_R_MAX, TALL_GRASS_R_MIN};
+                let slot = if cell[2] >= 128 {
                     cell[0] & 0x0f
                 } else {
                     cell[0] >> 4
+                };
+                if (TALL_GRASS_R_MIN..=TALL_GRASS_R_MAX).contains(&cell[3]) {
+                    slot | TALL_GRASS
+                } else {
+                    slot
                 }
             })
             .collect()
@@ -85,6 +94,14 @@ impl SplatSampler {
     /// Dominant palette slot at a world position. Cells are 1m; tiles span
     /// `[t*DIM - DIM/2, t*DIM + DIM/2)`.
     pub async fn dominant_at(&self, world_x: f32, world_z: f32) -> std::io::Result<u8> {
+        Ok(self.ground_cover_at(world_x, world_z).await?.slot)
+    }
+
+    pub async fn ground_cover_at(
+        &self,
+        world_x: f32,
+        world_z: f32,
+    ) -> std::io::Result<GroundCover> {
         let (tx, tz) = (world_to_tile(world_x), world_to_tile(world_z));
         self.ensure_tile(tx, tz).await?;
         let dim = TILE_DIM as i32;
@@ -98,6 +115,10 @@ impl SplatSampler {
         cache
             .get(&(tx, tz))
             .and_then(|tile| tile.get(idx).copied())
+            .map(|bits| GroundCover {
+                slot: bits & 0x0f,
+                tall_grass: bits & TALL_GRASS != 0,
+            })
             .ok_or_else(|| std::io::Error::other(format!("splat tile {tx},{tz} went missing")))
     }
 

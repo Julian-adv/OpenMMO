@@ -50,7 +50,8 @@
   import { releaseGLTFParser } from '../utils/gltfCache'
   import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
-  import { get } from 'svelte/store'
+  import { get, readable } from 'svelte/store'
+  import { wildlifeModel } from './game-scene/wildlife/wildlife'
   import { onDestroy, untrack } from 'svelte'
   import ChatBubble from './ChatBubble.svelte'
   import { translate } from '../i18n'
@@ -164,9 +165,12 @@
     releaseGLTFParser(loaded)
     return loaded
   }
-  const gltf = useLoader(GLTFLoader, {
-    extend: (loader) => loader.setMeshoptDecoder(MeshoptDecoder),
-  }).load(`/models/${initialModel}`, { transform: withoutParser })
+  const animal = wildlifeModel(initialDef)
+  const gltf = animal
+    ? readable(animal)
+    : useLoader(GLTFLoader, {
+        extend: (loader) => loader.setMeshoptDecoder(MeshoptDecoder),
+      }).load(`/models/${initialModel}`, { transform: withoutParser })
 
   // Monsters rigged on the character skeleton borrow the player's animation
   // packs, which every client already has cached, instead of shipping clips.
@@ -294,6 +298,10 @@
     if (weaponObject) disposeMeshMaterials(weaponObject)
     if (!model) return
     if (materialsCloned) disposeMeshMaterials(model)
+    if (animal)
+      model.traverse((node) => {
+        if (node instanceof THREE.SkinnedMesh) node.skeleton.dispose()
+      })
     disposeObjectTree(model)
   })
   let lastAppliedOpacity = 1

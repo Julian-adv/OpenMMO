@@ -303,6 +303,36 @@
         ]
       }
     },
+    "prey": {
+      "description": "Flees nearby players and attackers.",
+      "root": {
+        "type": "selector",
+        "children": [
+          {
+            "type": "sequence",
+            "children": [
+              {
+                "type": "selector",
+                "children": [
+                  { "type": "condition", "name": "has_target" },
+                  { "type": "condition", "name": "target_in_range" }
+                ]
+              },
+              { "type": "action", "name": "flee_from_target", "params": { "safeDist": 10 } }
+            ]
+          },
+          {
+            "type": "sequence",
+            "children": [
+              { "type": "condition", "name": "is_beyond_leash", "params": { "range": 25 } },
+              { "type": "action", "name": "return_to_spawn" }
+            ]
+          },
+          { "type": "action", "name": "wander", "params": { "minMoveDist": 1, "maxMoveDist": 3 } },
+          { "type": "action", "name": "idle" }
+        ]
+      }
+    },
     "passive": {
       "description": "Never fights: drifts about and comes home when it strays.",
       "root": {

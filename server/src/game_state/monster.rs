@@ -1,7 +1,7 @@
 use crate::types::{MonsterLifecycle, MonsterState, PlayerId, Position, ServerMessage};
 use tracing::{debug, info};
 
-pub(super) const NO_SPAWN_MARGIN: f32 = 30.0;
+const NO_SPAWN_MARGIN: f32 = 30.0;
 const AMBIENT_SPAWN_METERS_PER_LEVEL: f32 = 70.0;
 const DESPAWN_SCAN_CHUNK: usize = 4_000;
 
@@ -13,6 +13,7 @@ pub(crate) struct MonsterRegistry {
     /// Damage per player, in first-hit order, for the kill XP split. Kept off
     /// `Monster` so its frequent clones don't copy it.
     damage: std::collections::HashMap<String, Vec<(PlayerId, u32)>>,
+    pub(super) wildlife_cells: std::collections::HashSet<(i32, i32)>,
     died_at: std::collections::HashMap<String, u64>,
 }
 
@@ -43,6 +44,9 @@ impl MonsterRegistry {
     ) -> Option<crate::types::Monster> {
         // Remove the old index entry before replacing the monster.
         let replaced = self.remove(&id);
+        if let MonsterLifecycle::Wildlife { cell } = monster.lifecycle {
+            self.wildlife_cells.insert(cell);
+        }
         let position = monster.position;
         self.monsters.insert(id.clone(), monster);
         self.cells.insert(id, &position);
@@ -54,6 +58,9 @@ impl MonsterRegistry {
         self.damage.remove(id);
         self.died_at.remove(id);
         if let Some(monster) = &removed {
+            if let MonsterLifecycle::Wildlife { cell } = monster.lifecycle {
+                self.wildlife_cells.remove(&cell);
+            }
             self.cells.remove(id, &monster.position);
         }
         removed
@@ -83,6 +90,15 @@ impl MonsterRegistry {
         self.monsters.is_empty()
     }
 
+    pub(super) fn at_spawn_cap(&self, position: &Position, floor: i8) -> bool {
+        let cap = crate::world_config::world_config().max_nearby_monsters as usize;
+        self.alive_within(position, floor, super::EVENT_DELIVERY_RADIUS)
+            .take(cap)
+            .count()
+            == cap
+    }
+
+    #[cfg(test)]
     pub(crate) fn alive_near(&self, position: &Position, floor: i8) -> usize {
         self.alive_within(position, floor, super::EVENT_DELIVERY_RADIUS)
             .count()
@@ -160,6 +176,12 @@ impl std::ops::Index<&str> for MonsterRegistry {
 }
 
 impl super::GameState {
+    pub(super) fn in_no_spawn_zone(&self, point: &Position) -> bool {
+        self.no_spawn_zones
+            .iter()
+            .any(|zone| zone.contains_with_margin(point.x, point.z, NO_SPAWN_MARGIN))
+    }
+
     fn find_ambient_rule(
         monster_type: &str,
     ) -> Option<&'static crate::world_config::AmbientSpawnRule> {
@@ -243,11 +265,17 @@ impl super::GameState {
         };
 
         let mut monsters = self.monsters.write().await;
-        if lifecycle == MonsterLifecycle::Ambient
-            && Self::find_ambient_rule(&monster_type).is_some()
-            && monsters.alive_near(&position, floor_level)
-                >= crate::world_config::world_config().max_nearby_monsters as usize
-        {
+        let capped = match lifecycle {
+            MonsterLifecycle::Wildlife { cell } => {
+                if monsters.wildlife_cells.contains(&cell) {
+                    return None;
+                }
+                true
+            }
+            MonsterLifecycle::Ambient => Self::find_ambient_rule(&monster_type).is_some(),
+            _ => false,
+        };
+        if capped && monsters.at_spawn_cap(&position, floor_level) {
             return None;
         }
         let id = monster.id.clone();

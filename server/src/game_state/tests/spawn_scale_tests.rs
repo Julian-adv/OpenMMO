@@ -55,6 +55,31 @@ async fn add_bots(game_state: &GameState, count: usize) -> Vec<PlayerId> {
 }
 
 #[tokio::test]
+#[ignore = "measure wildlife discovery with --nocapture"]
+async fn wildlife_discovery_at_scale() {
+    let mut game = make_flat_world_game_state("wildlife_scale");
+    game.wildlife_enabled = true;
+    let ids = add_bots(&game, USERS).await;
+    let positions = player_positions(&game, &ids).await;
+    let start = Instant::now();
+    for p in positions.values() {
+        game.spawn_wildlife(p, None).await;
+    }
+    let initial = start.elapsed();
+    let count = game.monsters.read().await.len();
+    assert!(count > 0 && count <= USERS * world_config().max_nearby_monsters as usize);
+    let start = Instant::now();
+    for p in positions.values() {
+        game.spawn_wildlife(&Position { x: p.x + 4.0, ..*p }, Some(p))
+            .await;
+    }
+    println!(
+        "{USERS} users, {count} animals, initial {initial:?}, 4m sweep {:?}",
+        start.elapsed()
+    );
+}
+
+#[tokio::test]
 #[ignore = "measurement, not an assertion; run explicitly with --nocapture"]
 async fn spawn_path_cost_at_scale() {
     // Populations spanning the target scale; the measured spawns below run
