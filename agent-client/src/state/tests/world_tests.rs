@@ -820,6 +820,27 @@ fn reach_to_an_ordinary_monster_is_measured_at_its_centre() {
 }
 
 #[test]
+fn attack_reach_wraps_across_the_world_boundary() {
+    use onlinerpg_shared::{WORLD_MAX_X, WORLD_MIN_X};
+
+    let (mut s, _rx) = test_state();
+    for (kind, x) in [
+        ("goblin", WORLD_MAX_X - 0.5),
+        ("terraclash", WORLD_MAX_X - 6.0),
+    ] {
+        let mut m = monster("m1");
+        m.monster_type = kind.into();
+        m.position = p(x, 0.0, 0.0);
+        s.nearby_monsters.insert("m1".into(), m);
+
+        s.self_player = Some(test_player(WORLD_MIN_X + 1.0, 0.0));
+        assert!(s.within_attack_reach("m1"), "{kind}");
+        s.self_player = Some(test_player(WORLD_MIN_X + s.attack_reach(), 0.0));
+        assert!(!s.within_attack_reach("m1"), "{kind}");
+    }
+}
+
+#[test]
 fn self_defenders_and_protectors_stow_their_weapon() {
     let (mut s, _rx) = test_state();
     let mut me = test_player(0.0, 0.0);

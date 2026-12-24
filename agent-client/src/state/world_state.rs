@@ -202,9 +202,7 @@ impl SharedState {
         }
         let reach = self.attack_reach();
         let target = self.monster_reach_point(monster);
-        let dx = target.x - me.position.x;
-        let dz = target.z - me.position.z;
-        dx * dx + dz * dz <= reach * reach
+        me.position.dist_xz_sq(&target) <= reach * reach
             && !self.attack_line_blocked_on_floor(me.position, target, floor)
     }
 
