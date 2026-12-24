@@ -172,13 +172,12 @@ pub(super) async fn try_handle(
                 return true;
             };
             let mut s = state.lock().await;
-            let (def_id, lines, locked) = match resolve_bag_lines(
+            let (def_id, lines, skipped) = match resolve_bag_lines(
                 &s,
                 item,
                 qty.as_ref(),
                 &ctx.spent_units,
-                "worn gear is not for sale",
-                Some("sold"),
+                super::BagAction::Sell,
             ) {
                 Ok(resolved) => resolved,
                 Err(reason) => {
@@ -219,8 +218,8 @@ pub(super) async fn try_handle(
                 } else {
                     format!("[Sold] {item_label} → {merchant_name} ({payout})")
                 };
-                if locked > 0 {
-                    note.push_str(&format!("; kept {locked} locked"));
+                if !skipped.is_empty() {
+                    note.push_str(&format!("; kept {skipped}"));
                 }
                 s.push_agent_event(note);
             } else if !seen.errored(&s) {

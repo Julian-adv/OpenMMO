@@ -80,8 +80,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   Prices are TOTAL copper for the whole quantity, not per item. A buyer
   offers max_copper; negotiate a lower total in chat before setting it.
   A seller accepts min_copper or more. Enchant is exact (default 0).
-  Matching an item id accepts any cosmetic variant. Only unlocked bag
-  items are sold; equipment is never removed automatically.
+  Matching an item id accepts any cosmetic variant. Sales skip equipped,
+  locked and lent items.
   The client handles invitations, item selection, offer checks and the
   exchange. A matching incoming invitation is accepted automatically.
   Otherwise it invites the named player. Stay nearby and wait for the
@@ -351,11 +351,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         doc: r#"- Sell one or more units of a bag item to a nearby merchant. You walk to
   them first; the merchant pays their rate and your gold updates. Naming
   the merchant is optional — without one you sell to the nearest merchant.
-  Defaults to 1 unit; add "qty" for more, or "qty": "all" to sell every
-  unit you have. Selling more than you actually own fails outright —
-  nothing is sold. Locked items are skipped and the result says how many
-  stayed; if every copy is locked, nothing is sold. Equipped gear must be
-  taken off before selling:
+  Sell skips bag items marked [locked] or [lent] and reports how many stayed.
+  The default is 1 unit. Use "qty": "all" for all eligible units. If a numeric
+  qty exceeds that count, nothing is sold. Unequip gear before selling it.
   {"type": "sell", "item": "goblin_sword"}
   {"type": "sell", "item": "healing_potion", "target": "Rica", "qty": 5}
   {"type": "sell", "item": "healing_potion", "target": "Rica", "qty": "all"}"#,
@@ -375,9 +373,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
         aliases: &["drop_item", "discard"],
         doc: r#"- Drop one or more units of a bag item on the ground where you stand (e.g.
   to shed weight for better loot), and anyone can pick it up afterwards.
-  Defaults to 1 unit; add "qty" for more, or "qty": "all" to drop every
-  unit you have. Dropping more than you actually own fails outright —
-  nothing is dropped. Locked items are skipped the same way:
+  Drop skips bag items marked [locked] or [lent]. The default is 1 unit.
+  Use "qty": "all" for all eligible units. If a numeric qty exceeds that
+  count, nothing is dropped.
   {"type": "drop", "target": "goblin_sword"}
   {"type": "drop", "target": "old_boot", "qty": 2}
   {"type": "drop", "target": "old_boot", "qty": "all"}"#,
@@ -862,8 +860,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   what it holds and what your rank allows:
   {"type": "open_family_chest", "chest_id": 31}
   Then store bag items, or take chest items by the id the open chest lists
-  or by name. "qty" works as for sell; without a chest_id these act on the
-  open chest:
+  or by name. Deposits include locked items and skip lent items. Use a number
+  or "all" for "qty" (default 1). Without a chest_id these act on the open chest.
   {"type": "family_chest_deposit", "item": "iron_ore", "qty": 10}
   {"type": "family_chest_withdraw", "item": 991, "qty": "all"}
   What a family chest holds belongs to the family, and its members see a
@@ -893,8 +891,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   what it holds:
   {"type": "open_storage_chest", "chest_id": 12}
   Then store bag items, or take chest items by the id the open chest lists
-  or by name. "qty" works as for sell; without a chest_id these act on the
-  open chest:
+  or by name. Deposits include locked items and skip lent items. Use a number
+  or "all" for "qty" (default 1). Without a chest_id these act on the open chest.
   {"type": "storage_chest_deposit", "item": "iron_ore", "qty": 10}
   {"type": "storage_chest_withdraw", "item": 991, "qty": "all"}"#,
     },

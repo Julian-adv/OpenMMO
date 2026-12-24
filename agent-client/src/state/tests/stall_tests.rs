@@ -5,7 +5,9 @@ async fn stall_offers_and_matching_bag_ids_survive_updates_and_clear_on_close() 
     let (mut state, mut rx) = test_state();
     state.self_player = Some(test_player(0.0, 0.0));
     state.self_player_id = Some(PlayerId::from(1));
-    state.self_bag = vec![bag_item(91, "scroll_of_enchant_weapon", 5)];
+    let mut lent = bag_item(92, "scroll_of_enchant_weapon", 1);
+    lent.lent = true;
+    state.self_bag = vec![bag_item(91, "scroll_of_enchant_weapon", 5), lent];
     let snapshot = |quantity| ServerMessage::StallState {
         stall_id: 42,
         owner_name: "Sella".into(),
@@ -24,6 +26,7 @@ async fn stall_offers_and_matching_bag_ids_survive_updates_and_clear_on_close() 
     let world = state.format_world_state();
     assert!(world.contains("Wanted [order_id 82]: scroll_of_enchant_weapon +0 x3, 500 copper"));
     assert!(world.contains("Your bag [instance_id 91]"));
+    assert!(!world.contains("Your bag [instance_id 92]"));
     state.push_event(snapshot(1));
     assert!(state.format_world_state().contains("+0 x1, 500 copper"));
     state.send_command(ClientMessage::CloseStall).await.unwrap();

@@ -6,33 +6,42 @@ pub enum Carried {
     InBag(u64),
 }
 
-/// Result of looking up every bag copy of a named item, for actions that can
-/// request more than one unit (sell/drop with a qty). See
-/// `AgentState::find_carried_bag_copies`.
+#[derive(Default)]
+pub struct SkippedBagUnits {
+    pub locked: u32,
+    pub lent: u32,
+}
+
+impl SkippedBagUnits {
+    pub fn is_empty(&self) -> bool {
+        self.locked == 0 && self.lent == 0
+    }
+}
+
+impl std::fmt::Display for SkippedBagUnits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.locked, self.lent) {
+            (0, lent) => write!(f, "{lent} lent"),
+            (locked, 0) => write!(f, "{locked} locked"),
+            (locked, lent) => write!(f, "{locked} locked, {lent} lent"),
+        }
+    }
+}
+
 pub enum CarriedBagCopies {
-    /// At least one bag copy has unspent quantity this turn. `copies` is
-    /// (instance_id, remaining_qty) pairs — several entries when the same
-    /// item_def_id is fragmented across separate stacks or individually
-    /// picked-up non-stackable copies. Locked copies are left out of
-    /// `copies` and counted in `locked`.
+    /// Available (instance ID, quantity) pairs, empty if all units were skipped.
     InBag {
         def_id: String,
         copies: Vec<(u64, u32)>,
-        locked: u32,
+        skipped: SkippedBagUnits,
     },
-    /// Every unspent bag copy is locked; `units` counts them.
-    AllLocked { def_id: String, units: u32 },
-    /// Known only as an equipped item — no bag copy to sell/drop.
-    WornOnly { def_id: String },
+    WornOnly {
+        def_id: String,
+    },
 }
 
 impl SharedState {
-    /// Every bag copy of the resolved item still available this turn.
-    /// `spent` counts the units of each instance already given away earlier
-    /// this turn, keyed by instance id: the bag snapshot only refreshes when
-    /// InventoryUpdated arrives, and a stack survives a sale one unit at a
-    /// time, so an instance stays sellable until its whole quantity is gone.
-    /// With `skip_locked`, locked copies are counted instead of returned.
+    /// Subtract pending transfers. Chests accept locked items but never lent ones.
     pub fn find_carried_bag_copies(
         &self,
         asked: &str,
@@ -40,7 +49,7 @@ impl SharedState {
         skip_locked: bool,
     ) -> Option<CarriedBagCopies> {
         let (id, placed) = self.find_carried(asked)?;
-        let mut locked = 0;
+        let mut skipped = SkippedBagUnits::default();
         let copies: Vec<(u64, u32)> = self
             .self_bag
             .iter()
@@ -48,30 +57,25 @@ impl SharedState {
             .filter_map(|i| {
                 let already = spent.get(&i.instance_id).copied().unwrap_or(0);
                 let remaining = i.quantity.saturating_sub(already);
-                if remaining > 0 && skip_locked && i.locked {
-                    locked += remaining;
-                    return None;
+                if i.lent {
+                    skipped.lent += remaining;
+                } else if skip_locked && i.locked {
+                    skipped.locked += remaining;
+                } else if remaining > 0 {
+                    return Some((i.instance_id, remaining));
                 }
-                (remaining > 0).then_some((i.instance_id, remaining))
+                None
             })
             .collect();
-        if !copies.is_empty() {
+        if !copies.is_empty() || !skipped.is_empty() {
             return Some(CarriedBagCopies::InBag {
                 def_id: id,
                 copies,
-                locked,
-            });
-        }
-        if locked > 0 {
-            return Some(CarriedBagCopies::AllLocked {
-                def_id: id,
-                units: locked,
+                skipped,
             });
         }
         match placed {
             Carried::Worn(_) => Some(CarriedBagCopies::WornOnly { def_id: id }),
-            // Every bag copy was already spent this turn — same outcome as
-            // not finding it at all.
             Carried::InBag(_) => None,
         }
     }

@@ -78,32 +78,39 @@ fn locked_copies_are_left_out_and_counted() {
         bag_item(3, "old_boot", 1),
     ];
 
-    let CarriedBagCopies::InBag { copies, locked, .. } = s
+    let CarriedBagCopies::InBag {
+        copies, skipped, ..
+    } = s
         .find_carried_bag_copies("old_boot", &HashMap::new(), true)
         .unwrap()
     else {
         panic!("expected InBag");
     };
     assert_eq!(copies, vec![(2, 1), (3, 1)]);
-    assert_eq!(locked, 1);
+    assert_eq!(skipped.locked, 1);
+    assert_eq!(skipped.lent, 0);
 }
 
-/// Estate chests store locked items, so deposits still see every copy.
 #[test]
-fn locked_copies_stay_in_the_pool_when_not_skipped() {
+fn deposits_include_owned_locked_items_but_skip_lent_ones() {
     let (mut s, _rx) = test_state();
     let mut locked = bag_item(1, "old_boot", 1);
     locked.locked = true;
-    s.self_bag = vec![locked, bag_item(2, "old_boot", 1)];
+    let mut lent = bag_item(3, "old_boot", 1);
+    lent.lent = true;
+    s.self_bag = vec![lent, locked, bag_item(2, "old_boot", 1)];
 
-    let CarriedBagCopies::InBag { copies, locked, .. } = s
+    let CarriedBagCopies::InBag {
+        copies, skipped, ..
+    } = s
         .find_carried_bag_copies("old_boot", &HashMap::new(), false)
         .unwrap()
     else {
         panic!("expected InBag");
     };
     assert_eq!(copies, vec![(1, 1), (2, 1)]);
-    assert_eq!(locked, 0);
+    assert_eq!(skipped.locked, 0);
+    assert_eq!(skipped.lent, 1);
 }
 
 #[test]
@@ -115,14 +122,45 @@ fn only_locked_copies_report_all_locked() {
     boot.locked = true;
     s.self_bag = vec![stack, boot];
 
-    let CarriedBagCopies::AllLocked { def_id, units } = s
+    let CarriedBagCopies::InBag {
+        def_id,
+        copies,
+        skipped,
+    } = s
         .find_carried_bag_copies("healing_potion", &HashMap::new(), true)
         .unwrap()
     else {
-        panic!("expected AllLocked");
+        panic!("expected locked stacks");
     };
     assert_eq!(def_id, "healing_potion");
-    assert_eq!(units, 5);
+    assert!(copies.is_empty());
+    assert_eq!(skipped.locked, 5);
+}
+
+#[test]
+fn bag_shows_status_per_copy_in_full_and_compact_views() {
+    use onlinerpg_shared::inventory::EquipSlot;
+    let (mut s, _rx) = test_state();
+    let mut stack = bag_item(2, "apple", 3);
+    stack.locked = true;
+    let mut lent = bag_item(3, "maid_top", 1);
+    lent.lent = true;
+    let mut both = bag_item(4, "maid_top", 1);
+    both.lent = true;
+    both.locked = true;
+    s.self_bag = vec![bag_item(1, "apple", 1), stack, lent, both];
+    let mut worn = bag_item(5, "maid_top", 1);
+    worn.lent = true;
+    s.self_equipped.insert(EquipSlot::Chest, worn);
+    for full in [true, false] {
+        let view = s.take_world_state(full);
+        assert!(view.contains("You are wearing: chest: maid_top [lent]"));
+        assert!(
+            view.lines().any(|line| line
+                == "Your bag: apple, apple x3 [locked], maid_top [lent], maid_top [locked] [lent]"),
+            "{view}"
+        );
+    }
 }
 
 /// Mirrors the server's `loaded_ammo`: only ammo of the weapon's kind counts,

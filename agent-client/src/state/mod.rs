@@ -241,7 +241,7 @@ mod world_state;
 pub use commands::{ActionProgress, AttackHitWatchGuard};
 pub use events::EventUrgency;
 pub use family::{merge_outcome, PendingFamilyInvite, PendingFamilyMerge};
-pub use inventory::{Carried, CarriedBagCopies};
+pub use inventory::{Carried, CarriedBagCopies, SkippedBagUnits};
 pub use movement::{MoveTarget, MoveTargetError};
 pub(crate) use player_trade::{PlayerTradePrice, PlayerTradeTerms};
 pub use social::{PendingFriendRequest, PendingPartyInvite, PendingPartySummon, PushedTrade};

@@ -392,7 +392,7 @@ fn estate_chest_deposit_command(
     if !open.can_deposit {
         return Err(blocked_err());
     }
-    let (_, lines, _) = resolve_bag_lines(s, item, qty, spent, "take it off first", None)?;
+    let (_, lines, _) = resolve_bag_lines(s, item, qty, spent, super::BagAction::Deposit)?;
     let msg = ClientMessage::TransferEstateItems {
         chest_id,
         deposits: lines.clone(),

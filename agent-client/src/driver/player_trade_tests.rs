@@ -143,10 +143,13 @@ async fn sell_intent_selects_bag_stacks_and_revalidates_changed_payment() {
         let mut s = state.lock().await;
         let mut locked = bag_item(3, "apple", 10);
         locked.locked = true;
+        let mut lent = bag_item(8, "apple", 1);
+        lent.lent = true;
         let mut enchanted = bag_item(4, "apple", 10);
         enchanted.enchant = 1;
         s.self_bag = vec![
             locked,
+            lent,
             enchanted,
             bag_item(5, "apple", 2),
             bag_item(6, "apple", 4),

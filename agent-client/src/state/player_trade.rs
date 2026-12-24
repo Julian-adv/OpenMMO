@@ -200,7 +200,10 @@ impl SharedState {
             PlayerTradePrice::Sell { .. } => {
                 let mut remaining = terms.quantity;
                 for item in self.self_bag.iter().filter(|item| {
-                    item.item_def_id == terms.item && item.enchant == terms.enchant && !item.locked
+                    item.item_def_id == terms.item
+                        && item.enchant == terms.enchant
+                        && !item.locked
+                        && !item.lent
                 }) {
                     let quantity = item.quantity.min(remaining);
                     if quantity > 0 {
@@ -215,7 +218,7 @@ impl SharedState {
                     }
                 }
                 if remaining > 0 {
-                    return Err("Not enough unlocked bag items with that exact enchant level; equipped items cannot be sold.".into());
+                    return Err("Not enough matching items at that enchant level. Equipped, locked and lent items cannot be sold.".into());
                 }
             }
         }

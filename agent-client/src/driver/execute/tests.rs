@@ -419,11 +419,15 @@ fn sent_items(
 }
 
 #[tokio::test(start_paused = true)]
-async fn sell_all_skips_locked_copies_and_reports_them() {
-    use onlinerpg_shared::inventory::PlayerInventory;
+async fn sell_all_counts_a_locked_loan_only_once() {
+    use crate::state::tests::bag_item;
     use onlinerpg_shared::{ClientMessage, ServerMessage};
 
     let (state, mut rx) = boots_with_one_locked(&[101, 102]);
+    let mut loan = bag_item(99, "old_boot", 1);
+    loan.lent = true;
+    loan.locked = true;
+    state.lock().await.self_bag.insert(0, loan);
     let runner_state = state.clone();
     let response = serde_json::json!({
         "actions": [{"type": "sell", "item": "old_boot", "merchant": "Rica", "qty": "all"}]
@@ -440,9 +444,8 @@ async fn sell_all_skips_locked_copies_and_reports_them() {
 
     {
         let mut s = state.lock().await;
-        s.push_event(ServerMessage::InventoryUpdated {
-            inventory: PlayerInventory::default(),
-        });
+        let kept = s.self_bag[..2].to_vec();
+        s.push_event(bag_update(kept));
         s.push_event(ServerMessage::GoldUpdate { gold: 10500 });
     }
     runner.await.unwrap();
@@ -452,7 +455,7 @@ async fn sell_all_skips_locked_copies_and_reports_them() {
         notes[0].starts_with("[Sold] old_boot x2 → Rica"),
         "{notes:?}"
     );
-    assert!(notes[0].ends_with("; kept 1 locked"), "{notes:?}");
+    assert!(notes[0].ends_with("; kept 1 locked, 1 lent"), "{notes:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -488,10 +491,14 @@ fn bag_update(
 }
 
 #[tokio::test(start_paused = true)]
-async fn drop_all_skips_locked_copies_and_reports_them() {
+async fn drop_all_skips_locked_and_lent_copies_and_reports_them() {
+    use crate::state::tests::bag_item;
     use onlinerpg_shared::ClientMessage;
 
     let (state, mut rx) = boots_with_one_locked(&[101, 102]);
+    let mut loan = bag_item(99, "old_boot", 1);
+    loan.lent = true;
+    state.lock().await.self_bag.insert(0, loan);
     let runner_state = state.clone();
     let response = serde_json::json!({
         "actions": [{"type": "drop", "target": "old_boot", "qty": "all"}]
@@ -506,14 +513,76 @@ async fn drop_all_skips_locked_copies_and_reports_them() {
     let ids: Vec<u64> = items.iter().map(|l| l.instance_id).collect();
     assert_eq!(ids, [101, 102]);
 
-    let locked = state.lock().await.self_bag[0].clone();
-    state.lock().await.push_event(bag_update(vec![locked]));
+    let kept = state.lock().await.self_bag[..2].to_vec();
+    state.lock().await.push_event(bag_update(kept));
     runner.await.unwrap();
     let notes = state.lock().await.drain_agent_events();
     assert!(
-        notes.contains(&"[Dropped] old_boot x2; kept 1 locked".to_string()),
+        notes.contains(&"[Dropped] old_boot x2; kept 1 locked, 1 lent".to_string()),
         "{notes:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn lent_uniform_cannot_be_sold_listed_or_dropped() {
+    use crate::state::tests::bag_item;
+
+    let (state, mut rx) = boots_with_one_locked(&[]);
+    let mut loan = bag_item(99, "maid_top", 1);
+    loan.lent = true;
+    state.lock().await.self_bag = vec![loan];
+    for (action, expected) in [
+        (
+            r#"{"type":"sell","item":"maid_top","target":"Rica"}"#,
+            "[SellFailed] maid_top: 1 lent, none sold",
+        ),
+        (
+            r#"{"type":"drop","target":"maid_top","qty":"all"}"#,
+            "[DropFailed] maid_top: 1 lent, none dropped",
+        ),
+        (
+            r#"{"type":"sell_to_stall","stall_id":42,"order_id":82,"instance_id":99,"quantity":1}"#,
+            "[StallFailed]",
+        ),
+        (
+            r#"{"type":"list_stall_item","instance_id":99,"quantity":1,"unit_price":1}"#,
+            "[StallFailed]",
+        ),
+    ] {
+        let response = format!(r#"{{"actions":[{action}]}}"#);
+        handle_response(&state, &response, &None, &None, false).await;
+        let notes = state.lock().await.drain_agent_events();
+        assert!(notes.iter().any(|n| n.starts_with(expected)), "{notes:?}");
+        assert!(rx.try_recv().is_err(), "{action}");
+    }
+}
+
+#[test]
+fn numeric_quantity_cannot_spend_lent_or_locked_units() {
+    use crate::state::tests::bag_item;
+    let (mut s, _rx) = test_state();
+    let mut lent = bag_item(1, "maid_top", 1);
+    lent.lent = true;
+    let mut locked = bag_item(2, "maid_top", 1);
+    locked.locked = true;
+    s.self_bag = vec![lent, locked, bag_item(3, "maid_top", 1)];
+    for action in [BagAction::Sell, BagAction::Drop] {
+        let (_, lines, _) =
+            resolve_bag_lines(&s, "maid_top", None, &HashMap::new(), action).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].instance_id, 3);
+        let result = resolve_bag_lines(
+            &s,
+            "maid_top",
+            Some(&Qty::Count(2)),
+            &HashMap::new(),
+            action,
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("maid_top: only 1 left, not 2 (1 locked, 1 lent)")
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]
