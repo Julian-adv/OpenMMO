@@ -474,10 +474,22 @@ async fn sell_with_only_locked_copies_fails_without_sending() {
     );
 }
 
+fn bag_update(
+    bag: Vec<onlinerpg_shared::inventory::ItemInstance>,
+) -> onlinerpg_shared::ServerMessage {
+    use onlinerpg_shared::inventory::PlayerInventory;
+
+    onlinerpg_shared::ServerMessage::InventoryUpdated {
+        inventory: PlayerInventory {
+            bag,
+            ..Default::default()
+        },
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn drop_all_skips_locked_copies_and_reports_them() {
-    use onlinerpg_shared::inventory::PlayerInventory;
-    use onlinerpg_shared::{ClientMessage, ServerMessage};
+    use onlinerpg_shared::ClientMessage;
 
     let (state, mut rx) = boots_with_one_locked(&[101, 102]);
     let runner_state = state.clone();
@@ -494,16 +506,79 @@ async fn drop_all_skips_locked_copies_and_reports_them() {
     let ids: Vec<u64> = items.iter().map(|l| l.instance_id).collect();
     assert_eq!(ids, [101, 102]);
 
-    state
-        .lock()
-        .await
-        .push_event(ServerMessage::InventoryUpdated {
-            inventory: PlayerInventory::default(),
-        });
+    let locked = state.lock().await.self_bag[0].clone();
+    state.lock().await.push_event(bag_update(vec![locked]));
     runner.await.unwrap();
     let notes = state.lock().await.drain_agent_events();
     assert!(
         notes.contains(&"[Dropped] old_boot x2; kept 1 locked".to_string()),
+        "{notes:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejected_drop_ignores_unrelated_inventory_updates() {
+    use crate::state::tests::bag_item;
+    use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+    let (state, mut rx) = boots_with_one_locked(&[101, 102]);
+    let runner_state = state.clone();
+    let runner = tokio::spawn(async move {
+        let response = r#"{"actions":[{"type":"drop","target":"old_boot","qty":"all"}]}"#;
+        handle_response(&runner_state, response, &None, &None, false).await
+    });
+    assert!(matches!(
+        rx.recv().await,
+        Some(ClientMessage::DropItems { .. })
+    ));
+    {
+        let mut s = state.lock().await;
+        let mut bag = s.self_bag.clone();
+        bag.push(bag_item(103, "apple", 1));
+        s.push_event(bag_update(bag));
+        s.push_event(ServerMessage::SystemMessage {
+            message: "Clear your stall before you drop.".into(),
+            localization: None,
+        });
+    }
+    runner.await.unwrap();
+    let notes = state.lock().await.drain_agent_events();
+    assert!(
+        !notes.iter().any(|n| n.starts_with("[Dropped]")),
+        "{notes:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn drop_waits_for_the_requested_stack_to_shrink() {
+    use crate::state::tests::bag_item;
+    use onlinerpg_shared::ClientMessage;
+
+    let (state, mut rx) = boots_with_one_locked(&[]);
+    let mut locked = bag_item(100, "apple", 1);
+    locked.locked = true;
+    let mut bag = vec![locked, bag_item(101, "apple", 5), bag_item(102, "apple", 3)];
+    state.lock().await.self_bag = bag.clone();
+    let runner_state = state.clone();
+    let runner = tokio::spawn(async move {
+        let response = r#"{"actions":[{"type":"drop","target":"apple","qty":2}]}"#;
+        handle_response(&runner_state, response, &None, &None, false).await
+    });
+    assert!(matches!(
+        rx.recv().await,
+        Some(ClientMessage::DropItems { .. })
+    ));
+    bag[2].quantity = 1;
+    state.lock().await.push_event(bag_update(bag.clone()));
+    tokio::time::advance(std::time::Duration::from_millis(50)).await;
+    tokio::task::yield_now().await;
+    assert!(!runner.is_finished());
+    bag[1].quantity = 3;
+    state.lock().await.push_event(bag_update(bag));
+    runner.await.unwrap();
+    let notes = state.lock().await.drain_agent_events();
+    assert!(
+        notes.contains(&"[Dropped] apple x2; kept 1 locked".to_string()),
         "{notes:?}"
     );
 }

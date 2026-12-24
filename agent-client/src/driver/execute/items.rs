@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use onlinerpg_shared::messages::BagLineItem;
 use tokio::sync::Mutex;
 use tracing::{error, info, warn};
 
@@ -22,6 +24,40 @@ pub(super) type Approach = (onlinerpg_shared::Position, i8, f32);
 
 fn mount_answered(s: &SharedState) -> u64 {
     s.mount_replies.wrapping_add(s.system_message_replies)
+}
+
+fn drop_confirmation(
+    s: &SharedState,
+    lines: &[BagLineItem],
+    ctx: &TurnCtx,
+) -> impl Fn(&SharedState) -> bool {
+    let seen = s.inventory_replies;
+    let mut expected: HashMap<_, _> = lines.iter().map(|l| (l.instance_id, l.qty)).collect();
+    let mut partial_stacks = 0;
+    for item in &s.self_bag {
+        if let Some(qty) = expected.get_mut(&item.instance_id) {
+            let spent = ctx.spent_units.get(&item.instance_id).copied().unwrap_or(0);
+            *qty = item.quantity - spent - *qty;
+            if *qty > 0 {
+                partial_stacks += 1;
+            }
+        }
+    }
+    move |s| {
+        if s.inventory_replies == seen {
+            return false;
+        }
+        let mut matched = 0;
+        for item in s.self_bag.iter().chain(s.self_equipped.values()) {
+            if let Some(&remaining) = expected.get(&item.instance_id) {
+                if item.quantity != remaining {
+                    return false;
+                }
+                matched += 1;
+            }
+        }
+        matched == partial_stacks
+    }
 }
 
 pub(super) async fn try_handle(
@@ -256,35 +292,31 @@ pub(super) async fn try_handle(
                 }
             };
             let total: u32 = lines.iter().map(|l| l.qty).sum();
-            let seen_inv = s.inventory_replies;
+            let dropped = drop_confirmation(&s, &lines, ctx);
             let seen_err = s.trade_error_replies;
             let seen_sys = s.system_message_replies;
+            let rejected = |s: &SharedState| {
+                s.trade_error_replies != seen_err || s.system_message_replies != seen_sys
+            };
             let cmd = onlinerpg_shared::ClientMessage::DropItems {
                 items: lines.clone(),
             };
             if send_or_log(&mut s, cmd, "drop").await {
                 info!(
-                    "Agent dropped {total}x {def_id} [{} instance(s)]",
+                    "Agent requested drop of {total}x {def_id} [{} instance(s)]",
                     lines.len()
                 );
                 drop(s);
-                wait_until(state, |s| {
-                    s.inventory_replies != seen_inv
-                        || s.trade_error_replies != seen_err
-                        || s.system_message_replies != seen_sys
-                        || s.is_dead()
-                })
-                .await;
+                wait_until(state, |s| dropped(s) || rejected(s) || s.is_dead()).await;
                 let mut s = state.lock().await;
-                if s.inventory_replies != seen_inv {
+                if dropped(&s) {
                     ctx.spent_units.clear();
-                    if locked > 0 {
+                    if locked > 0 && !rejected(&s) {
                         s.push_agent_event(format!(
                             "[Dropped] {def_id} x{total}; kept {locked} locked"
                         ));
                     }
-                } else if s.trade_error_replies == seen_err && s.system_message_replies == seen_sys
-                {
+                } else if !rejected(&s) {
                     ctx.spend_lines(&lines);
                 }
             }
