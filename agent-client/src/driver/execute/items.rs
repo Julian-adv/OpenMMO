@@ -241,12 +241,13 @@ pub(super) async fn try_handle(
         }
         AgentAction::Drop { item, qty } => {
             let mut s = state.lock().await;
-            let (def_id, lines) = match resolve_bag_lines(
+            let (def_id, lines, locked) = match resolve_bag_lines(
                 &s,
                 item,
                 qty.as_ref(),
                 &ctx.spent_units,
                 "worn gear cannot be dropped",
+                Some("dropped"),
             ) {
                 Ok(resolved) => resolved,
                 Err(reason) => {
@@ -274,9 +275,14 @@ pub(super) async fn try_handle(
                         || s.is_dead()
                 })
                 .await;
-                let s = state.lock().await;
+                let mut s = state.lock().await;
                 if s.inventory_replies != seen_inv {
                     ctx.spent_units.clear();
+                    if locked > 0 {
+                        s.push_agent_event(format!(
+                            "[Dropped] {def_id} x{total}; kept {locked} locked"
+                        ));
+                    }
                 } else if s.trade_error_replies == seen_err && s.system_message_replies == seen_sys
                 {
                     ctx.spend_lines(&lines);

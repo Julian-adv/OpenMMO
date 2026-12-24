@@ -87,13 +87,27 @@ fn resolve_bag_lines(
     qty: Option<&Qty>,
     spent: &HashMap<u64, u32>,
     worn_reason: &str,
-) -> Result<(String, Vec<BagLineItem>), String> {
-    match s.find_carried_bag_copies(item, spent) {
-        Some(CarriedBagCopies::InBag { def_id, copies }) => {
-            let lines =
-                resolve_qty_lines(&copies, qty).map_err(|reason| format!("{def_id}: {reason}"))?;
-            Ok((def_id, lines))
+    skip_locked_verb: Option<&str>,
+) -> Result<(String, Vec<BagLineItem>, u32), String> {
+    match s.find_carried_bag_copies(item, spent, skip_locked_verb.is_some()) {
+        Some(CarriedBagCopies::InBag {
+            def_id,
+            copies,
+            locked,
+        }) => {
+            let lines = resolve_qty_lines(&copies, qty).map_err(|reason| {
+                if locked > 0 {
+                    format!("{def_id}: {reason} ({locked} more locked)")
+                } else {
+                    format!("{def_id}: {reason}")
+                }
+            })?;
+            Ok((def_id, lines, locked))
         }
+        Some(CarriedBagCopies::AllLocked { def_id, units }) => Err(format!(
+            "{def_id}: all {units} locked, none {} (only the owner can unlock items)",
+            skip_locked_verb.unwrap_or_default()
+        )),
         Some(CarriedBagCopies::WornOnly { def_id }) => {
             Err(format!("{def_id} is equipped — {worn_reason}"))
         }

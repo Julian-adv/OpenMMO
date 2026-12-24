@@ -372,6 +372,159 @@ async fn sell_waits_for_server_reply_and_reports_payout() {
     assert_eq!(notes, ["[Sold] breastplate → Rica (+1g, gold: 1g 5s)"]);
 }
 
+fn boots_with_one_locked(
+    unlocked: &[u64],
+) -> (
+    Arc<Mutex<SharedState>>,
+    tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+) {
+    use crate::state::tests::{bag_item, synchronize_view, teleport_state};
+
+    let (mut s, rx) = teleport_state("old_boot");
+    synchronize_view(&mut s);
+    s.self_gold = Some(500);
+    s.self_bag.clear();
+    let mut locked = bag_item(100, "old_boot", 1);
+    locked.locked = true;
+    s.self_bag.push(locked);
+    for &id in unlocked {
+        s.self_bag.push(bag_item(id, "old_boot", 1));
+    }
+    let mut rica = s.self_player.clone().unwrap();
+    rica.id = 99.into();
+    rica.name = "Rica".into();
+    rica.is_official_npc = true;
+    rica.position.x += 1.0;
+    s.nearby_players.insert(rica.id, rica);
+    s.drain_events();
+    s.drain_agent_events();
+    (Arc::new(Mutex::new(s)), rx)
+}
+
+fn sent_items(
+    rx: &mut tokio::sync::mpsc::Receiver<onlinerpg_shared::ClientMessage>,
+) -> Vec<onlinerpg_shared::ClientMessage> {
+    use onlinerpg_shared::ClientMessage;
+
+    let mut sent = Vec::new();
+    while let Ok(msg) = rx.try_recv() {
+        if matches!(
+            msg,
+            ClientMessage::SellItems { .. } | ClientMessage::DropItems { .. }
+        ) {
+            sent.push(msg);
+        }
+    }
+    sent
+}
+
+#[tokio::test(start_paused = true)]
+async fn sell_all_skips_locked_copies_and_reports_them() {
+    use onlinerpg_shared::inventory::PlayerInventory;
+    use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+    let (state, mut rx) = boots_with_one_locked(&[101, 102]);
+    let runner_state = state.clone();
+    let response = serde_json::json!({
+        "actions": [{"type": "sell", "item": "old_boot", "merchant": "Rica", "qty": "all"}]
+    })
+    .to_string();
+    let runner = tokio::spawn(async move {
+        handle_response(&runner_state, &response, &None, &None, false).await
+    });
+    let Some(ClientMessage::SellItems { items, .. }) = rx.recv().await else {
+        panic!("expected SellItems");
+    };
+    let ids: Vec<u64> = items.iter().map(|l| l.instance_id).collect();
+    assert_eq!(ids, [101, 102]);
+
+    {
+        let mut s = state.lock().await;
+        s.push_event(ServerMessage::InventoryUpdated {
+            inventory: PlayerInventory::default(),
+        });
+        s.push_event(ServerMessage::GoldUpdate { gold: 10500 });
+    }
+    runner.await.unwrap();
+    let notes = state.lock().await.drain_agent_events();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("[Sold] old_boot x2 → Rica"),
+        "{notes:?}"
+    );
+    assert!(notes[0].ends_with("; kept 1 locked"), "{notes:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn sell_with_only_locked_copies_fails_without_sending() {
+    let (state, mut rx) = boots_with_one_locked(&[]);
+    let response = serde_json::json!({
+        "actions": [{"type": "sell", "item": "old_boot", "merchant": "Rica", "qty": "all"}]
+    })
+    .to_string();
+    handle_response(&state, &response, &None, &None, false).await;
+
+    assert!(sent_items(&mut rx).is_empty());
+    let notes = state.lock().await.drain_agent_events();
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("[SellFailed] old_boot: all 1 locked, none sold")),
+        "{notes:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn drop_all_skips_locked_copies_and_reports_them() {
+    use onlinerpg_shared::inventory::PlayerInventory;
+    use onlinerpg_shared::{ClientMessage, ServerMessage};
+
+    let (state, mut rx) = boots_with_one_locked(&[101, 102]);
+    let runner_state = state.clone();
+    let response = serde_json::json!({
+        "actions": [{"type": "drop", "target": "old_boot", "qty": "all"}]
+    })
+    .to_string();
+    let runner = tokio::spawn(async move {
+        handle_response(&runner_state, &response, &None, &None, false).await
+    });
+    let Some(ClientMessage::DropItems { items }) = rx.recv().await else {
+        panic!("expected DropItems");
+    };
+    let ids: Vec<u64> = items.iter().map(|l| l.instance_id).collect();
+    assert_eq!(ids, [101, 102]);
+
+    state
+        .lock()
+        .await
+        .push_event(ServerMessage::InventoryUpdated {
+            inventory: PlayerInventory::default(),
+        });
+    runner.await.unwrap();
+    let notes = state.lock().await.drain_agent_events();
+    assert!(
+        notes.contains(&"[Dropped] old_boot x2; kept 1 locked".to_string()),
+        "{notes:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn qty_above_the_unlocked_count_names_the_locked_ones() {
+    let (state, mut rx) = boots_with_one_locked(&[101, 102]);
+    let response = serde_json::json!({
+        "actions": [{"type": "drop", "target": "old_boot", "qty": 3}]
+    })
+    .to_string();
+    handle_response(&state, &response, &None, &None, false).await;
+
+    assert!(sent_items(&mut rx).is_empty());
+    let notes = state.lock().await.drain_agent_events();
+    assert!(
+        notes.contains(&"[DropFailed] old_boot: only 2 left, not 3 (1 more locked).".to_string()),
+        "{notes:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn pickup_waits_for_server_result_and_reports_actual_outcome() {
     use crate::driver::format_event;

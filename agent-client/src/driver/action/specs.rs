@@ -353,7 +353,9 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   the merchant is optional — without one you sell to the nearest merchant.
   Defaults to 1 unit; add "qty" for more, or "qty": "all" to sell every
   unit you have. Selling more than you actually own fails outright —
-  nothing is sold. Equipped gear must be taken off before selling:
+  nothing is sold. Locked items are skipped and the result says how many
+  stayed; if every copy is locked, nothing is sold. Equipped gear must be
+  taken off before selling:
   {"type": "sell", "item": "goblin_sword"}
   {"type": "sell", "item": "healing_potion", "target": "Rica", "qty": 5}
   {"type": "sell", "item": "healing_potion", "target": "Rica", "qty": "all"}"#,
@@ -375,7 +377,7 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   to shed weight for better loot), and anyone can pick it up afterwards.
   Defaults to 1 unit; add "qty" for more, or "qty": "all" to drop every
   unit you have. Dropping more than you actually own fails outright —
-  nothing is dropped:
+  nothing is dropped. Locked items are skipped the same way:
   {"type": "drop", "target": "goblin_sword"}
   {"type": "drop", "target": "old_boot", "qty": 2}
   {"type": "drop", "target": "old_boot", "qty": "all"}"#,

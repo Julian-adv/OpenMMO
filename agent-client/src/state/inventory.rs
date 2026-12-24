@@ -13,11 +13,15 @@ pub enum CarriedBagCopies {
     /// At least one bag copy has unspent quantity this turn. `copies` is
     /// (instance_id, remaining_qty) pairs — several entries when the same
     /// item_def_id is fragmented across separate stacks or individually
-    /// picked-up non-stackable copies.
+    /// picked-up non-stackable copies. Locked copies are left out of
+    /// `copies` and counted in `locked`.
     InBag {
         def_id: String,
         copies: Vec<(u64, u32)>,
+        locked: u32,
     },
+    /// Every unspent bag copy is locked; `units` counts them.
+    AllLocked { def_id: String, units: u32 },
     /// Known only as an equipped item — no bag copy to sell/drop.
     WornOnly { def_id: String },
 }
@@ -28,12 +32,15 @@ impl SharedState {
     /// this turn, keyed by instance id: the bag snapshot only refreshes when
     /// InventoryUpdated arrives, and a stack survives a sale one unit at a
     /// time, so an instance stays sellable until its whole quantity is gone.
+    /// With `skip_locked`, locked copies are counted instead of returned.
     pub fn find_carried_bag_copies(
         &self,
         asked: &str,
         spent: &HashMap<u64, u32>,
+        skip_locked: bool,
     ) -> Option<CarriedBagCopies> {
         let (id, placed) = self.find_carried(asked)?;
+        let mut locked = 0;
         let copies: Vec<(u64, u32)> = self
             .self_bag
             .iter()
@@ -41,11 +48,25 @@ impl SharedState {
             .filter_map(|i| {
                 let already = spent.get(&i.instance_id).copied().unwrap_or(0);
                 let remaining = i.quantity.saturating_sub(already);
+                if remaining > 0 && skip_locked && i.locked {
+                    locked += remaining;
+                    return None;
+                }
                 (remaining > 0).then_some((i.instance_id, remaining))
             })
             .collect();
         if !copies.is_empty() {
-            return Some(CarriedBagCopies::InBag { def_id: id, copies });
+            return Some(CarriedBagCopies::InBag {
+                def_id: id,
+                copies,
+                locked,
+            });
+        }
+        if locked > 0 {
+            return Some(CarriedBagCopies::AllLocked {
+                def_id: id,
+                units: locked,
+            });
         }
         match placed {
             Carried::Worn(_) => Some(CarriedBagCopies::WornOnly { def_id: id }),
