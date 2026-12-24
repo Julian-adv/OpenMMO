@@ -770,10 +770,13 @@ fn self_defense_targets_the_nearest_monster_that_struck_within_reach() {
 #[test]
 fn reach_to_a_solid_body_is_measured_at_its_nearest_face() {
     use std::f32::consts::FRAC_PI_2;
+
     let (mut s, _rx) = test_state();
+    let reach = s.attack_reach();
+    let center = p(100.0, 5.0, 200.0);
     let mut boss = monster("boss");
     boss.monster_type = "terraclash".into();
-    boss.position = p(100.0, 5.0, 200.0);
+    boss.position = center;
     s.nearby_monsters.insert("boss".into(), boss);
     // Footprint 4.8|3.2|3.0, engaged 0.8 m outside it.
     for (side, rotation, (dx, dz), face) in [
@@ -785,19 +788,13 @@ fn reach_to_a_solid_body_is_measured_at_its_nearest_face() {
         ("flank, turned", -FRAC_PI_2, (0.0, 1.0), 5.6),
     ] {
         s.nearby_monsters.get_mut("boss").unwrap().rotation = rotation;
-        for (gap, in_reach) in [
-            (s.attack_reach() - 0.1, true),
-            (s.attack_reach() + 0.1, false),
-        ] {
-            let away = face + gap;
-            s.self_player = Some(test_player(100.0 + dx * away, 200.0 + dz * away));
+        let expected = p(center.x + dx * face, center.y, center.z + dz * face);
+        for (gap, in_reach) in [(reach - 0.1, true), (reach + 0.1, false)] {
+            s.self_player = Some(test_player(expected.x + dx * gap, expected.z + dz * gap));
             assert_eq!(s.within_attack_reach("boss"), in_reach, "{side} {gap}");
             let (goal, floor, live) = s.chase_monster_location("boss").unwrap();
-            assert!(
-                goal.dist_xz_sq(&p(100.0 + dx * face, 0.0, 200.0 + dz * face)) < 1e-4,
-                "{side}: {goal:?}"
-            );
-            assert_eq!((goal.y, floor, live), (5.0, 0, true), "{side}");
+            assert!(goal.dist_xz_sq(&expected) < 1e-4, "{side}: {goal:?}");
+            assert_eq!((goal.y, floor, live), (expected.y, 0, true), "{side}");
         }
     }
 }
@@ -805,17 +802,16 @@ fn reach_to_a_solid_body_is_measured_at_its_nearest_face() {
 #[test]
 fn reach_to_an_ordinary_monster_is_measured_at_its_centre() {
     let (mut s, _rx) = test_state();
+    let reach = s.attack_reach();
+    let center = p(100.0, 5.0, 200.0);
     let mut m = monster("m1");
-    m.position = p(100.0, 5.0, 200.0);
+    m.position = center;
     m.rotation = 0.6;
-    s.nearby_monsters.insert("m1".into(), m.clone());
-    for (gap, in_reach) in [
-        (s.attack_reach() - 0.1, true),
-        (s.attack_reach() + 0.1, false),
-    ] {
-        s.self_player = Some(test_player(100.0, 200.0 + gap));
+    s.nearby_monsters.insert("m1".into(), m);
+    for (gap, in_reach) in [(reach - 0.1, true), (reach + 0.1, false)] {
+        s.self_player = Some(test_player(center.x, center.z + gap));
         assert_eq!(s.within_attack_reach("m1"), in_reach, "{gap}");
-        assert_eq!(s.chase_monster_location("m1"), Some((m.position, 0, true)));
+        assert_eq!(s.chase_monster_location("m1"), Some((center, 0, true)));
     }
 }
 

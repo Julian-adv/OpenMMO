@@ -1867,22 +1867,24 @@ mod tests {
     async fn a_solid_body_is_attacked_from_beside_it() {
         use onlinerpg_shared::furniture::FurniturePlacement;
         use std::f32::consts::FRAC_PI_2;
+
+        let center = p(0.5, 0.0, 0.5);
         let body = crate::monster_defs::body_footprint("terraclash").unwrap();
-        for (side, rotation, from) in [
-            ("front", 0.0, (0.5, 20.5)),
-            ("back", 0.0, (0.5, -19.5)),
-            ("flank", 0.0, (20.5, 0.5)),
-            ("front, turned", -FRAC_PI_2, (-19.5, 0.5)),
-            ("back, turned", -FRAC_PI_2, (20.5, 0.5)),
-            ("corner, turned", 0.6, (15.5, 12.5)),
+        for (side, rotation, (dx, dz)) in [
+            ("front", 0.0, (0.0, 20.0)),
+            ("back", 0.0, (0.0, -20.0)),
+            ("flank", 0.0, (20.0, 0.0)),
+            ("front, turned", -FRAC_PI_2, (-20.0, 0.0)),
+            ("back, turned", -FRAC_PI_2, (20.0, 0.0)),
+            ("corner, turned", 0.6, (15.0, 12.0)),
         ] {
             let (mut s, mut rx) = test_state();
-            let player = test_player(from.0, from.1);
+            let player = test_player(center.x + dx, center.z + dz);
             s.self_player_id = Some(player.id);
             s.self_player = Some(player);
             let mut boss = monster("boss");
             boss.monster_type = "terraclash".into();
-            boss.position = p(0.5, 0.0, 0.5);
+            boss.position = center;
             boss.rotation = rotation;
             s.nearby_monsters.insert("boss".into(), boss);
             // Agents keep the sleeping boss's rock solid while it is awake.
@@ -1892,9 +1894,9 @@ mod tests {
                 vec![FurniturePlacement {
                     id: 1,
                     type_id: "terraclash_dormant".into(),
-                    x: 0.5,
-                    y: 0.0,
-                    z: 0.5,
+                    x: center.x,
+                    y: center.y,
+                    z: center.z,
                     rotation_deg: rotation.to_degrees(),
                     floor_level: 0,
                     open_doors: 0,
@@ -1903,11 +1905,11 @@ mod tests {
             assert!(!s.within_attack_reach("boss"), "{side}");
             let state = Arc::new(Mutex::new(s));
 
-            let sealed = body.cells(0.5, 0.5, rotation);
+            let sealed = body.cells(center.x, center.z, rotation);
             let simulate = async {
-                let Some(ClientMessage::PlayerMoveGoal {
+                let Ok(Some(ClientMessage::PlayerMoveGoal {
                     request_id, x, z, ..
-                }) = rx.recv().await
+                })) = tokio::time::timeout(Duration::from_secs(1), rx.recv()).await
                 else {
                     panic!("{side}: expected a goal")
                 };
