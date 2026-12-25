@@ -383,6 +383,7 @@ impl super::GameState {
                     monster_drops,
                     owner,
                     drops_horns,
+                    true,
                 )
                 .await;
         });

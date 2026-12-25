@@ -736,6 +736,9 @@ async fn handle_client_message(
         | ClientMessage::UnequipItem { .. }
         | ClientMessage::SetItemLocked { .. }
         | ClientMessage::DropItems { .. }
+        | ClientMessage::OpenBundle { .. }
+        | ClientMessage::CloseBundle { .. }
+        | ClientMessage::TakeFromBundle { .. }
         | ClientMessage::PickupStarted
         | ClientMessage::PickupItem { .. }
         | ClientMessage::PickupNearbyItems
@@ -1580,6 +1583,27 @@ async fn handle_item_and_duty_message(
             }
         }
 
+        ClientMessage::OpenBundle { bundle_id } => {
+            if let Some(id) = &state.player_id {
+                game_state.open_bundle(id, bundle_id).await;
+            }
+        }
+        ClientMessage::CloseBundle { bundle_id } => {
+            if let Some(id) = &state.player_id {
+                game_state.close_bundle(id, Some(bundle_id)).await;
+            }
+        }
+        ClientMessage::TakeFromBundle {
+            bundle_id,
+            version,
+            items,
+        } => {
+            if let Some(id) = &state.player_id {
+                game_state
+                    .take_from_bundle(id, bundle_id, version, items)
+                    .await;
+            }
+        }
         ClientMessage::PickupStarted => {
             if let Some(id) = &state.player_id {
                 game_state.broadcast_pickup_animation(id).await;

@@ -809,6 +809,23 @@ impl SharedState {
 
         // Items on the ground. Drops linger for minutes, so a busy hunting
         // ground would otherwise stack dozens of lines into every prompt.
+        if let Some(b) = &self.open_bundle {
+            let slots = b
+                .items
+                .iter()
+                .map(|i| {
+                    format!(
+                        "{} +{} x{} [id {}]",
+                        i.item_def_id, i.enchant, i.quantity, i.instance_id
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!(
+                "Open bundle {} version {}: {slots}",
+                b.id, b.version
+            ));
+        }
         let ground = self.ground_items_in_sight();
         let hidden = ground.len().saturating_sub(MAX_LISTED_GROUND_ITEMS);
         for (d_sq, i) in ground.into_iter().take(MAX_LISTED_GROUND_ITEMS) {

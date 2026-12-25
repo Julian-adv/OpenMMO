@@ -88,6 +88,8 @@ export interface ItemDefinition {
   ammoKind?: string
 }
 
+export const GROUND_BUNDLE_ID = 'ground_bundle'
+
 const itemDefs = itemsJson as Record<string, ItemDefinition>
 
 const effects: Record<string, { group?: string; id: string }> = debuffsJson
@@ -139,6 +141,8 @@ export function itemDisplayName(
   enchant = 0,
   language?: Locale
 ): string {
+  if (itemDefId === GROUND_BUNDLE_ID)
+    return translate('bundle.title', {}, language)
   const def = getItemDef(itemDefId)
   return def ? displayName(def, enchant, language) : itemDefId
 }

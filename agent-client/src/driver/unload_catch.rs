@@ -102,8 +102,10 @@ pub(super) async fn run(state: Arc<Mutex<SharedState>>, label: String) {
             open.into_iter()
                 .map(|instance_id| ClientMessage::UseItem { instance_id }),
         );
-        if !drop.is_empty() {
-            commands.push(ClientMessage::DropItems { items: drop });
+        for lines in drop.chunks(onlinerpg_shared::inventory::BUNDLE_CAPACITY) {
+            commands.push(ClientMessage::DropItems {
+                items: lines.to_vec(),
+            });
         }
         for command in commands {
             if let Err(e) = s.send_background_command(command).await {

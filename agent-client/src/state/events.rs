@@ -189,6 +189,9 @@ impl SharedState {
             | ServerMessage::GoldGained { .. }
             | ServerMessage::InventoryState { .. }
             | ServerMessage::InventoryUpdated { .. }
+            | ServerMessage::BundleContents { .. }
+            | ServerMessage::BundleClosed { .. }
+            | ServerMessage::BundleTaken { .. }
             | ServerMessage::GroundItemSpawned { .. }
             | ServerMessage::GroundItemAppeared { .. }
             | ServerMessage::GroundItemRemoved { .. }
@@ -552,6 +555,7 @@ impl SharedState {
                     self.recent_monsters.clear();
                     self.active_monster_skills.clear();
                     self.ground_items.clear();
+                    self.open_bundle = None;
                     self.campfires.clear();
                     self.stalls.clear();
                     self.open_stall = None;
@@ -983,6 +987,7 @@ impl SharedState {
                 self.clear_combat_tracking();
                 self.recent_monsters.clear();
                 self.ground_items.clear();
+                self.open_bundle = None;
                 for item in ground_items {
                     self.remember_ground_item(item.clone());
                 }
@@ -1752,6 +1757,78 @@ impl SharedState {
                 }
             }
 
+            ServerMessage::BundleContents {
+                bundle_id,
+                version,
+                items,
+                removed,
+            } => {
+                if let Some(removed) = removed {
+                    if let Some(b) = self.open_bundle.as_mut().filter(|b| b.id == *bundle_id) {
+                        if b.version + 1 == *version {
+                            b.items.retain(|i| !removed.contains(&i.instance_id));
+                            for row in items {
+                                if let Some(existing) = b
+                                    .items
+                                    .iter_mut()
+                                    .find(|i| i.instance_id == row.instance_id)
+                                {
+                                    *existing = row.clone();
+                                } else {
+                                    b.items.push(row.clone());
+                                }
+                            }
+                            b.version = *version;
+                        } else if b.version < *version {
+                            self.open_bundle = None;
+                            self.push_agent_event(format!(
+                                "[Bundle] Reopen {bundle_id} for the latest contents."
+                            ));
+                        }
+                    }
+                } else {
+                    self.bundle_replies += 1;
+                    self.open_bundle = Some(super::OpenBundle {
+                        id: *bundle_id,
+                        version: *version,
+                        items: items.clone(),
+                    });
+                    self.push_agent_event(format!("[Bundle] {bundle_id} version {version}, {} piles. Check the contents before taking.",items.len()));
+                }
+            }
+            ServerMessage::BundleClosed { bundle_id } => {
+                if self
+                    .open_bundle
+                    .as_ref()
+                    .is_some_and(|b| b.id == *bundle_id)
+                {
+                    self.open_bundle = None;
+                }
+                self.bundle_replies += 1;
+                self.push_agent_event(format!(
+                    "[BundleClosed] {bundle_id} is out of reach or gone."
+                ));
+            }
+            ServerMessage::BundleTaken {
+                bundle_id,
+                items,
+                partial,
+            } => {
+                self.bundle_replies += 1;
+                let what = items
+                    .iter()
+                    .map(|i| format!("{} x{}", i.instance_id, i.qty))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let left = if *partial {
+                    " Some items did not fit."
+                } else {
+                    ""
+                };
+                self.push_agent_event(format!(
+                    "[BundleTaken] {bundle_id} slot IDs [{what}].{left}"
+                ));
+            }
             ServerMessage::GroundItemSpawned { item } => {
                 if self.self_fishing && item.dropped_by == self.self_player_id {
                     self.slipped_award = Some(item.item_def_id.clone());
@@ -1767,6 +1844,13 @@ impl SharedState {
                 instance_id,
                 picked_up_by,
             } => {
+                if self
+                    .open_bundle
+                    .as_ref()
+                    .is_some_and(|b| b.id == *instance_id)
+                {
+                    self.open_bundle = None;
+                }
                 let removed = self.ground_items.remove(instance_id);
                 self.pending_tips.retain(|(id, _)| id != instance_id);
                 self.record_self_pickup(

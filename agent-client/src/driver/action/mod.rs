@@ -722,6 +722,21 @@ pub(in crate::driver) enum AgentAction {
         #[serde(default, alias = "amount", alias = "count", alias = "quantity")]
         qty: Option<u32>,
     },
+    #[serde(rename = "open_bundle")]
+    OpenBundle {
+        #[serde(alias = "target", alias = "id")]
+        bundle_id: u64,
+        sprint: Option<bool>,
+    },
+    #[serde(rename = "take_from_bundle")]
+    TakeFromBundle {
+        #[serde(alias = "target", alias = "id")]
+        bundle_id: u64,
+        version: u64,
+        items: Option<Vec<onlinerpg_shared::messages::BagLineItem>>,
+        #[serde(default)]
+        all: bool,
+    },
     /// Walk to an item on the ground and pick it up into the bag. Mirrors
     /// the web client's click-to-pick-up. `item` is the instance id shown
     /// in the world state, or an item name (nearest match).

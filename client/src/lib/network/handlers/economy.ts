@@ -1,4 +1,9 @@
 import { npcNameById } from '../../data/traderDefs'
+import {
+  applyBundle,
+  clearBundle,
+  openedBundle,
+} from '../../stores/bundleStore'
 import { translate } from '../../i18n'
 import { get } from 'svelte/store'
 import { watchMode } from '../../stores/watchStore'
@@ -139,6 +144,24 @@ export const economyHandlers: HandlerMap = {
       })
     } else groundItemManager.shelterMeals.set(data.kind, data.instance_id)
   },
+  BundleContents(data) {
+    const old = get(openedBundle)
+    if (
+      data.removed == null &&
+      old &&
+      old.bundle_id === data.bundle_id &&
+      old.version < data.version
+    )
+      addSystemMessage(translate('bundle.changed'))
+    applyBundle(data)
+  },
+  BundleClosed(data) {
+    if (clearBundle(data.bundle_id))
+      addSystemMessage(translate('bundle.unreachable'))
+  },
+  BundleTaken(data) {
+    if (data.partial) addSystemMessage(translate('bundle.partial'))
+  },
   GroundItemSpawned(data) {
     const item = data.item as ServerGroundItem
     groundItemManager.spawn(item, { animateSpawn: true })
@@ -164,6 +187,7 @@ export const economyHandlers: HandlerMap = {
       data.picked_up_by != null
         ? groundItemManager.items.get(data.instance_id)
         : undefined
+    clearBundle(data.instance_id)
     groundItemManager.remove(data.instance_id)
     if (taken) sendPetAfter(data.picked_up_by, taken.position)
     // Self currency pickups: the server's system line reports the payout.

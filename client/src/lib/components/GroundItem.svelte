@@ -25,7 +25,11 @@
   import { locale } from '../i18n'
   import { T } from '@threlte/core'
   import { onDestroy } from 'svelte'
-  import { getItemDef } from '../data/itemDefs'
+  import {
+    getItemDef,
+    GROUND_BUNDLE_ID,
+    itemDisplayName,
+  } from '../data/itemDefs'
   import { getWeaponModelPath } from '../utils/modelPaths'
   import { loadGLB, retainGLB } from '../utils/gltfCache'
   import { bindClipOnce } from '../utils/clipOnce'
@@ -33,6 +37,7 @@
   import { createRng } from '../utils/simplex-noise'
   import { sparkSeed, sparksAt } from '../utils/sparkles'
   import Sparkles from './Sparkles.svelte'
+  import { createGroundBundle } from '../utils/groundBundle'
   import { reparentGroundItem } from '../utils/groundItemAttachment'
   import { localPlayerRightHand } from '../stores/playerHandRegistry'
   import {
@@ -41,7 +46,6 @@
   } from '../stores/gameStore'
   import { billboardScale } from '../utils/billboardScale'
   import { makeTextBadge, NAME_BADGE_STYLE } from '../utils/textBadge'
-  import { itemDisplayName } from '../data/itemDefs'
   import type { TerrainHeightManager } from '../managers/terrainHeightManager'
   import { entityGroundY } from '../managers/entity-ground'
   import TargetRing from './TargetRing.svelte'
@@ -189,6 +193,12 @@
   }
 
   $effect(() => {
+    if (data.itemDefId === GROUND_BUNDLE_ID) {
+      const scene = createGroundBundle()
+      worldModelScene = scene
+      worldModelBox = new THREE.Box3().setFromObject(scene)
+      return () => disposeObjectTree(scene)
+    }
     const worldModel = def?.worldModel
     if (!worldModel) {
       worldModelScene = undefined
@@ -312,7 +322,9 @@
   }
 
   const nameTexture = $derived(
-    def?.worldModel || def?.icon ? null : makeNameTexture(label)
+    data.itemDefId === GROUND_BUNDLE_ID || def?.worldModel || def?.icon
+      ? null
+      : makeNameTexture(label)
   )
 
   // Keyed on the text, not `data`, so the manager's copy-on-write item

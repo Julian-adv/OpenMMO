@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store'
-import type { EquipSlot } from '../network/networkTypes'
+import { getItemDef } from '../data/itemDefs'
+import type { EquipSlot, ItemInstance } from '../network/networkTypes'
 import { assignQuickslot, type QuickslotEntry } from './quickslotStore'
 import { watchMode } from './watchStore'
 
@@ -15,6 +16,7 @@ export type ItemDragMeta = {
     | { type: 'equipped'; slot: EquipSlot }
     | { type: 'rack' }
     | { type: 'storage' }
+    | { type: 'bundle' }
   icon: string
   /** Icons and quantities for a multi-item selection. */
   groupItems?: { icon: string; quantity: number }[]
@@ -105,8 +107,22 @@ export function canBindQuickslot(meta: DragMeta): boolean {
     'skill' in meta ||
     (meta.groupItems === undefined &&
       meta.source.type !== 'storage' &&
+      meta.source.type !== 'bundle' &&
       meta.source.type !== 'rack')
   )
+}
+
+export function dragItemIcons(
+  items: readonly Pick<ItemInstance, 'item_def_id' | 'quantity'>[]
+) {
+  const quantities = new Map<string, number>()
+  for (const { item_def_id, quantity } of items) {
+    quantities.set(item_def_id, (quantities.get(item_def_id) ?? 0) + quantity)
+  }
+  return Array.from(quantities, ([id, quantity]) => ({
+    icon: getItemDef(id)?.icon ?? FALLBACK_ICON,
+    quantity,
+  }))
 }
 
 const DRAG_THRESHOLD_SQ = 64

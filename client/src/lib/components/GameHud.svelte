@@ -37,6 +37,7 @@
   import TradeOfferToast from './TradeOfferToast.svelte'
   import PartyInviteToast from './PartyInviteToast.svelte'
   import PlayerTradeWindow from './PlayerTradeWindow.svelte'
+  import BundleWindow from './BundleWindow.svelte'
   import StallWindow from './StallWindow.svelte'
   import PlayerTradeRequestToast from './PlayerTradeRequestToast.svelte'
   import PartySummonToast from './PartySummonToast.svelte'
@@ -320,6 +321,7 @@
     <UniformWardrobeWindow />
     <PlayerTradeWindow />
     <StallWindow />
+    <BundleWindow />
     {#if !watchMode}
       <TradeOfferToast />
       <PartyInviteToast />

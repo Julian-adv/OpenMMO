@@ -20,6 +20,7 @@ export const PANEL_IDS = [
   'uniformWardrobe',
   'salon',
   'stall',
+  'bundle',
   'inspection',
 ] as const
 

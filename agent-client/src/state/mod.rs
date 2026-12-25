@@ -19,6 +19,12 @@ impl Drop for SharedState {
     }
 }
 
+pub(crate) struct OpenBundle {
+    pub id: u64,
+    pub version: u64,
+    pub items: Vec<onlinerpg_shared::inventory::BundleSlot>,
+}
+
 impl SharedState {
     pub fn enter_meeting(&mut self, host: bool) {
         self.meeting_turns = Some(0);
@@ -370,6 +376,8 @@ fn format_marker_floor(floor_level: i8) -> String {
 }
 
 pub struct SharedState {
+    pub(crate) open_bundle: Option<OpenBundle>,
+    pub(crate) bundle_replies: u64,
     pub characters: Vec<Character>,
     pub in_game: bool,
     /// Our own player ID (set on JoinSuccess)
@@ -843,6 +851,8 @@ impl SharedState {
             merchant_buyback: HashMap::new(),
             nearby_monsters: HashMap::new(),
             ground_items: HashMap::new(),
+            open_bundle: None,
+            bundle_replies: 0,
             always_sprint: true,
             plays_music: false,
             keepsake_ids: Vec::new(),

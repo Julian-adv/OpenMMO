@@ -1,6 +1,6 @@
 import { get } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dragMeta, startDrag, type DragMeta } from './dragStore'
+import { dragItemIcons, dragMeta, startDrag, type DragMeta } from './dragStore'
 import { assignQuickslot } from './quickslotStore'
 
 vi.mock('./quickslotStore', () => ({ assignQuickslot: vi.fn() }))
@@ -186,6 +186,22 @@ describe('shared item and skill drag', () => {
     dragMeta.set(item)
     cancel?.()
     expect(get(dragMeta)).toEqual(item)
+  })
+
+  it('combines the chosen quantities in a group drag preview', () => {
+    const icons = dragItemIcons([
+      { item_def_id: 'apple', quantity: 3 },
+      { item_def_id: 'old_boot', quantity: 1 },
+      { item_def_id: 'apple', quantity: 2 },
+    ])
+    expect(icons.map((i) => i.quantity)).toEqual([5, 1])
+  })
+
+  it('does not bind items still inside a ground bundle', () => {
+    begin({ ...item, source: { type: 'bundle' } })
+    pointer('pointermove', 460, 515)
+    pointer('pointerup', 460, 515)
+    expect(assignQuickslot).not.toHaveBeenCalled()
   })
 
   it('does not assign a multi-item selection to one quickslot', () => {

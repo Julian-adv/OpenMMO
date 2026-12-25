@@ -1077,10 +1077,19 @@ impl GameState {
                     CHEST_LOOT_SCATTER_MIN,
                     CHEST_LOOT_SCATTER_MAX,
                     player_id,
+                    true,
                 )
                 .await;
             game_state
-                .spawn_world_drops(chest_pos, floor_level, None, Vec::new(), player_id, true)
+                .spawn_world_drops(
+                    chest_pos,
+                    floor_level,
+                    None,
+                    Vec::new(),
+                    player_id,
+                    true,
+                    true,
+                )
                 .await;
         });
     }
@@ -1144,7 +1153,7 @@ impl GameState {
                         .await;
                 }
                 game_state
-                    .spawn_prop_drops(&player_id, &entrance_id, depth, prop_pos)
+                    .spawn_prop_drops(&player_id, &entrance_id, depth, prop_pos, false)
                     .await;
             });
         }
@@ -1181,7 +1190,7 @@ impl GameState {
                 .await;
             self.spawn_dungeon_coin_pile(drop_pos, -(depth as i8), *player_id)
                 .await;
-            self.spawn_prop_drops(player_id, entrance_id, depth, chest_pos)
+            self.spawn_prop_drops(player_id, entrance_id, depth, chest_pos, true)
                 .await;
         }
     }
@@ -1193,6 +1202,7 @@ impl GameState {
         entrance_id: &str,
         depth: u8,
         position: Position,
+        chest: bool,
     ) {
         if let Some((recipient, key)) = self
             .roll_dungeon_key(
@@ -1206,8 +1216,16 @@ impl GameState {
         {
             self.grant_dungeon_key(&recipient, &key, false).await;
         }
-        self.spawn_world_drops(position, -(depth as i8), None, Vec::new(), *player_id, true)
-            .await;
+        self.spawn_world_drops(
+            position,
+            -(depth as i8),
+            None,
+            Vec::new(),
+            *player_id,
+            true,
+            chest,
+        )
+        .await;
     }
 
     async fn spawn_dungeon_coin_pile(&self, position: Position, floor_level: i8, owner: PlayerId) {

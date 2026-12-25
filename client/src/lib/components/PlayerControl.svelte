@@ -130,6 +130,7 @@
   import { skillsStore } from '../stores/skillsStore'
   import {
     getItemDef,
+    GROUND_BUNDLE_ID,
     isRangedWeapon,
     weaponAttackIntervalMs,
     weaponRangeMeters,
@@ -1536,6 +1537,7 @@
     )
       return false
 
+    let bundle: { id: number; distanceSq: number } | null = null
     let nearestId: number | null = null
     let nearestDistanceSq = Infinity
     let refused: { item: GroundItemData; reason: string } | null = null
@@ -1550,6 +1552,11 @@
       const dz = item.position.z - currentPlayer.position.z
       const distanceSq = dx * dx + dz * dz
       if (distanceSq > 4) continue
+      if (item.itemDefId === GROUND_BUNDLE_ID) {
+        if (!bundle || distanceSq < bundle.distanceSq)
+          bundle = { id: item.instanceId, distanceSq }
+        continue
+      }
       // The server takes every nearby item it can, so one it would not hand
       // over is refused only when nothing in reach is ours to take.
       const reason = pickupRefusal(item)
@@ -1566,6 +1573,10 @@
       enterPickup(nearestId, true)
       return true
     }
+    if (bundle) {
+      enterPickup(bundle.id)
+      return true
+    }
     if (refused) {
       refusePickup(refused.item, refused.reason)
       return true
@@ -1580,6 +1591,7 @@
 
   /** Why the server would not hand this item over, or null when it would. */
   function pickupRefusal(item: GroundItemData): string | null {
+    if (item.itemDefId === GROUND_BUNDLE_ID) return null
     const claimedBy = item.claimedBy
     if (
       claimedBy != null &&
@@ -1614,6 +1626,12 @@
     // stops facing its travel direction.
     const item = groundItemManager.items.get(instanceId)
     if (item) faceTowards(item.position.x, item.position.z)
+
+    if (item?.itemDefId === GROUND_BUNDLE_ID) {
+      stopAndFace(playerRotation)
+      networkManager.sendOpenBundle(instanceId)
+      return
+    }
 
     const result = beginPickupInteraction({
       instanceId,

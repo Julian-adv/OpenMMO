@@ -182,8 +182,7 @@ impl GameState {
     async fn clear_dungeon_ground_items(&self, defs: &[&DungeonEntranceDef]) -> Vec<usize> {
         let mut cleared = vec![0; defs.len()];
         let mut removed = Vec::new();
-        self.ground_items.write().await.retain(|id, sgi| {
-            let item = &sgi.item;
+        self.ground_items.write().await.retain_objects(|id, item| {
             let buried = (item.floor_level < 0)
                 .then(|| {
                     defs.iter()

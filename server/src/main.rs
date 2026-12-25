@@ -952,6 +952,7 @@ async fn main() -> ExitCode {
                         .await;
                     game_state.tick_debuffs().await;
                     game_state.tick_buffs().await;
+                    game_state.tick_bundles().await;
                     game_state.tick_pets(&auth).await;
                     game_state.tick_food_regeneration().await;
                 }

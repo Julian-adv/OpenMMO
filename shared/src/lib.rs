@@ -369,7 +369,9 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v210: shelter meals, affinity and pet hunger.
 /// v211: PlayerMoveGoal carries optional chase_monster_id and stop_range.
 /// v212: mine lifts (`PullDungeonLift`, `DungeonLift`, `DungeonLiftFloor`).
-pub const PROTOCOL_VERSION: u32 = 212;
+/// v213: ground bundles and private contents.
+/// v214: keep bundle expiry times on the server.
+pub const PROTOCOL_VERSION: u32 = 214;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

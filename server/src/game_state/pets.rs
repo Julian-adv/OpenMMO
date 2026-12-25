@@ -19,6 +19,15 @@ pub(super) enum Diner {
     Companion(PlayerId),
 }
 
+pub(super) fn treat_for(item: &str) -> Option<PetKind> {
+    match item {
+        "puppy_treat" => Some(PetKind::Puppy),
+        "kitten_treat" => Some(PetKind::Kitten),
+        "crow_treat" => Some(PetKind::Crow),
+        _ => None,
+    }
+}
+
 fn in_yard(position: Position, floor: i8) -> bool {
     floor == 0
         && (-1491.5..=-1479.5).contains(&position.x)
@@ -130,17 +139,11 @@ impl GameState {
         &self,
         player: &PlayerId,
         character: i64,
-        item: &str,
+        kind: PetKind,
         instance_id: u64,
         position: Position,
         floor: i8,
     ) {
-        let kind = match item {
-            "puppy_treat" => PetKind::Puppy,
-            "kitten_treat" => PetKind::Kitten,
-            "crow_treat" => PetKind::Crow,
-            _ => return,
-        };
         let diner = {
             let players = self.players.read().await;
             let Some(p) = players.get(player) else { return };

@@ -1,5 +1,6 @@
 <script lang="ts">
   import './loanedSlot.css'
+  import './inventorySelection.css'
   import { t, locale } from '../i18n'
   import { itemDisplayName } from '../data/itemDefs'
   import {
@@ -24,6 +25,7 @@
   import type { EquipSlot } from '../network/networkTypes'
   import {
     dragMeta,
+    dragItemIcons,
     startDrag,
     isSlotCompatible,
     pointInRect,
@@ -57,7 +59,7 @@
   import { splitItemLines } from './inventoryGroups'
   import QuantityPopup from './QuantityPopup.svelte'
   import { playerTrade, reservedQuantity } from '../stores/playerTradeStore'
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity'
+  import { SvelteSet } from 'svelte/reactivity'
   import { draggablePanel } from '../actions/draggablePanel'
   import { watchMode } from '../stores/watchStore'
   import WeightBar from './WeightBar.svelte'
@@ -220,22 +222,9 @@
     const def = getItemDef(slot.item_def_id)
     const groupIds = new SvelteSet(liveBagIds(selected))
     groupIds.add(slot.instance_id)
-    // Merge matching items into one drag icon.
-    const byDefId = new SvelteMap<string, { icon: string; quantity: number }>()
-    for (const id of groupIds) {
-      const item = $inventoryStore.bag.find((i) => i.instance_id === id)
-      if (!item) continue
-      const existing = byDefId.get(item.item_def_id)
-      if (existing) {
-        existing.quantity += item.quantity
-      } else {
-        byDefId.set(item.item_def_id, {
-          icon: getItemDef(item.item_def_id)?.icon ?? FALLBACK_ICON,
-          quantity: item.quantity,
-        })
-      }
-    }
-    const groupItems = [...byDefId.values()]
+    const groupItems = dragItemIcons(
+      $inventoryStore.bag.filter((item) => groupIds.has(item.instance_id))
+    )
 
     startDrag(
       e,
@@ -395,6 +384,7 @@
     class="inventory-panel"
     class:drop-target={$dragMeta?.source.type === 'equipped' ||
       $dragMeta?.source.type === 'storage' ||
+      $dragMeta?.source.type === 'bundle' ||
       $dragMeta?.source.type === 'rack'}
     role="dialog"
     aria-label={$t('inventory.title')}
@@ -578,23 +568,6 @@
     gap: 4px;
   }
 
-  .mode-btn {
-    background: none;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 4px;
-    color: #9fb2c3;
-    font-family: inherit;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    padding: 2px 6px;
-  }
-
-  .mode-btn:hover {
-    color: #fff;
-    border-color: rgba(255, 255, 255, 0.4);
-  }
-
   .sort-select {
     appearance: none;
     color-scheme: dark;
@@ -628,12 +601,6 @@
     .sort-select option:focus {
       background: #1f2a35;
     }
-  }
-
-  .select-btn.active {
-    background: rgba(120, 60, 60, 0.85);
-    border-color: rgba(220, 140, 140, 0.45);
-    color: #fff;
   }
 
   .lock-btn.active {
@@ -715,24 +682,9 @@
     );
   }
 
-  .grid-cell.selected {
-    border-color: rgba(220, 140, 140, 0.7);
-    background: rgba(120, 60, 60, 0.25);
-  }
-
   .grid-cell.locked {
     opacity: 0.35;
     pointer-events: none;
-  }
-
-  .item-selected-check {
-    position: absolute;
-    bottom: 3px;
-    left: 4px;
-    font-size: 12px;
-    font-weight: 700;
-    color: #f0b8b8;
-    text-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
   }
 
   .item-icon {

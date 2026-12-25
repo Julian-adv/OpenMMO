@@ -730,3 +730,349 @@ async fn worthless_junk_despawns_in_two_minutes_while_other_items_keep_thirty() 
     assert!(removed_ids.contains(&8));
     assert_eq!(removed_ids.len(), 3);
 }
+
+async fn bundle_player(game: &GameState, name: &str, count: u64) -> Vec<BagLineItem> {
+    game.add_player(make_player(name, 0.0, 0.0)).await;
+    let first = game.reserve_instance_ids(count).await;
+    let bag = (first..first + count)
+        .map(|id| bag_item(id, "old_boot", 1))
+        .collect();
+    game.inventories.write().await.insert(
+        pid(name),
+        PlayerInventory {
+            bag,
+            ..Default::default()
+        },
+    );
+    (first..first + count)
+        .map(|instance_id| BagLineItem {
+            instance_id,
+            qty: 1,
+        })
+        .collect()
+}
+
+fn bundle_id(messages: &[ServerMessage]) -> u64 {
+    messages
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::GroundItemSpawned { item }
+            | ServerMessage::GroundItemAppeared { item }
+                if item.item_def_id == "ground_bundle" =>
+            {
+                assert!(item.dropped_by.is_none());
+                Some(item.instance_id)
+            }
+            _ => None,
+        })
+        .expect("bundle marker")
+}
+
+#[tokio::test]
+async fn bundle_combines_public_drops_and_only_viewers_get_contents() {
+    let game = make_test_game_state("public_bundle");
+    let a = pid("a");
+    let b = pid("b");
+    let left = bundle_player(&game, "a", 3).await;
+    let right = bundle_player(&game, "b", 2).await;
+    let mut rx = game.register_direct_channel(&a).await;
+    let mut other = game.register_direct_channel(&b).await;
+    game.drop_items(&a, left).await;
+    assert_eq!(game.ground_items.read().await.len(), 3);
+    game.drop_items(&b, right).await;
+    let id = bundle_id(&drain(&mut rx));
+    assert!(game.ground_items.read().await.is_empty());
+    game.take_from_bundle(&a, id, 1, None).await;
+    assert!(game.get_player_inventory(&a).await.unwrap().bag.is_empty());
+    game.open_bundle(&a, id).await;
+    let (version, slot) = drain(&mut rx)
+        .into_iter()
+        .find_map(|msg| match msg {
+            ServerMessage::BundleContents { version, items, .. } if items.len() == 5 => {
+                Some((version, items[0].instance_id))
+            }
+            _ => None,
+        })
+        .unwrap();
+    game.take_from_bundle(
+        &a,
+        id,
+        version,
+        Some(vec![BagLineItem {
+            instance_id: slot,
+            qty: 1,
+        }]),
+    )
+    .await;
+    assert_eq!(
+        game.get_player_inventory(&a).await.unwrap().bag[0].instance_id,
+        slot
+    );
+    assert!(!drain(&mut other)
+        .iter()
+        .any(|msg| matches!(msg, ServerMessage::BundleContents { .. })));
+    game.take_from_bundle(&a, id, version, None).await;
+    assert_eq!(game.get_player_inventory(&a).await.unwrap().bag.len(), 1);
+    game.open_bundle(&b, id).await;
+    tokio::join!(
+        game.take_from_bundle(&a, id, version + 1, None),
+        game.take_from_bundle(&b, id, version + 1, None)
+    );
+    assert_eq!(
+        game.get_player_inventory(&a).await.unwrap().bag.len()
+            + game.get_player_inventory(&b).await.unwrap().bag.len(),
+        5
+    );
+    assert_eq!(game.ground_items.read().await.all_items().count(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bundle_coin_stays_reserved_then_pays_once_on_withdrawal() {
+    let game = make_test_game_state("bundle_coin");
+    let lines = bundle_player(&game, "picker", 4).await;
+    let id = pid("picker");
+    let mut rx = game.register_direct_channel(&id).await;
+    game.spawn_ground_item(claimed_item(101, COIN_PILE_ITEM_ID, 1, "owner"))
+        .await;
+    game.drop_items(&id, lines).await;
+    tokio::time::sleep(std::time::Duration::from_secs(29)).await;
+    assert_eq!(game.ground_items.read().await.len(), 5);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let bundle = bundle_id(&drain(&mut rx));
+    assert_eq!(game.get_player_gold(&id).await, 0);
+    game.open_bundle(&id, bundle).await;
+    game.take_from_bundle(&id, bundle, 1, None).await;
+    let paid = game.get_player_gold(&id).await;
+    assert!(is_coin_pile_payout(paid));
+    assert_eq!(game.get_player_inventory(&id).await.unwrap().bag.len(), 4);
+    game.take_from_bundle(&id, bundle, 1, None).await;
+    assert_eq!(game.get_player_gold(&id).await, paid);
+}
+
+#[tokio::test]
+async fn bundle_drop_limits_and_duplicate_lines_preserve_inventory() {
+    let game = make_test_game_state("bundle_duplicates");
+    let id = pid("picker");
+    bundle_player(&game, "picker", 0).await;
+    game.inventories
+        .write()
+        .await
+        .get_mut(&id)
+        .unwrap()
+        .bag
+        .push(bag_item(500, "healing_potion", 101));
+    let line = BagLineItem {
+        instance_id: 500,
+        qty: 1,
+    };
+    game.drop_items(&id, vec![line.clone(); 101]).await;
+    assert_eq!(
+        game.get_player_inventory(&id).await.unwrap().bag[0].quantity,
+        101
+    );
+    game.drop_items(&id, vec![line; 100]).await;
+    let ground = game.ground_items.read().await;
+    assert_eq!(ground.len(), 1);
+    assert_eq!(ground.values().next().unwrap().item.quantity, 100);
+}
+
+#[tokio::test]
+async fn bundle_invalid_selection_refreshes_without_taking_any_items() {
+    let game = make_test_game_state("bundle_invalid_selection");
+    let id = pid("picker");
+    let lines = bundle_player(&game, "picker", 5).await;
+    let mut rx = game.register_direct_channel(&id).await;
+    game.drop_items(&id, lines.clone()).await;
+    let bundle = bundle_id(&drain(&mut rx));
+    game.open_bundle(&id, bundle).await;
+    drain(&mut rx);
+
+    let mut invalid = lines[..2].to_vec();
+    invalid[1].qty = 2;
+    game.take_from_bundle(&id, bundle, 1, Some(invalid)).await;
+    assert!(game.get_player_inventory(&id).await.unwrap().bag.is_empty());
+    assert!(drain(&mut rx).iter().any(|m| matches!(
+        m,
+        ServerMessage::BundleContents { items, version: 1, removed: None, .. }
+            if items.len() == 5
+    )));
+}
+
+#[tokio::test]
+async fn bundle_released_loot_appends_and_closes_out_of_range() {
+    let game = make_test_game_state("bundle_released_loot");
+    let id = pid("picker");
+    let lines = bundle_player(&game, "picker", 1).await;
+    let mut rx = game.register_direct_channel(&id).await;
+    for i in 101..106 {
+        game.spawn_ground_item(claimed_item(i, "healing_potion", 8, "owner"))
+            .await;
+        game.end_loot_claim(i).await;
+    }
+    let bundle = bundle_id(&drain(&mut rx));
+    game.open_bundle(&id, bundle).await;
+    assert!(drain(&mut rx).iter().any(|m| matches!(m,ServerMessage::BundleContents{ items, version:1, removed:None, .. } if items.len()==5)));
+    game.drop_items(&id, lines).await;
+    assert!(drain(&mut rx).iter().any(|m| matches!(m,ServerMessage::BundleContents{ items, version:2, removed:Some(r), .. } if items.len()==1 && r.is_empty())));
+    game.take_from_bundle(
+        &id,
+        bundle,
+        2,
+        Some(vec![BagLineItem {
+            instance_id: 101,
+            qty: 3,
+        }]),
+    )
+    .await;
+    assert!(drain(&mut rx).iter().any(|m| matches!(m,ServerMessage::BundleContents{ items, version:3, .. } if items.len()==1 && items[0].quantity==5)));
+    game.players.write().await.get_mut(&id).unwrap().position.x = 12.0;
+    game.tick_bundles().await;
+    assert!(drain(&mut rx)
+        .iter()
+        .any(|m| matches!(m,ServerMessage::BundleClosed{bundle_id} if *bundle_id==bundle)));
+    game.take_from_bundle(&id, bundle, 3, None).await;
+    assert_eq!(
+        game.get_player_inventory(&id).await.unwrap().bag[0].quantity,
+        3
+    );
+    assert_eq!(game.ground_items.read().await.all_items().count(), 6);
+}
+
+#[tokio::test]
+async fn bundle_at_capacity_leaves_new_drop_loose() {
+    let game = make_test_game_state("bundle_capacity");
+    let id = pid("picker");
+    let mut lines = bundle_player(&game, "picker", 101).await;
+    let extra = lines.pop().unwrap();
+    let mut rx = game.register_direct_channel(&id).await;
+    game.drop_items(&id, lines).await;
+    let bundle = bundle_id(&drain(&mut rx));
+    game.drop_items(&id, vec![extra.clone()]).await;
+    game.open_bundle(&id, bundle).await;
+    assert!(drain(&mut rx)
+        .iter()
+        .any(|m| matches!(m,ServerMessage::BundleContents{ items, .. } if items.len()==100)));
+    let ground = game.ground_items.read().await;
+    assert!(ground.contains_key(&extra.instance_id));
+    assert_eq!(ground.all_items().count(), 101);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bundle_expires_together_thirty_minutes_after_last_addition() {
+    use tokio::time::{advance, Duration};
+    let game = make_test_game_state("bundle_expiry");
+    let id = pid("picker");
+    let mut lines = bundle_player(&game, "picker", 6).await;
+    let extra = lines.pop().unwrap();
+    let mut rx = game.register_direct_channel(&id).await;
+    game.drop_items(&id, lines).await;
+    let bundle = bundle_id(&drain(&mut rx));
+    advance(Duration::from_secs(29 * 60)).await;
+    game.tick_bundles().await;
+    assert_eq!(game.ground_items.read().await.all_items().count(), 5);
+    game.drop_items(&id, vec![extra.clone()]).await;
+    advance(Duration::from_secs(29 * 60)).await;
+    game.tick_bundles().await;
+    game.open_bundle(&id, bundle).await;
+    assert!(drain(&mut rx).iter().any(
+        |m| matches!(m, ServerMessage::BundleContents {items, version:2, ..} if items.len()==6)
+    ));
+    game.take_from_bundle(&id, bundle, 2, Some(vec![extra]))
+        .await;
+    advance(Duration::from_secs(59)).await;
+    game.tick_bundles().await;
+    assert_eq!(game.ground_items.read().await.all_items().count(), 5);
+    advance(Duration::from_secs(1)).await;
+    game.tick_bundles().await;
+    assert!(drain(&mut rx).iter().any(
+        |m| matches!(m,ServerMessage::GroundItemRemoved{instance_id,..} if *instance_id==bundle)
+    ));
+    assert_eq!(game.ground_items.read().await.all_items().count(), 0);
+    assert_eq!(game.get_player_inventory(&id).await.unwrap().bag.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bundle_released_loot_resets_timer_but_opening_does_not() {
+    use tokio::time::{advance, Duration};
+    let game = make_test_game_state("bundle_expiry_loot");
+    let id = pid("picker");
+    let lines = bundle_player(&game, "picker", 5).await;
+    let mut rx = game.register_direct_channel(&id).await;
+    game.drop_items(&id, lines).await;
+    let bundle = bundle_id(&drain(&mut rx));
+    advance(Duration::from_secs(1200)).await;
+    game.spawn_ground_item(claimed_item(101, "healing_potion", 3, "owner"))
+        .await;
+    game.end_loot_claim(101).await;
+    advance(Duration::from_secs(1799)).await;
+    game.open_bundle(&id, bundle).await;
+    assert!(drain(&mut rx).iter().any(
+        |m| matches!(m, ServerMessage::BundleContents {items, version:2, ..} if items.len()==6)
+    ));
+    advance(Duration::from_secs(1)).await;
+    game.take_from_bundle(&id, bundle, 2, None).await;
+    assert!(game.get_player_inventory(&id).await.unwrap().bag.is_empty());
+    assert_eq!(game.ground_items.read().await.all_items().count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "synthetic 5000-player drop load"]
+async fn bundle_drops_5000_players() {
+    for (spacing, expected) in [(10.0, 25000), (0.0, 3200)] {
+        let game = make_test_game_state("bundle_load");
+        let mut jobs = Vec::new();
+        for i in 0..5000 {
+            let name = format!("bundle{i}");
+            let id = pid(&name);
+            let first = game.reserve_instance_ids(5).await;
+            let player = make_player(
+                &name,
+                (i % 100) as f32 * spacing,
+                (i / 100) as f32 * spacing,
+            );
+            game.players.write().await.insert(id, player);
+            let bag = (first..first + 5)
+                .map(|n| bag_item(n, "old_boot", 1))
+                .collect();
+            game.inventories.write().await.insert(
+                id,
+                PlayerInventory {
+                    bag,
+                    ..Default::default()
+                },
+            );
+            let lines = (first..first + 5)
+                .map(|instance_id| BagLineItem {
+                    instance_id,
+                    qty: 1,
+                })
+                .collect();
+            jobs.push((id, lines));
+        }
+        let mut tasks = tokio::task::JoinSet::new();
+        for (id, lines) in jobs {
+            let g = game.clone();
+            tasks.spawn(async move {
+                g.drop_items(&id, lines).await;
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            result.unwrap();
+        }
+        let ground = game.ground_items.read().await;
+        assert!(ground.is_empty());
+        assert_eq!(ground.all_items().count(), expected);
+        drop(ground);
+        let kept = game
+            .inventories
+            .read()
+            .await
+            .values()
+            .map(|inv| inv.bag.len())
+            .sum::<usize>();
+        assert_eq!(kept + expected, 25000);
+        game.tick_bundles_at(tokio::time::Instant::now() + std::time::Duration::from_secs(1801))
+            .await;
+        assert_eq!(game.ground_items.read().await.all_items().count(), 0);
+    }
+}

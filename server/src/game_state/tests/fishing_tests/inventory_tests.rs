@@ -190,13 +190,11 @@ fn pick_catch_maps_every_roll_and_preserves_species_and_flotsam_weights() {
     assert_eq!(weights[2] * 100, total * FLOTSAM_SHARE_PCT);
 }
 
-/// Every drop landed on the player's exact position, so a bagful of fish
-/// became one sprite underfoot and read as "nothing dropped".
 #[tokio::test(start_paused = true)]
-async fn dropped_items_scatter_instead_of_stacking() {
+async fn drops_below_the_bundle_threshold_scatter() {
     let game_state = make_test_game_state("drop_scatter");
     let (id, _rx) = make_angler(&game_state, "angler_litterbug").await;
-    for instance in 600u64..606 {
+    for instance in 600u64..604 {
         game_state
             .inventories
             .write()
@@ -207,7 +205,7 @@ async fn dropped_items_scatter_instead_of_stacking() {
             .push(bag_item(instance, "raw_minnow", 1));
     }
 
-    for instance in 600u64..606 {
+    for instance in 600u64..604 {
         game_state
             .drop_items(
                 &id,
@@ -227,7 +225,7 @@ async fn dropped_items_scatter_instead_of_stacking() {
         .filter(|g| g.item.item_def_id == "raw_minnow")
         .map(|g| (g.item.position.x, g.item.position.z))
         .collect::<Vec<(f32, f32)>>();
-    assert_eq!(dropped.len(), 6, "every drop should reach the ground");
+    assert_eq!(dropped.len(), 4, "every drop should reach the ground");
     for (i, a) in dropped.iter().enumerate() {
         for b in dropped.iter().skip(i + 1) {
             assert!(

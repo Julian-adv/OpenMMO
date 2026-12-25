@@ -9,6 +9,8 @@ impl AgentAction {
             | Self::Attack { .. }
             | Self::Follow { .. }
             | Self::Pickup { .. }
+            | Self::OpenBundle { .. }
+            | Self::TakeFromBundle { .. }
             | Self::OpenChest { .. }
             | Self::BreakProp { .. }
             | Self::OpenBoard { .. }
@@ -272,6 +274,8 @@ impl AgentAction {
             | Self::Attack { .. }
             | Self::Follow { .. }
             | Self::Pickup { .. }
+            | Self::OpenBundle { .. }
+            | Self::TakeFromBundle { .. }
             | Self::OpenChest { .. }
             | Self::BreakProp { .. }
             | Self::OpenBoard { .. }
@@ -473,6 +477,8 @@ impl AgentAction {
             Self::Bookmark { .. } => "bookmark",
             Self::DeleteBookmark { .. } => "delete_bookmark",
             Self::BlessScrolls { .. } => "bless_scrolls",
+            Self::OpenBundle { .. } => "open_bundle",
+            Self::TakeFromBundle { .. } => "take_from_bundle",
             Self::Pickup { .. } => "pickup",
             Self::Sell { .. } => "sell",
             Self::Buy { .. } => "buy",

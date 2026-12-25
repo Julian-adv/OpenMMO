@@ -322,6 +322,15 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   {"type": "bless_scrolls", "qty": 2}"#,
     },
     ActionSpec {
+        names: &["open_bundle", "take_from_bundle"],
+        aliases: &[],
+        doc: r#"- Walk to a ground_bundle and look inside. Anyone can take its contents.
+  Use the current version and slot IDs. If it changes, check the new list first.
+  {"type":"open_bundle","bundle_id":6043}
+  {"type":"take_from_bundle","bundle_id":6043,"version":1,"items":[{"instance_id":42,"qty":2}]}
+  {"type":"take_from_bundle","bundle_id":6043,"version":1,"all":true}"#,
+    },
+    ActionSpec {
         names: &["pickup"],
         aliases: &["pick_up", "loot", "take"],
         doc: r#"- Pick up an item lying on the ground into your bag. You walk over to it
@@ -375,7 +384,8 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   to shed weight for better loot), and anyone can pick it up afterwards.
   Drop skips bag items marked [locked] or [lent]. The default is 1 unit.
   Use "qty": "all" for all eligible units. If a numeric qty exceeds that
-  count, nothing is dropped.
+  count, nothing is dropped. Drop up to 100 piles per action. Five nearby
+  public piles form a ground_bundle. Drop pet food separately.
   {"type": "drop", "target": "goblin_sword"}
   {"type": "drop", "target": "old_boot", "qty": 2}
   {"type": "drop", "target": "old_boot", "qty": "all"}"#,

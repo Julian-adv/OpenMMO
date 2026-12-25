@@ -141,6 +141,9 @@ fn normalize_targets(value: &mut serde_json::Value) {
         };
         match spec.names[0] {
             "move" => normalize_move_target(action),
+            "open_bundle" | "take_from_bundle" => {
+                coerce_id_fields(action, &["target", "bundle_id", "id", "version"])
+            }
             "pickup" => coerce_id_fields(
                 action,
                 &["target", "item", "id", "instance_id", "item_id", "name"],

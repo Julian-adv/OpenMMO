@@ -83,12 +83,10 @@ impl SharedState {
     /// in a pose: walking over from a bed would drop it with nothing to
     /// restore it until morning.
     pub(super) fn note_tip(&mut self, item: &GroundItem) {
-        let Some(dropper) = item
-            .dropped_by
-            .filter(|id| self.self_player_id != Some(*id))
-        else {
+        let bundle = item.item_def_id == onlinerpg_shared::inventory::GROUND_BUNDLE_ID;
+        if !bundle && (item.dropped_by.is_none() || self.self_player_id == item.dropped_by) {
             return;
-        };
+        }
         let Some(me) = self.self_player.as_ref() else {
             return;
         };
@@ -101,12 +99,19 @@ impl SharedState {
         {
             return;
         }
-        let note = format!(
-            "[Tip] {} left {} at your feet [id {}].",
-            self.visible_name(&dropper),
-            item.item_def_id,
-            item.instance_id
-        );
+        let note = if let Some(dropper) = item.dropped_by {
+            format!(
+                "[Tip] {} left {} at your feet [id {}].",
+                self.visible_name(&dropper),
+                item.item_def_id,
+                item.instance_id
+            )
+        } else {
+            format!(
+                "[Tip] Someone left a bundle at your feet [id {}].",
+                item.instance_id
+            )
+        };
         self.tips_noticed += 1;
         if self.self_performance.is_some() {
             self.pending_tips.push((item.instance_id, note));

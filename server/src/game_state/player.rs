@@ -1138,6 +1138,7 @@ impl super::GameState {
     }
 
     pub async fn remove_player(&self, player_id: &PlayerId) {
+        self.close_bundle(player_id, None).await;
         self.end_admin_follows_of(player_id).await;
         self.stop_player_attack(player_id).await;
         self.auto_attacks.write().await.remove(player_id);

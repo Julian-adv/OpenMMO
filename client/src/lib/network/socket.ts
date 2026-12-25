@@ -22,6 +22,7 @@ import {
   serverNotice,
 } from '../stores/gameStore'
 import { get } from 'svelte/store'
+import { expectBundle, clearBundle } from '../stores/bundleStore'
 import { inventoryStore } from '../stores/inventoryStore'
 import { controlsTeleport, getItemDef, isHealingPotion } from '../data/itemDefs'
 import {
@@ -465,6 +466,7 @@ class NetworkManager {
       closeSeasonalEvents()
       // Disconnect cancels any open trade.
       resetPlayerTrade()
+      clearBundle()
       if (watchMode) {
         this.rewatch()
         return
@@ -886,6 +888,24 @@ class NetworkManager {
       return false
     }
     return true
+  }
+
+  sendOpenBundle(bundle_id: number) {
+    expectBundle(bundle_id)
+    this.sendMessage({ OpenBundle: { bundle_id } })
+  }
+
+  sendCloseBundle(bundle_id: number) {
+    clearBundle(bundle_id)
+    this.sendMessage({ CloseBundle: { bundle_id } })
+  }
+
+  sendTakeFromBundle(
+    bundle_id: number,
+    version: number,
+    items: BagLineItem[] | null
+  ) {
+    this.sendMessage({ TakeFromBundle: { bundle_id, version, items } })
   }
 
   sendDropItems(items: BagLineItem[]) {

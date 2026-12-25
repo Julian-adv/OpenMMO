@@ -1005,6 +1005,17 @@ pub enum ClientMessage {
         instance_id: u64,
     },
     PickupNearbyItems,
+    OpenBundle {
+        bundle_id: u64,
+    },
+    CloseBundle {
+        bundle_id: u64,
+    },
+    TakeFromBundle {
+        bundle_id: u64,
+        version: u64,
+        items: Option<Vec<BagLineItem>>,
+    },
     /// Consume a usable item from the bag (e.g. drink a healing potion).
     UseItem {
         instance_id: u64,
@@ -1734,6 +1745,9 @@ impl ClientMessage {
             | PickupStarted
             | PickupItem { .. }
             | PickupNearbyItems
+            | OpenBundle { .. }
+            | CloseBundle { .. }
+            | TakeFromBundle { .. }
             | UseItem { .. }
             | SaveBookmark { .. }
             | TeleportToBookmark { .. }
@@ -2869,7 +2883,20 @@ pub enum ServerMessage {
     InventoryState {
         inventory: inventory::PlayerInventory,
     },
-    /// Sent after any inventory mutation.
+    BundleContents {
+        bundle_id: u64,
+        version: u64,
+        items: Vec<inventory::BundleSlot>,
+        removed: Option<Vec<u64>>,
+    },
+    BundleClosed {
+        bundle_id: u64,
+    },
+    BundleTaken {
+        bundle_id: u64,
+        items: Vec<BagLineItem>,
+        partial: bool,
+    },
     InventoryUpdated {
         inventory: inventory::PlayerInventory,
     },
@@ -3695,6 +3722,9 @@ impl ServerMessage {
             | Self::HousePlacementResult { .. }
             | Self::HouseDemolitionResult { .. }
             | Self::InventoryState { .. }
+            | Self::BundleContents { .. }
+            | Self::BundleClosed { .. }
+            | Self::BundleTaken { .. }
             | Self::InventoryUpdated { .. }
             | Self::PetShelter { .. }
             | Self::InnBill { .. }

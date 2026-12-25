@@ -1214,7 +1214,7 @@ impl GameState {
             let banner = defense.banner;
             tokio::spawn(async move {
                 tokio::time::sleep(CHEST_OPEN_LEAD + *super::combat::CHEST_LOOT_EJECT_DELAY).await;
-                game.spawn_scattered_items(items, banner, 0, 1.0, 3.0, owner)
+                game.spawn_scattered_items(items, banner, 0, 1.0, 3.0, owner, false)
                     .await;
             });
         }

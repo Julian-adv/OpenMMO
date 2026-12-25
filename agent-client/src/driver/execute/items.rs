@@ -22,6 +22,23 @@ const PROP_SWING_WAIT_MS: u64 = 1000;
 
 pub(super) type Approach = (onlinerpg_shared::Position, i8, f32);
 
+async fn bundle_request(state: &Arc<Mutex<SharedState>>, cmd: onlinerpg_shared::ClientMessage) {
+    let mut s = state.lock().await;
+    let seen = (s.bundle_replies, s.system_message_replies);
+    if !send_or_log(&mut s, cmd, "bundle").await {
+        return;
+    }
+    drop(s);
+    let answered = |s: &SharedState| (s.bundle_replies, s.system_message_replies) != seen;
+    wait_until(state, answered).await;
+    let mut s = state.lock().await;
+    if !answered(&s) {
+        s.push_agent_event(
+            "[BundleFailed] No response. Check your bag before retrying.".to_string(),
+        );
+    }
+}
+
 fn mount_answered(s: &SharedState) -> u64 {
     s.mount_replies.wrapping_add(s.system_message_replies)
 }
@@ -290,7 +307,13 @@ pub(super) async fn try_handle(
                     return true;
                 }
             };
-            let total: u32 = lines.iter().map(|l| l.qty).sum();
+            if lines.len() > onlinerpg_shared::inventory::BUNDLE_CAPACITY {
+                s.push_agent_event(format!(
+                    "[DropFailed] {def_id}: drop at most 100 piles per action."
+                ));
+                return true;
+            }
+            let total: u64 = lines.iter().map(|l| u64::from(l.qty)).sum();
             let dropped = drop_confirmation(&s, &lines, ctx);
             let seen_err = s.trade_error_replies;
             let seen_sys = s.system_message_replies;
@@ -509,6 +532,73 @@ pub(super) async fn try_handle(
                 }
             }
         }
+        AgentAction::OpenBundle { bundle_id, sprint } => {
+            if state
+                .lock()
+                .await
+                .ground_item(*bundle_id)
+                .is_none_or(|i| i.item_def_id != onlinerpg_shared::inventory::GROUND_BUNDLE_ID)
+                || !matches!(
+                    walk_to_ground_item(state, *bundle_id, *sprint).await,
+                    ChaseResult::InRange
+                )
+            {
+                state
+                    .lock()
+                    .await
+                    .push_agent_event(format!("[BundleFailed] Cannot reach bundle {bundle_id}."));
+                return true;
+            }
+            bundle_request(
+                state,
+                onlinerpg_shared::ClientMessage::OpenBundle {
+                    bundle_id: *bundle_id,
+                },
+            )
+            .await;
+        }
+        AgentAction::TakeFromBundle {
+            bundle_id,
+            version,
+            items,
+            all,
+        } => {
+            let mut s = state.lock().await;
+            let valid = s.open_bundle.as_ref().is_some_and(|b| {
+                b.id == *bundle_id
+                    && b.version == *version
+                    && match (all, items) {
+                        (true, None) => true,
+                        (false, Some(lines)) => {
+                            let mut seen = std::collections::HashSet::new();
+                            !lines.is_empty()
+                                && lines.iter().all(|i| {
+                                    i.qty > 0
+                                        && seen.insert(i.instance_id)
+                                        && b.items.iter().any(|slot| {
+                                            slot.instance_id == i.instance_id
+                                                && slot.quantity >= i.qty
+                                        })
+                                })
+                        }
+                        _ => false,
+                    }
+            });
+            if !valid {
+                s.push_agent_event("[BundleFailed] Check the open bundle ID, version and quantities. Choose items or all.".to_string());
+                return true;
+            }
+            drop(s);
+            bundle_request(
+                state,
+                onlinerpg_shared::ClientMessage::TakeFromBundle {
+                    bundle_id: *bundle_id,
+                    version: *version,
+                    items: items.clone(),
+                },
+            )
+            .await;
+        }
         AgentAction::Pickup { item, sprint } => {
             let (instance_id, def_id) = {
                 let mut s = state.lock().await;
@@ -530,6 +620,12 @@ pub(super) async fn try_handle(
                     s.push_agent_event(note);
                     return true;
                 };
+                if def_id == onlinerpg_shared::inventory::GROUND_BUNDLE_ID {
+                    s.push_agent_event(format!(
+                        "[PickupFailed] Use open_bundle with bundle_id {instance_id}."
+                    ));
+                    return true;
+                }
                 if let Some(owner) = s.ground_item(instance_id).and_then(|i| s.loot_claimant(i)) {
                     s.push_agent_event(format!(
                         "[PickupFailed] The {def_id} is {owner}'s loot for now."

@@ -1,9 +1,11 @@
 use super::localization::{format_copper, localized};
+use super::pets::treat_for;
 use crate::auth::{AuthService, ItemRow};
 use crate::item_defs::{AuthenticatedUseAction, ItemDefinition, UseEffect};
 use crate::types::{PlayerId, ServerMessage};
 use onlinerpg_shared::inventory::{
-    EquipSlot, GroundItem, ItemInstance, PlayerInventory, TORCH_ITEM_IDS,
+    EquipSlot, GroundItem, ItemInstance, PlayerInventory, BUNDLE_CAPACITY, BUNDLE_THRESHOLD,
+    COIN_PILE_ITEM_ID, TORCH_ITEM_IDS,
 };
 use onlinerpg_shared::messages::BagLineItem;
 use rand::Rng;
@@ -12,6 +14,8 @@ use tracing::{info, warn};
 
 use super::party::SummonCast;
 use super::ServerGroundItem;
+mod bundles;
+pub(super) use bundles::GroundStore;
 
 const GROUND_ITEM_LIFETIME_MS: u64 = 30 * 60 * 1000;
 const WORTHLESS_JUNK_GROUND_LIFETIME_MS: u64 = 2 * 60 * 1000;
@@ -43,6 +47,7 @@ impl ItemAuditActor {
         item: &GroundItem,
         quantity: u32,
         bag_instance_id: Option<u64>,
+        bundle_id: Option<u64>,
     ) {
         let Self {
             character_id,
@@ -50,7 +55,7 @@ impl ItemAuditActor {
             name,
         } = self;
         info!(target: "item_audit", action, ?character_id, %player_id, name,
-            ground_instance_id = item.instance_id, ?bag_instance_id,
+            ground_instance_id = item.instance_id, ?bag_instance_id, ?bundle_id,
             item_def_id = item.item_def_id, enchant = item.enchant, quantity,
             x = item.position.x, y = item.position.y, z = item.position.z,
             floor = item.floor_level, dropped_by = ?item.dropped_by, "ground item transfer");
@@ -95,6 +100,14 @@ fn enchant_success_bp(enchant: i32) -> u32 {
 /// armor fills six slots to a weapon's one (doc/ENCHANT.md).
 fn armor_enchant_success_bp(enchant: i32) -> u32 {
     enchant_success_bp(enchant.saturating_add(2))
+}
+
+fn pickup_quantity(wanted: u32, room: f32, weight: f32) -> u32 {
+    if weight <= 0.0 {
+        return wanted;
+    }
+    // Allow for rounding when the last unit fits exactly.
+    wanted.min(((room / weight) + 1e-3).floor() as u32)
 }
 
 fn roll_coin_pile_copper(rng: &mut impl Rng) -> i64 {
@@ -176,6 +189,16 @@ impl<'a> BagInsert<'a> {
             cape_color: None,
             cape_texture: None,
             kept_id: None,
+        }
+    }
+
+    fn from_ground(item: &'a GroundItem, stackable: bool, next_id: u64, quantity: u32) -> Self {
+        Self {
+            quantity,
+            kept_id: Some(item.instance_id),
+            cape_color: item.cape_color.clone(),
+            cape_texture: item.cape_texture.clone(),
+            ..Self::one(stackable, &item.item_def_id, item.enchant, next_id)
         }
     }
 
@@ -921,6 +944,7 @@ impl super::GameState {
                     "drop",
                     &ground_item,
                     ground_item.quantity,
+                    None,
                     None,
                 );
                 self.spawn_ground_item(ground_item).await;
@@ -2155,11 +2179,11 @@ impl super::GameState {
         Some(item_def_id)
     }
 
-    /// Insert a ground item into the world and announce it to nearby players.
-    /// Visible and pickable the moment this runs; a caller that owes the drop
-    /// an animation beat delays this call (`spawn_kill_loot_after_impact`).
-    /// A claimed item frees up for anyone after `LOOT_CLAIM`.
     pub(super) async fn spawn_ground_item(&self, ground_item: GroundItem) {
+        self.spawn_ground_drop(ground_item, true).await;
+    }
+
+    async fn spawn_ground_drop(&self, ground_item: GroundItem, eligible: bool) {
         let position = ground_item.position;
         let floor_level = ground_item.floor_level;
         let instance_id = ground_item.instance_id;
@@ -2189,45 +2213,14 @@ impl super::GameState {
             let game_state = self.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(LOOT_CLAIM).await;
-                game_state.end_loot_claim(instance_id).await;
+                game_state
+                    .release_loot(instance_id, Some(spawned_at_ms), eligible)
+                    .await;
             });
         }
     }
 
-    /// Free a claimed item for anyone, if it still lies there.
-    pub(super) async fn end_loot_claim(&self, instance_id: u64) {
-        let (position, floor_level) = {
-            let mut ground_items = self.ground_items.write().await;
-            let Some(entry) = ground_items.get_mut(&instance_id) else {
-                return;
-            };
-            if entry.item.claimed_by.take().is_none() {
-                return;
-            }
-            (entry.item.position, entry.item.floor_level)
-        };
-        self.publish_nearby(
-            &position,
-            floor_level,
-            ServerMessage::GroundItemClaimEnded { instance_id },
-            None,
-        )
-        .await;
-    }
-
-    /// Roll the global world-drop table for a loot event at `origin` and spawn
-    /// any rare bonus items that hit as ground items scattered nearby. Shared
-    /// by every loot source (monster kills, dungeon chests, broken props) so a
-    /// rare drop can spill from anything that yields loot. Table entries are
-    /// validated against `ItemDefs` at load time, so every rolled id is
-    /// guaranteed to have a definition here. `bonus_item_ids` (a monster's own
-    /// pre-rolled drops) ride along in the same scatter pass.
-    ///
-    /// `source_level` is the killed monster's effective level, which some
-    /// entries pay out less on when it is low (`world_drop.csv`). Chests and
-    /// props have no level and pass `None` — they roll at full chance, since
-    /// each one only yields loot once per dungeon instance. Everything is
-    /// reserved for `owner`, who earned the loot event.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn spawn_world_drops(
         &self,
         origin: crate::types::Position,
@@ -2236,6 +2229,7 @@ impl super::GameState {
         bonus_item_ids: Vec<String>,
         owner: PlayerId,
         drops_horns: bool,
+        eligible: bool,
     ) {
         /// How far from the loot origin a world drop scatters.
         const WORLD_DROP_OFFSET_METERS: f32 = 1.5;
@@ -2269,11 +2263,13 @@ impl super::GameState {
             WORLD_DROP_OFFSET_METERS,
             WORLD_DROP_OFFSET_METERS,
             owner,
+            eligible,
         )
         .await;
     }
 
     /// Scatter drops onto walkable floor, claimed by `owner`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn spawn_scattered_items(
         &self,
         item_def_ids: Vec<String>,
@@ -2282,6 +2278,7 @@ impl super::GameState {
         min_r: f32,
         max_r: f32,
         owner: PlayerId,
+        eligible: bool,
     ) {
         use std::f32::consts::TAU;
 
@@ -2303,24 +2300,35 @@ impl super::GameState {
 
         for (item_def_id, position) in item_def_ids.into_iter().zip(positions) {
             let instance_id = self.next_instance_id().await;
-            self.spawn_ground_item(GroundItem {
-                instance_id,
-                item_def_id,
-                position,
-                floor_level,
-                quantity: 1,
-                enchant: 0,
-                dropped_by: None,
-                claimed_by: Some(owner),
-                cape_color: None,
-                cape_texture: None,
-            })
+            self.spawn_ground_drop(
+                GroundItem {
+                    instance_id,
+                    item_def_id,
+                    position,
+                    floor_level,
+                    quantity: 1,
+                    enchant: 0,
+                    dropped_by: None,
+                    claimed_by: Some(owner),
+                    cape_color: None,
+                    cape_texture: None,
+                },
+                eligible,
+            )
             .await;
         }
     }
 
     /// Validate every quantity before dropping bag items or equipped gear.
     pub async fn drop_items(&self, player_id: &PlayerId, mut items: Vec<BagLineItem>) {
+        if items.len() > BUNDLE_CAPACITY {
+            self.send_system_message(
+                player_id,
+                localized("server.dropLimit", "Drop at most 100 piles at once."),
+            )
+            .await;
+            return;
+        }
         items.retain(|i| i.qty > 0);
         if items.is_empty() {
             return;
@@ -2352,165 +2360,191 @@ impl super::GameState {
             }
         };
 
-        struct Plan {
-            instance_id: u64,
-            slot: Option<EquipSlot>,
-            qty: u32,
-            item_def_id: String,
-            enchant: i32,
-            cape_color: Option<String>,
-            cape_texture: Option<String>,
-        }
-
         let npc_def = self.official_npc_def(player_id).await;
-        let mut plans: Vec<Plan> = Vec::with_capacity(items.len());
-
-        let snapshot = {
+        let mut seen = std::collections::HashSet::new();
+        items.retain(|r| seen.insert(r.instance_id));
+        let landings = if items.len() >= BUNDLE_THRESHOLD {
+            1
+        } else {
+            items.len()
+        };
+        let mut positions = (0..landings)
+            .map(|_| drop_landing_position(player_position, rotation))
+            .collect::<Vec<_>>();
+        self.loot_drop_positions(player_position, floor_level, &mut positions)
+            .await;
+        let mut audit = Vec::new();
+        let (snapshot, notice, bundle_id) = {
+            let mut ground = self.ground_items.write().await;
             let mut inventories = self.inventories.write().await;
             let Some(inv) = inventories.get_mut(player_id) else {
                 return;
             };
-
-            for req in &items {
-                let Some((item, slot)) = inv
+            let now = Self::now_ms();
+            let result = (|| {
+                let mut entries = Vec::with_capacity(items.len());
+                let mut equipped = Vec::new();
+                let mut treat_count = 0;
+                let by_id: std::collections::HashMap<_, _> = inv
                     .bag
                     .iter()
-                    .find(|item| item.instance_id == req.instance_id)
-                    .map(|item| (item, None))
-                    .or_else(|| {
-                        inv.equipped
-                            .iter()
-                            .find(|(_, item)| item.instance_id == req.instance_id)
-                            .map(|(slot, item)| (item, Some(*slot)))
-                    })
-                else {
-                    drop(inventories);
-                    self.send_system_message(
-                        player_id,
-                        localized("server.itemMissing", "Item not found"),
-                    )
-                    .await;
-                    return;
+                    .filter(|i| quantities.contains_key(&i.instance_id))
+                    .map(|i| (i.instance_id, i))
+                    .collect();
+                for req in &items {
+                    let id = req.instance_id;
+                    let qty = quantities[&id];
+                    let (item, available) = if let Some(&i) = by_id.get(&id) {
+                        (i, i.quantity)
+                    } else if let Some((slot, i)) =
+                        inv.equipped.iter().find(|(_, i)| i.instance_id == id)
+                    {
+                        equipped.push(*slot);
+                        (i, 1)
+                    } else {
+                        return Err(localized("server.itemMissing", "Item not found"));
+                    };
+                    if item.lent {
+                        return Err(LENT_ITEM_MESSAGE.into());
+                    }
+                    if item.locked {
+                        return Err(LOCKED_ITEM_MESSAGE.into());
+                    }
+                    if qty > available {
+                        return Err(localized(
+                            "server.insufficientItems",
+                            "Not enough of that item",
+                        ));
+                    }
+                    if npc_def.is_some_and(|d| d.in_loadout(&item.item_def_id)) {
+                        return Err(localized(
+                            "server.dropIssued",
+                            "You never drop your issued gear",
+                        ));
+                    }
+                    treat_count += usize::from(treat_for(&item.item_def_id).is_some());
+                    let stackable = self.item_defs.stackable(&item.item_def_id);
+                    let piles = if stackable { 1 } else { qty as usize };
+                    if entries.len() + piles > BUNDLE_CAPACITY {
+                        return Err(localized(
+                            "server.dropLimit",
+                            "Drop at most 100 piles at once.",
+                        ));
+                    }
+                    for _ in 0..piles {
+                        entries.push((
+                            id,
+                            stackable || available > 1,
+                            GroundItem {
+                                instance_id: id,
+                                item_def_id: item.item_def_id.clone(),
+                                position: player_position,
+                                floor_level,
+                                quantity: if stackable { qty } else { 1 },
+                                enchant: item.enchant,
+                                cape_color: item.cape_color.clone(),
+                                cape_texture: item.cape_texture.clone(),
+                                dropped_by: Some(*player_id),
+                                claimed_by: None,
+                            },
+                        ));
+                    }
+                }
+                let target = if treat_count == 0 {
+                    ground.placement(self, player_position, floor_level, entries.len(), now)
+                } else if treat_count == items.len() {
+                    bundles::Placement::Loose
+                } else {
+                    return Err(localized("server.dropTreat", "Drop pet food separately."));
                 };
-                if item.lent {
+                let fits = match &target {
+                    bundles::Placement::Append(_) => true,
+                    bundles::Placement::Wrap(ids) => {
+                        !ids.is_empty()
+                            || ground.fits(*player_id, floor_level, &positions[..1], false)
+                    }
+                    bundles::Placement::Loose => {
+                        entries.len() <= positions.len()
+                            && ground.fits(*player_id, floor_level, &positions, true)
+                    }
+                };
+                if !fits {
+                    return Err(localized(
+                        "server.dropCrowded",
+                        "Too many items here. Move a little farther away.",
+                    ));
+                }
+                Ok((target, entries, equipped))
+            })();
+            let (target, entries, equipped) = match result {
+                Ok(ok) => ok,
+                Err(msg) => {
                     drop(inventories);
-                    self.send_system_message(player_id, LENT_ITEM_MESSAGE).await;
+                    drop(ground);
+                    self.send_system_message(player_id, msg).await;
                     return;
                 }
-                if item.locked {
-                    drop(inventories);
-                    self.send_system_message(player_id, LOCKED_ITEM_MESSAGE)
-                        .await;
-                    return;
+            };
+            let wrapping = u64::from(matches!(target, bundles::Placement::Wrap(_)));
+            let needed = entries.iter().filter(|(_, fresh, _)| *fresh).count() as u64 + wrapping;
+            let first = if needed == 0 {
+                0
+            } else {
+                self.reserve_instance_ids(needed).await
+            };
+            let mut next = first + wrapping;
+            let mut drops = Vec::with_capacity(entries.len());
+            for (i, (id, fresh, mut item)) in entries.into_iter().enumerate() {
+                if fresh {
+                    item.instance_id = next;
+                    next += 1;
                 }
-                let available = if slot.is_some() { 1 } else { item.quantity };
-                if quantities[&req.instance_id] > available {
-                    drop(inventories);
-                    self.send_system_message(
-                        player_id,
-                        localized("server.insufficientItems", "Not enough of that item"),
-                    )
-                    .await;
-                    return;
-                }
-                if npc_def.is_some_and(|def| def.in_loadout(&item.item_def_id)) {
-                    drop(inventories);
-                    self.send_system_message(
-                        player_id,
-                        localized("server.dropIssued", "You never drop your issued gear"),
-                    )
-                    .await;
-                    return;
-                }
-                plans.push(Plan {
-                    instance_id: req.instance_id,
-                    slot,
-                    qty: req.qty,
-                    item_def_id: item.item_def_id.clone(),
-                    enchant: item.enchant,
-                    cape_color: item.cape_color.clone(),
-                    cape_texture: item.cape_texture.clone(),
+                item.position = positions[i % positions.len()];
+                audit.push((id, item.clone()));
+                drops.push(ServerGroundItem {
+                    spawned_at_ms: now,
+                    despawn_at_ms: now + self.ground_item_lifetime_ms(&item.item_def_id),
+                    item,
                 });
             }
-            for plan in &plans {
-                if let Some(slot) = plan.slot {
-                    inv.equipped.remove(&slot);
-                    continue;
-                }
-                let idx = inv
-                    .bag
-                    .iter()
-                    .position(|i| i.instance_id == plan.instance_id)
-                    .expect("checked above");
-                if inv.bag[idx].quantity > plan.qty {
-                    inv.bag[idx].quantity -= plan.qty;
-                } else {
-                    inv.bag.remove(idx);
-                }
+            for slot in equipped {
+                inv.equipped.remove(&slot);
             }
-            inv.clone()
+            inv.bag.retain_mut(|item| {
+                let Some(qty) = quantities.get(&item.instance_id) else {
+                    return true;
+                };
+                item.quantity -= qty;
+                item.quantity > 0
+            });
+            let bundle_id = match &target {
+                bundles::Placement::Append(id) => Some(*id),
+                bundles::Placement::Wrap(_) => Some(first),
+                bundles::Placement::Loose => None,
+            };
+            let notice = ground.place(self, target, drops, first);
+            (inv.clone(), notice, bundle_id)
         };
-
         self.mark_inventory_dirty(player_id).await;
         self.send_inventory_snapshot(player_id, snapshot).await;
+        self.notify_bundle(notice).await;
         self.abort_fishing_if_rod_lost(player_id).await;
         self.abort_instrument_if_lost(player_id).await;
-
-        // Stackable quantities form one pile; other items scatter individually.
-        let shapes: Vec<(u32, u32)> = plans
-            .iter()
-            .map(|plan| {
-                if self.item_defs.stackable(&plan.item_def_id) {
-                    (1, plan.qty)
-                } else {
-                    (plan.qty, 1)
-                }
-            })
-            .collect();
-        let total: u64 = shapes.iter().map(|(piles, _)| *piles as u64).sum();
-        let mut next_ground_id = self.reserve_instance_ids(total).await;
-        let audit_actor = self.item_audit_actor(player_id).await;
-
-        let mut positions: Vec<_> = (0..total as usize)
-            .map(|_| drop_landing_position(player_position, rotation))
-            .collect();
-        self.loot_drop_positions(player_position, floor_level, &mut positions)
-            .await;
-        let mut pos_iter = positions.into_iter();
-
-        for (plan, &(piles, quantity)) in plans.iter().zip(&shapes) {
-            for _ in 0..piles {
-                let position = pos_iter.next().expect("position per pile");
-                // A lone unit keeps its id on the ground (doc/ITEM_IDS.md).
-                let kept = (!self.item_defs.stackable(&plan.item_def_id) && plan.qty == 1)
-                    .then_some(plan.instance_id);
-                let ground_item = GroundItem {
-                    instance_id: kept.unwrap_or(next_ground_id),
-                    item_def_id: plan.item_def_id.clone(),
-                    position,
+        let actor = self.item_audit_actor(player_id).await;
+        for (id, item) in audit {
+            actor.log_transfer("drop", &item, item.quantity, Some(id), bundle_id);
+            if let (Some(character), Some(kind)) =
+                (actor.character_id, treat_for(&item.item_def_id))
+            {
+                self.offer_shelter_treat(
+                    player_id,
+                    character,
+                    kind,
+                    item.instance_id,
+                    item.position,
                     floor_level,
-                    quantity,
-                    enchant: plan.enchant,
-                    cape_color: plan.cape_color.clone(),
-                    cape_texture: plan.cape_texture.clone(),
-                    dropped_by: Some(*player_id),
-                    claimed_by: None,
-                };
-                audit_actor.log_transfer("drop", &ground_item, quantity, Some(plan.instance_id));
-                let instance_id = ground_item.instance_id;
-                self.spawn_ground_item(ground_item).await;
-                if let Some(character) = audit_actor.character_id {
-                    self.offer_shelter_treat(
-                        player_id,
-                        character,
-                        &plan.item_def_id,
-                        instance_id,
-                        position,
-                        floor_level,
-                    )
-                    .await;
-                }
-                next_ground_id += 1;
+                )
+                .await;
             }
         }
     }
@@ -2640,7 +2674,7 @@ impl super::GameState {
 
         // The dungeon coin pile is currency, not a bag item: picking it up
         // credits a few copper to the wallet instead of taking inventory space.
-        if ground_item.item_def_id == super::COIN_PILE_ITEM_ID {
+        if ground_item.item_def_id == COIN_PILE_ITEM_ID {
             return self
                 .pickup_coin_pile(player_id, instance_id, &ground_item, player_floor, party)
                 .await;
@@ -2672,26 +2706,15 @@ impl super::GameState {
                 self.send_loot_claimed_message(player_id, claim).await;
                 return false;
             }
-            // Re-read under the lock: another picker may have thinned the pile
-            // since the distance check above read it. A non-stackable ground
-            // item is always a single object, and taking more would outrun the
-            // one bag id reserved above.
+            // Another picker may have reduced the pile.
             let available = if stackable { entry.item.quantity } else { 1 };
 
             let mut inventories = self.inventories.write().await;
             let Some(inv) = inventories.get_mut(player_id) else {
                 return false;
             };
-            // Carry what fits and leave the rest, so a heavy pile is never
-            // stranded on the ground with no way to take any of it.
             let headroom = max_weight - self.calc_total_weight(inv, armor_mult);
-            let take = if item_weight <= 0.0 {
-                available
-            } else {
-                // The epsilon keeps an exact fit from flooring one unit short
-                // of what f32 rounding owes it (0.3-weight defs and friends).
-                available.min(((headroom / item_weight) + 1e-3).floor().max(0.0) as u32)
-            };
+            let take = pickup_quantity(available, headroom, item_weight);
             if take == 0 {
                 drop(inventories);
                 drop(ground_items);
@@ -2708,22 +2731,9 @@ impl super::GameState {
             } else {
                 ground_items.remove(&instance_id);
             }
-            // A ground id names one pile at a time, so the pre-lock
-            // `ground_item` clone still matches `entry`.
             let inserted = stack_into_bag(
                 &mut inv.bag,
-                BagInsert {
-                    locked: false,
-                    lent: false,
-                    stackable,
-                    item_def_id: &ground_item.item_def_id,
-                    enchant: ground_item.enchant,
-                    cape_color: ground_item.cape_color.clone(),
-                    cape_texture: ground_item.cape_texture.clone(),
-                    first_instance_id: bag_instance_id,
-                    quantity: take,
-                    kept_id: Some(instance_id),
-                },
+                BagInsert::from_ground(&ground_item, stackable, bag_instance_id, take),
             );
             (
                 take,
@@ -2740,6 +2750,7 @@ impl super::GameState {
             &ground_item,
             take,
             received_id,
+            None,
         );
         if remaining > 0 {
             self.send_system_message(
@@ -2823,12 +2834,16 @@ impl super::GameState {
             *wallet = balance;
             balance
         };
-        self.mark_dirty(player_id).await;
-        self.send_direct_message(player_id, ServerMessage::GoldUpdate { gold: new_gold })
-            .await;
-        self.send_direct_message(player_id, ServerMessage::GoldGained { amount: copper })
-            .await;
+        self.notify_copper_gain(player_id, new_gold, copper).await;
         true
+    }
+
+    async fn notify_copper_gain(&self, player_id: &PlayerId, gold: i64, amount: i64) {
+        self.mark_dirty(player_id).await;
+        self.send_direct_message(player_id, ServerMessage::GoldUpdate { gold })
+            .await;
+        self.send_direct_message(player_id, ServerMessage::GoldGained { amount })
+            .await;
     }
 
     /// `award_copper`'s debit twin: take `copper` if the wallet covers it and
@@ -2849,7 +2864,19 @@ impl super::GameState {
         true
     }
 
-    /// Claim a coin pile and credit its rolled copper without taking bag space.
+    async fn report_coin_pickup(&self, player_id: &PlayerId, count: u32, copper: i64) {
+        self.record_gold_source(crate::metrics::GoldSource::CoinPile, count, copper)
+            .await;
+        self.send_system_message(
+            player_id,
+            localized(
+                "server.goldPickedUp",
+                format!("You picked up {}.", format_copper(copper)),
+            )
+            .with_param("amount", copper.to_string()),
+        )
+        .await;
+    }
     async fn pickup_coin_pile(
         &self,
         player_id: &PlayerId,
@@ -2882,17 +2909,7 @@ impl super::GameState {
 
         let copper = roll_coin_pile_copper(&mut rand::thread_rng());
         self.award_copper(player_id, copper).await;
-        self.record_gold_source(crate::metrics::GoldSource::CoinPile, 1, copper)
-            .await;
-        self.send_system_message(
-            player_id,
-            localized(
-                "server.goldPickedUp",
-                format!("You picked up {}.", format_copper(copper)),
-            )
-            .with_param("amount", copper.to_string()),
-        )
-        .await;
+        self.report_coin_pickup(player_id, 1, copper).await;
         info!(
             "Player {} picked up a coin pile: +{} copper",
             self.player_name_of(player_id).await,

@@ -140,10 +140,10 @@ impl super::GameState {
         item_def_ids: &[&str],
     ) -> HashMap<String, u64> {
         let mut counts = HashMap::new();
-        for ground in self.ground_items.read().await.values() {
-            if item_def_ids.contains(&ground.item.item_def_id.as_str()) {
-                *counts.entry(ground.item.item_def_id.clone()).or_default() +=
-                    u64::from(ground.item.quantity);
+        for ground in self.ground_items.read().await.all_items() {
+            if item_def_ids.contains(&ground.item_def_id.as_str()) {
+                *counts.entry(ground.item_def_id.clone()).or_default() +=
+                    u64::from(ground.quantity);
             }
         }
         counts

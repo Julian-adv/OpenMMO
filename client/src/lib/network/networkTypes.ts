@@ -404,6 +404,15 @@ export type ClientMessage =
   | 'PickupStarted'
   | { PickupItem: { instance_id: number } }
   | 'PickupNearbyItems'
+  | { OpenBundle: { bundle_id: number } }
+  | { CloseBundle: { bundle_id: number } }
+  | {
+      TakeFromBundle: {
+        bundle_id: number
+        version: number
+        items: BagLineItem[] | null
+      }
+    }
   | { UseItem: { instance_id: number } }
   | { SaveBookmark: { name: string } }
   | { RenameBookmark: { id: number; name: string } }

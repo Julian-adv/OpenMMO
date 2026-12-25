@@ -191,6 +191,20 @@ impl PlayerInventory {
 /// Item defs that act as a carried light source.
 pub const TORCH_ITEM_IDS: &[&str] = &["torch", "worn_torch"];
 
+pub const GROUND_BUNDLE_ID: &str = "ground_bundle";
+pub const BUNDLE_CAPACITY: usize = 100;
+pub const BUNDLE_THRESHOLD: usize = 5;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BundleSlot {
+    pub instance_id: u64,
+    pub item_def_id: String,
+    pub quantity: u32,
+    pub enchant: i32,
+    pub cape_color: Option<String>,
+    pub cape_texture: Option<String>,
+}
+
 pub const COIN_PILE_ITEM_ID: &str = "coin_pile";
 
 pub const STETHOSCOPE_ITEM_ID: &str = "stethoscope";

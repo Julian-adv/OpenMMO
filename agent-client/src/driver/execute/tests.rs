@@ -3063,3 +3063,66 @@ async fn hired_official_mercenary_skips_llm_attack_without_cancelling_follow() {
     assert!(!events.iter().any(|e| e.starts_with("[Unreachable]")));
     assert!(!events.iter().any(|e| e.starts_with("[Aborted]")));
 }
+
+#[tokio::test(start_paused = true)]
+async fn bundle_actions_use_the_open_version_and_wait_for_receipt() {
+    use crate::state::tests::{synchronize_view, teleport_state};
+    use onlinerpg_shared::inventory::BundleSlot;
+    use onlinerpg_shared::{ClientMessage, ServerMessage};
+    let (mut s, mut rx) = teleport_state("apple");
+    synchronize_view(&mut s);
+    s.push_event(ServerMessage::GroundItemSpawned {
+        item: ground_item(501, "ground_bundle", 0.5, 0.0, 0),
+    });
+    let state = Arc::new(Mutex::new(s));
+    let run = |response: &'static str| {
+        let runner = state.clone();
+        tokio::spawn(async move { handle_response(&runner, response, &None, &None, false).await })
+    };
+    let open = run(r#"{"actions":[{"type":"open_bundle","bundle_id":501}]}"#);
+    let timeout = std::time::Duration::from_secs(10);
+    assert!(matches!(
+        tokio::time::timeout(timeout, rx.recv()).await,
+        Ok(Some(ClientMessage::OpenBundle { bundle_id: 501 }))
+    ));
+    state
+        .lock()
+        .await
+        .push_event(ServerMessage::BundleContents {
+            bundle_id: 501,
+            version: 2,
+            removed: None,
+            items: vec![BundleSlot {
+                instance_id: 601,
+                item_def_id: "apple".into(),
+                quantity: 5,
+                enchant: 0,
+                cape_color: None,
+                cape_texture: None,
+            }],
+        });
+    open.await.unwrap();
+    run(r#"{"actions":[{"type":"take_from_bundle","bundle_id":501,"version":1,"all":true}]}"#)
+        .await
+        .unwrap();
+    assert!(rx.try_recv().is_err());
+    let take = run(
+        r#"{"actions":[{"type":"take_from_bundle","bundle_id":501,"version":2,"items":[{"instance_id":601,"qty":2}]}]}"#,
+    );
+    let Ok(Some(ClientMessage::TakeFromBundle {
+        bundle_id: 501,
+        version: 2,
+        items: Some(items),
+    })) = tokio::time::timeout(timeout, rx.recv()).await
+    else {
+        panic!("missing bundle take")
+    };
+    assert_eq!(items[0].qty, 2);
+    assert!(!take.is_finished());
+    state.lock().await.push_event(ServerMessage::BundleTaken {
+        bundle_id: 501,
+        items,
+        partial: false,
+    });
+    take.await.unwrap();
+}

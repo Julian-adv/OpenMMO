@@ -1,3 +1,4 @@
+import { clearBundle } from '../../stores/bundleStore'
 import { manaState } from '../../stores/manaStore'
 import { tempHealth } from '../../stores/playerHealthDisplay'
 import { resetChargeStrikes } from '../../stores/chargeStrikeStore'
@@ -94,6 +95,7 @@ function clearDynamicEntities() {
   })
   resetRemotePlayers()
   monsterManager.reset()
+  clearBundle()
   groundItemManager.reset()
   campfireManager.reset()
   stallManager.reset()
