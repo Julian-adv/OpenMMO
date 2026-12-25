@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { normalWorld, positionWorld } from 'three/tsl'
 import { CrowFlight } from './crowFlight'
 import { loadGLB, retainGLB } from './gltfCache'
@@ -6,6 +7,7 @@ import { PetModel, PET_MODELS } from './petModel'
 import type { PetKind } from '../network/networkTypes'
 
 export const SHELTER_PERCH_Z = 2.45
+const MAX_MODEL_RETRY_MS = 30_000
 const REST_DISTANCE = 1.1
 const LEASH_DISTANCE = 1.7
 const TELEPORT_DISTANCE = 18
@@ -18,36 +20,49 @@ const coatShadowPosition = positionWorld.add(normalWorld.mul(0.025))
 
 function ignoreRaycast() {}
 
-interface PetLook {
-  fur: string
-  accent: string
-  earInner: string
-  ears: 'floppy' | 'pointed'
-  tail: 'wag' | 'long'
-  /** Unscaled height of the tallest point. */
-  top: number
+type ModelWaiter = (gltf: GLTF | undefined) => void
+interface PendingModel {
+  waiters: Set<ModelWaiter>
+  timer?: ReturnType<typeof setTimeout>
 }
 
-const LOOKS: Record<Exclude<PetKind, 'crow'>, PetLook> = {
-  puppy: {
-    fur: '#c58a4c',
-    accent: '#f2e3c6',
-    earInner: '#8a5a2c',
-    ears: 'floppy',
-    tail: 'wag',
-    top: 0.74,
-  },
-  kitten: {
-    fur: '#8c9098',
-    accent: '#f3f1ec',
-    earInner: '#e7a9b0',
-    ears: 'pointed',
-    tail: 'long',
-    top: 0.84,
-  },
+const pendingModels = new Map<string, PendingModel>()
+
+async function loadPetModel(path: string, pending: PendingModel, delay = 1000) {
+  try {
+    const gltf = await loadGLB(path, { leased: true })
+    if (!pending.waiters.size) return
+    pendingModels.delete(path)
+    for (const resolve of pending.waiters) resolve(gltf)
+    pending.waiters.clear()
+  } catch (error) {
+    if (!pending.waiters.size) return
+    if (pending.timer === undefined)
+      console.warn(`Retrying pet model ${path}`, error)
+    pending.timer = setTimeout(() => {
+      void loadPetModel(path, pending, Math.min(delay * 2, MAX_MODEL_RETRY_MS))
+    }, delay)
+  }
 }
 
-/** Where a pet settles: `REST_DISTANCE` behind its owner, a step aside. */
+function waitForPetModel(path: string, resolve: ModelWaiter) {
+  let pending = pendingModels.get(path)
+  if (!pending) {
+    pending = { waiters: new Set([resolve]) }
+    pendingModels.set(path, pending)
+    void loadPetModel(path, pending)
+  } else {
+    pending.waiters.add(resolve)
+  }
+  return () => {
+    if (!pending.waiters.delete(resolve)) return
+    resolve(undefined)
+    if (pending.waiters.size > 0) return
+    clearTimeout(pending.timer)
+    pendingModels.delete(path)
+  }
+}
+
 export function petRestPoint(
   owner: { x: number; z: number },
   ownerYaw: number,
@@ -62,24 +77,16 @@ export function petRestPoint(
 
 export class PetCompanion {
   readonly root = new THREE.Group()
-  private readonly body = new THREE.Group()
-  private readonly legs: THREE.Mesh[] = []
-  private readonly tail = new THREE.Group()
-  private readonly geometries: THREE.BufferGeometry[] = []
-  private readonly materials: THREE.Material[] = []
   readonly crow?: CrowFlight
   private readonly rest = { x: 0, z: 0 }
-  private wag = 9
   private placed = false
-  private stride = 0
   private clock = 0
   private fetchTarget: { x: number; z: number } | null = null
   private fetchTime = 0
   private returning = false
-
   private model?: PetModel
+  private cancelLoad?: () => void
   private glbRelease?: () => void
-  private disposed = false
   readonly height: number
   readonly ready: Promise<void>
 
@@ -87,30 +94,28 @@ export class PetCompanion {
     if (kind === 'crow') this.crow = new CrowFlight(this.root)
     else this.root.rotation.order = 'YXZ'
     this.root.name = `Pet:${kind}`
-    const { height, scale } = PET_MODELS[kind]
+    const { height, scale, path } = PET_MODELS[kind]
     this.root.scale.setScalar(scale)
     this.height = height * scale
-    this.ready = this.buildModel(kind)
+    this.ready = this.buildModel(path)
   }
 
-  private async buildModel(kind: PetKind) {
-    const spec = PET_MODELS[kind]
-    const release = retainGLB(spec.path)
+  private async buildModel(path: string) {
+    this.glbRelease = retainGLB(path)
+    const gltf = await new Promise<GLTF | undefined>((resolve) => {
+      this.cancelLoad = waitForPetModel(path, resolve)
+    })
+    this.cancelLoad = undefined
+    if (!gltf || !this.glbRelease) return
     try {
-      const gltf = await loadGLB(spec.path, { leased: true })
-      if (this.disposed) {
-        release()
-        return
-      }
-      this.glbRelease = release
       this.model = new PetModel(gltf)
-      this.root.add(this.model.root)
-    } catch {
-      release()
-      if (this.disposed) return
-      if (kind === 'crow') this.buildCrow()
-      else this.build(LOOKS[kind])
+    } catch (error) {
+      this.glbRelease()
+      this.glbRelease = undefined
+      console.error(`Failed to build pet model ${path}`, error)
+      return
     }
+    this.root.add(this.model.root)
     this.root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return
       object.raycast = ignoreRaycast
@@ -120,14 +125,18 @@ export class PetCompanion {
           0.9
         )
       object.castShadow = true
-      object.receiveShadow = !!this.model
-      if (!this.model || this.crow) return
+      object.receiveShadow = true
+      if (this.crow) return
       const materials = Array.isArray(object.material)
         ? object.material
         : [object.material]
       for (const material of materials)
         material.receivedShadowPositionNode = coatShadowPosition
     })
+  }
+
+  get loaded() {
+    return !!this.model
   }
 
   get fetching() {
@@ -172,8 +181,6 @@ export class PetCompanion {
         attacking,
         this.model
       )
-      if (!this.model)
-        this.body.position.y = this.crow.elevation / this.root.scale.y
       return
     }
     if (!visible) {
@@ -193,7 +200,6 @@ export class PetCompanion {
       this.fetchTarget = null
       return
     }
-    this.clock += deltaTime
 
     let targetX = position.x
     let targetZ = position.z
@@ -209,7 +215,7 @@ export class PetCompanion {
       targetZ = this.fetchTarget.z
       const remaining = Math.hypot(targetX - position.x, targetZ - position.z)
       speed = Math.min(WALK_SPEED, remaining * 4)
-      const reached = remaining < (this.model ? 0.3 : 0.25)
+      const reached = remaining < 0.3
       if (reached || this.fetchTime > FETCH_TIMEOUT) {
         if (this.model && reached) {
           this.model.pickUp()
@@ -241,14 +247,11 @@ export class PetCompanion {
       position.x += (dx / distance) * step
       position.z += (dz / distance) * step
       this.turnToward(Math.atan2(dx, dz), deltaTime)
-      this.stride += step * 9
     } else if (ownerDistance > 0.3) {
       this.turnToward(Math.atan2(ownerDx, ownerDz), deltaTime * 0.4)
     }
     position.y += (owner.y - position.y) * Math.min(1, deltaTime * 8)
-    if (this.model)
-      this.model.update(deltaTime, step / Math.max(deltaTime, 0.001))
-    else this.animate(moving)
+    this.model?.update(deltaTime, step / Math.max(deltaTime, 0.001))
   }
 
   private meal?: {
@@ -334,178 +337,21 @@ export class PetCompanion {
     const speed = 0.15 * (1 + Math.cos(3 * angle)) * Math.hypot(dx, dz)
     this.root.position.set(x, 0, z)
     this.turnToward(Math.atan2(dx, dz), dt)
-    this.stride += dt * speed * 9
-    if (this.model) this.model.update(dt, speed)
-    else this.animate(speed > 0.01)
+    this.model?.update(dt, speed)
   }
 
   dispose() {
-    this.disposed = true
+    this.cancelLoad?.()
     this.model?.dispose()
+    this.model = undefined
     this.glbRelease?.()
     this.glbRelease = undefined
     this.root.removeFromParent()
-    for (const geometry of this.geometries) geometry.dispose()
-    for (const material of this.materials) material.dispose()
   }
 
   private turnToward(yaw: number, deltaTime: number) {
     const current = this.root.rotation.y
     const delta = Math.atan2(Math.sin(yaw - current), Math.cos(yaw - current))
     this.root.rotation.y = current + delta * Math.min(1, deltaTime * 12)
-  }
-
-  private animate(moving: boolean) {
-    const swing = moving ? Math.sin(this.stride) : 0
-    this.body.position.y = moving
-      ? Math.abs(swing) * 0.03
-      : Math.sin(this.clock * 2) * 0.006
-    this.legs.forEach((leg, index) => {
-      const phase = index === 0 || index === 3 ? 1 : -1
-      leg.rotation.x = swing * 0.7 * phase
-    })
-    this.tail.rotation.y = Math.sin(this.clock * this.wag) * 0.45
-  }
-
-  private material(color: string) {
-    const material = new THREE.MeshStandardMaterial({ color, roughness: 0.9 })
-    this.materials.push(material)
-    return material
-  }
-
-  private part(
-    parent: THREE.Object3D,
-    geometry: THREE.BufferGeometry,
-    material: THREE.Material,
-    position: [number, number, number],
-    scale: [number, number, number] = [1, 1, 1]
-  ) {
-    this.geometries.push(geometry)
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.set(...position)
-    mesh.scale.set(...scale)
-    parent.add(mesh)
-    return mesh
-  }
-
-  private buildCrow() {
-    const feather = this.material('#282937')
-    this.root.add(this.body)
-    this.part(
-      this.body,
-      new THREE.SphereGeometry(1, 12, 8),
-      feather,
-      [0, 0.2, 0],
-      [0.09, 0.1, 0.16]
-    )
-    this.part(
-      this.body,
-      new THREE.SphereGeometry(0.075, 12, 8),
-      feather,
-      [0, 0.33, 0.1]
-    )
-    this.part(
-      this.body,
-      new THREE.ConeGeometry(0.035, 0.12, 6),
-      feather,
-      [0, 0.33, 0.2]
-    ).rotation.x = Math.PI / 2
-    for (const side of [-1, 1])
-      this.part(
-        this.body,
-        new THREE.CylinderGeometry(0.008, 0.008, 0.14, 6),
-        feather,
-        [side * 0.045, 0.07, 0]
-      )
-  }
-
-  private build(look: PetLook) {
-    const fur = this.material(look.fur)
-    const accent = this.material(look.accent)
-    const inner = this.material(look.earInner)
-    const dark = this.material('#231c1a')
-    const sphere = () => new THREE.SphereGeometry(1, 16, 12)
-    this.root.add(this.body)
-
-    this.part(this.body, sphere(), fur, [0, 0.36, -0.04], [0.2, 0.19, 0.3])
-    this.part(this.body, sphere(), accent, [0, 0.3, 0.1], [0.15, 0.13, 0.16])
-
-    const head = new THREE.Group()
-    head.position.set(0, 0.56, 0.27)
-    this.body.add(head)
-    this.part(head, sphere(), fur, [0, 0, 0], [0.19, 0.18, 0.18])
-    const muzzle = look.ears === 'floppy' ? 0.11 : 0.07
-    this.part(head, sphere(), accent, [0, -0.05, 0.14], [0.1, 0.075, muzzle])
-    this.part(
-      head,
-      sphere(),
-      dark,
-      [0, -0.02, 0.14 + muzzle],
-      [0.028, 0.022, 0.02]
-    )
-    for (const side of [-1, 1]) {
-      this.part(
-        head,
-        sphere(),
-        dark,
-        [side * 0.085, 0.04, 0.155],
-        [0.027, 0.03, 0.018]
-      )
-      this.buildEar(head, side, look.ears, fur, inner)
-    }
-
-    for (const [x, z] of [
-      [-0.11, 0.14],
-      [0.11, 0.14],
-      [-0.11, -0.2],
-      [0.11, -0.2],
-    ]) {
-      const geometry = new THREE.CylinderGeometry(0.05, 0.045, 0.24, 10)
-      geometry.translate(0, -0.12, 0)
-      const leg = this.part(this.body, geometry, fur, [x, 0.24, z])
-      this.part(leg, sphere(), accent, [0, -0.22, 0.015], [0.055, 0.03, 0.07])
-      this.legs.push(leg)
-    }
-
-    this.tail.position.set(0, 0.42, -0.32)
-    this.body.add(this.tail)
-    this.wag = look.tail === 'wag' ? 9 : 2.2
-    const length = look.tail === 'long' ? 0.36 : 0.2
-    const geometry = new THREE.CylinderGeometry(0.02, 0.035, length, 8)
-    geometry.translate(0, length / 2, 0)
-    const tail = this.part(this.tail, geometry, fur, [0, 0, 0])
-    tail.rotation.x = look.tail === 'long' ? -0.5 : -0.9
-
-    this.root.scale.setScalar(this.height / look.top)
-  }
-
-  private buildEar(
-    head: THREE.Object3D,
-    side: number,
-    ears: PetLook['ears'],
-    fur: THREE.Material,
-    inner: THREE.Material
-  ) {
-    const sphere = () => new THREE.SphereGeometry(1, 12, 8)
-    if (ears === 'floppy') {
-      const ear = this.part(
-        head,
-        sphere(),
-        inner,
-        [side * 0.18, 0.02, -0.01],
-        [0.05, 0.13, 0.085]
-      )
-      ear.rotation.z = side * 0.25
-    } else {
-      const geometry = new THREE.ConeGeometry(0.075, 0.15, 4)
-      const ear = this.part(head, geometry, fur, [side * 0.11, 0.2, -0.01])
-      ear.rotation.z = -side * 0.2
-      this.part(
-        ear,
-        new THREE.ConeGeometry(0.045, 0.1, 4),
-        inner,
-        [0, -0.01, 0.025]
-      )
-    }
   }
 }

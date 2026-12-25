@@ -48,7 +48,7 @@
   {#each animals as animal, i (animal)}
     {@const effect = shelterHearts.get(PET_KINDS[i])}
     <T is={animal.root} />
-    {#if effect}
+    {#if effect && animal.loaded}
       {#key effect}
         <ShelterHearts {animal} ready={effect.ready} />
       {/key}

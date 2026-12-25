@@ -2,17 +2,17 @@ import { existsSync } from 'node:fs'
 import { loadHeadlessGlb } from './headless-glb.fixture'
 import { PET_MODELS, PetModel } from './petModel'
 import * as cache from './gltfCache'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { PET_KINDS, type PetKind } from '../network/networkTypes'
 import { WORLD_MAX_X, WORLD_MIN_X } from '../terrain/world-wrap'
 import { shoulderPerch } from './crowFlight'
 import { PetCompanion, petRestPoint } from './petCompanion'
 
 const GROUND_KINDS = ['puppy', 'kitten'] as const
-const KINDS = [...GROUND_KINDS, 'crow'] as const
 
-const hasModel = (kind: (typeof KINDS)[number]) =>
-  existsSync('public' + PET_MODELS[kind].path)
+const hasModel = (kind: PetKind) => existsSync('public' + PET_MODELS[kind].path)
 
 function run(pet: PetCompanion, owner: THREE.Vector3, seconds: number) {
   for (let t = 0; t < seconds; t += 1 / 60) pet.update(1 / 60, owner, 0, true)
@@ -23,10 +23,101 @@ function gap(pet: PetCompanion, to: { x: number; z: number }) {
 }
 
 describe('pet companion', () => {
-  vi.spyOn(cache, 'loadGLB').mockImplementation(async (url) =>
-    loadHeadlessGlb(url)
-  )
-  it.each(KINDS)(
+  const load = vi.spyOn(cache, 'loadGLB').mockImplementation(async (url) => {
+    if (existsSync('public' + url)) return loadHeadlessGlb(url)
+    return { scene: new THREE.Group(), animations: [] } as unknown as GLTF
+  })
+
+  describe('model loading', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      load.mockClear()
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.mocked(console.warn).mockRestore()
+      vi.useRealTimers()
+    })
+
+    it.each(PET_KINDS)('keeps %s absent while retrying', async (kind) => {
+      const error = new Error('offline')
+      load.mockRejectedValueOnce(error).mockRejectedValueOnce(error)
+      const pet = new PetCompanion(kind)
+      await vi.advanceTimersByTimeAsync(1000)
+      pet.wander(0.1, 0)
+      pet.update(0.1, new THREE.Vector3(), 0, true)
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(pet.loaded).toBe(false)
+      expect(pet.root.children).toHaveLength(0)
+      expect(console.warn).toHaveBeenCalledTimes(1)
+      expect(console.warn).toHaveBeenCalledWith(
+        expect.stringContaining(PET_MODELS[kind].path),
+        error
+      )
+      pet.dispose()
+      await pet.ready
+    })
+
+    it('backs off to 30 seconds and stops once the model loads', async () => {
+      const delays = [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]
+      for (let i = 0; i < delays.length; i++)
+        load.mockRejectedValueOnce(new Error('offline'))
+      const pet = new PetCompanion('puppy')
+      for (const [i, delay] of delays.entries()) {
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(load).toHaveBeenCalledTimes(i + 1)
+        expect(pet.root.children).toHaveLength(0)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(load).toHaveBeenCalledTimes(i + 2)
+        expect(load.mock.calls[i + 1]).toEqual(load.mock.calls[0])
+      }
+      await pet.ready
+      expect(pet.loaded).toBe(true)
+      expect(pet.root.children).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(load).toHaveBeenCalledTimes(delays.length + 1)
+      pet.dispose()
+    })
+
+    it('shares retries across pets joining and leaving during backoff', async () => {
+      load.mockRejectedValueOnce(new Error('offline'))
+      const first = new PetCompanion('puppy')
+      await vi.advanceTimersByTimeAsync(500)
+      const second = new PetCompanion('puppy')
+      const third = new PetCompanion('puppy')
+      first.dispose()
+      await first.ready
+      expect(load).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(500)
+      await Promise.all([second.ready, third.ready])
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(first.loaded).toBe(false)
+      expect(second.loaded).toBe(true)
+      expect(third.loaded).toBe(true)
+      expect(second.root.children[0]).not.toBe(third.root.children[0])
+      second.dispose()
+      third.dispose()
+    })
+
+    it('cancels retries when the last pet leaves and starts fresh on return', async () => {
+      load.mockRejectedValueOnce(new Error('offline'))
+      const pet = new PetCompanion('crow')
+      await vi.advanceTimersByTimeAsync(500)
+      pet.dispose()
+      await pet.ready
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(load).toHaveBeenCalledTimes(1)
+      expect(pet.root.children).toHaveLength(0)
+      const next = new PetCompanion('crow')
+      await next.ready
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(next.loaded).toBe(true)
+      next.dispose()
+    })
+  })
+
+  it.each(PET_KINDS)(
     '%s approaches a dropped treat and resumes wandering',
     async (kind) => {
       const pet = new PetCompanion(kind)
@@ -46,11 +137,11 @@ describe('pet companion', () => {
     }
   )
   it('uses the intended height of each species', async () => {
-    for (const kind of KINDS) {
+    for (const kind of PET_KINDS) {
+      if (!hasModel(kind)) continue
       const pet = new PetCompanion(kind)
       await pet.ready
-      if (hasModel(kind))
-        expect(pet.root.getObjectByName('Head')).toBeInstanceOf(THREE.Bone)
+      expect(pet.root.getObjectByName('Head')).toBeInstanceOf(THREE.Bone)
       pet.root.updateMatrixWorld(true)
       const box = new THREE.Box3().setFromObject(pet.root)
       expect(box.max.y).toBeGreaterThan(pet.height * 0.9)
@@ -83,7 +174,7 @@ describe('pet companion', () => {
   }
 
   it('keeps shelter animals in the front yard and returns the crow to its perch', () => {
-    const pets = KINDS.map((kind) => new PetCompanion(kind))
+    const pets = PET_KINDS.map((kind) => new PetCompanion(kind))
     const [dog, cat, crow] = pets.map((pet) => pet.root.position)
     const bounds = new THREE.Box3()
     let closest = Infinity
@@ -162,7 +253,7 @@ describe('pet companion', () => {
     expect(gap(pet, owner)).toBeLessThan(1.8)
   })
 
-  it.each(KINDS)('%s snaps back after a teleport', (kind) => {
+  it.each(PET_KINDS)('%s snaps back after a teleport', (kind) => {
     const pet = new PetCompanion(kind)
     const owner = new THREE.Vector3(0, 0, 0)
     pet.update(1 / 60, owner, 0, true)

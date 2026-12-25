@@ -2327,7 +2327,7 @@
     if (onScreen && petCompanion && !petCompanion.crow)
       petCompanion.alignToGround(petGroundY)
     if (petLabel && petCompanion && camera) {
-      petLabel.visible = petCompanion.root.visible
+      petLabel.visible = petCompanion.loaded && petCompanion.root.visible
       if (petLabel.visible) {
         petLabel.position.copy(petCompanion.root.position)
         petLabel.position.y +=
@@ -2701,7 +2701,7 @@
     <T is={petCompanion.root} />
     {#if pet && $characterNameplatesVisible}
       {@const hunger = isCurrentPlayer && petHungerKey(pet)}
-      <T.Group bind:ref={petLabel}>
+      <T.Group bind:ref={petLabel} visible={false}>
         {#if petLabel}
           <Nameplate
             anchor={petLabel}
