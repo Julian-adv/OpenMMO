@@ -108,11 +108,18 @@ export class Sculpt {
     this.loft(rings, color, color, joint, x, false, sides)
   }
 
-  eyes(x: number, y: number, z: number, r: number, iris: number) {
+  eyes(
+    joint: number,
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    iris: number
+  ) {
     for (const side of [-1, 1]) {
-      this.oval(1, ink, side * x, y, z, r, r, r)
+      this.oval(joint, ink, side * x, y, z, r, r, r)
       this.oval(
-        1,
+        joint,
         iris,
         side * (x + r * 0.4),
         y,
@@ -122,7 +129,7 @@ export class Sculpt {
         r * 0.55
       )
       this.oval(
-        1,
+        joint,
         ink,
         side * (x + r * 0.52),
         y,
@@ -132,7 +139,7 @@ export class Sculpt {
         r * 0.4
       )
       this.oval(
-        1,
+        joint,
         cream,
         side * (x + r * 0.66),
         y + r * 0.34,
@@ -379,13 +386,6 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
     3.5 * unit,
     3.3 * unit
   )
-  m.eyes(
-    9.4 * unit * bulk,
-    headY * unit,
-    (headZ + 11) * unit,
-    2.35 * unit,
-    bear ? 0x71391c : 0xeab344
-  )
   for (const s of [-1, 1]) {
     if (bear) {
       m.oval(neck, darkFur, ...at(s * 12, headY + 12, headZ - 2), 8, 9, 5)
@@ -489,6 +489,10 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
         true
       )
     }
+  const [, neckY, neckZ] = m.pivots[neck]
+  const [x, y, z] = at(9.4 * bulk, headY, headZ + 11)
+  const eyes = bear ? m.joint(0, y - neckY, z - neckZ, neck) : neck
+  m.eyes(eyes, x, y, z, 2.35 * unit, bear ? 0x71391c : 0xeab344)
 }
 
 function crocodileMouth(m: Sculpt, jaw: number) {

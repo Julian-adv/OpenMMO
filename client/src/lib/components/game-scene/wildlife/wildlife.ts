@@ -1,5 +1,5 @@
 import { crocodileBite, crocodileRun, crocodileStride } from './crocodileMotion'
-import { bearMotion, bearStride, bearSwipe } from './bearMotion'
+import { bearDeath, bearMotion, bearStride, bearSwipe } from './bearMotion'
 import * as THREE from 'three'
 import type { MonsterDefinition } from '../../../data/monsterDefs'
 import { sculptAnimal, species, type Species } from './models'
@@ -61,10 +61,12 @@ function buildModel(kind: Species, def: MonsterDefinition) {
     return bone
   })
   const [body, head, tail] = bones
+  const unitScale = new THREE.Vector3(1, 1, 1)
   const reset = () => {
     bones.forEach((bone, i) => {
       bone.position.fromArray(pivots[i]).multiplyScalar(0.01)
       bone.quaternion.identity()
+      bone.scale.copy(unitScale)
     })
   }
   reset()
@@ -83,36 +85,36 @@ function buildModel(kind: Species, def: MonsterDefinition) {
     const tracks = bones.map((bone) => ({
       bone,
       position: new Float32Array(times.length * 3),
-      rotation: new Float32Array(times.length * 4),
+      scale: undefined as Float32Array | undefined,
+      quaternion: new Float32Array(times.length * 4),
     }))
     for (let i = 0; i <= frames; i++) {
       times[i] = (duration * i) / frames
       reset()
       pose(i / frames)
-      for (const { bone, position, rotation } of tracks) {
-        bone.position.toArray(position, i * 3)
-        bone.quaternion.toArray(rotation, i * 4)
+      for (const track of tracks) {
+        const { bone } = track
+        bone.position.toArray(track.position, i * 3)
+        bone.quaternion.toArray(track.quaternion, i * 4)
+        if (!bone.scale.equals(unitScale)) {
+          track.scale ??= new Float32Array(times.length * 3).fill(1)
+          bone.scale.toArray(track.scale, i * 3)
+        }
       }
     }
     reset()
     const keys: THREE.KeyframeTrack[] = []
-    for (const { bone, position, rotation } of tracks) {
-      if (position.some((value, i) => value !== position[i % 3]))
-        keys.push(
-          new THREE.VectorKeyframeTrack(
-            bone.name + '.position',
-            times,
-            position
-          )
-        )
-      if (rotation.some((value, i) => value !== rotation[i % 4]))
-        keys.push(
-          new THREE.QuaternionKeyframeTrack(
-            bone.name + '.quaternion',
-            times,
-            rotation
-          )
-        )
+    for (const track of tracks) {
+      for (const property of ['position', 'scale', 'quaternion'] as const) {
+        const values = track[property]
+        const rotation = property === 'quaternion'
+        const size = rotation ? 4 : 3
+        if (!values?.some((value, i) => value !== values[i % size])) continue
+        const Track = rotation
+          ? THREE.QuaternionKeyframeTrack
+          : THREE.VectorKeyframeTrack
+        keys.push(new Track(track.bone.name + '.' + property, times, values))
+      }
     }
     return new THREE.AnimationClip(name, duration, keys).optimize()
   }
@@ -146,7 +148,8 @@ function buildModel(kind: Species, def: MonsterDefinition) {
       body.position.z = -0.1 * recoil
       head.rotation.x = -0.25 * recoil
     }),
-    clip('Die', 0.72, (p) => {
+    clip('Die', kind === 'bear' ? 2 : 0.72, (p) => {
+      if (kind === 'bear') return bearDeath(bones, p)
       const fall = THREE.MathUtils.smoothstep(p, 0, 0.9)
       body.rotation.z = (fall * Math.PI) / 2
       body.position.y = Math.sin(body.rotation.z) * (low ? 0.43 : height * 0.36)

@@ -24,6 +24,7 @@ function instance(kind: Species, motion: string) {
   return {
     mesh,
     bones: mesh.skeleton.bones,
+    duration: clip.duration,
     sample(phase: number) {
       mixer.setTime(phase * clip.duration)
       scene.updateMatrixWorld(true)
@@ -274,4 +275,79 @@ it('bear rears on planted hind paws and swipes down across the target', () => {
   sample(0.999)
   expect(chest.position.distanceTo(restChest)).toBeLessThan(0.001)
   expect(toes().distanceTo(rest)).toBeLessThan(0.001)
+})
+
+it('bear steps back, holds its weight on both hind paws and falls forward', () => {
+  const { bones, sample, duration } = instance('bear', 'Die')
+  const chest = bones[5]
+  const paws = bearLegs.map(({ index }) => bones[index + 2].position)
+  sample(0)
+  const start = chest.position.clone()
+  const planted = paws[3].clone()
+  sample(0.1)
+  expect(paws[2].y).toBeGreaterThan(planted.y + 0.07)
+  expect(paws[3].distanceTo(planted)).toBeLessThan(0.001)
+  sample(0.22)
+  expect(chest.position.y).toBeGreaterThan(start.y + 0.35)
+  expect(chest.position.z).toBeLessThan(start.z - 0.3)
+  expect(Math.min(paws[0].y, paws[1].y)).toBeGreaterThan(0.5)
+  const peak = chest.position.clone()
+  sample(0.22 + 0.28 / duration)
+  expect(chest.position.distanceTo(peak)).toBeLessThan(0.015)
+  for (const paw of paws.slice(2)) {
+    expect(paw.z).toBeLessThan(planted.z - 0.2)
+    expect(paw.y).toBeCloseTo(planted.y)
+  }
+  sample(0.6)
+  expect(chest.position.z).toBeGreaterThan(peak.z + 0.3)
+  expect(chest.position.y).toBeLessThan(peak.y - 0.7)
+})
+
+it('bear folds its forelegs before the hips fall and the head settles', () => {
+  const { bones, mesh, sample } = instance(
+    'bear',
+    getMonsterDef('bear')!.animDie
+  )
+  const [, head, , hip, , chest] = bones
+  const eyes = head.children[0]
+  const [front, other] = bearLegs.map(({ index }) => bones[index + 2])
+  sample(0)
+  expect(eyes.scale.y).toBeCloseTo(1)
+  sample(0.59)
+  expect(chest.position.y).toBeLessThan(hip.position.y - 0.15)
+  expect(front.position.z).toBeGreaterThan(other.position.z + 0.12)
+  sample(0.66)
+  expect(chest.rotation.z).toBeGreaterThan(hip.rotation.z + 0.4)
+  expect(eyes.scale.y).toBeLessThan(0.15)
+  const headHeight = head.position.y
+  sample(0.999)
+  expect(head.position.y).toBeLessThan(headHeight - 0.15)
+  expect(eyes.scale.y).toBeLessThan(0.15)
+
+  const vertex = new THREE.Vector3()
+  const joints = mesh.geometry.attributes.skinIndex
+  let chin = Infinity
+  for (let i = 0; i < joints.count; i++) {
+    if (joints.getX(i) === 1)
+      chin = Math.min(chin, mesh.getVertexPosition(i, vertex).y)
+  }
+  expect(Math.abs(chin)).toBeLessThan(0.02)
+})
+
+it('bear stays grounded without stretching its limbs during the fall', () => {
+  const { bones, mesh, sample, duration } = instance('bear', 'Die')
+  const frames = Math.ceil(duration * 30)
+  for (let i = 0; i < frames; i++) {
+    sample(i / frames)
+    mesh.computeBoundingBox()
+    expect(Math.abs(mesh.boundingBox!.min.y)).toBeLessThan(0.02)
+    for (const { index, upper, lower } of bearLegs) {
+      const knee = bones[index + 1].position
+      expect(knee.distanceTo(bones[index].position)).toBeCloseTo(upper / 100, 5)
+      expect(knee.distanceTo(bones[index + 2].position)).toBeCloseTo(
+        lower / 100,
+        5
+      )
+    }
+  }
 })

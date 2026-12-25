@@ -1,4 +1,4 @@
-import { MathUtils, Vector3, type Bone } from 'three'
+import { MathUtils, Quaternion, Vector3, type Bone } from 'three'
 import { footSwing, leg, placeFoot } from './leg'
 import type { Sculpt } from './models'
 
@@ -6,6 +6,7 @@ export const bearUnit = 1.55
 export const bearStride = 1.9
 const tau = Math.PI * 2
 const { smoothstep } = MathUtils
+const zAxis = new Vector3(0, 0, 1)
 
 // Torso and leg pivots share the model's centimetre coordinates.
 export function bearSpine(m: Sculpt) {
@@ -203,4 +204,140 @@ export function bearSwipe(bones: Bone[], phase: number) {
     .multiplyScalar(0.01)
     .applyQuaternion(elbow.quaternion)
     .add(elbow.position)
+}
+
+export function bearDeath(bones: Bone[], phase: number) {
+  const [, head, tail, hip, back, chest] = bones
+  const ease = (start: number, end: number) => smoothstep(phase, start, end)
+  const pulse = (start: number, peak: number, end: number) =>
+    ease(start, peak) - ease(peak, end)
+  const rearUp = ease(0, 0.17)
+  const recoil = rearUp - ease(0.36, 0.59)
+  const sag = pulse(0.2, 0.4, 0.54)
+  const stepBack = 24
+  const forward = 14
+  const fall = ease(0.39, 0.61)
+  const buckle = ease(0.46, 0.61)
+  const sink = ease(0.5, 0.71)
+  const shoulders = ease(0.51, 0.77)
+  const haunches = ease(0.56, 0.83)
+  const settle = ease(0.77, 0.94)
+  const tilt = -0.62 * recoil
+  const pitch = tilt + 0.32 * (buckle - sink)
+  const advance = forward * fall - stepBack * ease(0.025, 0.2)
+  const slide = 0.06 * buckle + advance / 100
+  const shift = new Vector3(0, -0.09 * recoil, slide)
+  const axis = new Vector3(1, 0, 0)
+  const rise = (joint: Bone) =>
+    joint.position
+      .clone()
+      .sub(hip.position)
+      .applyAxisAngle(axis, tilt)
+      .add(hip.position)
+      .sub(joint.position)
+      .add(shift)
+
+  const rebound = pulse(0.61, 0.66, 0.74)
+  const front = rise(chest)
+  front.x -= 0.09 * buckle + 0.35 * shoulders
+  front.y += 0.035 * rebound - 0.36 * buckle - 0.11 * shoulders
+  const rear = shift.clone()
+  rear.x -= 0.06 * sink + 0.31 * haunches
+  rear.y -= 0.34 * sink + 0.2 * haunches
+  chest.rotation.set(pitch, 0, 1.56 * shoulders - 0.14 * settle, 'ZXY')
+  hip.rotation.set(pitch, 0, 1.45 * haunches - 0.11 * settle, 'ZXY')
+  back.position.addScaledVector(front, 0.5).addScaledVector(rear, 0.5)
+  back.position.y += 0.05 * (buckle - sink) - 0.025 * settle
+  back.quaternion.slerpQuaternions(hip.quaternion, chest.quaternion, 0.5)
+  tail.position
+    .sub(hip.position)
+    .applyQuaternion(hip.quaternion)
+    .add(hip.position)
+    .add(rear)
+  tail.quaternion.copy(hip.quaternion)
+
+  const eyes = head.children[0]
+  const close = ease(0.26, 0.53)
+  eyes.scale.y = 1 - 0.91 * close
+  eyes.position.z -= 0.012 * close
+
+  const toss = pulse(0, 0.08, 0.33)
+  const drop = ease(0.48, 0.64)
+  const flop = ease(0.61, 0.79)
+  const bounce = pulse(0.79, 0.84, 0.95)
+  head.position.add(rise(head))
+  head.position.x -= 0.12 * drop + 0.38 * flop
+  head.position.y += 0.04 * toss - 0.4 * drop - 0.25 * flop + 0.04 * bounce
+  head.position.z += 0.04 * drop
+  head.rotation.set(
+    tilt - 0.36 * toss + 0.14 * sag + 0.51 * drop - 0.25 * flop - 0.04 * bounce,
+    -0.2 * recoil - 0.18 * drop + 0.43 * flop,
+    1.21 * ease(0.51, 0.81),
+    'YXZ'
+  )
+
+  for (const [i, limb] of bearLegs.entries()) {
+    const fore = i < 2
+    const underneath = limb.x < 0
+    const trunk = fore ? chest : hip
+    const roll = fore ? shoulders : haunches
+    const anchor = bones[limb.index].position.clone().sub(trunk.position)
+    anchor.x *= 1 - (fore ? 0.04 : 0.34) * roll
+    anchor
+      .applyQuaternion(trunk.quaternion)
+      .add(trunk.position)
+      .add(fore ? front : rear)
+
+    let x = limb.x + (underneath ? 36 : -3.5) * roll
+    let y = limb.footY + 3.7 * roll + 2.5 * Math.sin(Math.PI * roll)
+    let z = limb.footZ
+    let pawPitch: number
+    if (fore) {
+      const hang = underneath ? recoil : rearUp - fall
+      x += (underneath ? -12 : 8) * hang
+      if (underneath) y += 6 * (buckle - shoulders)
+      y += (underneath ? 62 : 54) * hang - 4 * sag
+      z += (underneath ? 52 : 21) * ease(0.47, 0.62)
+      z += (underneath ? 12 : -6) * hang + advance
+      pawPitch = 0.52 * hang + 0.16 * sag - 0.12 * roll
+    } else {
+      const plant = underneath ? ease(0.04, 0.15) : ease(0.15, 0.26)
+      const reach = forward - (underneath ? 33 : 6)
+      y += 10 * Math.sin(Math.PI * plant)
+      z += reach * ease(0.53, 0.73) - stepBack * plant
+      pawPitch = -0.52 * roll
+    }
+    foldLeg(bones, limb, anchor, x, y, z, pawPitch)
+  }
+  chest.position.add(front)
+  hip.position.add(rear)
+}
+
+// Solve in the leg's bend plane, then tilt it toward the paw.
+function foldLeg(
+  bones: Bone[],
+  limb: (typeof bearLegs)[number],
+  anchor: Vector3,
+  x: number,
+  y: number,
+  z: number,
+  pitch: number
+) {
+  const dx = x - anchor.x * 100
+  const dy = anchor.y * 100 - y
+  const roll = new Quaternion().setFromAxisAngle(zAxis, Math.atan2(dx, dy))
+  const upper = bones[limb.index]
+  placeFoot(
+    bones,
+    limb,
+    limb.y - Math.hypot(dx, dy),
+    limb.z + z - anchor.z * 100,
+    pitch
+  )
+  for (const joint of [bones[limb.index + 1], bones[limb.index + 2]]) {
+    joint.position.sub(upper.position).applyQuaternion(roll).add(anchor)
+    joint.quaternion.premultiply(roll)
+  }
+  upper.position.copy(anchor)
+  upper.quaternion.premultiply(roll)
 }
