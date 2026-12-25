@@ -1,4 +1,4 @@
-import { wrapWorldX } from '../terrain/world-wrap'
+import { unwrapWorldXNear, wrapWorldX } from '../terrain/world-wrap'
 import { bridgeManager } from './bridgeManager'
 import { dungeonManager } from './dungeonManager'
 import { housingManager } from './housingManager'
@@ -60,4 +60,26 @@ export function entityGroundY(
     return heightManager.getHeightAtWorldPosition(wx, z)
   }
   return fallbackY
+}
+
+export function isEntitySegmentBlocked(
+  floorLevel: number,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  y: number
+): boolean {
+  if (x0 === x1 && z0 === z1) return false
+  if (floorLevel < 0 && !dungeonManager.active) return false
+  const wx0 = wrapWorldX(x0)
+  const wx1 = unwrapWorldXNear(wx0, x1)
+  const floor =
+    floorLevel < 0 ? dungeonManager.passabilityFloor(-floorLevel) : floorLevel
+  if (housingManager.isMovementBlocked(wx0, z0, wx1, z1, floor, y)) return true
+  if (floorLevel === 0) {
+    if (bridgeManager.isMovementBlocked(wx0, z0, wx1, z1, y)) return true
+    if (dungeonManager.entranceBlocksMovement(wx0, z0, wx1, z1)) return true
+  }
+  return false
 }

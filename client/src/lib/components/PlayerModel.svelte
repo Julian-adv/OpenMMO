@@ -239,7 +239,11 @@
     type CapeRig,
   } from '../effects/cape-rig'
   import { OFFSCREEN_Y } from '../utils/house-geo-utils'
-  import { entityGroundY, localPlayerRenderY } from '../managers/entity-ground'
+  import {
+    entityGroundY,
+    isEntitySegmentBlocked,
+    localPlayerRenderY,
+  } from '../managers/entity-ground'
 
   import type {
     VisibleEquipment,
@@ -2273,6 +2277,12 @@
     return boating ? y : entityGroundY(heightManager, floorLevel, x, z, y, y)
   }
 
+  function petSegmentBlocked(x0: number, z0: number, x1: number, z1: number) {
+    if (boating) return false
+    const y = modelGroup?.position.y ?? position.y
+    return isEntitySegmentBlocked(floorLevel, x0, z0, x1, z1, y)
+  }
+
   // Step the cape after the mixer and pose corrections.
   export function update(deltaTime: number, wind: WindState | null = null) {
     fishingReel?.restore()
@@ -2303,7 +2313,21 @@
       Math.hypot(
         food.position.x - petOwnerPosition.x,
         food.position.z - petOwnerPosition.z
-      ) <= 4
+      ) <= 4 &&
+      (petCompanion.crow ||
+        (!petSegmentBlocked(
+          petOwnerPosition.x,
+          petOwnerPosition.z,
+          food.position.x,
+          food.position.z
+        ) &&
+          (!petCompanion.root.visible ||
+            !petSegmentBlocked(
+              petCompanion.root.position.x,
+              petCompanion.root.position.z,
+              food.position.x,
+              food.position.z
+            ))))
     ) {
       petCompanion.approachTreat(
         deltaTime,
@@ -2317,11 +2341,12 @@
       treatId = undefined
       petCompanion?.update(
         deltaTime,
-        modelGroup?.position ?? position,
+        petOwnerPosition,
         modelGroup?.rotation.y ?? rotation,
         onScreen,
         perch,
-        playerState === 'attack'
+        playerState === 'attack',
+        boating ? undefined : petSegmentBlocked
       )
     }
     if (onScreen && petCompanion && !petCompanion.crow)

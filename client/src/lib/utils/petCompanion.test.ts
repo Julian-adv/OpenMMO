@@ -464,6 +464,133 @@ describe('pet companion', () => {
     pet.update(1 / 60, new THREE.Vector3(), 0, false)
     expect(pet.root.visible).toBe(false)
   })
+
+  it('follows the owner around a wall without crossing it', () => {
+    const crossesWall = (x0: number, z0: number, x1: number, z1: number) => {
+      if ((x0 < 0 && x1 < 0) || (x0 > 0 && x1 > 0)) return false
+      if (x0 === x1) return x0 === 0 && Math.max(z0, z1) >= 0
+      const t = -x0 / (x1 - x0)
+      if (t < 0 || t > 1) return false
+      return z0 + (z1 - z0) * t >= 0
+    }
+    const pet = new PetCompanion('puppy')
+    const owner = new THREE.Vector3(-2, 0, 2)
+    pet.update(1 / 60, owner, 0, true, null, false, crossesWall)
+
+    const step = (yaw: number) => {
+      const prevX = pet.root.position.x
+      const prevZ = pet.root.position.z
+      pet.update(1 / 60, owner, yaw, true, null, false, crossesWall)
+      expect(
+        crossesWall(prevX, prevZ, pet.root.position.x, pet.root.position.z)
+      ).toBe(false)
+    }
+
+    const walkTo = (tx: number, tz: number) => {
+      const steps = Math.ceil((Math.hypot(tx - owner.x, tz - owner.z) / 4) * 60)
+      const dx = (tx - owner.x) / steps
+      const dz = (tz - owner.z) / steps
+      const yaw = Math.atan2(tx - owner.x, tz - owner.z)
+      for (let i = 0; i < steps; i++) {
+        owner.x += dx
+        owner.z += dz
+        step(yaw)
+      }
+    }
+
+    walkTo(-2, -1)
+    walkTo(2, -1)
+    walkTo(2, 2)
+    for (let i = 0; i < 180; i++) step(0)
+
+    expect(pet.root.position.x).toBeGreaterThan(0)
+    expect(gap(pet, owner)).toBeLessThan(1.8)
+    pet.dispose()
+  })
+
+  const crossesZero = (a: number, b: number) =>
+    Math.min(a, b) <= 0 && Math.max(a, b) >= 0
+
+  it('places the rest point on the owner side when backing a wall', () => {
+    const wallBehind = (_x0: number, z0: number, _x1: number, z1: number) =>
+      crossesZero(z0, z1)
+    const pet = new PetCompanion('puppy')
+    const owner = new THREE.Vector3(0, 0, 0.4)
+    pet.update(1 / 60, owner, 0, true, null, false, wallBehind)
+    expect(pet.root.position.z).toBeGreaterThan(0)
+    expect(
+      wallBehind(owner.x, owner.z, pet.root.position.x, pet.root.position.z)
+    ).toBe(false)
+    pet.dispose()
+  })
+
+  it('snaps to the owner when completely sealed off by a closed door', () => {
+    const closedDoor = (x0: number, _z0: number, x1: number, _z1: number) =>
+      crossesZero(x0, x1)
+    const pet = new PetCompanion('puppy')
+    const owner = new THREE.Vector3(-2, 0, 0)
+    pet.update(1 / 60, owner, 0, true, null, false, closedDoor)
+    owner.set(2, 0, 0)
+    for (let i = 0; i < 40; i++) {
+      pet.update(1 / 60, owner, 0, true, null, false, closedDoor)
+    }
+    expect(pet.root.position.x).toBeGreaterThan(0)
+    expect(gap(pet, owner)).toBeLessThan(1.8)
+    pet.dispose()
+  })
+
+  it('cancels a fetch through a wall instead of walking through it', () => {
+    const wall = (x0: number, _z0: number, x1: number, _z1: number) =>
+      crossesZero(x0, x1)
+    const pet = new PetCompanion('puppy')
+    const owner = new THREE.Vector3(-2, 0, 0)
+    pet.update(1 / 60, owner, 0, true, null, false, wall)
+    pet.fetch(2, 0)
+    for (let i = 0; i < 60; i++) {
+      pet.update(1 / 60, owner, 0, true, null, false, wall)
+      expect(pet.root.position.x).toBeLessThan(0)
+    }
+    expect(pet.fetching).toBe(false)
+    pet.dispose()
+  })
+
+  it('routes around a corner via owner when loot is blocked only from rest', () => {
+    const cornerWall = (x0: number, z0: number, x1: number, z1: number) => {
+      if ((x0 < 0.25 && x1 < 0.25) || (x0 > 0.25 && x1 > 0.25)) return false
+      if (x0 === x1) return x0 === 0.25 && Math.min(z0, z1) <= 0
+      const t = (0.25 - x0) / (x1 - x0)
+      if (t < 0 || t > 1) return false
+      return z0 + (z1 - z0) * t <= 0
+    }
+    const pet = new PetCompanion('puppy')
+    const owner = new THREE.Vector3(0, 0, 0.5)
+    pet.update(1 / 60, owner, 0, true, null, false, cornerWall)
+    const loot = { x: -0.5, z: -0.5 }
+    pet.fetch(loot.x, loot.z)
+    let nearest = Infinity
+    for (let i = 0; i < 240; i++) {
+      const prevX = pet.root.position.x
+      const prevZ = pet.root.position.z
+      pet.update(1 / 60, owner, 0, true, null, false, cornerWall)
+      expect(
+        cornerWall(prevX, prevZ, pet.root.position.x, pet.root.position.z)
+      ).toBe(false)
+      nearest = Math.min(nearest, gap(pet, loot))
+    }
+    expect(nearest).toBeLessThan(0.35)
+    expect(pet.fetching).toBe(false)
+    pet.dispose()
+  })
+
+  it('snaps when the owner jumps across vertical floors', () => {
+    const pet = new PetCompanion('puppy')
+    const owner = new THREE.Vector3(5, 0, 5)
+    pet.update(1 / 60, owner, 0, true)
+    owner.y = -12
+    pet.update(1 / 60, owner, 0, true)
+    expect(pet.root.position.y).toBe(-12)
+    pet.dispose()
+  })
 })
 
 for (const kind of GROUND_KINDS)

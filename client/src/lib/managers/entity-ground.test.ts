@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bridgeManager } from './bridgeManager'
+import { dungeonManager } from './dungeonManager'
 import { TerrainHeightManager } from './terrainHeightManager'
 import { VERTS_PER_SIDE, encodeHeight } from './terrain-height-types'
-import { entityGroundY, localPlayerRenderY } from './entity-ground'
+import {
+  entityGroundY,
+  isEntitySegmentBlocked,
+  localPlayerRenderY,
+} from './entity-ground'
 import { housingManager } from './housingManager'
 import { houseFloorHeightAt } from './housing-queries'
 import { collectFloorGeometry } from '../utils/house-geo-floor'
@@ -145,5 +150,39 @@ describe('entityGroundY', () => {
 
     expect(renderedY).toBe(8.5)
     unsubscribe()
+  })
+})
+
+describe('isEntitySegmentBlocked', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('checks the dungeon passability floor when underground', () => {
+    vi.spyOn(dungeonManager, 'active', 'get').mockReturnValue(true)
+    vi.spyOn(dungeonManager, 'passabilityFloor').mockReturnValue(9)
+    const moveSpy = vi
+      .spyOn(housingManager, 'isMovementBlocked')
+      .mockReturnValue(true)
+    const bridgeSpy = vi.spyOn(bridgeManager, 'isMovementBlocked')
+
+    expect(isEntitySegmentBlocked(-3, 1, 2, 3, 4, -12)).toBe(true)
+    expect(dungeonManager.passabilityFloor).toHaveBeenCalledWith(3)
+    expect(moveSpy).toHaveBeenCalledWith(1, 2, 3, 4, 9, -12)
+    expect(bridgeSpy).not.toHaveBeenCalled()
+  })
+
+  it('checks surface walls, bridges and dungeon entrance on floor 0', () => {
+    vi.spyOn(housingManager, 'isMovementBlocked').mockReturnValue(false)
+    const bridgeSpy = vi
+      .spyOn(bridgeManager, 'isMovementBlocked')
+      .mockReturnValue(false)
+    const entranceSpy = vi
+      .spyOn(dungeonManager, 'entranceBlocksMovement')
+      .mockReturnValue(true)
+
+    expect(isEntitySegmentBlocked(0, 1, 2, 3, 4, 0)).toBe(true)
+    expect(bridgeSpy).toHaveBeenCalledWith(1, 2, 3, 4, 0)
+    expect(entranceSpy).toHaveBeenCalledWith(1, 2, 3, 4)
   })
 })

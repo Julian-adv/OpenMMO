@@ -60,6 +60,7 @@
     currentDungeonDepth,
     currentDungeonId,
     floorStatues,
+    sceneFloorLevel,
   } from '../../stores/dungeonStore'
   import {
     myFishing,
@@ -873,7 +874,7 @@
       family={currentPlayer.family}
       petrified={currentPlayer.petrified}
       isCurrentPlayer={true}
-      floorLevel={localFloorLevel}
+      floorLevel={$sceneFloorLevel}
       playerState={effectivePlayerState}
       catchPresentation={localCatch}
       interactionAnim={effectiveInteractionAnim}

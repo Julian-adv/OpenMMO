@@ -15,8 +15,24 @@ const MAX_SPEED = 9
 const WALK_SPEED = 3
 const FETCH_TIMEOUT = 3
 const SIDE_OFFSET = 0.55
+const TRAIL_STEP = 0.5
+const TRAIL_MAX = 48
+const VERTICAL_TELEPORT = 3.5
+const STUCK_SNAP_DELAY = 0.35
+const REST_FALLBACK_OFFSETS: readonly [number, number][] = [
+  [REST_DISTANCE, -SIDE_OFFSET],
+  [0, SIDE_OFFSET],
+  [0, -SIDE_OFFSET],
+]
 // Avoid self-shadowing on the coat.
 const coatShadowPosition = positionWorld.add(normalWorld.mul(0.025))
+
+export type SegmentBlocked = (
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number
+) => boolean
 
 function ignoreRaycast() {}
 
@@ -84,6 +100,9 @@ export class PetCompanion {
   private fetchTarget: { x: number; z: number } | null = null
   private fetchTime = 0
   private returning = false
+  private readonly trail: { x: number; z: number }[] = []
+  private blockedTime = 0
+
   private model?: PetModel
   private cancelLoad?: () => void
   private glbRelease?: () => void
@@ -161,13 +180,85 @@ export class PetCompanion {
     this.fetchTime = 0
   }
 
+  private resolveRest(
+    owner: { x: number; z: number },
+    ownerYaw: number,
+    isBlocked?: SegmentBlocked
+  ) {
+    const sin = Math.sin(ownerYaw)
+    const cos = Math.cos(ownerYaw)
+    this.rest.x = owner.x - sin * REST_DISTANCE + cos * SIDE_OFFSET
+    this.rest.z = owner.z - cos * REST_DISTANCE - sin * SIDE_OFFSET
+    if (!isBlocked || !isBlocked(owner.x, owner.z, this.rest.x, this.rest.z))
+      return
+    for (const [back, side] of REST_FALLBACK_OFFSETS) {
+      const cx = owner.x - sin * back + cos * side
+      const cz = owner.z - cos * back - sin * side
+      if (!isBlocked(owner.x, owner.z, cx, cz)) {
+        this.rest.x = cx
+        this.rest.z = cz
+        return
+      }
+    }
+    this.rest.x = owner.x
+    this.rest.z = owner.z
+  }
+
+  private snapToRest(
+    owner: { x: number; y: number; z: number },
+    ownerYaw: number
+  ) {
+    this.root.position.set(this.rest.x, owner.y, this.rest.z)
+    this.root.rotation.y = ownerYaw
+    this.placed = true
+    this.returning = false
+    this.fetchTarget = null
+    this.blockedTime = 0
+    this.trail.length = 0
+    this.trail.push({ x: owner.x, z: owner.z })
+  }
+
+  private recordTrail(owner: { x: number; z: number }) {
+    const last = this.trail[this.trail.length - 1]
+    if (!last || Math.hypot(owner.x - last.x, owner.z - last.z) >= TRAIL_STEP) {
+      this.trail.push({ x: owner.x, z: owner.z })
+      if (this.trail.length > TRAIL_MAX) this.trail.shift()
+    }
+  }
+
+  private followTarget(
+    position: { x: number; z: number },
+    owner: { x: number; z: number },
+    isBlocked: SegmentBlocked | undefined,
+    isOwnerBlocked: () => boolean,
+    preferRest: boolean
+  ): { x: number; z: number } | null {
+    if (
+      preferRest &&
+      (!isBlocked ||
+        !isBlocked(position.x, position.z, this.rest.x, this.rest.z))
+    ) {
+      return this.rest
+    }
+    if (!isOwnerBlocked() || !isBlocked) return owner
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      const pt = this.trail[i]
+      if (!isBlocked(position.x, position.z, pt.x, pt.z)) {
+        if (i > 0) this.trail.splice(0, i)
+        return pt
+      }
+    }
+    return null
+  }
+
   update(
     deltaTime: number,
     owner: { x: number; y: number; z: number },
     ownerYaw: number,
     visible: boolean,
     shoulder: THREE.Vector3 | null = null,
-    attacking = false
+    attacking = false,
+    isBlocked?: SegmentBlocked
   ) {
     this.root.visible = visible
     this.meal = undefined
@@ -185,25 +276,38 @@ export class PetCompanion {
     }
     if (!visible) {
       this.placed = false
+      this.trail.length = 0
+      this.blockedTime = 0
       return
     }
     const position = this.root.position
-    petRestPoint(owner, ownerYaw, this.rest)
+    let restResolved = false
+    const ensureRest = () => {
+      if (restResolved) return
+      restResolved = true
+      this.resolveRest(owner, ownerYaw, isBlocked)
+    }
     const ownerDx = owner.x - position.x
     const ownerDz = owner.z - position.z
     const ownerDistance = Math.hypot(ownerDx, ownerDz)
-    if (!this.placed || ownerDistance > TELEPORT_DISTANCE) {
-      position.set(this.rest.x, owner.y, this.rest.z)
-      this.root.rotation.y = ownerYaw
-      this.placed = true
-      this.returning = false
-      this.fetchTarget = null
+    if (
+      !this.placed ||
+      ownerDistance > TELEPORT_DISTANCE ||
+      Math.abs(owner.y - position.y) > VERTICAL_TELEPORT
+    ) {
+      ensureRest()
+      this.snapToRest(owner, ownerYaw)
       return
     }
+    this.recordTrail(owner)
 
     let targetX = position.x
     let targetZ = position.z
     let speed = 0
+    let ownerBlocked: boolean | undefined
+    const isOwnerBlocked = () =>
+      (ownerBlocked ??=
+        isBlocked?.(position.x, position.z, owner.x, owner.z) ?? false)
     if (this.model?.pickingUp) {
       this.model.update(deltaTime, 0)
       position.y = owner.y
@@ -211,47 +315,118 @@ export class PetCompanion {
     }
     if (this.fetchTarget) {
       this.fetchTime += deltaTime
-      targetX = this.fetchTarget.x
-      targetZ = this.fetchTarget.z
-      const remaining = Math.hypot(targetX - position.x, targetZ - position.z)
-      speed = Math.min(WALK_SPEED, remaining * 4)
-      const reached = remaining < 0.3
-      if (reached || this.fetchTime > FETCH_TIMEOUT) {
-        if (this.model && reached) {
-          this.model.pickUp()
-          speed = 0
+      const fetchBlocked =
+        isBlocked?.(
+          position.x,
+          position.z,
+          this.fetchTarget.x,
+          this.fetchTarget.z
+        ) ?? false
+      if (fetchBlocked) {
+        const via =
+          this.fetchTime > FETCH_TIMEOUT ||
+          isBlocked?.(owner.x, owner.z, this.fetchTarget.x, this.fetchTarget.z)
+            ? null
+            : this.followTarget(
+                position,
+                owner,
+                isBlocked,
+                isOwnerBlocked,
+                false
+              )
+        if (via) {
+          targetX = via.x
+          targetZ = via.z
+          speed = WALK_SPEED
+        } else {
+          this.fetchTarget = null
+          this.returning = true
         }
-        this.fetchTarget = null
-        this.returning = true
+      } else {
+        targetX = this.fetchTarget.x
+        targetZ = this.fetchTarget.z
+        const remaining = Math.hypot(targetX - position.x, targetZ - position.z)
+        speed = Math.min(WALK_SPEED, remaining * 4)
+        const reached = remaining < 0.3
+        if (reached || this.fetchTime > FETCH_TIMEOUT) {
+          if (this.model && reached) {
+            this.model.pickUp()
+            speed = 0
+          }
+          this.fetchTarget = null
+          this.returning = true
+        }
       }
-    } else if (this.returning || ownerDistance > LEASH_DISTANCE) {
-      if (Math.hypot(this.rest.x - position.x, this.rest.z - position.z) < 0.05)
-        this.returning = false
-      targetX = this.rest.x
-      targetZ = this.rest.z
-      const speedLimit = this.returning
-        ? Math.min(MAX_SPEED, WALK_SPEED + Math.max(0, ownerDistance - 4) * 3)
-        : MAX_SPEED
-      speed = Math.min(
-        speedLimit,
-        1.5 + Math.max(0, ownerDistance - REST_DISTANCE) * 3
+    } else if (
+      this.returning ||
+      ownerDistance > LEASH_DISTANCE ||
+      isOwnerBlocked()
+    ) {
+      ensureRest()
+      const via = this.followTarget(
+        position,
+        owner,
+        isBlocked,
+        isOwnerBlocked,
+        true
       )
+      if (via) {
+        if (
+          via === this.rest &&
+          Math.hypot(this.rest.x - position.x, this.rest.z - position.z) < 0.05
+        )
+          this.returning = false
+        targetX = via.x
+        targetZ = via.z
+        const speedLimit = this.returning
+          ? Math.min(MAX_SPEED, WALK_SPEED + Math.max(0, ownerDistance - 4) * 3)
+          : MAX_SPEED
+        speed = Math.min(
+          speedLimit,
+          1.5 + Math.max(0, ownerDistance - REST_DISTANCE) * 3
+        )
+      }
     }
 
     const dx = targetX - position.x
     const dz = targetZ - position.z
     const distance = Math.hypot(dx, dz)
     const step = Math.min(distance, speed * deltaTime)
-    const moving = step > 1e-4
+    let moving = step > 1e-4
     if (moving) {
-      position.x += (dx / distance) * step
-      position.z += (dz / distance) * step
-      this.turnToward(Math.atan2(dx, dz), deltaTime)
+      const nextX = position.x + (dx / distance) * step
+      const nextZ = position.z + (dz / distance) * step
+      if (isBlocked?.(position.x, position.z, nextX, nextZ)) {
+        moving = false
+      } else {
+        position.x = nextX
+        position.z = nextZ
+        this.turnToward(Math.atan2(dx, dz), deltaTime)
+      }
     } else if (ownerDistance > 0.3) {
       this.turnToward(Math.atan2(ownerDx, ownerDz), deltaTime * 0.4)
     }
+
+    const stuckFollowing =
+      !this.fetchTarget &&
+      !moving &&
+      (this.returning || ownerDistance > LEASH_DISTANCE || isOwnerBlocked())
+    if (stuckFollowing) {
+      this.blockedTime += deltaTime
+      if (this.blockedTime >= STUCK_SNAP_DELAY) {
+        ensureRest()
+        this.snapToRest(owner, ownerYaw)
+        return
+      }
+    } else {
+      this.blockedTime = 0
+    }
+
     position.y += (owner.y - position.y) * Math.min(1, deltaTime * 8)
-    this.model?.update(deltaTime, step / Math.max(deltaTime, 0.001))
+    this.model?.update(
+      deltaTime,
+      moving ? step / Math.max(deltaTime, 0.001) : 0
+    )
   }
 
   private meal?: {
