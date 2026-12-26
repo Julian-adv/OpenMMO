@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n'
   import { tick } from 'svelte'
   import { mountOverlay } from '../stores/overlayStack'
   import type { HouseData } from '../types/housing'
@@ -30,25 +31,30 @@
     tabindex="-1"
     bind:this={dialog}
   >
-    <div class="eyebrow">HOUSE DEMOLITION</div>
-    <h2 id="demolition-title">Demolish this house?</h2>
+    <div class="eyebrow">{$t('house.demolish.eyebrow')}</div>
+    <h2 id="demolition-title">{$t('house.demolish.title')}</h2>
     <div class="house-details">
-      <span>{house.rooms.length} room{house.rooms.length === 1 ? '' : 's'}</span
+      <span
+        >{house.rooms.length === 1
+          ? $t('house.demolish.oneRoom')
+          : $t('house.demolish.rooms', { n: house.rooms.length })}</span
       >
       <span>{house.origin.x.toFixed(0)}, {house.origin.z.toFixed(0)}</span>
     </div>
     <div class="warning">
       {#if house.sourceScrollId}
-        <span>The construction scroll will be returned to your bag.</span>
+        <span>{$t('house.demolish.returned')}</span>
       {:else}
-        <strong>This cannot be undone.</strong>
-        <span>The house will be removed permanently.</span>
+        <strong>{$t('house.demolish.irreversible')}</strong>
+        <span>{$t('house.demolish.permanent')}</span>
       {/if}
     </div>
     <div class="actions">
-      <button class="secondary" onclick={onCancel}>Keep house</button>
+      <button class="secondary" onclick={onCancel}
+        >{$t('house.demolish.keep')}</button
+      >
       <button class="danger" onclick={() => onConfirm(house.id)}
-        >Demolish</button
+        >{$t('house.demolish.confirm')}</button
       >
     </div>
   </div>
