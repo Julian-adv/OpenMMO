@@ -3,6 +3,7 @@ import type { InstancedMesh } from 'three'
 import { getDungeonEntrance } from '../data/dungeonDefs'
 import { dungeonManager, type DungeonShaft } from '../managers/dungeonManager'
 import { initSharedWasm } from '../utils/ability.fixture'
+import { shaftStepCell } from '../utils/dungeon-shaft'
 
 let module: typeof import('./wet-footprints')
 
@@ -25,12 +26,10 @@ function shaftStepWorld(
   shaft: DungeonShaft,
   stepFromEntry: number
 ) {
-  const len = dungeonManager.consts.shaftLen
-  const run = shaft.reversed ? len - 1 - stepFromEntry : stepFromEntry
-  const cell = shaft.alongZ
-    ? { x: shaft.x, z: shaft.z + run }
-    : { x: shaft.x + run, z: shaft.z }
-  return dungeonManager.cellCenter(depth, cell)
+  return dungeonManager.cellCenter(
+    depth,
+    shaftStepCell(shaft, dungeonManager.consts, stepFromEntry, 0)
+  )
 }
 
 describe('WetFootprints', () => {
@@ -60,6 +59,9 @@ describe('WetFootprints', () => {
     expect(shown(-1)).toEqual([false, false, true, true, true])
     expect(shown(-2)).toEqual([false, false, false, false, true])
     expect(shown(-3)).toEqual([false, false, false, false, false])
+    expect(mesh.visible).toBe(false)
+    expect(shown(0)).toEqual([true, false, true, false, false])
+    expect(mesh.visible).toBe(true)
     prints.dispose()
   })
 

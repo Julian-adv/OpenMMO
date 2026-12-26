@@ -1,6 +1,5 @@
 <script lang="ts">
   import { T } from '@threlte/core'
-  import * as THREE from 'three'
   import { onDestroy } from 'svelte'
   import { activeDebuffs } from '../../stores/debuffStore'
   import { sceneFloorLevel } from '../../stores/dungeonStore'
@@ -24,14 +23,11 @@
   interface Props {
     mounted?: boolean
     playerPosition?: { x: number; y: number; z: number } | null
-    /** Interpolated remote-player poses, the same source their models use. */
     remotePlayers?: Map<number, PlayerState>
     otherPlayers?: Map<number, RemotePlayer>
     monsters?: Map<string, MonsterData>
     enableRemote?: boolean
-    /** Baked water surface height at a world XZ (sea level where none). */
     waterSurfaceAt?: (x: number, z: number) => number
-    /** Terrain height, so prints in snow stay off house floors and bridges. */
     groundHeightAt?: (x: number, z: number) => number | null
   }
 
@@ -47,22 +43,14 @@
   }: Props = $props()
 
   const WET_DURATION_MS = debuffDurationMs('wet')
-  /** A frame moving farther than this is a teleport, not a stride. */
   const TELEPORT_M = 5
   const TELEPORT_Y_M = 2
-  /** Remote prints get no countdown, so they take a fixed strength. */
   const REMOTE_STRENGTH = 0.7
-  /** Feet this far under the water surface leave nothing to see. */
   const SUBMERGED_M = 0.02
-  /** Lying snow deep enough to take a print. */
   const SNOW_PRINT_MIN_COVER = 0.12
   const SNOW_PRINT_GROUND_M = 0.15
 
   const system = new WetFootprints()
-
-  export function getGroup(): THREE.Group {
-    return system.group
-  }
 
   let wetUntil = 0
   const unsubscribe = activeDebuffs.subscribe((debuffs) => {
@@ -94,13 +82,18 @@
   ): [number, number] {
     const stair = dungeonManager.stairFloorSpan(floorLevel, x, y, z)
     const roomFloor =
-      stair || floorLevel < 0
+      stair || floorLevel <= 0
         ? null
         : (housingManager.findRoomUnderFeet(x, y, z)?.floorLevel ?? null)
     return resolveFootprintFloorRange(floorLevel, stair, roomFloor)
   }
 
-  /** Accumulate one walker's travel and stamp a print each full stride. */
+  function canShareViewedFloor(floorLevel: number, viewedFloor: number) {
+    return viewedFloor < 0
+      ? Math.abs(floorLevel - viewedFloor) <= 1
+      : floorLevel >= -1 && floorLevel <= viewedFloor
+  }
+
   function trail(
     last: Stride | null,
     x: number,
@@ -112,6 +105,7 @@
     snow = false
   ): Stride {
     if (!last) return { x, y, z, walked: 0, side: 1 }
+    if (last.x === x && last.y === y && last.z === z) return last
     const dx = shortestWrappedDeltaX(last.x, x)
     const dy = y - last.y
     const dz = z - last.z
@@ -139,7 +133,6 @@
     return last
   }
 
-  /** Open ground under lying snow: on the terrain and not inside a house. */
   function onSnow(x: number, y: number, z: number, snowCover: number) {
     if (snowCover < SNOW_PRINT_MIN_COVER) return false
     const ground = groundHeightAt?.(x, z)
@@ -150,16 +143,16 @@
     )
   }
 
-  /** Called from GameScene's game loop each frame (deltaTime in ms). */
   export function update(deltaTime: number, snowCover = 0) {
     const viewedFloor = $sceneFloorLevel
     system.update(deltaTime / 1000, viewedFloor)
+    const canSnow = snowCover >= SNOW_PRINT_MIN_COVER
     const snowStrength = 0.35 + 0.45 * Math.min(snowCover, 1)
 
     if (playerPosition && !mounted) {
       const { x, y, z } = playerPosition
-      const snow = onSnow(x, y, z, snowCover)
-      const remaining = wetUntil - Date.now()
+      const snow = canSnow && viewedFloor >= 0 && onSnow(x, y, z, snowCover)
+      const remaining = wetUntil > 0 ? wetUntil - Date.now() : 0
       const strength = snow
         ? snowStrength
         : remaining > 0
@@ -192,74 +185,70 @@
         const other = otherPlayers.get(id)
         if (
           !other ||
+          (!other.wet && (!canSnow || other.floorLevel < 0)) ||
           isMounted(other) ||
-          (viewedFloor < 0
-            ? Math.abs(other.floorLevel - viewedFloor) > 1
-            : other.floorLevel < -1 || other.floorLevel > viewedFloor)
+          !canShareViewedFloor(other.floorLevel, viewedFloor)
         ) {
-          remoteStrides.delete(id)
+          if (remoteStrides.size > 0) remoteStrides.delete(id)
           continue
         }
         const x = unwrapWorldXNear(playerPosition.x, pose.position.x)
         const { y, z } = pose.position
-        const snow = onSnow(x, y, z, snowCover)
+        const snow =
+          canSnow && other.floorLevel >= 0 && onSnow(x, y, z, snowCover)
         if (!snow && !other.wet) {
-          remoteStrides.delete(id)
+          if (remoteStrides.size > 0) remoteStrides.delete(id)
           continue
         }
-        remoteStrides.set(
-          id,
-          trail(
-            remoteStrides.get(id) ?? null,
-            x,
-            y,
-            z,
-            other.floorLevel,
-            viewedFloor,
-            snow ? snowStrength : REMOTE_STRENGTH,
-            snow
-          )
-        )
-      }
-      for (const id of remoteStrides.keys()) {
-        if (!remotePlayers.has(id)) remoteStrides.delete(id)
-      }
-    } else {
-      remoteStrides.clear()
-    }
-
-    if (!monsters || snowCover < SNOW_PRINT_MIN_COVER) {
-      monsterStrides.clear()
-      return
-    }
-    for (const [id, monster] of monsters) {
-      const x = unwrapWorldXNear(playerPosition.x, monster.position.x)
-      const { y, z } = monster.position
-      if (
-        (monster.floorLevel ?? 0) !== 0 ||
-        monster.health <= 0 ||
-        (monster.state !== 'walk' && monster.state !== 'run') ||
-        !onSnow(x, y, z, snowCover)
-      ) {
-        monsterStrides.delete(id)
-        continue
-      }
-      monsterStrides.set(
-        id,
-        trail(
-          monsterStrides.get(id) ?? null,
+        const prev = remoteStrides.get(id) ?? null
+        const next = trail(
+          prev,
           x,
           y,
           z,
-          0,
+          other.floorLevel,
           viewedFloor,
-          snowStrength,
-          true
+          snow ? snowStrength : REMOTE_STRENGTH,
+          snow
         )
-      )
+        if (!prev) remoteStrides.set(id, next)
+      }
+      if (remoteStrides.size > 0) {
+        for (const id of remoteStrides.keys()) {
+          if (!remotePlayers.has(id)) remoteStrides.delete(id)
+        }
+      }
+    } else if (remoteStrides.size > 0) {
+      remoteStrides.clear()
     }
-    for (const id of monsterStrides.keys()) {
-      if (!monsters.has(id)) monsterStrides.delete(id)
+
+    if (!monsters || !canSnow) {
+      if (monsterStrides.size > 0) monsterStrides.clear()
+      return
+    }
+    for (const [id, monster] of monsters) {
+      if (
+        (monster.floorLevel ?? 0) !== 0 ||
+        monster.health <= 0 ||
+        (monster.state !== 'walk' && monster.state !== 'run')
+      ) {
+        if (monsterStrides.size > 0) monsterStrides.delete(id)
+        continue
+      }
+      const x = unwrapWorldXNear(playerPosition.x, monster.position.x)
+      const { y, z } = monster.position
+      if (!onSnow(x, y, z, snowCover)) {
+        if (monsterStrides.size > 0) monsterStrides.delete(id)
+        continue
+      }
+      const prev = monsterStrides.get(id) ?? null
+      const next = trail(prev, x, y, z, 0, viewedFloor, snowStrength, true)
+      if (!prev) monsterStrides.set(id, next)
+    }
+    if (monsterStrides.size > 0) {
+      for (const id of monsterStrides.keys()) {
+        if (!monsters.has(id)) monsterStrides.delete(id)
+      }
     }
   }
 </script>

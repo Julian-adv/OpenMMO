@@ -42,7 +42,7 @@ import {
 } from '../data/dungeonDefs'
 import { shortestWrappedDeltaX } from '../terrain/world-wrap'
 import type { DungeonWall } from '../utils/dungeon-geo-constants'
-import { shaftRect } from '../utils/dungeon-shaft'
+import { shaftContains, shaftRect } from '../utils/dungeon-shaft'
 
 export interface DungeonRoom {
   x: number
@@ -664,6 +664,18 @@ class DungeonManager {
     return this.shaftRunPos(1, false, x, z) !== null
   }
 
+  private onStairShaft(
+    shaft: DungeonShaft | null | undefined,
+    x: number,
+    z: number
+  ): boolean {
+    return (
+      !!shaft &&
+      !shaft.lift &&
+      shaftContains(shaft, constants(), x - this.originX, z - this.originZ)
+    )
+  }
+
   /** Connected `[deepFloor, shallowFloor]` when `(x, y, z)` lies on a stair shaft of `floorLevel`. */
   stairFloorSpan(
     floorLevel: number,
@@ -671,17 +683,19 @@ class DungeonManager {
     y: number,
     z: number
   ): [number, number] | null {
-    if (!this.id || floorLevel > 0) return null
+    if (!this.id || !this.entrance || floorLevel > 0) return null
     if (floorLevel === 0) {
+      if (!this.onStairShaft(this.layouts[0]?.upShaft, x, z)) return null
       const rampY = this.entranceRampHeightAt(x, z)
       return rampY !== null && Math.abs(y - rampY) < 0.5 ? [-1, 0] : null
     }
-    const depth = -floorLevel
-    if (this.shaftRunPos(depth, false, x, z) !== null) {
-      return [-depth, 1 - depth]
+    const layout = this.layoutAt(-floorLevel)
+    if (!layout) return null
+    if (this.onStairShaft(layout.upShaft, x, z)) {
+      return [floorLevel, floorLevel + 1]
     }
-    if (this.shaftRunPos(depth, true, x, z) !== null) {
-      return [-(depth + 1), -depth]
+    if (this.onStairShaft(layout.downShaft, x, z)) {
+      return [floorLevel - 1, floorLevel]
     }
     return null
   }

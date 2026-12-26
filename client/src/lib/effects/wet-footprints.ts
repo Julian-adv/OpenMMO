@@ -9,31 +9,19 @@ type N = any
 const FOOTPRINT_OPACITY_ATTR = 'aFootprintOpacity'
 const FOOTPRINT_SNOW_ATTR = 'aFootprintSnow'
 
-/** Pool size, shared by every walker on screen — one ring, one draw call.
- *  A sprinter lays ~6 prints/s, so this holds a couple of full-length trails
- *  before the ring starts eating the oldest. */
 const MAX_FOOTPRINTS = 1024
-/** Print size in metres (length along the walking direction). */
 const PRINT_LENGTH_M = 0.34
 const PRINT_WIDTH_M = 0.16
-/** Distance walked between prints. */
 export const STRIDE_M = 0.75
-/** Lateral offset of each foot from the walk line. */
 const FOOT_OFFSET_M = 0.11
-/** How long a print takes to dry out. */
 const PRINT_LIFETIME_S = 30
-/** Prints pressed into lying snow stay until the next stride of snowfall
- *  would have covered them. */
 const SNOW_PRINT_LIFETIME_S = 120
-/** Fraction of that spent at full strength before it starts evaporating. */
 const PRINT_HOLD = 0.5
-/** Hover above the feet so the quad wins the depth test on flat ground. */
 const GROUND_LIFT_M = 0.03
 
 interface Footprint {
   age: number
   life: number
-  /** Opacity at birth — a nearly-dry player leaves fainter prints. */
   strength: number
   minFloor: number
   maxFloor: number
@@ -51,7 +39,6 @@ export function resolveFootprintFloorRange(
   return [roomFloor ?? floorLevel, Infinity]
 }
 
-/** Stylized wet boot print (sole + heel), one canvas texture shared by all. */
 let sharedPrintTexture: THREE.Texture | null = null
 
 function printTexture(): THREE.Texture {
@@ -69,7 +56,7 @@ function printTexture(): THREE.Texture {
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
     ctx.fill()
   }
-  // +V is forward, so the sole sits at the top and the heel at the bottom.
+  // +V is forward: sole top, heel bottom.
   blob(w / 2, h * 0.3, w * 0.36, h * 0.19)
   blob(w / 2, h * 0.74, w * 0.27, h * 0.14)
 
@@ -79,23 +66,10 @@ function printTexture(): THREE.Texture {
   return tex
 }
 
-/** How dark the ground goes under a full-strength print (multiply factor). */
 const WET_TINT: [number, number, number] = [0.36, 0.4, 0.44]
-/** A dent in snow reads as cool shadow, lighter than a wet print. */
 const SNOW_TINT: [number, number, number] = [0.62, 0.68, 0.8]
 
-/**
- * Multiply blending, not alpha: a wet patch darkens whatever ground it is on.
- * An unlit constant colour blended normally reads as a pale smear once night
- * darkens the terrain under it — multiplying tracks the lighting for free.
- *
- * WebGPU only offers `MultiplyBlending` in its premultiplied form
- * (`dst·src + dst·(1−a)`), and refuses it outright without
- * `premultipliedAlpha` — that refusal is a plain unblended quad, i.e. a white
- * square. Nothing in the node pipeline premultiplies for us, so the colour
- * node carries `tint × mask` itself; the blend then works out to
- * `dst × mix(1, tint, mask)`, leaving the ground untouched outside the sole.
- */
+// WebGPU MultiplyBlending requires premultipliedAlpha and manual tint * mask.
 let sharedPrintMaterial: MeshBasicNodeMaterial | null = null
 
 function printMaterial(): MeshBasicNodeMaterial {
@@ -112,7 +86,6 @@ function printMaterial(): MeshBasicNodeMaterial {
   const texNode: N = texture(printTexture())
   const opacity: N = attribute(FOOTPRINT_OPACITY_ATTR, 'float')
   const snowy: N = attribute(FOOTPRINT_SNOW_ATTR, 'float')
-  // Snow prints show only where the ground itself is white.
   const onSnow: N = mix(float(1), snowMask(float(1)), snowy)
   const mask: N = texNode.a.mul(opacity).mul(onSnow)
   mat.colorNode = mix(vec3(...WET_TINT), vec3(...SNOW_TINT), snowy).mul(mask)
@@ -122,16 +95,6 @@ function printMaterial(): MeshBasicNodeMaterial {
   return mat
 }
 
-/**
- * Wet footprints trailing the local player while the `wet` debuff is up
- * (doc/DEBUFF.md). Pure client-side dressing — the caller decides when to
- * `emit`, this only ages the prints out.
- *
- * Prints lie flat at the walker's own feet Y, so house storeys and dungeon
- * floors work without a terrain sample. The instance basis is built by hand
- * (`makeBasis`) rather than from a yaw angle: the quad's +V must point along
- * the walking direction, and a basis says that outright.
- */
 export class WetFootprints {
   readonly group = new THREE.Group()
   private pool: Footprint[]
@@ -139,7 +102,6 @@ export class WetFootprints {
   private opacityAttr: THREE.InstancedBufferAttribute
   private snowAttr: THREE.InstancedBufferAttribute
   private next = 0
-  /** Live prints, so a client that never gets wet draws nothing at all. */
   private live = 0
   private readonly forward = new THREE.Vector3()
   private readonly right = new THREE.Vector3()
@@ -182,10 +144,7 @@ export class WetFootprints {
     this.group.add(this.mesh)
   }
 
-  /**
-   * Stamp one print at the feet. `dirX`/`dirZ` is the (unnormalized) walking
-   * direction; `side` is +1 for the right foot, −1 for the left.
-   */
+  /** `side`: +1 right foot, -1 left foot. */
   emit(
     x: number,
     y: number,
@@ -205,7 +164,6 @@ export class WetFootprints {
       0,
       (dirZ / len) * PRINT_LENGTH_M
     )
-    // right = forward × up, in the XZ plane.
     this.right.set(-dirZ / len, 0, dirX / len)
     this.position.set(
       x + this.right.x * FOOT_OFFSET_M * side,
@@ -218,57 +176,69 @@ export class WetFootprints {
     this.next = (this.next + 1) % MAX_FOOTPRINTS
     const print = this.pool[slot]
     if (print.age >= print.life) this.live++
-    // The ring only grows the drawn range; a full lap keeps the whole pool
-    // drawn until the last print in it has dried.
     this.mesh.count = Math.max(this.mesh.count, slot + 1)
     print.age = 0
     print.life = snow ? SNOW_PRINT_LIFETIME_S : PRINT_LIFETIME_S
     print.strength = strength
     print.minFloor = minFloor
     print.maxFloor = maxFloor
-    ;(this.snowAttr.array as Float32Array)[slot] = snow ? 1 : 0
-    this.snowAttr.needsUpdate = true
-    // A print never moves again, so the matrix is written once here and the
-    // per-frame loop only touches opacity.
+    const snowArr = this.snowAttr.array as Float32Array
+    const nextSnow = snow ? 1 : 0
+    if (snowArr[slot] !== nextSnow) {
+      snowArr[slot] = nextSnow
+      this.snowAttr.needsUpdate = true
+    }
     this.matrix.makeBasis(this.right, this.forward, this.up)
     this.matrix.setPosition(this.position)
     this.mesh.setMatrixAt(slot, this.matrix)
     this.mesh.instanceMatrix.needsUpdate = true
   }
 
-  /** Age every live print, showing only those matching `floorLevel`;
-   *  `deltaTime` in seconds. */
   update(deltaTime: number, floorLevel = 0) {
     if (this.live === 0) return
     const dt = Math.min(deltaTime, 0.1)
     const opacityArr = this.opacityAttr.array as Float32Array
-    let dirty = false
-
+    const count = this.mesh.count
+    let opacityDirty = false
     let matricesDirty = false
+    let anyVisible = false
 
-    for (let i = 0; i < this.pool.length; i++) {
+    for (let i = 0; i < count; i++) {
       const print = this.pool[i]
       if (print.age >= print.life) continue
       print.age += dt
-      dirty = true
       if (print.age >= print.life) {
-        opacityArr[i] = 0
+        if (opacityArr[i] !== 0) {
+          opacityArr[i] = 0
+          opacityDirty = true
+        }
         this.mesh.setMatrixAt(i, this.zeroMatrix)
         matricesDirty = true
         this.live--
         continue
       }
-      // Damp at full strength for a while, then evaporate.
-      const t = print.age / print.life
-      const fade = t < PRINT_HOLD ? 1 : (1 - t) / (1 - PRINT_HOLD)
       const visible =
         floorLevel >= print.minFloor && floorLevel <= print.maxFloor
-      opacityArr[i] = visible ? print.strength * fade * fade : 0
+      let nextOpacity = 0
+      if (visible) {
+        const t = print.age / print.life
+        const fade = t < PRINT_HOLD ? 1 : (1 - t) / (1 - PRINT_HOLD)
+        nextOpacity = print.strength * fade * fade
+        if (nextOpacity > 0) anyVisible = true
+      }
+      if (opacityArr[i] !== nextOpacity) {
+        opacityArr[i] = nextOpacity
+        opacityDirty = true
+      }
     }
 
     if (matricesDirty) this.mesh.instanceMatrix.needsUpdate = true
-    if (dirty) this.opacityAttr.needsUpdate = true
-    if (this.live === 0) this.mesh.count = 0
+    if (opacityDirty) this.opacityAttr.needsUpdate = true
+    if (this.live === 0) {
+      this.mesh.count = 0
+      this.next = 0
+    }
+    this.mesh.visible = this.live === 0 || anyVisible
   }
 
   dispose() {
