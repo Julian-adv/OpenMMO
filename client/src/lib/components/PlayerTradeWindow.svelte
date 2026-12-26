@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { locale } from '../i18n'
+  import { locale, t } from '../i18n'
   import { networkManager } from '../network/socket'
   import { watchMode } from '../stores/watchStore'
   import { inventoryStore, playerGold } from '../stores/inventoryStore'
@@ -159,12 +159,14 @@
   <div
     class="player-trade"
     role="dialog"
-    aria-label="Trade with {trade.them.name}"
+    aria-label={$t('trade.residentTitle', { name: trade.them.name })}
     data-panel="playerTrade"
     use:draggablePanel={'playerTrade'}
   >
     <div class="panel-header" data-drag-handle>
-      <span class="panel-title">Trade with {trade.them.name}</span>
+      <span class="panel-title"
+        >{$t('trade.residentTitle', { name: trade.them.name })}</span
+      >
       <button
         class="close-btn"
         onclick={() =>
@@ -183,9 +185,13 @@
     <div class="tables">
       <section class="side" class:locked>
         <h3>
-          You offer
-          {#if trade.you.locked}<span class="badge">locked</span>{/if}
-          {#if trade.you.confirmed}<span class="badge ok">confirmed</span>{/if}
+          {$t('playerTrade.youOffer')}
+          {#if trade.you.locked}<span class="badge"
+              >{$t('playerTrade.locked')}</span
+            >{/if}
+          {#if trade.you.confirmed}<span class="badge ok"
+              >{$t('playerTrade.confirmed')}</span
+            >{/if}
         </h3>
         <ul class="offer">
           {#each trade.you.items as entry (entry.instance_id)}
@@ -212,7 +218,7 @@
               </button>
             </li>
           {:else}
-            <li class="empty-note">Click bag items to offer</li>
+            <li class="empty-note">{$t('playerTrade.clickToOffer')}</li>
           {/each}
         </ul>
         <div class="gold-row">
@@ -224,15 +230,21 @@
             onchange={commitGold}
             onblur={commitGold}
           />
-          <button disabled={locked} onclick={offerAllGold}>All</button>
+          <button disabled={locked} onclick={offerAllGold}
+            >{$t('playerTrade.allGold')}</button
+          >
         </div>
       </section>
 
       <section class="side them">
         <h3>
-          {trade.them.name} offers
-          {#if trade.them.locked}<span class="badge">locked</span>{/if}
-          {#if trade.them.confirmed}<span class="badge ok">confirmed</span>{/if}
+          {$t('playerTrade.theyOffer', { name: trade.them.name })}
+          {#if trade.them.locked}<span class="badge"
+              >{$t('playerTrade.locked')}</span
+            >{/if}
+          {#if trade.them.confirmed}<span class="badge ok"
+              >{$t('playerTrade.confirmed')}</span
+            >{/if}
         </h3>
         <ul class="offer">
           {#each trade.them.items as entry (entry.instance_id)}
@@ -255,7 +267,7 @@
               </span>
             </li>
           {:else}
-            <li class="empty-note">Nothing offered</li>
+            <li class="empty-note">{$t('playerTrade.nothingOffered')}</li>
           {/each}
         </ul>
         <div class="gold-row static">
@@ -266,7 +278,7 @@
 
     {#if !locked}
       <section class="bag">
-        <h3>Your bag</h3>
+        <h3>{$t('stall.bag')}</h3>
         <ul class="offer">
           {#each available as { item, free } (item.instance_id)}
             {@const def = getItemDef(item.item_def_id)}
@@ -287,12 +299,14 @@
                   {itemDisplayName(item.item_def_id, item.enchant, $locale)}
                 </span>
                 <span class="qty"
-                  >{item.locked ? 'Locked' : `${free}/${item.quantity}`}</span
+                  >{item.locked
+                    ? $t('item.locked')
+                    : `${free}/${item.quantity}`}</span
                 >
               </button>
             </li>
           {:else}
-            <li class="empty-note">Bag is empty</li>
+            <li class="empty-note">{$t('playerTrade.emptyBag')}</li>
           {/each}
         </ul>
       </section>
@@ -305,14 +319,14 @@
           onclick={() =>
             act(() => networkManager.sendPlayerTradeLock(trade.revision))}
         >
-          Lock offer
+          {$t('playerTrade.lock')}
         </button>
       {:else if !trade.you.confirmed}
         <button
           class="ghost"
           onclick={() => act(() => networkManager.sendPlayerTradeUnlock())}
         >
-          Unlock
+          {$t('common.unlock')}
         </button>
         <button
           class="primary"
@@ -320,10 +334,16 @@
           onclick={() =>
             act(() => networkManager.sendPlayerTradeConfirm(trade.revision))}
         >
-          {trade.them.locked ? 'Confirm trade' : 'Waiting for them to lock'}
+          {$t(
+            trade.them.locked
+              ? 'playerTrade.confirm'
+              : 'playerTrade.waitingLock'
+          )}
         </button>
       {:else}
-        <span class="waiting">Waiting for {trade.them.name} to confirm…</span>
+        <span class="waiting"
+          >{$t('playerTrade.waitingConfirm', { name: trade.them.name })}</span
+        >
       {/if}
     </footer>
   </div>
