@@ -10,6 +10,9 @@ const { smoothstep } = THREE.MathUtils
 export function wolf(m: Sculpt) {
   const neck = m.joint(0, 68, 42)
   const tail = m.joint(0, 63, -43)
+  const chest = m.joint(0, 58, 28)
+  const hip = m.joint(0, 58, -34)
+  const tip = m.joint(0, -39, -41, tail)
   m.loft(
     [
       [-52, 58, 0, 0],
@@ -37,11 +40,13 @@ export function wolf(m: Sculpt) {
     ],
     fur,
     fur,
-    neck,
+    (z) =>
+      z < 32
+        ? [chest, hip, smoothstep(z, -34, 28)]
+        : [neck, chest, smoothstep(z, 32, 56)],
     0,
     false,
-    32,
-    [32, 56]
+    32
   )
   m.loft(
     [
@@ -57,7 +62,7 @@ export function wolf(m: Sculpt) {
     ],
     fur,
     fur,
-    tail,
+    (z) => [tail, tip, smoothstep(z, -99, -72)],
     0,
     false,
     20
@@ -88,7 +93,8 @@ export function wolf(m: Sculpt) {
       fur,
       fur,
       (height) => {
-        if (height > 45) return [index, 0, 1 - smoothstep(height, 45, 63)]
+        if (height > 45)
+          return [index, front ? chest : hip, 1 - smoothstep(height, 45, 63)]
         if (height < 14)
           return [index + 2, index + 1, 1 - smoothstep(height, 5, 14)]
         return [index, index + 1, smoothstep(height, kneeY - 7, kneeY + 6)]
@@ -99,6 +105,7 @@ export function wolf(m: Sculpt) {
     )
   }
   m.coatEnd = m.vertexCount
+  const eyes = m.joint(0, 12.3, 29, neck)
   m.oval(neck, 0x201e21, 0, 76, 87, 5.2, 3.7, 3.3, 16)
   m.oval(neck, dark, 0, 71.5, 80, 6.4, 0.65, 7.5, 16)
   for (const side of [-1, 1]) {
@@ -117,10 +124,10 @@ export function wolf(m: Sculpt) {
       true,
       20
     )
-    m.oval(neck, dark, side * 6.45, 80.3, 70.23, 3.4, 2.4, 3.25, 16, 12)
-    m.oval(neck, 0xd6892b, side * 7.38, 80.3, 71.05, 2.46, 1.84, 2.26, 16, 12)
-    m.oval(neck, dark, side * 8.32, 80.3, 71.68, 1.28, 1.2, 1.5, 14, 10)
-    m.oval(neck, 0xfff2de, side * 9.1, 80.9, 72.52, 0.25, 0.25, 0.25, 6)
+    m.oval(eyes, dark, side * 6.45, 80.3, 70.23, 3.4, 2.4, 3.25, 16, 12)
+    m.oval(eyes, 0xd6892b, side * 7.38, 80.3, 71.05, 2.46, 1.84, 2.26, 16, 12)
+    m.oval(eyes, dark, side * 8.32, 80.3, 71.68, 1.28, 1.2, 1.5, 14, 10)
+    m.oval(eyes, 0xfff2de, side * 9.1, 80.9, 72.52, 0.25, 0.25, 0.25, 6)
   }
 }
 

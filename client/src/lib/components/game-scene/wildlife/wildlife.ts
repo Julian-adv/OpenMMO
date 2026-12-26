@@ -4,7 +4,12 @@ import * as THREE from 'three'
 import type { MonsterDefinition } from '../../../data/monsterDefs'
 import { sculptAnimal, species, type Species } from './models'
 import { rabbitHop, rabbitStride } from './rabbitHop'
-import { wolfStride, wolfStrides } from './wolfMotion'
+import {
+  wolfDeath,
+  wolfDeathDuration,
+  wolfStride,
+  wolfStrides,
+} from './wolfMotion'
 
 const tau = 2 * Math.PI
 const strideLengths: Record<Species, [number, number]> = {
@@ -122,6 +127,20 @@ function buildModel(kind: Species, def: MonsterDefinition) {
   const [walk, run] = strideLengths[kind]
   const low = kind === 'crocodile'
   const height = head.position.y
+
+  function deathClip() {
+    if (kind === 'bear') return clip('Die', 2, (p) => bearDeath(bones, p))
+    if (kind === 'wolf')
+      return clip('Die', wolfDeathDuration, (p) => wolfDeath(bones, p))
+    return clip('Die', 0.72, (p) => {
+      const fall = THREE.MathUtils.smoothstep(p, 0, 0.9)
+      body.rotation.z = (fall * Math.PI) / 2
+      body.position.y = Math.sin(body.rotation.z) * (low ? 0.43 : height * 0.36)
+      body.position.x = fall * height * 0.6
+      head.rotation.x = 0.28 * fall
+    })
+  }
+
   const animations = [
     clip('Idle', 6, (p) => {
       const t = p * tau
@@ -148,14 +167,7 @@ function buildModel(kind: Species, def: MonsterDefinition) {
       body.position.z = -0.1 * recoil
       head.rotation.x = -0.25 * recoil
     }),
-    clip('Die', kind === 'bear' ? 2 : 0.72, (p) => {
-      if (kind === 'bear') return bearDeath(bones, p)
-      const fall = THREE.MathUtils.smoothstep(p, 0, 0.9)
-      body.rotation.z = (fall * Math.PI) / 2
-      body.position.y = Math.sin(body.rotation.z) * (low ? 0.43 : height * 0.36)
-      body.position.x = fall * height * 0.6
-      head.rotation.x = 0.28 * fall
-    }),
+    deathClip(),
   ]
   return { scene, animations }
 }

@@ -1,4 +1,6 @@
-import { MathUtils, type Bone } from 'three'
+import { MathUtils, Quaternion, Vector3, type Bone } from 'three'
+
+const zAxis = new Vector3(0, 0, 1)
 
 export function leg(
   index: number,
@@ -76,4 +78,33 @@ export function placeFoot(
   const paw = bones[index + 2]
   paw.position.set(rest.x / 100, footY / 100, footZ / 100)
   paw.rotation.x = pitch - body.rotation.x
+}
+
+// Solve in the leg's bend plane, then tilt it toward the paw.
+export function foldLeg(
+  bones: Bone[],
+  limb: ReturnType<typeof leg>,
+  anchor: Vector3,
+  x: number,
+  y: number,
+  z: number,
+  pitch: number
+) {
+  const dx = x - anchor.x * 100
+  const dy = anchor.y * 100 - y
+  const roll = new Quaternion().setFromAxisAngle(zAxis, Math.atan2(dx, dy))
+  const upper = bones[limb.index]
+  placeFoot(
+    bones,
+    limb,
+    limb.y - Math.hypot(dx, dy),
+    limb.z + z - anchor.z * 100,
+    pitch
+  )
+  for (const joint of [bones[limb.index + 1], bones[limb.index + 2]]) {
+    joint.position.sub(upper.position).applyQuaternion(roll).add(anchor)
+    joint.quaternion.premultiply(roll)
+  }
+  upper.position.copy(anchor)
+  upper.quaternion.premultiply(roll)
 }

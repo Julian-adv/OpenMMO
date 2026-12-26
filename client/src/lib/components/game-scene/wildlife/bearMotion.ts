@@ -1,12 +1,11 @@
-import { MathUtils, Quaternion, Vector3, type Bone } from 'three'
-import { footSwing, leg, placeFoot } from './leg'
+import { MathUtils, Vector3, type Bone } from 'three'
+import { foldLeg, footSwing, leg, placeFoot } from './leg'
 import type { Sculpt } from './models'
 
 export const bearUnit = 1.55
 export const bearStride = 1.9
 const tau = Math.PI * 2
 const { smoothstep } = MathUtils
-const zAxis = new Vector3(0, 0, 1)
 
 // Torso and leg pivots share the model's centimetre coordinates.
 export function bearSpine(m: Sculpt) {
@@ -311,33 +310,4 @@ export function bearDeath(bones: Bone[], phase: number) {
   }
   chest.position.add(front)
   hip.position.add(rear)
-}
-
-// Solve in the leg's bend plane, then tilt it toward the paw.
-function foldLeg(
-  bones: Bone[],
-  limb: (typeof bearLegs)[number],
-  anchor: Vector3,
-  x: number,
-  y: number,
-  z: number,
-  pitch: number
-) {
-  const dx = x - anchor.x * 100
-  const dy = anchor.y * 100 - y
-  const roll = new Quaternion().setFromAxisAngle(zAxis, Math.atan2(dx, dy))
-  const upper = bones[limb.index]
-  placeFoot(
-    bones,
-    limb,
-    limb.y - Math.hypot(dx, dy),
-    limb.z + z - anchor.z * 100,
-    pitch
-  )
-  for (const joint of [bones[limb.index + 1], bones[limb.index + 2]]) {
-    joint.position.sub(upper.position).applyQuaternion(roll).add(anchor)
-    joint.quaternion.premultiply(roll)
-  }
-  upper.position.copy(anchor)
-  upper.quaternion.premultiply(roll)
 }
