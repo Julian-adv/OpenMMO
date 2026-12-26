@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { locale } from '../i18n'
+  import { locale, t } from '../i18n'
   import { itemDisplayName } from '../data/itemDefs'
   import SkillTargetHint from './SkillTargetHint.svelte'
   import { AUSCULTATION, abilityEquipmentAllowed } from '../data/abilities'
-  import { EQUIP_SLOT_LABELS } from '../data/equipSlots'
   import { getItemDef } from '../data/itemDefs'
   import { itemTooltip } from '../actions/itemTooltip'
   import { draggablePanel } from '../actions/draggablePanel'
@@ -62,7 +61,7 @@
 {#if $inspectionTargeting}
   <SkillTargetHint
     icon={AUSCULTATION.icon}
-    message="Left-click a nearby player or monster. Esc to cancel."
+    message={$t('inspection.targetHint')}
     onCancel={cancelInspection}
   />
 {/if}
@@ -72,15 +71,15 @@
   <div
     class="inspection-panel"
     role="dialog"
-    aria-label="Auscultation results"
+    aria-label={$t('inspection.results')}
     use:draggablePanel={'inspection'}
   >
     <div class="panel-header" data-drag-handle>
-      <span class="panel-title">Auscultation</span>
+      <span class="panel-title">{$t('ability.auscultation.name')}</span>
       <button
         type="button"
         class="close-btn"
-        aria-label="Close auscultation results"
+        aria-label={$t('inspection.closeResults')}
         onclick={close}>&times;</button
       >
     </div>
@@ -88,19 +87,19 @@
       <h2>{result.name}</h2>
       <dl>
         <div>
-          <dt>Level</dt>
+          <dt>{$t('inspection.level')}</dt>
           <dd class="level-value">{result.level}</dd>
         </div>
         <div>
-          <dt>HP</dt>
+          <dt>{$t('stat.hp')}</dt>
           <dd class="hp-value">{result.health} / {result.max_health}</dd>
         </div>
         <div>
-          <dt>Guard</dt>
+          <dt>{$t('stat.guard')}</dt>
           <dd class="guard-value">{result.guard}</dd>
         </div>
       </dl>
-      <h3>Equipment</h3>
+      <h3>{$t('skill.equipment')}</h3>
       {#if result.equipment.length}
         <ul>
           {#each result.equipment as item (item.slot)}
@@ -116,12 +115,12 @@
                   ? ` ${item.enchant > 0 ? '+' : ''}${item.enchant}`
                   : ''}</span
               >
-              <span class="slot-name">{EQUIP_SLOT_LABELS[item.slot]}</span>
+              <span class="slot-name">{$t(`slot.${item.slot}`)}</span>
             </li>
           {/each}
         </ul>
       {:else}
-        <p>No equipment.</p>
+        <p>{$t('inspection.noEquipment')}</p>
       {/if}
     </div>
   </div>
@@ -245,6 +244,7 @@
     flex: 1;
   }
   .slot-name {
+    text-transform: capitalize;
     color: #9fb2c3;
     font-size: 11px;
   }

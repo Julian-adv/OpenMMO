@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t } from '../i18n'
+
   interface Props {
     icon: string
     message: string
@@ -11,7 +13,7 @@
 <div class="target-hint" role="status">
   <img src={icon} alt="" />
   <span>{message}</span>
-  <button type="button" onclick={onCancel}>Cancel</button>
+  <button type="button" onclick={onCancel}>{$t('common.cancel')}</button>
 </div>
 
 <style>
