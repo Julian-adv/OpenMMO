@@ -853,6 +853,7 @@
   "server.partyLootPriority": "隊伍：掉落優先權——造成傷害最多的人可以優先拾取30秒。",
   "respawn.title": "你已死亡",
   "respawn.prompt": "是否復活？",
+  "respawn.reopen": "復活",
   "respawn.innRecovery": "醒來後10分鐘內、戰鬥之前喝下旅館女僕端來的湯，再一小時不戰鬥，最多可找回{{amount}}點經驗。",
   "respawn.useItem": "使用{{item}}（{{health}}%生命值，×{{count}}）",
   "respawn.town": "在城鎮復活",
