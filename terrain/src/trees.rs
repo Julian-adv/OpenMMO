@@ -36,7 +36,7 @@ fn read_u32_le(data: &[u8], offset: usize) -> io::Result<u32> {
     Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
 }
 
-fn local_tree_position(instance: &[u8]) -> (f32, f32) {
+fn local_tree_position(instance: &[u8; TREE_V1_BYTES_PER_INSTANCE]) -> (f32, f32) {
     let x = u16::from_le_bytes([instance[0], instance[1]]);
     let z = u16::from_le_bytes([instance[2], instance[3]]);
     (
@@ -105,7 +105,9 @@ impl TreeSampler {
             let trees = if let Some(data) = io.read_trees(key.0, key.1).await? {
                 tree_counts(&data)?;
                 data[TREE_V1_HEADER_BYTES..]
-                    .chunks_exact(TREE_V1_BYTES_PER_INSTANCE)
+                    .as_chunks::<TREE_V1_BYTES_PER_INSTANCE>()
+                    .0
+                    .iter()
                     .map(local_tree_position)
                     .collect()
             } else {
@@ -132,7 +134,7 @@ impl TreeSampler {
 fn should_remove_tree(
     tile_x: i32,
     tile_z: i32,
-    instance: &[u8],
+    instance: &[u8; TREE_V1_BYTES_PER_INSTANCE],
     exclusion_rects: &[TreeExclusionRect],
 ) -> bool {
     let (u, v) = local_tree_position(instance);
@@ -143,9 +145,6 @@ fn should_remove_tree(
     })
 }
 
-/// Filter V1 tree placement data by world-space exclusion rectangles.
-///
-/// Returns `Ok(None)` when no tree instances were removed.
 pub fn filter_tree_v1_bytes_in_rects(
     tile_x: i32,
     tile_z: i32,
@@ -163,11 +162,13 @@ pub fn filter_tree_v1_bytes_in_rects(
 
     let mut kept_counts = [0usize, 0usize];
     let mut removed = 0usize;
-    let mut offset = TREE_V1_HEADER_BYTES;
+    let mut instances = data[TREE_V1_HEADER_BYTES..]
+        .as_chunks::<TREE_V1_BYTES_PER_INSTANCE>()
+        .0
+        .iter();
     for tree_type in 0..2 {
         for _ in 0..original_counts[tree_type] {
-            let instance = &data[offset..offset + TREE_V1_BYTES_PER_INSTANCE];
-            offset += TREE_V1_BYTES_PER_INSTANCE;
+            let instance = instances.next().unwrap();
             if should_remove_tree(tile_x, tile_z, instance, exclusion_rects) {
                 removed += 1;
                 continue;

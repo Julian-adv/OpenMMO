@@ -112,7 +112,7 @@ impl SideDoor {
         let t = ((x - ax) * vx + (z - az) * vz) / (len * len);
         (0.0..=1.0)
             .contains(&t)
-            .then(|| ((x - ax) * vz - (z - az) * vx) / len)
+            .then_some(((x - ax) * vz - (z - az) * vx) / len)
     }
 
     fn crossed_by(&self, from: (f32, f32), to: (f32, f32)) -> bool {

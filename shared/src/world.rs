@@ -83,47 +83,6 @@ impl Position {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn world_x_wraps_at_baked_terrain_edges() {
-        assert_eq!(wrap_world_x(WORLD_MIN_X), WORLD_MIN_X);
-        assert_eq!(wrap_world_x(WORLD_MAX_X), WORLD_MIN_X);
-        assert_eq!(wrap_world_x(WORLD_MAX_X + 0.25), WORLD_MIN_X + 0.25);
-        assert_eq!(wrap_world_x(WORLD_MIN_X - 0.25), WORLD_MAX_X - 0.25);
-    }
-
-    #[test]
-    fn world_x_distance_uses_short_path_across_seam() {
-        assert_eq!(
-            shortest_world_delta_x(WORLD_MAX_X - 1.0, WORLD_MIN_X + 1.0),
-            2.0
-        );
-        assert_eq!(
-            shortest_world_delta_x(WORLD_MIN_X + 1.0, WORLD_MAX_X - 1.0),
-            -2.0
-        );
-
-        let east = Position {
-            x: WORLD_MAX_X - 1.0,
-            y: 0.0,
-            z: 4.0,
-        };
-        let west = Position {
-            x: WORLD_MIN_X + 1.0,
-            y: 99.0,
-            z: 7.0,
-        };
-        assert_eq!(east.dist_xz_sq(&west), 13.0);
-
-        // Bearing takes the short way across the seam too: 2 m east, 3 m north.
-        assert_eq!(east.bearing_xz_to(&west), Some(2.0f32.atan2(3.0)));
-        assert_eq!(east.bearing_xz_to(&east), None);
-    }
-}
-
 /// Radius for world state and nearby effects.
 pub const EVENT_DELIVERY_RADIUS: f32 = 32.0;
 
@@ -216,5 +175,45 @@ impl std::fmt::Display for GameDateTime {
             "{:04}-{:02}-{:02} {:02}:{:02}",
             self.year, self.month, self.day, self.hour, self.minute
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_x_wraps_at_baked_terrain_edges() {
+        assert_eq!(wrap_world_x(WORLD_MIN_X), WORLD_MIN_X);
+        assert_eq!(wrap_world_x(WORLD_MAX_X), WORLD_MIN_X);
+        assert_eq!(wrap_world_x(WORLD_MAX_X + 0.25), WORLD_MIN_X + 0.25);
+        assert_eq!(wrap_world_x(WORLD_MIN_X - 0.25), WORLD_MAX_X - 0.25);
+    }
+
+    #[test]
+    fn world_x_distance_uses_short_path_across_seam() {
+        assert_eq!(
+            shortest_world_delta_x(WORLD_MAX_X - 1.0, WORLD_MIN_X + 1.0),
+            2.0
+        );
+        assert_eq!(
+            shortest_world_delta_x(WORLD_MIN_X + 1.0, WORLD_MAX_X - 1.0),
+            -2.0
+        );
+
+        let east = Position {
+            x: WORLD_MAX_X - 1.0,
+            y: 0.0,
+            z: 4.0,
+        };
+        let west = Position {
+            x: WORLD_MIN_X + 1.0,
+            y: 99.0,
+            z: 7.0,
+        };
+        assert_eq!(east.dist_xz_sq(&west), 13.0);
+
+        assert_eq!(east.bearing_xz_to(&west), Some(2.0f32.atan2(3.0)));
+        assert_eq!(east.bearing_xz_to(&east), None);
     }
 }
