@@ -65,7 +65,11 @@
   import { snowCover } from '../shaders/snow-cover-nodes'
   import { SnowCoverTracker } from '../utils/snowCover'
   import { RoadSnowPainter } from '../utils/roadSnowPainter'
-  import { leavesLeft, setFoliageDay } from '../shaders/foliage-season-nodes'
+  import {
+    getWindLeafShare,
+    leavesLeft,
+    setFoliageDay,
+  } from '../shaders/foliage-season-nodes'
   import { winterDay } from '../utils/foliageSeason'
   import {
     getLightningDirection,
@@ -1080,7 +1084,13 @@
             ? 0
             : (grassLayerRef?.getPlayerChunkGrassCount() ?? 0)
         if (windState)
-          windParticlesRef?.update(deltaTime, camera, windState, grassCount)
+          windParticlesRef?.update(
+            deltaTime,
+            camera,
+            windState,
+            grassCount,
+            getWindLeafShare()
+          )
         loopProfiler.record('windParticles', performance.now() - windStart)
       }
 

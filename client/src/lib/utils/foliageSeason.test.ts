@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foliageSeason, winterDay } from './foliageSeason'
+import { fallenLeafShare, foliageSeason, winterDay } from './foliageSeason'
 
 describe('foliageSeason', () => {
   it('is green in summer, turned in autumn and bare in winter', () => {
@@ -26,6 +26,16 @@ describe('foliageSeason', () => {
       expect(s.leafTurn).toBe(0)
       prev = s
     }
+  })
+
+  it('blows leaves from autumn until the trees are green again', () => {
+    const share = (day: number) => fallenLeafShare(foliageSeason(day))
+    expect(share(200)).toBe(0)
+    expect(share(290)).toBeCloseTo(0.5)
+    for (let d = 310; d < 360; d++) expect(share(d)).toBe(1)
+    for (let d = 0; d <= 85; d++) expect(share(d)).toBe(1)
+    expect(share(105)).toBeCloseTo(0.5)
+    expect(share(130)).toBe(0)
   })
 
   it('counts winter days from 12/30', () => {
