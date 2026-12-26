@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n'
   import { fly } from 'svelte/transition'
   import { SvelteMap } from 'svelte/reactivity'
   import {
@@ -50,19 +51,19 @@
 
   const ROW_META = [
     {
-      register: 'HIGH',
+      register: 'instrument.register.high',
       range: 'C5 — C6',
       clef: '𝄞',
       accent: '151, 231, 255',
     },
     {
-      register: 'MIDDLE',
+      register: 'instrument.register.middle',
       range: 'C4 — B4',
       clef: '𝄢',
       accent: '246, 202, 121',
     },
     {
-      register: 'LOW',
+      register: 'instrument.register.low',
       range: 'C3 — B3',
       clef: '𝄢',
       accent: '91, 236, 201',
@@ -218,9 +219,12 @@
 </script>
 
 {#if $instrumentPanelVisible}
+  {@const [exitBefore, exitAfter] = $t('instrument.exitHint', {
+    key: '|',
+  }).split('|')}
   <section
     class="instrument-panel"
-    aria-label="Mandolin keyboard"
+    aria-label={$t('instrument.keyboard')}
     transition:fly={{ y: 18, duration: 220 }}
   >
     <img
@@ -232,17 +236,22 @@
 
     <header class="panel-head">
       <div class="instrument-title">
-        <span class="eyebrow">FREE PLAY</span>
+        <span class="eyebrow">{$t('instrument.freePlay')}</span>
         <div class="title-line">
-          <h2>Mandolin</h2>
-          <span class="subtitle">THREE OCTAVES · 22 NOTES</span>
+          <h2>{$t('instrument.mandolin')}</h2>
+          <span class="subtitle">{$t('instrument.range')}</span>
         </div>
       </div>
 
       <div class="head-actions">
-        <button class="close" type="button" title="Stop playing" onclick={stop}>
+        <button
+          class="close"
+          type="button"
+          title={$t('instrument.stop')}
+          onclick={stop}
+        >
           <span aria-hidden="true">×</span>
-          <span class="sr-only">Stop playing</span>
+          <span class="sr-only">{$t('instrument.stop')}</span>
         </button>
       </div>
     </header>
@@ -258,7 +267,7 @@
               >{ROW_META[rowIndex].clef}</span
             >
             <span class="register-copy">
-              <strong>{ROW_META[rowIndex].register}</strong>
+              <strong>{$t(ROW_META[rowIndex].register)}</strong>
               <small>{ROW_META[rowIndex].range}</small>
             </span>
           </div>
@@ -274,7 +283,11 @@
                   class="note-orb"
                   class:pressed={$instrumentPressedNotes.has(note.index)}
                   type="button"
-                  aria-label={`${note.name}, ${solfege(note)}, keyboard ${note.key}`}
+                  aria-label={$t('instrument.noteLabel', {
+                    note: note.name,
+                    solfege: solfege(note),
+                    key: note.key,
+                  })}
                   aria-pressed={$instrumentPressedNotes.has(note.index)}
                   onpointerdown={(event) => {
                     event.preventDefault()
@@ -330,8 +343,8 @@
         <kbd>Q</kbd>—<kbd>I</kbd> · <kbd>A</kbd>—<kbd>J</kbd> ·
         <kbd>Z</kbd>—<kbd>M</kbd>
       </span>
-      <span class="hint-center">CLICK NOTES · HOLD CHORDS</span>
-      <span class="exit-hint">Press <kbd>ESC</kbd> to end performance</span>
+      <span class="hint-center">{$t('instrument.playHint')}</span>
+      <span class="exit-hint">{exitBefore}<kbd>ESC</kbd>{exitAfter}</span>
     </footer>
   </section>
 {/if}
