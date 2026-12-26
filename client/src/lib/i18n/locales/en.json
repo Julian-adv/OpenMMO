@@ -853,6 +853,7 @@
   "server.partyLootPriority": "Party: loot priority is on — the top damage dealer gets 30 seconds first.",
   "respawn.title": "You Died",
   "respawn.prompt": "Would you like to revive?",
+  "respawn.reopen": "Revive",
   "respawn.innRecovery": "Eat the soup an inn maid brings within 10 minutes of waking, before any fight, then stay out of combat for an hour to win back up to {{amount}} XP.",
   "respawn.useItem": "Use {{item}} ({{health}}% HP, ×{{count}})",
   "respawn.town": "Revive in Town",

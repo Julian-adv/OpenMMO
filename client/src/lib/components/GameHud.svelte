@@ -349,13 +349,13 @@
     <div class="corner-actions">
       {#if canReopenRespawnDialog}
         <button class="respawn-reopen" onclick={onReopenRespawnDialog}>
-          Revive
+          {$t('respawn.reopen')}
         </button>
       {/if}
       <button
         class="corner-btn"
         onclick={() => characterPanelVisible.update((v) => !v)}
-        title="Character (C)"
+        title={`${$t('characterPanel.title')} (C)`}
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -371,7 +371,7 @@
       <button
         class="corner-btn"
         onclick={() => inventoryVisible.update((v) => !v)}
-        title="Inventory (I)"
+        title={`${$t('inventory.title')} (I)`}
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -521,7 +521,7 @@
       <button
         class="corner-btn"
         onclick={onBackToCharacterSelect}
-        title="Character Select"
+        title={$t('characterSelect.title')}
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"

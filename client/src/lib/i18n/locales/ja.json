@@ -853,6 +853,7 @@
   "server.partyLootPriority": "パーティー：ドロップ優先権 — 最も多くダメージを与えた人が30秒間先に拾えます。",
   "respawn.title": "倒れました",
   "respawn.prompt": "復活しますか？",
+  "respawn.reopen": "復活",
   "respawn.innRecovery": "目覚めてから10分以内、戦う前に宿のメイドが運ぶスープを飲み、1時間戦わずにいると経験値を最大{{amount}}まで取り戻せます。",
   "respawn.useItem": "{{item}}を使用（HP {{health}}%、×{{count}}）",
   "respawn.town": "町で復活",
