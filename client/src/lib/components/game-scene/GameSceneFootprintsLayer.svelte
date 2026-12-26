@@ -3,11 +3,16 @@
   import * as THREE from 'three'
   import { onDestroy } from 'svelte'
   import { activeDebuffs } from '../../stores/debuffStore'
-  import { currentDungeonDepth } from '../../stores/dungeonStore'
+  import { sceneFloorLevel } from '../../stores/dungeonStore'
   import { isMounted } from '../../utils/mounts'
+  import { dungeonManager } from '../../managers/dungeonManager'
   import { housingManager } from '../../managers/housingManager'
   import { debuffDurationMs } from '../../data/debuffPresentation'
-  import { WetFootprints, STRIDE_M } from '../../effects/wet-footprints'
+  import {
+    WetFootprints,
+    STRIDE_M,
+    resolveFootprintFloorRange,
+  } from '../../effects/wet-footprints'
   import {
     shortestWrappedDeltaX,
     unwrapWorldXNear,
@@ -44,6 +49,7 @@
   const WET_DURATION_MS = debuffDurationMs('wet')
   /** A frame moving farther than this is a teleport, not a stride. */
   const TELEPORT_M = 5
+  const TELEPORT_Y_M = 2
   /** Remote prints get no countdown, so they take a fixed strength. */
   const REMOTE_STRENGTH = 0.7
   /** Feet this far under the water surface leave nothing to see. */
@@ -69,6 +75,7 @@
 
   interface Stride {
     x: number
+    y: number
     z: number
     walked: number
     side: number
@@ -79,46 +86,55 @@
   /* eslint-disable-next-line svelte/prefer-svelte-reactivity */
   const monsterStrides = new Map<string, Stride>()
 
+  function footprintFloorRange(
+    floorLevel: number,
+    x: number,
+    y: number,
+    z: number
+  ): [number, number] {
+    const stair = dungeonManager.stairFloorSpan(floorLevel, x, y, z)
+    const roomFloor =
+      stair || floorLevel < 0
+        ? null
+        : (housingManager.findRoomUnderFeet(x, y, z)?.floorLevel ?? null)
+    return resolveFootprintFloorRange(floorLevel, stair, roomFloor)
+  }
+
   /** Accumulate one walker's travel and stamp a print each full stride. */
   function trail(
     last: Stride | null,
     x: number,
     y: number,
     z: number,
+    floorLevel: number,
+    viewedFloor: number,
     strength: number,
     snow = false
   ): Stride {
-    if (!last) return { x, z, walked: 0, side: 1 }
+    if (!last) return { x, y, z, walked: 0, side: 1 }
     const dx = shortestWrappedDeltaX(last.x, x)
+    const dy = y - last.y
     const dz = z - last.z
     const moved = Math.hypot(dx, dz)
     last.x = x
+    last.y = y
     last.z = z
-    // Ignore teleports and respawns.
-    if (moved > TELEPORT_M) {
+    if (moved > TELEPORT_M || Math.abs(dy) > TELEPORT_Y_M) {
       last.walked = 0
       return last
     }
     last.walked += moved
     if (last.walked < STRIDE_M) return last
     last.walked = 0
-    // Underwater prints are invisible. Dungeon floors lie below sea level but dry.
+    const [minFloor, maxFloor] = footprintFloorRange(floorLevel, x, y, z)
+    if (viewedFloor < minFloor || viewedFloor > maxFloor) return last
+    // Dungeon floors and entrance ramps sit below sea level while dry.
     if (
-      $currentDungeonDepth === 0 &&
+      minFloor >= 0 &&
       (waterSurfaceAt?.(x, z) ?? -Infinity) - y > SUBMERGED_M
     )
       return last
-    system.emit(
-      x,
-      y,
-      z,
-      dx,
-      dz,
-      last.side,
-      strength,
-      snow,
-      $currentDungeonDepth
-    )
+    system.emit(x, y, z, dx, dz, last.side, strength, snow, minFloor, maxFloor)
     last.side = -last.side
     return last
   }
@@ -136,7 +152,8 @@
 
   /** Called from GameScene's game loop each frame (deltaTime in ms). */
   export function update(deltaTime: number, snowCover = 0) {
-    system.update(deltaTime / 1000, $currentDungeonDepth)
+    const viewedFloor = $sceneFloorLevel
+    system.update(deltaTime / 1000, viewedFloor)
     const snowStrength = 0.35 + 0.45 * Math.min(snowCover, 1)
 
     if (playerPosition && !mounted) {
@@ -149,7 +166,18 @@
           ? 0.45 + 0.45 * Math.min(remaining / WET_DURATION_MS, 1)
           : 0
       localStride =
-        strength > 0 ? trail(localStride, x, y, z, strength, snow) : null
+        strength > 0
+          ? trail(
+              localStride,
+              x,
+              y,
+              z,
+              viewedFloor,
+              viewedFloor,
+              strength,
+              snow
+            )
+          : null
     } else {
       localStride = null
     }
@@ -165,7 +193,9 @@
         if (
           !other ||
           isMounted(other) ||
-          Math.max(0, -other.floorLevel) !== $currentDungeonDepth
+          (viewedFloor < 0
+            ? Math.abs(other.floorLevel - viewedFloor) > 1
+            : other.floorLevel < -1 || other.floorLevel > viewedFloor)
         ) {
           remoteStrides.delete(id)
           continue
@@ -184,6 +214,8 @@
             x,
             y,
             z,
+            other.floorLevel,
+            viewedFloor,
             snow ? snowStrength : REMOTE_STRENGTH,
             snow
           )
@@ -214,7 +246,16 @@
       }
       monsterStrides.set(
         id,
-        trail(monsterStrides.get(id) ?? null, x, y, z, snowStrength, true)
+        trail(
+          monsterStrides.get(id) ?? null,
+          x,
+          y,
+          z,
+          0,
+          viewedFloor,
+          snowStrength,
+          true
+        )
       )
     }
     for (const id of monsterStrides.keys()) {

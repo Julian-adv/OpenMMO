@@ -35,8 +35,20 @@ interface Footprint {
   life: number
   /** Opacity at birth — a nearly-dry player leaves fainter prints. */
   strength: number
-  /** Dungeon depth it was left on, 0 above ground. */
-  depth: number
+  minFloor: number
+  maxFloor: number
+}
+
+export function resolveFootprintFloorRange(
+  floorLevel: number,
+  stairSpan: [number, number] | null,
+  roomFloor: number | null
+): [number, number] {
+  if (stairSpan) {
+    return [stairSpan[0], stairSpan[1] === 0 ? Infinity : stairSpan[1]]
+  }
+  if (floorLevel < 0) return [floorLevel, floorLevel]
+  return [roomFloor ?? floorLevel, Infinity]
 }
 
 /** Stylized wet boot print (sole + heel), one canvas texture shared by all. */
@@ -142,7 +154,8 @@ export class WetFootprints {
       age: PRINT_LIFETIME_S,
       life: PRINT_LIFETIME_S,
       strength: 0,
-      depth: 0,
+      minFloor: 0,
+      maxFloor: 0,
     }))
 
     const geom = new THREE.PlaneGeometry(1, 1)
@@ -182,7 +195,8 @@ export class WetFootprints {
     side: number,
     strength: number,
     snow = false,
-    depth = 0
+    minFloor = 0,
+    maxFloor = minFloor
   ) {
     const len = Math.hypot(dirX, dirZ)
     if (len < 1e-4) return
@@ -210,7 +224,8 @@ export class WetFootprints {
     print.age = 0
     print.life = snow ? SNOW_PRINT_LIFETIME_S : PRINT_LIFETIME_S
     print.strength = strength
-    print.depth = depth
+    print.minFloor = minFloor
+    print.maxFloor = maxFloor
     ;(this.snowAttr.array as Float32Array)[slot] = snow ? 1 : 0
     this.snowAttr.needsUpdate = true
     // A print never moves again, so the matrix is written once here and the
@@ -221,9 +236,9 @@ export class WetFootprints {
     this.mesh.instanceMatrix.needsUpdate = true
   }
 
-  /** Age every live print, showing only those on the viewed `depth`;
+  /** Age every live print, showing only those matching `floorLevel`;
    *  `deltaTime` in seconds. */
-  update(deltaTime: number, depth = 0) {
+  update(deltaTime: number, floorLevel = 0) {
     if (this.live === 0) return
     const dt = Math.min(deltaTime, 0.1)
     const opacityArr = this.opacityAttr.array as Float32Array
@@ -246,7 +261,9 @@ export class WetFootprints {
       // Damp at full strength for a while, then evaporate.
       const t = print.age / print.life
       const fade = t < PRINT_HOLD ? 1 : (1 - t) / (1 - PRINT_HOLD)
-      opacityArr[i] = print.depth === depth ? print.strength * fade * fade : 0
+      const visible =
+        floorLevel >= print.minFloor && floorLevel <= print.maxFloor
+      opacityArr[i] = visible ? print.strength * fade * fade : 0
     }
 
     if (matricesDirty) this.mesh.instanceMatrix.needsUpdate = true
