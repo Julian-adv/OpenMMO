@@ -165,15 +165,15 @@ computeGrassPlacement() / computeTreePlacement()
 파일: `client/src/lib/components/game-scene/GameSceneWindParticles.svelte`
 
 - 봄·여름: 민들레 홀씨 (dandelion seed), 잔디 잎 (grass leaf), 꽃잎 (petal)
-- 가을·겨울: 낙엽 (fallen leaf). 단풍이 드는 만큼 비율이 늘고(`fallenLeafShare`) 봄에 새잎이 나면서 줄어든다
+- 가을·겨울: 낙엽 (fallen leaf, `windLeafSeason`). 단풍과 함께 빨강·주황·노랑·갈색 낙엽 비중이 늘고, 나뭇잎이 진 한겨울에는 마른 갈색 낙엽만 낮은 높이(`0.6~2.4m`)에서 35% 빈도로 간헐적으로 날리며, 봄 새잎이 트기 전(`day 55~85`) 사라진다
 - InstancedMesh × 4, MeshBasicNodeMaterial (unlit), CPU 파티클 시뮬레이션
-- 텍스처: `client/public/textures/`의 `dandelion-seed.png`, `grass-leaf.png`, `petal.png`, `fallen-leaf.png`. 낙엽은 회색조 64×64이고 인스턴스마다 색을 입힌다. 코드로 그렸으며 외부 자료를 쓰지 않았다
+- 텍스처: `client/public/textures/`의 `dandelion-seed.png`, `grass-leaf.png`, `petal.png`, `fallen-leaf.png`. 낙엽은 회색조 64×64 단풍잎 모양이며 인스턴스마다 색을 입힌다
 - 바람 동기화: `GrassLayer.getWindState()` → WindState를 매 프레임 읽어 파티클에 적용
-- 트리거: `windStrength > 0.45` 일 때 spawn, 바람 세기에 비례하는 spawn rate
-- 수량: 타입당 최대 25개 (총 50개), 플레이어 주변 20m 반경에서 생성
-- 수명: 민들레 5~9초, 잔디 2~5초. Fade in/out (10%/30%)
+- 트리거: `windStrength > 0.4` 및 주변 풀 개수 `>= 20`일 때 spawn (강수 `> 0.2` 시 중단)
+- 수량: 타입당 최대 60개, 플레이어 주변 20m 반경에서 생성
+- 수명: 민들레 5~9초, 잔디 3~7초, 꽃잎·낙엽 4~8초. Fade in/out
 - Billboard: 카메라 quaternion 복사로 CPU-side billboard
-- draw calls: 살아 있는 종류마다 1회. 여름 최대 3회, 한겨울 1회
+- draw calls: 살아 있는 종류마다 1회 (최대 4회; 여름 최대 3회, 한겨울 1회)
 
 ## 향후 계획
 

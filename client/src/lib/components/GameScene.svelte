@@ -65,11 +65,7 @@
   import { snowCover } from '../shaders/snow-cover-nodes'
   import { SnowCoverTracker } from '../utils/snowCover'
   import { RoadSnowPainter } from '../utils/roadSnowPainter'
-  import {
-    getWindLeafShare,
-    leavesLeft,
-    setFoliageDay,
-  } from '../shaders/foliage-season-nodes'
+  import { leavesLeft, setFoliageDay } from '../shaders/foliage-season-nodes'
   import { winterDay } from '../utils/foliageSeason'
   import {
     getLightningDirection,
@@ -938,7 +934,8 @@
 
       const weatherNow = $weather
       const gameMinutes = gameMinutesAt(calDate, calendarSystem.getGameHour())
-      setFoliageDay(pinnedWinterDay ?? winterDay(gameMinutes))
+      const foliageDay = pinnedWinterDay ?? winterDay(gameMinutes)
+      setFoliageDay(foliageDay)
       treeLayerRef?.setLeavesShown(leavesLeft())
       {
         const rainStart = performance.now()
@@ -1075,22 +1072,21 @@
         }
       }
 
-      // Update wind-blown particles (only when grass is visible nearby)
       {
         const windStart = performance.now()
-        // Petals and seeds stop spawning under rain; the live ones age out.
         const grassCount =
-          localWeather.precip > 0.2
-            ? 0
-            : (grassLayerRef?.getPlayerChunkGrassCount() ?? 0)
-        if (windState)
-          windParticlesRef?.update(
-            deltaTime,
-            camera,
-            windState,
-            grassCount,
-            getWindLeafShare()
-          )
+          windState &&
+          windState.windStrength > 0.4 &&
+          localWeather.precip <= 0.2
+            ? (grassLayerRef?.getPlayerChunkGrassCount() ?? 0)
+            : 0
+        windParticlesRef?.update(
+          deltaTime,
+          camera,
+          windState,
+          grassCount,
+          foliageDay
+        )
         loopProfiler.record('windParticles', performance.now() - windStart)
       }
 

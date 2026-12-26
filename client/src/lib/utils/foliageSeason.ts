@@ -1,24 +1,27 @@
 import { smoothstep } from '../terrain/terrain-constants'
-import { DAYS_PER_YEAR, HOURS_PER_DAY } from './celestialSimulation'
+import {
+  DAYS_PER_YEAR,
+  HOURS_PER_DAY,
+  positiveModulo,
+} from './celestialSimulation'
 
 export interface FoliageSeason {
-  /** 0 green .. 1 straw-yellow grass. */
   grassDry: number
-  /** 0 green .. 1 autumn-coloured leaves. */
   leafTurn: number
-  /** 0 full canopy .. 1 bare branches. */
   leafFall: number
 }
 
-/** Days since winter began on 12/30, as `winter_day` in
- *  shared/src/weather/seasonal.rs, so foliage follows the snow season. */
-export function winterDay(gameMinutes: number): number {
-  const d = gameMinutes / (HOURS_PER_DAY * 60) + 1
-  return ((d % DAYS_PER_YEAR) + DAYS_PER_YEAR) % DAYS_PER_YEAR
+export interface WindLeafSeason {
+  share: number
+  rate: number
+  dry: number
 }
 
-/** Leaves turn through October and fall in November; grass browns in late
- *  autumn. Both come back green in April. */
+/** Days since 12/30, matching `winter_day` in shared/src/weather/seasonal.rs. */
+export function winterDay(gameMinutes: number): number {
+  return positiveModulo(gameMinutes / (HOURS_PER_DAY * 60) + 1, DAYS_PER_YEAR)
+}
+
 export function foliageSeason(day: number): FoliageSeason {
   if (day >= DAYS_PER_YEAR / 2) {
     return {
@@ -34,8 +37,19 @@ export function foliageSeason(day: number): FoliageSeason {
   }
 }
 
-/** Share of wind-blown particles that are fallen leaves: rises as leaves
- *  turn, stays full through winter and fades as the canopy grows back. */
-export function fallenLeafShare(season: FoliageSeason): number {
-  return Math.max(season.leafTurn, season.leafFall)
+/** Clears fallen leaves before spring budbreak (day 85) and thins winter gusts. */
+export function windLeafSeason(day: number): WindLeafSeason {
+  if (day >= DAYS_PER_YEAR / 2) {
+    return {
+      share: smoothstep(270, 310, day),
+      rate: 1 - 0.65 * smoothstep(325, 355, day),
+      dry: smoothstep(320, 355, day),
+    }
+  }
+  const thaw = smoothstep(55, 85, day)
+  return {
+    share: 1 - thaw,
+    rate: 0.35 + 0.65 * thaw,
+    dry: 1 - smoothstep(85, 125, day),
+  }
 }

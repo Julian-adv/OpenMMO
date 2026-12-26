@@ -176,6 +176,11 @@ white-cloud.jpg도 같은 폴더의 원본(5964px)을 2048px q85로 줄인 것.
 - 고정 로프·말뚝 추가(2026-10-24): 앞뒤 기둥의 감긴 매듭에서 양옆으로 지름 21mm의 로프 4줄을 연결하고, 34cm 목제 말뚝에 두 바퀴 감아 고정했다. 로프에는 약간의 처짐을 주고 말뚝 아래쪽은 지면에 묻히게 했다. 본체 바닥은 2.4×3.2m 그대로이며 로프·말뚝을 포함한 전체 폭·깊이는 약 4.18×4.55m다. Blender에서 직접 만든 4,092 triangles이며 기존 Tripo 로프·기둥 목재의 UV 영역과 재질을 재사용한다. 신규 텍스처·외부 에셋·유료 생성은 없다. 앞쪽 줄·말뚝은 `tent_front`의 자식이라 전면과 함께 숨겨지고 뒤쪽은 남는다. 전체 줄의 연결부를 제외한 구간을 BVH로 검사해 본체와 최소 약 5.4cm 간격을 확인했으며, 기존 10개 방향별 개구부 검사도 통과했다.
 - 커밋 전 정리(2026-10-24): 원본 검사용 Blender 2개·Tripo 결과 비교 이미지·배포와 문서에서 쓰지 않는 전면부 렌더·일회성 검사 스크립트 등 중간 파일 16개(약 35MiB)를 삭제했다. 원본 검사 수치는 각 `generation.json`에 통합하고, 최종 GLB·편집 Blender·재현 소스·생성 입력과 문서 이미지는 보존했다.
 
+## Wind Particles
+
+- `client/public/textures/dandelion-seed.png` (64×64 RGBA), `grass-leaf.png` (32×64 RGBA), `petal.png` (32×48 RGBA): 코드로 생성한 2D 프로시저럴 파티클 스프라이트 (2026-03-18). 외부 에셋 미사용.
+- `client/public/textures/fallen-leaf.png` (64×64 RGBA, 회색조 단풍잎·잎맥 마스크): 스크립트로 직접 그린 프로시저럴 단풍 낙엽 스프라이트 (PR #248, 2026-12-26). 외부 에셋·AI 이미지 생성 미사용.
+
 ## References
 
 - https://github.com/tigerabrodi/webgpu-vfx for reference — **[미사용]** 기법 참고용

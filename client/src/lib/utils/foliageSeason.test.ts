@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fallenLeafShare, foliageSeason, winterDay } from './foliageSeason'
+import { foliageSeason, windLeafSeason, winterDay } from './foliageSeason'
 
 describe('foliageSeason', () => {
   it('is green in summer, turned in autumn and bare in winter', () => {
@@ -28,14 +28,38 @@ describe('foliageSeason', () => {
     }
   })
 
-  it('blows leaves from autumn until the trees are green again', () => {
-    const share = (day: number) => fallenLeafShare(foliageSeason(day))
-    expect(share(200)).toBe(0)
-    expect(share(290)).toBeCloseTo(0.5)
-    for (let d = 310; d < 360; d++) expect(share(d)).toBe(1)
-    for (let d = 0; d <= 85; d++) expect(share(d)).toBe(1)
-    expect(share(105)).toBeCloseTo(0.5)
-    expect(share(130)).toBe(0)
+  it('blows vivid leaves in autumn, sparse dry leaves in winter, and clears before spring budbreak', () => {
+    expect(windLeafSeason(200)).toEqual({ share: 0, rate: 1, dry: 0 })
+
+    const midAutumn = windLeafSeason(290)
+    expect(midAutumn.share).toBeCloseTo(0.5)
+    expect(midAutumn.rate).toBe(1)
+    expect(midAutumn.dry).toBe(0)
+
+    const peakAutumn = windLeafSeason(315)
+    expect(peakAutumn.share).toBe(1)
+    expect(peakAutumn.rate).toBe(1)
+    expect(peakAutumn.dry).toBe(0)
+
+    for (const d of [356, 0, 20, 55]) {
+      expect(windLeafSeason(d)).toEqual({ share: 1, rate: 0.35, dry: 1 })
+    }
+
+    const earlyThaw = windLeafSeason(70)
+    expect(earlyThaw.share).toBeCloseTo(0.5)
+    expect(earlyThaw.rate).toBeCloseTo(0.675)
+    expect(earlyThaw.dry).toBe(1)
+
+    for (let d = 85; d <= 130; d += 5) {
+      expect(windLeafSeason(d).share).toBe(0)
+      expect(windLeafSeason(d).rate).toBe(1)
+    }
+
+    const beforeYearEnd = windLeafSeason(359.99)
+    const afterYearEnd = windLeafSeason(0)
+    expect(beforeYearEnd.share).toBeCloseTo(afterYearEnd.share)
+    expect(beforeYearEnd.rate).toBeCloseTo(afterYearEnd.rate)
+    expect(beforeYearEnd.dry).toBeCloseTo(afterYearEnd.dry)
   })
 
   it('counts winter days from 12/30', () => {
