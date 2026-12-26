@@ -4,13 +4,14 @@
 use std::time::Duration;
 
 use onlinerpg_shared::dungeon::{
-    cell_center, floor_world_y, world_to_cell, LiftState, StairShaft, LIFT_BOARDING_MS, LIFT_SIZE,
-    LIFT_TRAVEL_MS,
+    cell_center, floor_world_y, world_to_cell, LiftState, StairShaft, GRID, LIFT_BOARDING_MS,
+    LIFT_SIZE, LIFT_TRAVEL_MS,
 };
 use onlinerpg_shared::messages::ServerMessage;
 use onlinerpg_shared::{MonsterState, PlayerId, Position};
 
 use super::dungeon::{DungeonRuntime, PROP_INTERACT_RANGE};
+use super::monster_ai::stationary_monster_moved;
 use super::GameState;
 
 /// One ride under way.
@@ -27,6 +28,21 @@ impl Ride {
     fn aboard(&self, at: &Position) -> bool {
         let (x, z) = world_to_cell(&self.origin, at.x, at.z);
         self.shaft.contains(x, z)
+    }
+
+    fn take_nearest_exit(&self, depth: u8, at: &Position, spots: &mut Vec<Position>) -> Position {
+        if spots.is_empty() {
+            spots.extend(
+                self.shaft
+                    .lift_ends()
+                    .map(|cell| cell_center(&self.origin, depth, cell)),
+            );
+        }
+        let distance = |i: usize| at.dist_xz_sq(&spots[i]);
+        let nearest = (0..spots.len())
+            .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+            .expect("a lift has two open ends");
+        spots.swap_remove(nearest)
     }
 
     fn center(&self) -> Position {
@@ -141,7 +157,7 @@ impl GameState {
         let Some(from_upper) = self.advance_lift(&ride).await.map(LiftState::on_upper) else {
             return;
         };
-        self.clear_monsters_off_lift(&ride, from_upper).await;
+        self.reset_lift_paths(&ride, from_upper).await;
         tokio::time::sleep(half).await;
         if self.advance_lift(&ride).await.is_none() {
             return;
@@ -230,33 +246,47 @@ impl GameState {
         drop(movement.state);
     }
 
-    /// Monsters do not ride: those on the leaving car go to its nearer end.
-    async fn clear_monsters_off_lift(&self, ride: &Ride, upper: bool) {
+    /// Move riders off the car and cancel approaches through the closing gates.
+    async fn reset_lift_paths(&self, ride: &Ride, upper: bool) {
         let floor = ride.floor_level(upper);
-        let mut spots: Vec<Position> = ride
-            .shaft
-            .lift_ends()
-            .map(|cell| cell_center(&ride.origin, floor.unsigned_abs(), cell))
-            .collect();
-        let center = ride.center();
-        let aboard: Vec<(String, Position)> = self
-            .monsters
-            .read()
-            .await
-            .near(&center)
-            .filter(|m| {
-                m.floor_level == floor && m.state != MonsterState::Dead && ride.aboard(&m.position)
-            })
-            .map(|m| (m.id.clone(), m.position))
-            .collect();
-        for (id, at) in aboard {
-            let Some(nearest) = (0..spots.len()).min_by(|&a, &b| {
-                at.dist_xz_sq(&spots[a])
-                    .total_cmp(&at.dist_xz_sq(&spots[b]))
-            }) else {
-                return;
+        let mut spots = Vec::new();
+        let mut brains = self.monster_brains.lock().await;
+        let mut monsters = self.monsters.write().await;
+        let mut updates = Vec::new();
+        for m in monsters.near_within(&ride.origin, GRID as f32 / 2.0) {
+            if m.floor_level != floor || m.state == MonsterState::Dead {
+                continue;
+            }
+            let brain = brains.brain_mut(&m.id);
+            let to = if ride.aboard(&m.position) {
+                ride.take_nearest_exit(floor.unsigned_abs(), &m.position, &mut spots)
+            } else if brain
+                .as_ref()
+                .is_some_and(|b| b.path_touches_shaft(&m.position, &ride.origin, &ride.shaft))
+            {
+                m.position
+            } else {
+                continue;
             };
-            self.relocate_monster(&id, spots.swap_remove(nearest)).await;
+            if let Some(brain) = brain {
+                brain.apply_authoritative_position(to);
+            }
+            updates.push((m.id.clone(), to));
+        }
+        if updates.is_empty() {
+            return;
+        }
+        {
+            let mut poses = self.chase_poses.write().unwrap_or_else(|e| e.into_inner());
+            for (id, _) in &updates {
+                poses.remove(id);
+            }
+        }
+        let mut interest = self.interest_lock();
+        for (id, to) in updates {
+            if let Some(m) = monsters.set_position(&id, to) {
+                interest.publish_monster_movement(m, stationary_monster_moved(m));
+            }
         }
     }
 }

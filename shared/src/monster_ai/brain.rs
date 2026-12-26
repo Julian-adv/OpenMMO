@@ -302,7 +302,7 @@ impl MonsterBrain {
 
     /// What the brain was doing, for the log line of a move the server refused.
     pub fn move_trace(&self) -> String {
-        let left = &self.waypoints[self.current_waypoint_idx.min(self.waypoints.len())..];
+        let left = self.remaining_waypoints();
         let legs: Vec<String> = left
             .iter()
             .take(4)

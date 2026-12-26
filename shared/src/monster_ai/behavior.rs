@@ -739,11 +739,7 @@ impl MonsterBrain {
         // repath walks 0.6m back down, forever (the dungeon-wall jog). Only
         // a candidate whose own route to the goal is strictly shorter than
         // the one we hold makes progress.
-        let cur_route = path_len(
-            self.position.x,
-            self.position.z,
-            &self.waypoints[self.current_waypoint_idx.min(self.waypoints.len())..],
-        );
+        let cur_route = path_len(self.position.x, self.position.z, self.remaining_waypoints());
         if require_closer && cur_route <= 0.0 {
             // No candidate route can be strictly shorter than nothing.
             return false;

@@ -328,6 +328,11 @@ impl LiftScene {
         }
     }
 
+    fn aboard(&self, at: Position) -> bool {
+        let (x, z) = world_to_cell(&self.origin, at.x, at.z);
+        self.lift.contains(x, z)
+    }
+
     async fn stand(&self, name: &str, depth: u8, cell: (i32, i32)) -> PlayerId {
         let at = cell_center(&self.origin, depth, cell);
         let mut player = make_player(name, at.x, at.z);
@@ -365,6 +370,52 @@ impl LiftScene {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn departing_lift_replans_chases_before_and_after_the_brain_steps_aboard() {
+    use onlinerpg_shared::dungeon::LIFT_SIZE;
+
+    for (step_ms, aboard) in [(50.0, false), (200.0, true)] {
+        let scene = LiftScene::new("mine_lift_chase").await;
+        let game = &scene.game_state;
+        let (x, z) = scene.lift.lift_boarding_cell();
+        let rider = scene.stand("Rider", 1, (x, z)).await;
+        let approach = if scene.lift.along_z {
+            (x, z - LIFT_SIZE)
+        } else {
+            (x + LIFT_SIZE, z)
+        };
+        let start = cell_center(&scene.origin, 1, approach);
+        let monster = game
+            .spawn_monster(
+                "mine_twisted".into(),
+                start,
+                0.0,
+                -1,
+                crate::types::MonsterLifecycle::DungeonSlot,
+                None,
+                true,
+            )
+            .await
+            .unwrap();
+        game.insert_brain(&monster.id, true).await;
+        game.brain_hit(&monster.id, &rider, false, 0).await;
+        scene.pull(&rider).await;
+        game.tick_monster_ai_by(step_ms).await;
+        let pos = game.chase_poses.read().unwrap()[&monster.id].position;
+        assert_ne!(pos, start);
+        assert_eq!(scene.aboard(pos), aboard);
+        assert_eq!(game.monsters.read().await[&monster.id].position, start);
+        let searches = game.brain_pathfind_count().await;
+
+        scene.wait_for(LiftState::DescendingUpper).await;
+        assert!(!game.chase_poses.read().unwrap().contains_key(&monster.id));
+        assert_eq!(game.brain_position_now(&monster.id).await, Some(start));
+        game.tick_monster_ai_by(200.0).await;
+        assert!(game.brain_pathfind_count().await > searches);
+        assert!(!scene.aboard(game.brain_position_now(&monster.id).await.unwrap()));
+    }
+}
+
 /// The car takes everyone on it, leaves bystanders, and puts monsters off.
 #[tokio::test]
 async fn a_lift_carries_its_riders_down_and_back() {
@@ -394,8 +445,7 @@ async fn a_lift_carries_its_riders_down_and_back() {
     scene.pull(&friend).await;
     scene.wait_for(LiftState::DescendingUpper).await;
     let at = scene.game_state.monsters.read().await[monster.id.as_str()].position;
-    let (mx, mz) = world_to_cell(&scene.origin, at.x, at.z);
-    assert!(!scene.lift.contains(mx, mz), "monster stayed on the car");
+    assert!(!scene.aboard(at), "monster stayed on the car");
     assert_eq!(scene.pose(&puller).await.0, -1);
 
     scene.wait_for(LiftState::Lower).await;

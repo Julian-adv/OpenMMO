@@ -9,6 +9,30 @@ use crate::Position;
 use rand::Rng;
 
 impl MonsterBrain {
+    pub(super) fn remaining_waypoints(&self) -> &[PathWaypoint] {
+        self.waypoints
+            .get(self.current_waypoint_idx..)
+            .unwrap_or_default()
+    }
+
+    /// Include movement since the last confirmed position.
+    pub fn path_touches_shaft(
+        &self,
+        confirmed: &Position,
+        entrance: &Position,
+        shaft: &crate::dungeon::StairShaft,
+    ) -> bool {
+        let mut from = (confirmed.x, confirmed.z);
+        let remaining = self.remaining_waypoints().iter().map(|wp| (wp.x, wp.z));
+        for to in std::iter::once((self.position.x, self.position.z)).chain(remaining) {
+            if crate::dungeon::leg_touches_shaft(entrance, shaft, 0, from, to) {
+                return true;
+            }
+            from = to;
+        }
+        false
+    }
+
     // =========================================================================
     // Transition helpers
     // =========================================================================
@@ -274,7 +298,7 @@ impl MonsterBrain {
                 return at(x, z);
             }
         }
-        for wp in &self.waypoints[self.current_waypoint_idx.min(self.waypoints.len())..] {
+        for wp in self.remaining_waypoints() {
             let dx = shortest_world_delta_x(x, wp.x);
             let dz = wp.z - z;
             let dist = (dx * dx + dz * dz).sqrt();

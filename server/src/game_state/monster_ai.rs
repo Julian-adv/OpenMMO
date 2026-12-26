@@ -207,6 +207,10 @@ pub(crate) struct ServerBrains {
 }
 
 impl ServerBrains {
+    pub(super) fn brain_mut(&mut self, id: &str) -> Option<&mut MonsterBrain> {
+        self.entries.get_mut(id).map(|entry| &mut entry.brain)
+    }
+
     pub(crate) fn new() -> Self {
         let trees =
             monster_ai::load_behavior_trees(include_str!("../../../data-src/behavior_trees.json"))
@@ -974,23 +978,6 @@ impl super::GameState {
             None,
         )
         .await;
-    }
-
-    /// Put a live monster down at `to` on its own floor; its brain re-plans.
-    pub(super) async fn relocate_monster(&self, monster_id: &str, to: Position) {
-        if let Some(entry) = self.monster_brains.lock().await.entries.get_mut(monster_id) {
-            entry.brain.apply_authoritative_position(to);
-        }
-        let mut monsters = self.monsters.write().await;
-        if let Some(m) = monsters.set_position(monster_id, to) {
-            self.interest_lock()
-                .publish_monster_movement(m, stationary_monster_moved(m));
-        }
-        drop(monsters);
-        self.chase_poses
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(monster_id);
     }
 
     #[allow(clippy::too_many_arguments)]

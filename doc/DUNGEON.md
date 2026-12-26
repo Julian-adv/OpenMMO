@@ -107,7 +107,7 @@ node tools/reserve-dungeon-land.mjs --dungeon skeleton_crypt --ownership /tmp/ow
 - 상태는 서버가 가진다(`LiftState`, `server/src/game_state/lift.rs`). `Upper → BoardingUpper → DescendingUpper → DescendingLower → Lower` 순서이고 올라갈 때는 반대다. 바뀔 때마다 `DungeonLift`를 두 층의 주변 플레이어에게 보낸다. 기본값은 위층이며 재시작하거나 미로가 바뀌면 위층으로 돌아간다.
 - 탑승자의 층은 이동 중간에 바뀐다. 도착할 때 바꾸면 아래로 내려간 캐릭터가 위층 바닥에 가려진다. 서버의 Y는 층 바닥 높이 그대로이고, 움직이는 높이는 클라이언트가 `floorHeightAt`에서 더한다.
 - 승강기가 없는 층의 4×4칸은 전부 막힌다. 움직이는 동안에는 테두리만 막혀 안에서 걸을 수 있다.
-- 몬스터는 타지 않는다. 출발할 때 위에 있던 몬스터는 가까운 쪽 열린 면의 바깥 칸으로 옮긴다.
+- 승강기가 출발하면 그 위의 몬스터를 가까운 출입구 밖으로 옮긴다. 진입 중이거나 남은 경로가 승강기를 지나는 몬스터는 다음 AI 틱에 서버가 마지막으로 확정한 위치에서 경로를 다시 계산한다.
 - 길찾기는 승강기를 건너지 않는다. 에이전트 클라이언트는 다른 층으로 갈 때 승강기까지 걸어가 레버를 당기고 탄다(`ride_lift`, `agent-client/src/driver/walk.rs`).
 - 승강기가 없는 칸에 저장된 캐릭터가 재접속하면 승강기 앞 칸에서 시작한다.
 

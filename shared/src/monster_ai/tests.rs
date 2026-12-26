@@ -734,6 +734,41 @@ fn a_missed_swing_by_another_player_retargets_the_chase() {
 }
 
 #[test]
+fn lift_check_includes_unsynced_and_future_legs_but_skips_completed_legs() {
+    use crate::dungeon::{cell_center, passability_floor_for_depth, StairShaft};
+
+    let entrance = Position {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
+    let lift = StairShaft {
+        x: 10,
+        z: 10,
+        along_z: false,
+        reversed: false,
+        lift: true,
+    };
+    let at = |x, z| cell_center(&entrance, 1, (x, z));
+    let wp = |p: Position| PathWaypoint {
+        x: p.x,
+        z: p.z,
+        floor: passability_floor_for_depth(1),
+    };
+    let start = at(9, 11);
+    let across = at(14, 11);
+    let mut brain = brain_at("walker", start.x, start.z);
+    brain.install_path(vec![wp(start), wp(across), wp(at(14, 15))]);
+    assert!(brain.path_touches_shaft(&start, &entrance, &lift));
+    brain.position = across;
+    brain.current_waypoint_idx = 2;
+    assert!(brain.path_touches_shaft(&start, &entrance, &lift));
+    assert!(!brain.path_touches_shaft(&across, &entrance, &lift));
+    brain.install_path(vec![wp(at(14, 12)), wp(at(9, 12))]);
+    assert!(brain.path_touches_shaft(&across, &entrance, &lift));
+}
+
+#[test]
 fn catch_up_walks_the_leg_before_the_hit_pose_goes_out() {
     let (mut brain, _) = chasing_brain();
     let held = brain.position;
