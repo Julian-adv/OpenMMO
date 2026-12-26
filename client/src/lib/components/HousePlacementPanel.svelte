@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getItemDef } from '../data/itemDefs'
+  import { locale, t } from '../i18n'
+  import { getItemDef, itemDisplayName } from '../data/itemDefs'
   import { networkManager } from '../network/socket'
   import { inventoryStore } from '../stores/inventoryStore'
   import {
@@ -20,6 +21,16 @@
     })
   )
 
+  const placingName = $derived.by(() => {
+    const mode = $housePlacementMode
+    const item = $inventoryStore.bag.find(
+      (i) => i.instance_id === mode?.instanceId
+    )
+    return item
+      ? itemDisplayName(item.item_def_id, 0, $locale)
+      : (mode?.itemName ?? '')
+  })
+
   function place(instanceId: number) {
     networkManager.sendUseItem(instanceId)
   }
@@ -27,20 +38,21 @@
 
 <div class="house-content">
   <section>
-    <strong>House Scrolls</strong>
+    <strong>{$t('house.scrolls')}</strong>
     {#if scrolls.length === 0}
-      <small>No house scrolls in your bag.</small>
+      <small>{$t('house.noScrolls')}</small>
     {:else}
       <div class="house-list">
         {#each scrolls as { item, def } (item.instance_id)}
           <div class="house-row">
             <img src="/items/{def.icon}" alt="" />
-            <span>{def.name}</span>
+            <span>{itemDisplayName(item.item_def_id, 0, $locale)}</span>
             <button
               disabled={$housePlacementMode !== null ||
                 $houseDemolitionMode !== null ||
                 $houseDemolitionPending !== null}
-              onclick={() => place(item.instance_id)}>Place</button
+              onclick={() => place(item.instance_id)}
+              >{$t('house.place')}</button
             >
           </div>
         {/each}
@@ -50,51 +62,53 @@
 
   {#if $housePlacementMode}
     <section class="placement-status">
-      <strong>Placing {$housePlacementMode.itemName}</strong>
+      <strong>{$t('house.placing', { item: placingName })}</strong>
       <span
         class:error={$housePlacementMode.reason !== null ||
           $housePlacementMode.error !== null}
       >
         {$housePlacementMode.pending
-          ? 'Building…'
+          ? $t('house.building')
           : ($housePlacementMode.reason ??
             $housePlacementMode.error ??
-            'Click to build here')}
+            $t('house.clickToBuild'))}
       </span>
-      <small
-        >Move the pointer · R to rotate · Left-click to build · Esc to cancel</small
-      >
+      <small>{$t('house.placeHint')}</small>
       <button
         disabled={$housePlacementMode.pending}
         onclick={rotateHousePlacement}
-        >Rotate 90° · {$housePlacementMode.quarterTurns * 90}°</button
+        >{$t('house.rotate', {
+          degrees: $housePlacementMode.quarterTurns * 90,
+        })}</button
       >
-      <button onclick={stopHousePlacement}>Cancel placement</button>
+      <button onclick={stopHousePlacement}>{$t('house.cancelPlacement')}</button
+      >
     </section>
   {/if}
 
   <section>
-    <strong>Demolish a House</strong>
+    <strong>{$t('house.demolish.heading')}</strong>
     {#if $houseDemolitionMode}
       <span
         class:error={$houseDemolitionMode.targetHouseId !== null &&
           !$houseDemolitionMode.valid}>{$houseDemolitionMode.reason}</span
       >
-      <small>Point at a house · Left-click to select · Esc to cancel</small>
+      <small>{$t('house.demolish.hint')}</small>
       <button class="danger" onclick={stopHouseDemolitionSelection}
-        >Cancel selection</button
+        >{$t('house.demolish.cancelSelection')}</button
       >
     {:else}
-      <small
-        >Select your house directly in the world. Its construction scroll will
-        be returned.</small
-      >
+      <small>{$t('house.demolish.intro')}</small>
       <button
         class="danger"
         disabled={$housePlacementMode !== null ||
           $houseDemolitionPending !== null}
         onclick={startHouseDemolitionSelection}
-        >{$houseDemolitionPending ? 'Demolishing…' : 'Demolish House'}</button
+        >{$t(
+          $houseDemolitionPending
+            ? 'house.demolish.pending'
+            : 'house.demolish.start'
+        )}</button
       >
     {/if}
   </section>

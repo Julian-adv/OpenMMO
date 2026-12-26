@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store'
+import { translate } from '../i18n'
 import type { FencePlot } from '../terrain/fenceEdges'
 import type { HouseData } from '../types/housing'
 
@@ -45,7 +46,7 @@ export function openHousePlacement(
     error: null,
     target: null,
     valid: false,
-    reason: 'Point at your estate to choose a position',
+    reason: translate('house.reason.pointAtEstate'),
   })
 }
 
@@ -72,7 +73,7 @@ export function startHouseDemolitionSelection() {
   houseDemolitionMode.set({
     targetHouseId: null,
     valid: false,
-    reason: 'Point at one of your houses',
+    reason: translate('house.demolish.reason.pointAtHouse'),
   })
 }
 
