@@ -33,3 +33,9 @@ export function foliageSeason(day: number): FoliageSeason {
     leafFall: 1 - smoothstep(85, 125, day),
   }
 }
+
+/** Share of wind-blown particles that are fallen leaves: rises as leaves
+ *  turn, stays full through winter and fades as the canopy grows back. */
+export function fallenLeafShare(season: FoliageSeason): number {
+  return Math.max(season.leafTurn, season.leafFall)
+}

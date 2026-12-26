@@ -6,6 +6,7 @@
     createParticleInstancedMesh,
     createWindParticleMaterial,
     loadDandelionSeedTexture,
+    loadFallenLeafTexture,
     loadGrassLeafTexture,
     loadPetalTexture,
     PARTICLE_OPACITY_ATTR,
@@ -25,7 +26,9 @@
   const SPAWN_HEIGHT_MIN = 1.5
   const SPAWN_HEIGHT_MAX = 5.0
 
-  type ParticleType = 'dandelion' | 'grass' | 'petal'
+  const LEAF_COLORS = ['#c8401a', '#e07a1f', '#d9a441', '#a8622c', '#7d4a26']
+
+  type ParticleType = 'dandelion' | 'grass' | 'petal' | 'leaf'
 
   // ── Particle data ────────────────────────────────────────
   interface Particle {
@@ -70,20 +73,24 @@
   const dandelionPool = createPool()
   const grassLeafPool = createPool()
   const petalPool = createPool()
+  const leafPool = createPool()
 
   // ── Async texture loading ────────────────────────────────
   let dandelionTex: THREE.Texture | null = null
   let grassLeafTex: THREE.Texture | null = null
   let petalTex: THREE.Texture | null = null
+  let leafTex: THREE.Texture | null = null
 
   Promise.all([
     loadDandelionSeedTexture(),
     loadGrassLeafTexture(),
     loadPetalTexture(),
-  ]).then(([dt, gt, pt]) => {
+    loadFallenLeafTexture(),
+  ]).then(([dt, gt, pt, lt]) => {
     dandelionTex = dt
     grassLeafTex = gt
     petalTex = pt
+    leafTex = lt
   })
 
   // ── THREE.js objects ─────────────────────────────────────
@@ -91,11 +98,13 @@
   let dandelionMesh: THREE.InstancedMesh | null = null
   let grassLeafMesh: THREE.InstancedMesh | null = null
   let petalMesh: THREE.InstancedMesh | null = null
+  let leafMesh: THREE.InstancedMesh | null = null
   let initialized = false
 
   let dandelionAlive = 0
   let grassLeafAlive = 0
   let petalAlive = 0
+  let leafAlive = 0
 
   const createParticleMesh = (
     material: THREE.Material,
@@ -106,7 +115,7 @@
   /** Lazy init — material + mesh creation deferred to first spawn. */
   function init(): boolean {
     if (initialized) return true
-    if (!dandelionTex || !grassLeafTex || !petalTex) return false
+    if (!dandelionTex || !grassLeafTex || !petalTex || !leafTex) return false
 
     dandelionMesh = createParticleMesh(
       createWindParticleMaterial(dandelionTex),
@@ -123,6 +132,10 @@
       0.5,
       0.7
     )
+    leafMesh = createParticleMesh(createWindParticleMaterial(leafTex), 1, 1)
+    const tint = new THREE.Color()
+    for (let i = 0; i < MAX_PER_TYPE; i++)
+      leafMesh.setColorAt(i, tint.set(LEAF_COLORS[i % LEAF_COLORS.length]))
 
     initialized = true
     return true
@@ -205,6 +218,15 @@
           (1.0 + Math.random() * 2.5) * (Math.random() < 0.5 ? 1 : -1)
         break
       }
+      case 'leaf': {
+        p.vy = -0.05 - Math.random() * 0.15
+        p.maxAge = 4 + Math.random() * 4
+        p.baseScale = 0.24 + Math.random() * 0.14
+        p.rot = Math.random() * Math.PI * 2
+        p.rotSpeed =
+          (1.0 + Math.random() * 3.0) * (Math.random() < 0.5 ? 1 : -1)
+        break
+      }
     }
 
     p.age = 0
@@ -272,6 +294,14 @@
           p.vy = Math.max(-0.35, p.vy)
           p.x += Math.sin(windState.time * 2.0 + p.phase) * 0.35 * dt
           p.z += Math.cos(windState.time * 1.8 + p.phase * 0.9) * 0.3 * dt
+          break
+        }
+        case 'leaf': {
+          // Falls faster than a petal and swings wider
+          p.vy -= 0.25 * dt
+          p.vy = Math.max(-0.5, p.vy)
+          p.x += Math.sin(windState.time * 2.4 + p.phase) * 0.5 * dt
+          p.z += Math.cos(windState.time * 2.0 + p.phase * 0.9) * 0.4 * dt
           break
         }
       }
@@ -349,7 +379,8 @@
     deltaTime: number,
     camera: THREE.Camera | undefined,
     windState: WindState | undefined,
-    nearbyGrassCount = 0
+    nearbyGrassCount = 0,
+    leafShare = 0
   ) {
     if (!windState || !camera) return
 
@@ -357,7 +388,7 @@
       playerPosition &&
       windState.windStrength > WIND_SPAWN_THRESHOLD &&
       nearbyGrassCount >= GRASS_COUNT_THRESHOLD
-    const totalAlive = dandelionAlive + grassLeafAlive + petalAlive
+    const totalAlive = dandelionAlive + grassLeafAlive + petalAlive + leafAlive
 
     // Nothing alive and can't spawn → skip entirely
     if (!canSpawn && totalAlive === 0) {
@@ -389,7 +420,9 @@
         const px = playerPosition!.x
         const py = playerPosition!.y
         const pz = playerPosition!.z
-        if (roll < 0.3) {
+        if (Math.random() < leafShare) {
+          spawnParticle(leafPool, windState, px, py, pz, 'leaf')
+        } else if (roll < 0.3) {
           spawnParticle(dandelionPool, windState, px, py, pz, 'dandelion')
         } else if (roll < 0.65) {
           spawnParticle(grassLeafPool, windState, px, py, pz, 'grass')
@@ -405,6 +438,7 @@
     const prevDandelion = dandelionAlive
     const prevGrass = grassLeafAlive
     const prevPetal = petalAlive
+    const prevLeaf = leafAlive
     dandelionAlive = updatePool(
       dandelionPool,
       dandelionMesh!,
@@ -420,11 +454,13 @@
       'grass'
     )
     petalAlive = updatePool(petalPool, petalMesh!, dt, windState, 'petal')
+    leafAlive = updatePool(leafPool, leafMesh!, dt, windState, 'leaf')
 
     // Only touch scene graph for meshes that need GPU re-upload
     syncMeshToScene(dandelionMesh!, prevDandelion, dandelionAlive)
     syncMeshToScene(grassLeafMesh!, prevGrass, grassLeafAlive)
     syncMeshToScene(petalMesh!, prevPetal, petalAlive)
+    syncMeshToScene(leafMesh!, prevLeaf, leafAlive)
   }
 </script>
 

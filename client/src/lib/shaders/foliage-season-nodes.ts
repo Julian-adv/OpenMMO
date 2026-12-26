@@ -11,7 +11,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import { foliageSeason } from '../utils/foliageSeason'
+import { fallenLeafShare, foliageSeason } from '../utils/foliageSeason'
 import { perlin } from './snow-cover-nodes'
 
 export const grassDry = uniform(0)
@@ -19,6 +19,7 @@ const leafTurn = uniform(0)
 const leafFall = uniform(0)
 
 let shownDay = NaN
+let windLeafShare = 0
 
 export function setFoliageDay(day: number) {
   if (Math.abs(day - shownDay) < 0.01) return
@@ -27,6 +28,11 @@ export function setFoliageDay(day: number) {
   grassDry.value = s.grassDry
   leafTurn.value = s.leafTurn
   leafFall.value = s.leafFall
+  windLeafShare = fallenLeafShare(s)
+}
+
+export function getWindLeafShare(): number {
+  return windLeafShare
 }
 
 export function leavesLeft(): boolean {

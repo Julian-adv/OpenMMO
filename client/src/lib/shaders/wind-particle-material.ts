@@ -15,6 +15,9 @@ export const loadDandelionSeedTexture = () =>
 export const loadGrassLeafTexture = () =>
   loadAlphaTexture('/textures/grass-leaf.png')
 export const loadPetalTexture = () => loadAlphaTexture('/textures/petal.png')
+/** Greyscale; tinted per instance. */
+export const loadFallenLeafTexture = () =>
+  loadAlphaTexture('/textures/fallen-leaf.png')
 
 /** Instanced billboard pool with every slot scaled to zero until spawned. */
 export function createParticleInstancedMesh(
