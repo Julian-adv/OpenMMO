@@ -589,7 +589,7 @@ pub fn passability_get_floor_y_base(x: f32, z: f32, floor_level: u8) -> f32 {
 // --- Weather (doc/WEATHER_SYSTEM.md) ---
 
 thread_local! {
-    static WEATHER_SECTORS: RefCell<Vec<crate::weather::Sector>> = RefCell::new(Vec::new());
+    static WEATHER_SECTORS: RefCell<Vec<crate::weather::Sector>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Parses `weather-sectors.json` once; the per-frame exports below run
