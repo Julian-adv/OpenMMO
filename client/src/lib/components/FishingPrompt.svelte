@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n'
   import {
     myFishing,
     fishingTargeting,
@@ -61,8 +62,16 @@
   const TROPHY_MIN_TENSION = fishing_trophy_min_tension()
 
   const STANCE_BUTTONS = [
-    { stance: 'reel', label: 'REEL IN', hint: 'hold · SPACE · wheel ↓' },
-    { stance: 'giveline', label: 'GIVE LINE', hint: 'hold · S · wheel ↑' },
+    {
+      stance: 'reel',
+      label: 'fishing.reelIn',
+      hint: 'fishing.reelInHint',
+    },
+    {
+      stance: 'giveline',
+      label: 'fishing.giveLine',
+      hint: 'fishing.giveLineHint',
+    },
   ] as const
 
   let stance = $state<FightStance>('hold')
@@ -179,7 +188,7 @@
 {#if $fishingTargeting}
   <SkillTargetHint
     icon={FISHING.icon}
-    message={`Left-click water within ${max_cast_distance_m()} m. Esc to cancel.`}
+    message={$t('fishing.targetHint', { distance: max_cast_distance_m() })}
     onCancel={cancelFishingTargeting}
   />
 {/if}
@@ -189,32 +198,34 @@
     class="bite"
     onclick={() => networkManager.sendFishingRespond('hook')}
   >
-    HOOK IT — click / SPACE
+    {$t('fishing.hookPrompt')}
   </button>
 {:else if $myFishing.phase === 'fight'}
   {@const f = $myFishing.fight}
   {@const bold =
     f.trophy && f.fishState === 'running' && f.tension >= TROPHY_MIN_TENSION}
   <div class="fight-panel">
-    {#if f.trophy}<div class="trophy-label">TROPHY FISH</div>{/if}
+    {#if f.trophy}<div class="trophy-label">
+        {$t('fishing.trophyLabel')}
+      </div>{/if}
     {#if bold}
-      <div class="fish-state bold">Good tension — the trophy is tiring!</div>
+      <div class="fish-state bold">{$t('fishing.state.trophyTiring')}</div>
     {:else if f.trophy && f.fishState === 'running'}
       <div class="fish-state running">
-        Reel back to {TROPHY_MIN_TENSION}+ — a loose line can lose the hook!
+        {$t('fishing.state.trophyLoose', { tension: TROPHY_MIN_TENSION })}
       </div>
     {:else if f.fishState === 'running'}
-      <div class="fish-state running">The fish runs — watch the tension!</div>
+      <div class="fish-state running">{$t('fishing.state.running')}</div>
     {:else if f.fishState === 'resting'}
-      <div class="fish-state resting">The fish holds steady.</div>
+      <div class="fish-state resting">{$t('fishing.state.resting')}</div>
     {:else}
-      <div class="fish-state exhausted">It's exhausted — reel it in!</div>
+      <div class="fish-state exhausted">{$t('fishing.state.exhausted')}</div>
     {/if}
 
     <div
       class="tension-track"
       role="progressbar"
-      aria-label="Line tension"
+      aria-label={$t('fishing.tension')}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={f.tension}
@@ -231,11 +242,13 @@
           class="bold-mark"
           class:lit={bold}
           style={`left: ${TROPHY_MIN_TENSION}%`}
-          title="Trophy fish only tire above this line while running"
+          title={$t('fishing.tensionMarkHint')}
         ></span>
       {/if}
     </div>
-    <div class="stamina-label">Stamina: {f.stamina}%</div>
+    <div class="stamina-label">
+      {$t('fishing.stamina', { percent: f.stamina })}
+    </div>
     <div class="stance-row">
       {#each STANCE_BUTTONS as b (b.stance)}
         <button
@@ -251,7 +264,7 @@
           onpointerleave={() => release(`ptr-${b.stance}`)}
           onpointercancel={() => release(`ptr-${b.stance}`)}
         >
-          {b.label}<span class="hint">{b.hint}</span>
+          {$t(b.label)}<span class="hint">{$t(b.hint)}</span>
         </button>
       {/each}
     </div>
