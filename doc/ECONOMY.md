@@ -127,7 +127,7 @@ NPC 종류에 따라 클릭의 기본 액션을 다르게 한다. 경비병을 �
 
 ### 구현 메모
 
-- agent-client의 LLM 액션([driver/action.rs](../agent-client/src/driver/action.rs))에 흥정 액션을 추가하고, 서버에 거래 오퍼 검증(밴드 클램프, 불변식, 예산/지갑)을 둔다.
+- agent-client의 LLM 액션([driver/action/mod.rs](../agent-client/src/driver/action/mod.rs))에 흥정 액션을 추가하고, 서버에 거래 오퍼 검증(밴드 클램프, 불변식, 예산/지갑)을 둔다.
 - 거래 검증은 서버가 하므로 상인 카탈로그, 기본가, 비상인 위시리스트는 서버가 읽는 게임 데이터([data/](../data/))에 둔다. agent-client 쪽 페르소나 프롬프트에는 같은 정보를 롤플레이용으로 주입한다.
 - 아이템 기본가(`basePrice`) 추가가 선행 작업이다 — 스프레드, 가격 밴드, 가격 감정 전부 기본가에서 파생된다. [data/items.json](../data/items.json)은 [data-src/items.csv](../data-src/items.csv)에서 생성되므로, CSV에 `basePrice` 컬럼을 추가하고 재생성한다.
 - 플레이어 채팅은 신뢰할 수 없는 입력으로 취급한다. 페르소나 프롬프트에 방어 지시를 넣되, 실질 방어선은 서버 검증이다.

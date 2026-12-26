@@ -408,7 +408,7 @@ NPC가 *누구인지*는 git 추적되는 게임 데이터가 단일 진실 소�
 ## 추후 과제 (TODO)
 - **코드에 박힌 프롬프트 문자열을 외부 텍스트 파일로 분리.** 역할 템플릿(`data/templates/*.txt`)과 달리 일부 프롬프트는 Rust 소스에 하드코딩되어 있어 문구를 다듬을 때마다 재컴파일이 필요하다. 대상:
   - `src/shop_info.rs` — 자동 생성되는 "## Your Shop" / "## Your Personal Trading" 섹션의 고정 문구 (동적 값은 placeholder 치환으로)
-  - `src/driver/execute.rs`, `src/state.rs` — `[TradeFailed]`, `[DealFailed]`, `[OpenTrade]`, `[PlayerNearby]`, `[MoveFailed]` 등 합성 agent 이벤트 문구
+  - `src/driver/execute/`, `src/state/` — `[TradeFailed]`, `[DealFailed]`, `[OpenTrade]`, `[PlayerNearby]`, `[MoveFailed]` 등 합성 agent 이벤트 문구
   - `src/driver/prompt.rs` — `format_event`의 서버 이벤트 표현 문구, "What do you do?" 등 프롬프트 골격
   - 분리 위치는 기존 `data/templates/` 아래가 자연스럽다 (예: `data/templates/sections/`, `data/templates/events/`). 페르소나 튜닝이 코드 빌드 없이 텍스트 편집만으로 가능해지는 것이 목표. 단, 원격 watcher가 템플릿 변경에도 재시작하므로 핫리로드까지는 불필요.
 
