@@ -355,7 +355,7 @@ export function preloadPropSounds() {
  *  theme draws them as statues and jars), timed by the caller to the slash contact
  *  frame. `chestOpen`: lid swing on the open broadcast. `coinSpill`: the
  *  pile's pour clip starting. `coinJackpot`: the picker's jackpot coin pile.
- *  `keyDrop`: a dungeon key falling as loot. `pickaxe`: each mining swing,
+ *  `keyDrop`: a dungeon key found or falling as loot. `pickaxe`: each mining swing,
  *  `delayMs` after it starts so it lands with the point. */
 export function playPropSound(kind: PropSound, delayMs = 0, gain = 1) {
   if (gain <= 0) return
