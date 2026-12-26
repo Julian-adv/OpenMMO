@@ -9,6 +9,7 @@
     partyPanelVisible,
     canInviteToParty,
   } from '../stores/partyStore'
+  import { hintTooltip } from '../actions/hintTooltip'
   import { gameStore } from '../stores/gameStore'
   import { npcContextMenu, type NpcMenuEntry } from '../stores/npcMenuStore'
   import { followTarget, toggleFollow } from '../stores/followStore'
@@ -163,7 +164,8 @@
               <img
                 class="class-icon"
                 src={iconPath}
-                alt={member.class}
+                alt={$t(`class.${member.class}`)}
+                use:hintTooltip={$t(`class.${member.class}`)}
                 width="18"
                 height="18"
                 onerror={() => failedIcons.add(member.class)}
@@ -171,8 +173,8 @@
             {:else}
               <span
                 class="class-badge"
-                title={member.class}
-                aria-label={member.class}
+                title={$t(`class.${member.class}`)}
+                aria-label={$t(`class.${member.class}`)}
               >
                 {member.class.charAt(0).toUpperCase()}
               </span>
