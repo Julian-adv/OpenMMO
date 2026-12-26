@@ -664,6 +664,28 @@ class DungeonManager {
     return this.shaftRunPos(1, false, x, z) !== null
   }
 
+  /** Connected `[deepFloor, shallowFloor]` when `(x, y, z)` lies on a stair shaft of `floorLevel`. */
+  stairFloorSpan(
+    floorLevel: number,
+    x: number,
+    y: number,
+    z: number
+  ): [number, number] | null {
+    if (!this.id || floorLevel > 0) return null
+    if (floorLevel === 0) {
+      const rampY = this.entranceRampHeightAt(x, z)
+      return rampY !== null && Math.abs(y - rampY) < 0.5 ? [-1, 0] : null
+    }
+    const depth = -floorLevel
+    if (this.shaftRunPos(depth, false, x, z) !== null) {
+      return [-depth, 1 - depth]
+    }
+    if (this.shaftRunPos(depth, true, x, z) !== null) {
+      return [-(depth + 1), -depth]
+    }
+    return null
+  }
+
   /**
    * A click on a descending stair-shaft's side wall, snapped onto the ramp.
    * The wall hides most of the stairs from the iso camera, so a hit just

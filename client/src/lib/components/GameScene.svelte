@@ -546,8 +546,6 @@
     if (riverRocksGroup) riverRocksGroup.visible = !underground
     const shoreSprayGroup = shoreSprayRef?.getGroup?.()
     if (shoreSprayGroup) shoreSprayGroup.visible = !underground
-    const footprintsGroup = footprintsRef?.getGroup?.()
-    if (footprintsGroup) footprintsGroup.visible = !underground
     if (underground) {
       // Housing detection is skipped underground.
       playerInsideHouseId.set(null)
