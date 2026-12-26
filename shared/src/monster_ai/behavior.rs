@@ -589,13 +589,7 @@ impl MonsterBrain {
         let stop_range = self.chase_stop_range_with_closing(closing_speed);
         let wait_for_head_on = closing_speed > HEAD_ON_CLOSING_MIN_MPS
             && stop_range.is_some_and(|r| self.position.dist_xz_sq(&target_pos) <= r * r)
-            && !path_provider.attack_line_blocked(
-                self.position.x,
-                self.position.z,
-                target_pos.x,
-                target_pos.z,
-                self.path_floor,
-            );
+            && !self.attack_line_blocked_to(&target_pos, path_provider);
         if wait_for_head_on {
             self.set_facing(self.position.bearing_xz_to(&target_pos));
             self.clear_chase_backoff();
@@ -866,12 +860,17 @@ impl MonsterBrain {
         true
     }
 
-    /// Rule 1 of doc/MONSTER_SEPARATION.md: path to a free standing cell near
-    /// the target, nearest to the target first, trying the next-best cell when
-    /// one is unreachable — the nearest may sit outside a corridor. Keeps the
-    /// previous goal cell while it stays valid and reachable so re-slotting
-    /// doesn't oscillate. False = no reachable free cell (waypoints left
-    /// empty; caller falls back to the raw target position).
+    fn attack_line_blocked_to(&self, to: &crate::Position, paths: &dyn PathProvider) -> bool {
+        paths.attack_line_blocked(
+            self.position.x,
+            self.position.z,
+            to.x,
+            to.z,
+            self.path_floor,
+        )
+    }
+
+    /// Keep a reachable attack slot or try the next free cell.
     fn path_to_chase_slot(
         &mut self,
         target_pos: &crate::Position,
@@ -879,7 +878,10 @@ impl MonsterBrain {
         path_provider: &dyn PathProvider,
     ) -> bool {
         let max_d = self.attack_range - CHASE_CELL_RANGE_MARGIN;
-        if max_d <= 0.0 {
+        // Route around ground obstacles once before choosing an attack slot.
+        if max_d <= 0.0
+            || (self.path_floor == 0 && self.attack_line_blocked_to(target_pos, path_provider))
+        {
             self.chase_goal_cell = None;
             return false;
         }

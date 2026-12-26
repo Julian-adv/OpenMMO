@@ -171,3 +171,91 @@ async fn holds_keep_their_failures_through_edits_elsewhere() {
         assert_eq!(brains.entries[id].brain.state(), AiState::Hold);
     }
 }
+
+fn fence_line(game: &GameState, half_length: i32) {
+    use onlinerpg_shared::fence::{self, Fence, FenceAxis, FenceEdge};
+
+    let fences: Vec<_> = (-half_length..half_length)
+        .map(|z| Fence {
+            edge: FenceEdge {
+                x: 0,
+                z,
+                axis: FenceAxis::Z,
+            },
+            y: 5.0,
+            owner_id: 1,
+        })
+        .collect();
+    fence::sync_passability(&mut game.passability_write(), "fences", &fences);
+}
+
+#[tokio::test]
+async fn wildlife_chases_around_a_fence_without_searching_each_attack_slot() {
+    use onlinerpg_shared::pathfinding::{attack_line_blocked, DEFAULT_MAX_NODES};
+
+    let at = |x, z| Position { x, y: 5.0, z };
+    'species: for kind in ["wolf", "bear"] {
+        let game = make_flat_world_game_state(kind);
+        let prey = make_player("prey", -5.5, -0.5);
+        let target = prey.id;
+        game.add_player(prey).await;
+        let mut before = at(6.5, 0.5);
+        let monster = game
+            .spawn_monster(
+                kind.into(),
+                before,
+                0.0,
+                0,
+                crate::types::MonsterLifecycle::Wildlife { cell: (0, 0) },
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        game.insert_brain(&monster.id, true).await;
+        game.brain_hit(&monster.id, &target, false, 0).await;
+
+        fence_line(&game, 64);
+        let mut searches = 0;
+        for z in [None, Some(4.5), Some(-0.5), Some(4.5)] {
+            if let Some(z) = z {
+                game.teleport_player(&target, at(-5.5, z), 0.0, 0).await;
+            }
+            game.tick_monster_ai_by(200.0).await;
+            let brains = game.monster_brains.lock().await;
+            if z.is_none() {
+                assert_eq!(brains.stats.pathfinds, 1, "{kind}");
+                assert_eq!(brains.stats.expanded_nodes, DEFAULT_MAX_NODES);
+            } else {
+                assert!(brains.stats.pathfinds - searches <= 1, "{kind}");
+            }
+            searches = brains.stats.pathfinds;
+            let brain = &brains.entries[&monster.id].brain;
+            assert_ne!(brain.state(), AiState::Attack, "{kind}");
+            before = brain.position;
+            assert!(before.x > 0.0);
+        }
+
+        fence_line(&game, 3);
+        for _ in 0..50 {
+            game.tick_monster_ai_by(200.0).await;
+            let brains = game.monster_brains.lock().await;
+            let brain = &brains.entries[&monster.id].brain;
+            let after = brain.position;
+            assert!(!attack_line_blocked(
+                &game.passability_read(),
+                before.x,
+                before.z,
+                after.x,
+                after.z,
+                0
+            ));
+            if brain.state() == AiState::Attack {
+                assert!(after.x < 0.0, "{kind}");
+                continue 'species;
+            }
+            before = after;
+        }
+        panic!("{kind} did not attack after the fence was shortened");
+    }
+}
