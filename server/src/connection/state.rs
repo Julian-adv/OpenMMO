@@ -183,7 +183,6 @@ impl ConnectionState {
         }
     }
 
-    /// Merchant and Guard are reserved for operator-run NPCs.
     pub(super) fn require_selectable_class(
         &self,
         class: &CharacterClass,
@@ -194,7 +193,7 @@ impl ConnectionState {
         warn!(
             ip = %self.client_ip, account = self.account_name.as_deref(),
             class = class.as_str(),
-            "Character rejected: class is operator-only"
+            "Character rejected: class is not player-selectable"
         );
         Err(vec![ServerMessage::CharacterError {
             message: format!("The {} class is not available", class.as_str()),

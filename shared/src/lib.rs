@@ -796,29 +796,9 @@ mod tests {
         }
     }
 
-    const ALL_CLASSES: &[CharacterClass] = &[
-        CharacterClass::Knight,
-        CharacterClass::Barbarian,
-        CharacterClass::Caveman,
-        CharacterClass::Valkyrie,
-        CharacterClass::Ranger,
-        CharacterClass::Samurai,
-        CharacterClass::Monk,
-        CharacterClass::Priest,
-        CharacterClass::Archaeologist,
-        CharacterClass::Healer,
-        CharacterClass::Rogue,
-        CharacterClass::Wizard,
-        CharacterClass::Tourist,
-        CharacterClass::Bard,
-        CharacterClass::Merchant,
-        CharacterClass::Guard,
-        CharacterClass::Maid,
-    ];
-
     #[test]
     fn character_class_str_roundtrip() {
-        for class in ALL_CLASSES {
+        for class in &CharacterClass::ALL {
             let s = class.as_str();
             let back: CharacterClass = s.parse().expect("parse should accept as_str output");
             assert_eq!(&back, class, "roundtrip failed for {s}");
@@ -833,24 +813,30 @@ mod tests {
     }
 
     #[test]
-    fn only_operator_classes_are_unselectable() {
-        for class in ALL_CLASSES {
-            let expected = !matches!(
-                class,
-                CharacterClass::Merchant | CharacterClass::Guard | CharacterClass::Maid
-            );
-            assert_eq!(
-                class.is_player_selectable(),
-                expected,
-                "{} selectability",
-                class.as_str()
-            );
-        }
+    fn only_playable_eight_classes_are_selectable() {
+        let selectable: Vec<_> = CharacterClass::ALL
+            .iter()
+            .filter(|c| c.is_player_selectable())
+            .map(CharacterClass::as_str)
+            .collect();
+        assert_eq!(
+            selectable,
+            [
+                "knight",
+                "barbarian",
+                "caveman",
+                "valkyrie",
+                "ranger",
+                "priest",
+                "rogue",
+                "bard",
+            ]
+        );
     }
 
     #[test]
     fn character_class_hit_die_is_valid_polyhedron() {
-        for class in ALL_CLASSES {
+        for class in &CharacterClass::ALL {
             let d = class.hit_die();
             assert!(
                 matches!(d, 4 | 6 | 8 | 10 | 12 | 20),
@@ -865,7 +851,7 @@ mod tests {
     fn stat_adjustments_sum_to_zero() {
         // Balanced classes: the six adjustments must net to zero so no class
         // gains or loses total stat points before the 72-rebalance step.
-        for class in ALL_CLASSES {
+        for class in &CharacterClass::ALL {
             for gender in [Gender::Male, Gender::Female] {
                 let adj = class.stat_adjustments(gender);
                 let sum: i32 = adj.iter().map(|v| *v as i32).sum();
@@ -886,7 +872,7 @@ mod tests {
             CharacterClass::Barbarian,
             CharacterClass::Caveman,
         ];
-        for class in ALL_CLASSES {
+        for class in &CharacterClass::ALL {
             let male = class.stat_adjustments(Gender::Male);
             let female = class.stat_adjustments(Gender::Female);
             if gendered.contains(class) {

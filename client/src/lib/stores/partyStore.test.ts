@@ -77,7 +77,7 @@ describe('applyPartyVitals', () => {
 })
 
 describe('classIconPath', () => {
-  it('maps the eight web-creatable classes to their icons', () => {
+  it('maps the eight playable classes to their icons', () => {
     for (const cls of [
       'knight',
       'barbarian',
@@ -92,7 +92,7 @@ describe('classIconPath', () => {
     }
   })
 
-  it('returns null for agent-only classes so the panel falls back', () => {
+  it('returns null for non-playable classes so the panel falls back', () => {
     for (const cls of ['samurai', 'wizard', 'tourist', 'merchant', 'guard']) {
       expect(classIconPath(cls)).toBeNull()
     }

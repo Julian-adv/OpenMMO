@@ -543,6 +543,26 @@ pub enum CharacterClass {
 }
 
 impl CharacterClass {
+    pub const ALL: [Self; 17] = [
+        Self::Knight,
+        Self::Barbarian,
+        Self::Caveman,
+        Self::Valkyrie,
+        Self::Ranger,
+        Self::Samurai,
+        Self::Monk,
+        Self::Priest,
+        Self::Archaeologist,
+        Self::Healer,
+        Self::Rogue,
+        Self::Wizard,
+        Self::Tourist,
+        Self::Bard,
+        Self::Merchant,
+        Self::Guard,
+        Self::Maid,
+    ];
+
     pub fn as_str(&self) -> &'static str {
         match self {
             CharacterClass::Knight => "knight",
@@ -565,11 +585,17 @@ impl CharacterClass {
         }
     }
 
-    /// Exclude operator NPC classes from player creation.
     pub fn is_player_selectable(&self) -> bool {
-        !matches!(
+        matches!(
             self,
-            CharacterClass::Merchant | CharacterClass::Guard | CharacterClass::Maid
+            CharacterClass::Knight
+                | CharacterClass::Barbarian
+                | CharacterClass::Caveman
+                | CharacterClass::Valkyrie
+                | CharacterClass::Ranger
+                | CharacterClass::Priest
+                | CharacterClass::Rogue
+                | CharacterClass::Bard
         )
     }
 

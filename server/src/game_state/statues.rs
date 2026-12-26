@@ -59,7 +59,7 @@ impl Statue {
 
 /// Looks of the excavators nobody remembers, one per class in turn.
 static NAMELESS: std::sync::LazyLock<Vec<Player>> = std::sync::LazyLock::new(|| {
-    ["knight", "ranger", "barbarian", "samurai"]
+    ["knight", "ranger", "barbarian", "rogue"]
         .into_iter()
         .enumerate()
         .filter_map(|(i, class)| {
@@ -306,8 +306,9 @@ mod tests {
 
     #[test]
     fn nameless_statues_wear_leather() {
-        assert!(!NAMELESS.is_empty());
+        assert_eq!(NAMELESS.len(), 4);
         for look in NAMELESS.iter() {
+            assert!(look.class.is_player_selectable());
             assert_eq!(look.gear.armor.chest.as_deref(), Some("leather_armor"));
         }
     }

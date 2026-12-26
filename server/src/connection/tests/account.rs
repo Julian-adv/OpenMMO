@@ -161,22 +161,17 @@ fn dev_login_requires_the_npc_token() {
 }
 
 #[test]
-fn operator_only_classes_are_refused_for_players() {
+fn non_playable_classes_are_refused_for_players() {
     let mut state = ConnectionState::new(Ipv4Addr::LOCALHOST.into());
-    assert!(state
-        .require_selectable_class(&CharacterClass::Merchant)
-        .is_err());
-    assert!(state
-        .require_selectable_class(&CharacterClass::Guard)
-        .is_err());
-    assert!(state
-        .require_selectable_class(&CharacterClass::Maid)
-        .is_err());
-    assert!(state
-        .require_selectable_class(&CharacterClass::Ranger)
-        .is_ok());
+    for class in CharacterClass::ALL {
+        assert_eq!(
+            state.require_selectable_class(&class).is_ok(),
+            class.is_player_selectable(),
+            "{}",
+            class.as_str()
+        );
+    }
 
-    // Operator NPCs are exactly who those classes exist for.
     state.is_official_npc = true;
     assert!(state
         .require_selectable_class(&CharacterClass::Merchant)

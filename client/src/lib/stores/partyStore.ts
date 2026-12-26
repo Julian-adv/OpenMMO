@@ -125,8 +125,6 @@ export function canInviteToParty(
 
 export const partyHotkeyActive = panelHotkeyActive('KeyP')
 
-/** Classes with an icon in /icons/party/; others (agent-created classes,
- *  e.g. samurai) fall back to a letter badge. */
 const CLASS_ICONS: Partial<Record<CharacterClass, string>> = {
   knight: '/icons/party/class-knight.svg',
   barbarian: '/icons/party/class-barbarian.svg',

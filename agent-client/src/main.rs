@@ -509,12 +509,16 @@ token_cache = "/tmp/creds.json"
     }
 
     #[test]
-    fn google_mode_rejects_operator_only_classes() {
-        for class in ["merchant", "guard"] {
+    fn google_mode_rejects_unselectable_classes() {
+        for class in onlinerpg_shared::CharacterClass::ALL
+            .into_iter()
+            .filter(|c| !c.is_player_selectable())
+        {
+            let name = class.as_str();
             let config = parse(&format!(
-                "{GOOGLE_BASE}\n[[npcs]]\ncharacter_name = \"A\"\ncharacter_class = \"{class}\"\n"
+                "{GOOGLE_BASE}\n[[npcs]]\ncharacter_name = \"A\"\ncharacter_class = \"{name}\"\n"
             ));
-            assert!(check_google_mode_config(&config.npcs).is_err(), "{class}");
+            assert!(check_google_mode_config(&config.npcs).is_err(), "{name}");
         }
     }
 

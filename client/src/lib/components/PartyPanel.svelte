@@ -151,7 +151,9 @@
         <div class="empty">{$t('party.empty')}</div>
       {:else}
         {#each roster.members as member (member.id)}
-          {@const iconPath = classIconPath(member.class)}
+          {@const memberClass = member.class}
+          {@const iconPath = classIconPath(memberClass)}
+          {@const classLabel = $t(`class.${memberClass}`)}
           <div
             class="member"
             class:dead={member.hp === 0}
@@ -160,23 +162,23 @@
             onmouseenter={() => hoveredPartyMemberId.set(member.id)}
             onmouseleave={() => hoveredPartyMemberId.set(null)}
           >
-            {#if iconPath && !failedIcons.has(member.class)}
+            {#if iconPath && !failedIcons.has(memberClass)}
               <img
                 class="class-icon"
                 src={iconPath}
-                alt={$t(`class.${member.class}`)}
-                use:hintTooltip={$t(`class.${member.class}`)}
+                alt={classLabel}
+                use:hintTooltip={classLabel}
                 width="18"
                 height="18"
-                onerror={() => failedIcons.add(member.class)}
+                onerror={() => failedIcons.add(memberClass)}
               />
             {:else}
               <span
                 class="class-badge"
-                title={$t(`class.${member.class}`)}
-                aria-label={$t(`class.${member.class}`)}
+                use:hintTooltip={classLabel}
+                aria-label={classLabel}
               >
-                {member.class.charAt(0).toUpperCase()}
+                {memberClass.charAt(0).toUpperCase()}
               </span>
             {/if}
             <div class="member-body">
