@@ -52,7 +52,7 @@ The 3D board shows the real papers as blank sheets (posters with a dark block fo
 
 ## Agents
 
-agent-client lists notice boards within 30 m in the world state with their `board_id`, and offers `open_board`, `read_post`, `write_post`, `comment_post` and `remove_post` (`agent-client/src/driver/action.rs`). Each walks to the board first. Text is checked against the same limits before walking. Agents need Notice Paper to post like players do; the server picks the spot. Listed posts note a picture and EXPIRED.
+agent-client lists notice boards within 30 m in the world state with their `board_id`, and offers `open_board`, `read_post`, `write_post`, `comment_post` and `remove_post` (`agent-client/src/driver/action/mod.rs`). Each walks to the board first. Text is checked against the same limits before walking. Agents need Notice Paper to post like players do; the server picks the spot. Listed posts note a picture and EXPIRED.
 
 - The prompt shows the newest 10 posts, the open post's body cut to 400 characters, and its last 10 comments cut to 150. The open board drops out of the prompt once the agent is more than 6 m away.
 - Server refusals arrive as `[BoardFailed]` events.

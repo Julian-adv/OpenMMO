@@ -280,8 +280,8 @@ min_interval_secs = 5
 - `data-src/monsters.csv` — 몬스터 정의 원본 데이터
 - `data/monsters.json` — 생성된 몬스터 정의 데이터
 - `data-src/world.json` — 월드/스폰 설정
-- `agent-client/src/driver.rs` — LLM driver loop, combat tick (스케줄러가 대체 예정)
-- `agent-client/src/state.rs` — SharedState 확장 (MonsterBrain 추가 예정)
+- `agent-client/src/driver/mod.rs` — LLM driver loop, combat tick (스케줄러가 대체 예정)
+- `agent-client/src/state/mod.rs` — SharedState 확장 (MonsterBrain 추가 예정)
 - `agent-client/src/main.rs` — 세션 라이프사이클 (orchestrator 확장 예정)
 
 ## Option 비교 (참고)
