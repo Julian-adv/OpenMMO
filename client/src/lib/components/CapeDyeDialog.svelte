@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n'
   import { inventoryStore } from '../stores/inventoryStore'
   import { capeDyePreview } from '../stores/capeDyeStore'
   import { capeColorOf } from '../data/itemDefs'
@@ -51,12 +52,12 @@
 <div
   class="dye-dialog"
   role="dialog"
-  aria-label="Dye cape"
+  aria-label={$t('cape.dye.title')}
   tabindex="-1"
   onkeydown={onKeydown}
 >
-  <h2>Dye your cape</h2>
-  <p>Pick a colour — your cape wears it until you cancel.</p>
+  <h2>{$t('cape.dye.title')}</h2>
+  <p>{$t('cape.dye.intro')}</p>
 
   <div class="swatches">
     {#each SWATCHES as swatch (swatch)}
@@ -71,7 +72,7 @@
   </div>
 
   <label class="custom">
-    <span>Or mix your own</span>
+    <span>{$t('cape.dye.custom')}</span>
     <input
       type="color"
       value={chosen}
@@ -80,8 +81,10 @@
   </label>
 
   <div class="dye-actions">
-    <button class="primary" onclick={() => onConfirm(chosen)}>Dye</button>
-    <button class="secondary" onclick={onCancel}>Cancel</button>
+    <button class="primary" onclick={() => onConfirm(chosen)}
+      >{$t('cape.dye.confirm')}</button
+    >
+    <button class="secondary" onclick={onCancel}>{$t('common.cancel')}</button>
   </div>
 </div>
 

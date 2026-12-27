@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, translate } from '../i18n'
   import { capeTexturePreview } from '../stores/capeTextureStore'
   import { mountOverlay } from '../stores/overlayStack'
   import { PRINT_ASPECT } from '../effects/cape-rig'
@@ -12,13 +13,7 @@
     confirmLabel?: string
   }
 
-  let {
-    onConfirm,
-    onCancel,
-    title = 'Print your cape',
-    intro = 'Pick a picture. Transparent parts keep the colour your cape is dyed, so a crest on a clear background sits on the cloth as it is.',
-    confirmLabel = 'Print',
-  }: Props = $props()
+  let { onConfirm, onCancel, title, intro, confirmLabel }: Props = $props()
 
   /** What the server accepts; the picture is fitted to this before upload so
    *  the round trip never carries a camera-sized file. */
@@ -87,7 +82,7 @@
       const blob = await toCapePng(file)
       chosen = { blob, url: URL.createObjectURL(blob) }
     } catch {
-      error = 'That file could not be read as a picture.'
+      error = translate('cape.print.unreadable')
     }
   }
 
@@ -99,14 +94,19 @@
     const result = await uploadCapeTexture(chosen.blob)
     busy = false
     if ('hash' in result) onConfirm(result.hash)
-    else if (result.refused === null) error = 'The upload could not be sent.'
-    else error = result.refused || 'The upload was refused.'
+    else if (result.refused === null) error = translate('cape.print.sendFailed')
+    else error = result.refused || translate('cape.print.refused')
   }
 </script>
 
-<div class="print-dialog" role="dialog" aria-label={title} tabindex="-1">
-  <h2>{title}</h2>
-  <p>{intro}</p>
+<div
+  class="print-dialog"
+  role="dialog"
+  aria-label={title ?? $t('cape.print.title')}
+  tabindex="-1"
+>
+  <h2>{title ?? $t('cape.print.title')}</h2>
+  <p>{intro ?? $t('cape.print.intro')}</p>
 
   <input
     bind:this={fileInput}
@@ -117,11 +117,11 @@
   />
 
   <button class="picker" onclick={() => fileInput?.click()}>
-    {chosen ? 'Choose another picture' : 'Choose a picture'}
+    {$t(chosen ? 'cape.print.chooseAnother' : 'cape.print.choose')}
   </button>
 
   {#if chosen}
-    <img class="preview" src={chosen.url} alt="Chosen print" />
+    <img class="preview" src={chosen.url} alt={$t('cape.print.preview')} />
   {/if}
 
   {#if error}
@@ -130,9 +130,11 @@
 
   <div class="print-actions">
     <button class="primary" disabled={!chosen || busy} onclick={upload}>
-      {busy ? 'Printing…' : confirmLabel}
+      {busy
+        ? $t('cape.print.busy')
+        : (confirmLabel ?? $t('cape.print.confirm'))}
     </button>
-    <button class="secondary" onclick={onCancel}>Cancel</button>
+    <button class="secondary" onclick={onCancel}>{$t('common.cancel')}</button>
   </div>
 </div>
 
