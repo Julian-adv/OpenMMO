@@ -199,6 +199,13 @@
       worldModelBox = new THREE.Box3().setFromObject(scene)
       return () => disposeObjectTree(scene)
     }
+  })
+
+  // Apart from the bundle, so it never reads `data`: the manager replaces the
+  // item on pickup, and a reload there left the old model stuck in the hand.
+  const isBundle = $derived(data.itemDefId === GROUND_BUNDLE_ID)
+  $effect(() => {
+    if (isBundle) return
     const worldModel = def?.worldModel
     if (!worldModel) {
       worldModelScene = undefined
