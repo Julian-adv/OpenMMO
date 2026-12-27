@@ -123,6 +123,7 @@ export interface HistorySample extends Sample {
   ip_count: number | null
   peak_accounts: number
   peak_timestamp: number
+  peak_ip_count?: number | null
   sample_count: number
 }
 
@@ -235,6 +236,10 @@ function hasValidCounts(sample: Sample, integer: boolean) {
     Math.abs(connectionKinds.reduce((total, { key }) => total + sample[key], 0) - sample.accounts) <= Math.max(1, sample.accounts) * 1e-9
 }
 
+function isValidIpCount(ips: number, accounts: number) {
+  return Number.isSafeInteger(ips) && ips >= 0 && ips <= accounts
+}
+
 function isSample(value: unknown): value is Sample {
   if (!value || typeof value !== 'object') return false
   const sample = value as Sample
@@ -250,12 +255,13 @@ export function parseHistory(value: unknown, hours: Hours): ConcurrentHistory {
   if (!Number.isSafeInteger(data.from) || !Number.isSafeInteger(data.until) ||
     data.until - data.from !== hours * 3600 || data.sample_interval_seconds !== interval ||
     !isSample(data.current) || data.current.timestamp !== data.until ||
-    !Number.isSafeInteger(data.current.ip_count) || data.current.ip_count < 0 || data.current.ip_count > data.current.accounts ||
+    !isValidIpCount(data.current.ip_count, data.current.accounts) ||
     !Array.isArray(data.samples) || data.samples.length > maxPoints ||
     !data.samples.every((sample, index) => sample && Number.isSafeInteger(sample.timestamp) &&
       Number.isFinite(sample.accounts) && sample.accounts >= 0 && hasValidCounts(sample, false) &&
       (sample.ip_count === null || Number.isFinite(sample.ip_count) && sample.ip_count >= 0) &&
       Number.isSafeInteger(sample.peak_accounts) && sample.peak_accounts >= sample.accounts &&
+      (sample.peak_ip_count == null || isValidIpCount(sample.peak_ip_count, sample.peak_accounts)) &&
       Number.isSafeInteger(sample.peak_timestamp) && sample.peak_timestamp >= Math.max(data.from, Math.floor(sample.timestamp / interval) * interval) &&
       sample.peak_timestamp < (Math.floor(sample.timestamp / interval) + 1) * interval && sample.peak_timestamp <= data.until &&
       Number.isSafeInteger(sample.sample_count) && sample.sample_count > 0 && sample.sample_count <= (interval === 60 ? 1 : interval) &&
@@ -267,7 +273,7 @@ export function parseHistory(value: unknown, hours: Hours): ConcurrentHistory {
 }
 
 export function summarize(samples: HistorySample[]) {
-  if (samples.length === 0) return { peak: null, average: null, peakAt: null, sampleCount: 0 }
+  if (samples.length === 0) return { peak: null, average: null, peakAt: null, peakIpCount: null, sampleCount: 0 }
   let peak = samples[0]
   let total = 0
   let sampleCount = 0
@@ -276,7 +282,7 @@ export function summarize(samples: HistorySample[]) {
     total += sample.accounts * sample.sample_count
     sampleCount += sample.sample_count
   }
-  return { peak: peak.peak_accounts, average: total / sampleCount, peakAt: peak.peak_timestamp, sampleCount }
+  return { peak: peak.peak_accounts, average: total / sampleCount, peakAt: peak.peak_timestamp, peakIpCount: peak.peak_ip_count ?? null, sampleCount }
 }
 
 export function clientKindParts(kinds: ConnectionCounts) {

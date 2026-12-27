@@ -120,12 +120,15 @@ describe('concurrent account history', () => {
     { timestamp: 60, accounts: 0 },
     { timestamp: 120, accounts: 4 },
     { timestamp: 300, accounts: 2 },
-  ].map((sample) => ({ ...sample, ...webCount(sample.accounts), peak_accounts: sample.accounts, peak_timestamp: sample.timestamp, sample_count: 1 }))
+  ].map(({ timestamp, accounts }) => {
+    const counts = webCount(accounts)
+    return { timestamp, ...counts, peak_accounts: accounts, peak_ip_count: counts.ip_count, peak_timestamp: timestamp, sample_count: 1 }
+  })
 
   it('keeps a measured zero distinct from missing data', () => {
-    expect(summarize([])).toEqual({ peak: null, average: null, peakAt: null, sampleCount: 0 })
-    expect(summarize([samples[0]])).toEqual({ peak: 0, average: 0, peakAt: 60, sampleCount: 1 })
-    expect(summarize(samples)).toEqual({ peak: 4, average: 2, peakAt: 120, sampleCount: 3 })
+    expect(summarize([])).toEqual({ peak: null, average: null, peakAt: null, peakIpCount: null, sampleCount: 0 })
+    expect(summarize([samples[0]])).toEqual({ peak: 0, average: 0, peakAt: 60, peakIpCount: 0, sampleCount: 1 })
+    expect(summarize(samples)).toEqual({ peak: 4, average: 2, peakAt: 120, peakIpCount: 1, sampleCount: 3 })
     expect(splitSegments(samples, 60)).toEqual([samples.slice(0, 2), [samples[2]]])
   })
 
@@ -134,7 +137,7 @@ describe('concurrent account history', () => {
       { timestamp: 599, accounts: 4, peak_accounts: 6, peak_timestamp: 599, sample_count: 3 },
       { timestamp: 1200, accounts: 3, peak_accounts: 3, peak_timestamp: 1200, sample_count: 1 },
     ].map((sample) => ({ ...sample, ...webCount(sample.accounts) }))
-    expect(summarize(aggregated)).toEqual({ peak: 6, average: 3.75, peakAt: 599, sampleCount: 4 })
+    expect(summarize(aggregated)).toEqual({ peak: 6, average: 3.75, peakAt: 599, peakIpCount: null, sampleCount: 4 })
     expect(splitSegments(aggregated, 600)).toEqual([[aggregated[0]], [aggregated[1]]])
   })
 
@@ -148,25 +151,25 @@ describe('concurrent account history', () => {
   it('keeps a shutdown zero and restart in the same minute, with a separate earlier peak', () => {
     const observed = [
       { timestamp: 3620, ...webCount(0), peak_accounts: 0, peak_timestamp: 3620, sample_count: 1 },
-      { timestamp: 3630, ...webCount(3), peak_accounts: 42, peak_timestamp: 3605, sample_count: 1 },
+      { timestamp: 3630, ...webCount(3), peak_accounts: 42, peak_ip_count: 31, peak_timestamp: 3605, sample_count: 1 },
       { timestamp: 3665, ...webCount(8), peak_accounts: 8, peak_timestamp: 3665, sample_count: 1 },
     ]
     const data = { from: 0, until: 86400, sample_interval_seconds: 60,
       current: { timestamp: 86400, ...webCount(0) }, samples: observed }
     expect(parseHistory(data, 24).samples.map((sample) => sample.accounts)).toEqual([0, 3, 8])
     expect(splitSegments(observed, 60)).toEqual([observed])
-    expect(summarize(observed)).toEqual({ peak: 42, average: 11 / 3, peakAt: 3605, sampleCount: 3 })
+    expect(summarize(observed)).toEqual({ peak: 42, average: 11 / 3, peakAt: 3605, peakIpCount: 31, sampleCount: 3 })
     for (const invalid of [{ peak_timestamp: 3599 }, { peak_timestamp: 3660 }, { sample_count: 2 }]) {
       expect(() => parseHistory({ ...data, samples: [{ ...observed[1], ...invalid }] }, 24)).toThrow()
     }
   })
 
   it.each(periods.filter(({ hours }) => hours > 24))('keeps the $label graph average distinct from its peak', ({ hours, interval }) => {
-    const sample = { timestamp: 0, ...webCount(11 / 3), peak_accounts: 42, peak_timestamp: 5, sample_count: 3 }
+    const sample = { timestamp: 0, ...webCount(11 / 3), peak_accounts: 42, peak_ip_count: 33, peak_timestamp: 5, sample_count: 3 }
     const data = { from: 0, until: hours * 3600, sample_interval_seconds: interval,
       current: { timestamp: hours * 3600, ...webCount(0) }, samples: [sample] }
     expect(parseHistory(data, hours).samples[0].accounts).toBe(11 / 3)
-    expect(summarize(data.samples)).toEqual({ peak: 42, average: 11 / 3, peakAt: 5, sampleCount: 3 })
+    expect(summarize(data.samples)).toEqual({ peak: 42, average: 11 / 3, peakAt: 5, peakIpCount: 33, sampleCount: 3 })
   })
 
   it('validates fractional averages and rejects invalid aggregate statistics', () => {
@@ -174,7 +177,7 @@ describe('concurrent account history', () => {
     const data = { from: 0, until: 168 * 3600, sample_interval_seconds: 3600,
       current: { timestamp: 168 * 3600, ...webCount(2) }, samples: [sample] }
     expect(parseHistory(data, 168)).toEqual(data)
-    for (const invalid of [{ accounts: NaN }, { peak_accounts: 1 }, { peak_timestamp: 3600 }, { sample_count: 0 }, { sample_count: 3601 }]) {
+    for (const invalid of [{ accounts: NaN }, { peak_accounts: 1 }, { peak_ip_count: -1 }, { peak_ip_count: 1.5 }, { peak_ip_count: 4 }, { peak_timestamp: 3600 }, { sample_count: 0 }, { sample_count: 3601 }]) {
       expect(() => parseHistory({ ...data, samples: [{ ...sample, ...invalid }] }, 168)).toThrow()
     }
   })
@@ -229,7 +232,7 @@ describe('concurrent account history', () => {
     const data = { from: 0, until: 168 * 3600, sample_interval_seconds: 3600,
       current: { timestamp: 168 * 3600, ...webCount(0) }, samples: [sample] }
     expect(parseHistory(data, 168)).toEqual(data)
-    expect(summarize(data.samples)).toEqual({ peak: 8, peakAt: 60, average: 6, sampleCount: 3 })
+    expect(summarize(data.samples)).toEqual({ peak: 8, peakAt: 60, peakIpCount: null, average: 6, sampleCount: 3 })
     expect(connectionParts(sample).reduce((total, part) => total + part.percent, 0)).toBeCloseTo(100)
   })
 })

@@ -81,7 +81,7 @@ DB에 복제하거나 원장에 쓰지 않는다. 대시보드는 매시간 또�
 
 ## 수집과 저장
 
-게임 서버가 REST API를 연 뒤 즉시 한 번, 이후 60초마다 접속 수를 읽어 기존 계정 SQLite DB의 `concurrent_account_samples`에 저장합니다. 동시 접속 API 요청 시의 관측값도 저장합니다. 기본 키는 관측 시각을 분 단위로 내린 Unix 초입니다. 같은 분에 여러 번 관측하면 마지막 관측값과 그때의 유형별 인원을 보관하며 `observed_at`에 실제 관측 초를 저장합니다. 늦게 완료된 과거 관측은 최신 값을 덮어쓰지 않습니다. `peak_accounts`와 `peak_timestamp`에는 같은 분의 최고 합계와 최초 관측 초를 별도 보존합니다.
+게임 서버가 REST API를 연 뒤 즉시 한 번, 이후 60초마다 접속 수를 읽어 기존 계정 SQLite DB의 `concurrent_account_samples`에 저장합니다. 동시 접속 API 요청 시의 관측값도 저장합니다. 기본 키는 관측 시각을 분 단위로 내린 Unix 초입니다. 같은 분에 여러 번 관측하면 마지막 관측값과 그때의 유형별 인원을 보관하며 `observed_at`에 실제 관측 초를 저장합니다. 늦게 완료된 과거 관측은 최신 값을 덮어쓰지 않습니다. 같은 분의 최고 접속 계정 수(`peak_accounts`), 이를 처음 관측한 시각(`peak_timestamp`), 당시 고유 IP 수(`peak_ip_count`)도 저장합니다.
 
 정상 종료 시 연결을 모두 정리한 뒤 `concurrent_account_shutdowns`에 종료 시각을 별도로 기록합니다. 조회 시 해당 시각의 0명 관측으로 합칩니다. 같은 분 안에 서버가 재시작되고 접속자가 다시 들어와도 종료의 0명 기록은 남습니다. 종료와 일반 관측이 같은 초이면 그래프에는 0명을 표시하고 최고값은 보존합니다. 비정상 종료는 종료 기록을 남기지 못할 수 있습니다.
 
@@ -111,7 +111,7 @@ GET /api/metrics/concurrent?hours=24
 
 `sample_interval_seconds`는 그래프 표시 간격입니다. 60초일 때 각 지점은 분별 마지막 관측 또는 정상 종료의 0명이고 `timestamp`는 실제 관측 초, `sample_count`는 1입니다. 같은 분에도 종료 시각의 지점이 추가될 수 있습니다. 긴 기간은 Unix 초 기준 구간으로 묶고 첫 구간의 시작이 조회 범위보다 앞서면 `from`으로 표시합니다. 각 구간의 `accounts`는 저장된 표본의 평균, `sample_count`는 표본 수입니다. 그래프는 모든 기간에서 `accounts`를 그립니다. 정상 종료의 0명도 긴 기간에서는 평균에 포함하므로 그래프가 반드시 0까지 내려가지는 않습니다.
 
-`peak_accounts`와 `peak_timestamp`는 기간 최고 카드용 최고값과 최초 관측 초입니다. 분별 마지막 관측보다 앞선 같은 분의 시각일 수 있습니다. 기간 평균 카드는 `accounts`를 표본 수로 가중 계산합니다. 연간 분별 기록 최대 525,600행과 종료 기록은 약 365개 일평균 지점으로 반환하며, 원본은 그대로 보관합니다.
+기간 최고 접속 카드에는 최고 접속 계정 수(`peak_accounts`)와 최초 관측 시각(`peak_timestamp`), 당시 고유 IP 수(`peak_ip_count`)를 표시합니다. 기존 기록은 마지막 관측 시각과 계정 수가 최고 기록과 모두 일치할 때만 당시 IP 수를 사용합니다. 확인할 수 없으면 API는 `null`을 반환하고 카드에는 ‘기록 없음’으로 표시합니다. 기간 평균 카드는 `accounts`를 표본 수로 가중 계산합니다. 연간 분별 기록 최대 525,600행과 종료 기록은 약 365개 일평균 지점으로 반환하며, 원본은 그대로 보관합니다.
 
 `current`와 `samples`는 `web_accounts`, `agent_accounts`, `mcp_accounts`, `other_accounts`를 포함하며 네 값의 합은 `accounts`입니다. 최근 1일은 실제 유형별 인원, 긴 기간은 같은 표본 수로 계산한 유형별 평균을 누적 영역과 툴팁에 표시합니다. 접속 합계가 `0`이면 모든 비율을 `0%`로 표시합니다. `ip_count`는 `current`에서는 정수이고, `samples`에서는 구간 평균이거나 수집 전이면 `null`입니다.
 
@@ -124,9 +124,9 @@ GET /api/metrics/concurrent?hours=24
   "sample_interval_seconds": 60,
   "current": { "timestamp": 1700000000, "accounts": 12, "ip_count": 9, "web_accounts": 8, "agent_accounts": 3, "mcp_accounts": 1, "other_accounts": 0 },
   "samples": [
-    { "timestamp": 1699999865, "accounts": 39, "ip_count": 30, "web_accounts": 36, "agent_accounts": 2, "mcp_accounts": 1, "other_accounts": 0, "peak_accounts": 42, "peak_timestamp": 1699999860, "sample_count": 1 },
-    { "timestamp": 1699999880, "accounts": 0, "ip_count": 0, "web_accounts": 0, "agent_accounts": 0, "mcp_accounts": 0, "other_accounts": 0, "peak_accounts": 0, "peak_timestamp": 1699999880, "sample_count": 1 },
-    { "timestamp": 1700000000, "accounts": 12, "ip_count": 9, "web_accounts": 8, "agent_accounts": 3, "mcp_accounts": 1, "other_accounts": 0, "peak_accounts": 12, "peak_timestamp": 1700000000, "sample_count": 1 }
+    { "timestamp": 1699999865, "accounts": 39, "ip_count": 30, "web_accounts": 36, "agent_accounts": 2, "mcp_accounts": 1, "other_accounts": 0, "peak_accounts": 42, "peak_timestamp": 1699999860, "peak_ip_count": 31, "sample_count": 1 },
+    { "timestamp": 1699999880, "accounts": 0, "ip_count": 0, "web_accounts": 0, "agent_accounts": 0, "mcp_accounts": 0, "other_accounts": 0, "peak_accounts": 0, "peak_timestamp": 1699999880, "peak_ip_count": 0, "sample_count": 1 },
+    { "timestamp": 1700000000, "accounts": 12, "ip_count": 9, "web_accounts": 8, "agent_accounts": 3, "mcp_accounts": 1, "other_accounts": 0, "peak_accounts": 12, "peak_timestamp": 1700000000, "peak_ip_count": 9, "sample_count": 1 }
   ]
 }
 ```

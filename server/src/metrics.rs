@@ -457,6 +457,7 @@ pub struct ConcurrentHistorySample {
     pub ip_count: Option<f64>,
     pub peak_accounts: u32,
     pub peak_timestamp: i64,
+    pub peak_ip_count: Option<u32>,
     pub sample_count: u32,
 }
 

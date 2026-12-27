@@ -247,18 +247,27 @@
       {#if activeSection === 'concurrent'}
         <MetricsError {error} until={history?.until} {refreshing} {refresh} />
 
+        {#snippet ipCount(ips: number | null)}
+          <div class="ip-count">
+            {#if ips === null}당시 IP 수 기록 없음{:else}IP 기준 <strong>{count(ips)}</strong>개{/if}
+          </div>
+        {/snippet}
+
         <section class="stat-grid" aria-label="접속 요약" aria-busy={loading}>
           <article class="stat-card current-card">
             <div class="stat-label">{error && history ? '마지막 확인 접속' : '현재 접속'}<span class="live-tag">{error ? '갱신 중단' : loading ? '연결 중' : '1분 갱신'}</span></div>
             <div class="stat-value">{count(history?.current.accounts)}<span>계정</span></div>
             <div class="stat-detail"><span class="tiny-dot"></span>{history ? `${formatTime(history.until)} KST 기준` : '월드에 입장한 계정 기준'}</div>
-            {#if history}<div class="ip-count">IP 기준 <strong>{count(history.current.ip_count)}</strong>개</div>{/if}
-            {#if history}<ConnectionBreakdown sample={history.current} />{/if}
+            {#if history}
+              {@render ipCount(history.current.ip_count)}
+              <ConnectionBreakdown sample={history.current} />
+            {/if}
           </article>
           <article class="stat-card">
             <div class="stat-label">기간 최고 접속<span class="stat-icon" aria-hidden="true">↗</span></div>
             <div class="stat-value">{count(summary.peak)}<span>계정</span></div>
             <div class="stat-detail">{summary.peakAt !== null ? `${formatDateTime(summary.peakAt)} KST` : `최근 ${period.label} · 기록 대기 중`}</div>
+            {#if summary.peakAt !== null}{@render ipCount(summary.peakIpCount)}{/if}
           </article>
           <article class="stat-card">
             <div class="stat-label">기간 평균 접속<span class="stat-icon average-icon" aria-hidden="true">≈</span></div>

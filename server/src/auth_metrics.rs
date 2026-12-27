@@ -1253,7 +1253,13 @@ impl AuthService {
                 [],
             )?;
         }
-        for column in ["observed_at", "peak_accounts", "peak_timestamp", "ip_count"] {
+        for column in [
+            "observed_at",
+            "peak_accounts",
+            "peak_timestamp",
+            "ip_count",
+            "peak_ip_count",
+        ] {
             if !columns.contains(column) {
                 conn.execute(
                     &format!("ALTER TABLE concurrent_account_samples ADD COLUMN {column} INTEGER"),
@@ -1279,8 +1285,8 @@ impl AuthService {
         self.open_connection()?.execute(
             "INSERT INTO concurrent_account_samples
                 (timestamp, accounts, web_accounts, agent_accounts, mcp_accounts,
-                 observed_at, peak_accounts, peak_timestamp, ip_count)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?6, ?7)
+                 observed_at, peak_accounts, peak_timestamp, ip_count, peak_ip_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?6, ?7, ?7)
              ON CONFLICT(timestamp) DO UPDATE SET
                 accounts = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
                     THEN excluded.accounts ELSE accounts END,
@@ -1293,6 +1299,14 @@ impl AuthService {
                 ip_count = CASE WHEN excluded.observed_at >= COALESCE(observed_at, timestamp)
                     THEN excluded.ip_count ELSE ip_count END,
                 observed_at = MAX(COALESCE(observed_at, timestamp), excluded.observed_at),
+                peak_ip_count = CASE
+                    WHEN excluded.accounts > COALESCE(peak_accounts, accounts)
+                      OR (excluded.accounts = COALESCE(peak_accounts, accounts)
+                          AND excluded.observed_at < COALESCE(peak_timestamp, timestamp))
+                        THEN excluded.ip_count
+                    WHEN peak_ip_count IS NULL AND peak_timestamp = observed_at
+                         AND peak_accounts = accounts THEN ip_count
+                    ELSE peak_ip_count END,
                 peak_timestamp = CASE
                     WHEN excluded.accounts > COALESCE(peak_accounts, accounts)
                         THEN excluded.observed_at
@@ -1336,7 +1350,11 @@ impl AuthService {
                            THEN COALESCE(peak_accounts, accounts) ELSE accounts END AS peak_accounts,
                        CASE WHEN COALESCE(peak_timestamp, timestamp) >= ?1
                            THEN COALESCE(peak_timestamp, timestamp)
-                           ELSE COALESCE(observed_at, timestamp) END AS peak_timestamp
+                           ELSE COALESCE(observed_at, timestamp) END AS peak_timestamp,
+                       CASE WHEN COALESCE(peak_timestamp, timestamp) < ?1 THEN ip_count
+                            WHEN peak_ip_count IS NULL AND peak_timestamp = observed_at
+                                 AND peak_accounts = accounts THEN ip_count
+                            ELSE peak_ip_count END AS peak_ip_count
                 FROM concurrent_account_samples
                 WHERE timestamp >= ?1 - ?1 % 60 AND timestamp <= ?2
                   AND COALESCE(observed_at, timestamp) BETWEEN ?1 AND ?2
@@ -1345,7 +1363,7 @@ impl AuthService {
                        (SELECT samples.ip_count * 0 FROM concurrent_account_samples AS samples
                         WHERE samples.timestamp <= concurrent_account_shutdowns.timestamp
                         ORDER BY samples.timestamp DESC LIMIT 1),
-                       0, timestamp
+                       0, timestamp, NULL
                 FROM concurrent_account_shutdowns
                 WHERE timestamp BETWEEN ?1 AND ?2
              ), points AS (
@@ -1354,23 +1372,23 @@ impl AuthService {
                        MIN(ip_count) AS ip_count,
                        MAX(peak_accounts) AS peak_accounts,
                        MIN(peak_timestamp) AS peak_timestamp,
+                       CASE WHEN MAX(peak_accounts) = 0 THEN MIN(ip_count)
+                            ELSE MAX(peak_ip_count) END AS peak_ip_count,
                        CASE WHEN ?3 = 60 THEN timestamp ELSE timestamp / ?3 END AS bucket
                 FROM observations GROUP BY timestamp
-             ), buckets AS (
-                SELECT bucket, AVG(accounts) AS accounts,
-                       MAX(peak_accounts) AS peak_accounts, COUNT(*) AS sample_count,
-                       AVG(web_accounts) AS web_accounts, AVG(agent_accounts) AS agent_accounts,
-                       AVG(mcp_accounts) AS mcp_accounts, AVG(ip_count) AS ip_count,
-                       AVG(accounts - web_accounts - agent_accounts - mcp_accounts) AS other_accounts
-                FROM points GROUP BY bucket
+             ), ranked AS (
+                SELECT *, ROW_NUMBER() OVER (
+                    PARTITION BY bucket ORDER BY peak_accounts DESC, peak_timestamp
+                ) AS peak_rank
+                FROM points
              )
              SELECT CASE WHEN ?3 = 60 THEN bucket ELSE MAX(bucket * ?3, ?1) END,
-                    accounts, peak_accounts,
-                    (SELECT MIN(peak_timestamp) FROM points
-                     WHERE points.bucket = buckets.bucket AND points.peak_accounts = buckets.peak_accounts),
-                    sample_count, web_accounts, agent_accounts, mcp_accounts, other_accounts,
-                    ip_count
-             FROM buckets
+                    AVG(accounts), MAX(peak_accounts),
+                    MAX(peak_timestamp) FILTER (WHERE peak_rank = 1),
+                    COUNT(*), AVG(web_accounts), AVG(agent_accounts), AVG(mcp_accounts),
+                    AVG(accounts - web_accounts - agent_accounts - mcp_accounts),
+                    AVG(ip_count), MAX(peak_ip_count) FILTER (WHERE peak_rank = 1)
+             FROM ranked GROUP BY bucket
              ORDER BY bucket",
         )?;
         let rows = statement.query_map(params![from, until, interval], |row| {
@@ -1385,6 +1403,7 @@ impl AuthService {
                 mcp_accounts: row.get(7)?,
                 other_accounts: row.get(8)?,
                 ip_count: row.get(9)?,
+                peak_ip_count: row.get(10)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -3041,6 +3060,7 @@ mod tests {
                     ip_count: Some(0.0),
                     peak_accounts: 4,
                     peak_timestamp: 7140,
+                    peak_ip_count: Some(0),
                     sample_count: 2,
                 },
                 ConcurrentHistorySample {
@@ -3053,6 +3073,7 @@ mod tests {
                     ip_count: Some(0.0),
                     peak_accounts: 0,
                     peak_timestamp: 7260,
+                    peak_ip_count: Some(0),
                     sample_count: 1,
                 },
                 ConcurrentHistorySample {
@@ -3065,6 +3086,7 @@ mod tests {
                     ip_count: Some(0.0),
                     peak_accounts: 7,
                     peak_timestamp: 18300,
+                    peak_ip_count: Some(0),
                     sample_count: 1,
                 },
             ]
@@ -3079,14 +3101,14 @@ mod tests {
     fn concurrent_minutes_keep_latest_counts_and_peaks_across_restarts() {
         let path = crate::test_util::unique_temp_dir("concurrent_peaks").join("game.db");
         let auth = AuthService::new(path.clone()).unwrap();
-        for (now, web_accounts, agent_accounts) in [
-            (3600, 35, 3),
-            (3610, 39, 3),
-            (3620, 10, 29),
-            (3630, 10, 32),
-            (3640, 10, 29),
-            (3660, 35, 4),
-            (7200, 34, 4),
+        for (now, web_accounts, agent_accounts, ips) in [
+            (3600, 35, 3, 29),
+            (3610, 39, 3, 31),
+            (3620, 10, 29, 30),
+            (3630, 10, 32, 34),
+            (3640, 10, 29, 33),
+            (3660, 35, 7, 38),
+            (7200, 34, 4, 27),
         ] {
             auth.record_concurrent_accounts(
                 now,
@@ -3096,7 +3118,7 @@ mod tests {
                     mcp_accounts: 0,
                     other_accounts: 0,
                 },
-                0,
+                ips,
             )
             .unwrap();
         }
@@ -3112,6 +3134,11 @@ mod tests {
             let peak = &samples[0];
             assert_eq!(peak.peak_accounts, 42);
             assert_eq!(peak.peak_timestamp, 3610);
+            assert_eq!(peak.peak_ip_count, Some(31));
+            assert_eq!(
+                peak.ip_count,
+                Some(if interval == 3600 { 16.5 } else { 20.0 })
+            );
             assert_eq!(
                 samples
                     .iter()
@@ -3135,6 +3162,9 @@ mod tests {
         assert_eq!(minutes[0].web_accounts, 10.0);
         assert_eq!(minutes[0].agent_accounts, 29.0);
         assert_eq!(minutes[0].peak_accounts, 42);
+        assert_eq!(minutes[0].peak_ip_count, Some(31));
+        assert_eq!(minutes[0].ip_count, Some(33.0));
+        assert_eq!(minutes[1].peak_ip_count, Some(38));
     }
 
     #[test]
@@ -3145,7 +3175,7 @@ mod tests {
             web_accounts,
             ..Default::default()
         };
-        auth.record_concurrent_accounts(3605, web(42), 0).unwrap();
+        auth.record_concurrent_accounts(3605, web(42), 31).unwrap();
         auth.record_concurrent_shutdown(3620).unwrap();
         auth.record_concurrent_shutdown(3620).unwrap();
         drop(auth);
@@ -3163,6 +3193,8 @@ mod tests {
         );
         assert_eq!(minutes[1].peak_accounts, 42);
         assert_eq!(minutes[1].peak_timestamp, 3605);
+        assert_eq!(minutes[1].peak_ip_count, Some(31));
+        assert_eq!(minutes[0].peak_ip_count, Some(0));
         assert_eq!(
             minutes[0].web_accounts
                 + minutes[0].agent_accounts
@@ -3180,6 +3212,7 @@ mod tests {
             assert_eq!(samples[0].sample_count, 3);
             assert_eq!(samples[0].peak_accounts, 42);
             assert_eq!(samples[0].peak_timestamp, 3605);
+            assert_eq!(samples[0].peak_ip_count, Some(31));
         }
     }
 
@@ -3194,7 +3227,7 @@ mod tests {
                 web_accounts: 42,
                 ..Default::default()
             },
-            0,
+            30,
         )
         .unwrap();
         auth.record_concurrent_shutdown(3605).unwrap();
@@ -3206,6 +3239,7 @@ mod tests {
             assert_eq!(samples[0].accounts, 0.0);
             assert_eq!(samples[0].web_accounts, 0.0);
             assert_eq!(samples[0].peak_accounts, 42);
+            assert_eq!(samples[0].peak_ip_count, Some(30));
             assert_eq!(samples[0].sample_count, 1);
         }
     }
@@ -3214,14 +3248,19 @@ mod tests {
     fn concurrent_late_writes_preserve_newer_counts_and_peaks_in_the_requested_window() {
         let path = crate::test_util::unique_temp_dir("concurrent_late_write").join("game.db");
         let auth = AuthService::new(path).unwrap();
-        for (now, web_accounts) in [(3615, 39), (3605, 42), (3601, 41)] {
+        for (now, web_accounts, ips) in [
+            (3615, 39, 35),
+            (3609, 42, 37),
+            (3605, 42, 32),
+            (3601, 41, 38),
+        ] {
             auth.record_concurrent_accounts(
                 now,
                 ConcurrentCounts {
                     web_accounts,
                     ..Default::default()
                 },
-                0,
+                ips,
             )
             .unwrap();
         }
@@ -3230,10 +3269,12 @@ mod tests {
         assert_eq!(samples[0].accounts, 39.0);
         assert_eq!(samples[0].peak_accounts, 42);
         assert_eq!(samples[0].peak_timestamp, 3605);
+        assert_eq!(samples[0].peak_ip_count, Some(32));
         let partial = auth.concurrent_account_samples(3610, 3659, 60).unwrap();
         assert_eq!(partial[0].accounts, 39.0);
         assert_eq!(partial[0].peak_accounts, 39);
         assert_eq!(partial[0].peak_timestamp, 3615);
+        assert_eq!(partial[0].peak_ip_count, Some(35));
         assert!(auth
             .concurrent_account_samples(3600, 3610, 60)
             .unwrap()
@@ -3270,6 +3311,7 @@ mod tests {
                     ip_count: None,
                     peak_accounts: 6,
                     peak_timestamp: 180,
+                    peak_ip_count: None,
                     sample_count: 3,
                 },
                 ConcurrentHistorySample {
@@ -3282,6 +3324,7 @@ mod tests {
                     ip_count: None,
                     peak_accounts: 3,
                     peak_timestamp: 1200,
+                    peak_ip_count: None,
                     sample_count: 1,
                 },
             ]
@@ -3342,6 +3385,27 @@ mod tests {
         assert_eq!(migrated[0].web_accounts, 3.0);
         assert_eq!(migrated[0].peak_accounts, 8);
         assert_eq!(migrated[0].peak_timestamp, 60);
+    }
+
+    #[test]
+    fn concurrent_legacy_peak_ips_require_a_matching_observation() {
+        let (auth, _) = temp_auth("legacy_peak_ips");
+        auth.open_connection()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO concurrent_account_samples
+                (timestamp, accounts, ip_count, observed_at, peak_accounts, peak_timestamp)
+             VALUES (3600, 9, 7, 3605, 9, 3605),
+                    (3660, 9, 8, 3665, 9, 3661),
+                    (3720, 8, 6, 3725, 10, 3725)",
+            )
+            .unwrap();
+        let minutes = auth.concurrent_account_samples(3600, 3800, 60).unwrap();
+        assert_eq!(minutes[0].peak_ip_count, Some(7));
+        assert_eq!(minutes[1].peak_ip_count, None);
+        assert_eq!(minutes[2].peak_ip_count, None);
+        let hour = auth.concurrent_account_samples(3600, 3800, 3600).unwrap();
+        assert_eq!(hour[0].peak_ip_count, None);
     }
 
     #[test]
