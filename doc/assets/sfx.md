@@ -345,7 +345,7 @@ Both were generated and processed exactly like the monster cries above.
   1.4초로 자르고 끝 300 ms 페이드, 피크 −3 dB, 44.1 kHz 스테레오 Ogg Vorbis q5.
   원본과 필터 체인은 `~/assets_original/sfx/coin-jackpot_tada-take3_2026-10-17.mp3` 및 같은 이름의 `.json`에 보관.
 
-- key-drop.ogg — 던전 열쇠가 루트로 떨어질 때 근처 플레이어에게 재생 (플레이어가 버린 열쇠는 제외).
+- key-drop.ogg — 던전 열쇠가 가방에 들어올 때 얻은 본인에게, 루트로 떨어질 때 근처 플레이어에게 재생 (플레이어가 버린 열쇠는 제외).
   [ElevenLabs Sound Effects](https://elevenlabs.io/sound-effects) API로 2026-10-17 직접 생성.
   Starter 유료 플랜,
   [유료 플랜 상업 이용 라이선스](https://help.elevenlabs.io/hc/en-us/articles/13313564601361-Can-I-publish-the-content-I-generate-on-the-platform) 적용.

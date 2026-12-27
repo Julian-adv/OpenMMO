@@ -166,6 +166,7 @@ export const socialHandlers: HandlerMap = {
       return
     }
     if (isCoinPileJackpot(data.localization)) playPropSound('coinJackpot')
+    if (code === 'server.dungeonKeyFound') playPropSound('keyDrop')
     addSystemMessage(data.message, {
       localization: data.localization,
       autoTranslate: true,
