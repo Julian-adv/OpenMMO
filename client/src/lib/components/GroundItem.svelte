@@ -38,7 +38,10 @@
   import { sparkSeed, sparksAt } from '../utils/sparkles'
   import Sparkles from './Sparkles.svelte'
   import { createGroundBundle } from '../utils/groundBundle'
-  import { reparentGroundItem } from '../utils/groundItemAttachment'
+  import {
+    disposeGroundItem,
+    reparentGroundItem,
+  } from '../utils/groundItemAttachment'
   import { localPlayerRightHand } from '../stores/playerHandRegistry'
   import {
     hoveredGroundItemId,
@@ -50,7 +53,6 @@
   import { entityGroundY } from '../managers/entity-ground'
   import TargetRing from './TargetRing.svelte'
   import { playPropSound } from '../managers/sfxManager'
-  import { disposeObjectTree } from '../utils/disposeObjectTree'
   import {
     evaluateSpawnAnimation,
     type GroundItemData,
@@ -74,26 +76,18 @@
   }: Props = $props()
 
   const def = $derived(getItemDef(data.itemDefId))
+  const isBundle = $derived(data.itemDefId === GROUND_BUNDLE_ID)
   const label = $derived(itemDisplayName(data.itemDefId, data.enchant, $locale))
   const TERRAIN_NORMAL_SAMPLE_DISTANCE = 0.75
   const MAX_TERRAIN_Y_DELTA_FOR_TILT = 0.75
 
-  // Twinkling sparkles that rise off the item in place of the old edge glow.
-  // The count scales with the model's size so a big item (e.g. a spear) emits
-  // from more points than a small potion.
   const SPARK_DENSITY_PER_M = 34 // sparks per metre of bounding-box diagonal
   const SPARK_COUNT_MIN = 10
   const SPARK_COUNT_MAX = 44
   const SPARK_LOOK = { lifetime: 1.6, rise: 0.45, size: 0.07 }
 
   let worldModelScene: THREE.Object3D | undefined = $state()
-  // Local-space (relative to origin) bounding box of the loaded model. Single
-  // source of truth for everything derived from the model's footprint/volume:
-  // the pad's center and radius, and the spark emission points.
-  let worldModelBox = $state<{
-    min: { x: number; y: number; z: number }
-    max: { x: number; y: number; z: number }
-  } | null>(null)
+  let worldModelBox = $state<THREE.Box3 | null>(null)
   let groundParentRef: THREE.Group | undefined = $state()
   let terrainAlignedRef: THREE.Group | undefined = $state()
 
@@ -124,41 +118,20 @@
     obj.position.set(0, pose?.y ?? 0, 0)
   }
 
-  // Self-animating loot (the dungeon coin pile): the GLB ships a spill/settle
-  // clip that plays once on spawn, so the pile pours out of the chest and lands
-  // instead of using the generic loot arc. The mixer is advanced by real frame
-  // deltas (LoopOnce + clampWhenFinished holds the settled pose) — seeking with
-  // setTime each frame would snap a finished, paused action back to frame 0.
-  // `selfAnimated` flips on once the clip is set up; `poured` flips on when it
-  // finishes (the glow waits for that so it outlines the settled pile, not the
-  // mid-air coins).
-  let selfMixer: THREE.AnimationMixer | undefined
-  let selfClipLastMs = 0
-  let selfAnimated = $state(false)
+  let spillMixer = $state<THREE.AnimationMixer>()
+  let lastSpillMs = 0
   let poured = $state(false)
 
-  function cloneScene(
-    scene: THREE.Object3D,
-    onMesh: (mesh: THREE.Mesh) => void
-  ): THREE.Object3D {
-    const clone = scene.clone(true)
+  function cloneGroundItemScene(scene: THREE.Object3D): THREE.Object3D {
+    const clone = scene.clone()
     clone.traverse((child) => {
-      if (child instanceof THREE.Mesh) onMesh(child)
+      if (!(child instanceof THREE.Mesh)) return
+      child.castShadow = true
+      child.receiveShadow = true
     })
     return clone
   }
 
-  function cloneGroundItemScene(scene: THREE.Object3D): THREE.Object3D {
-    return cloneScene(scene, (mesh) => {
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-    })
-  }
-
-  /** Bind a clip to a freshly cloned scene as a one-shot (LoopOnce + clamp) and
-   *  return the mixer. The clip is node-based TRS (no skeleton), so the clone's
-   *  named nodes bind directly. Pass `holdAtEnd` to jump straight to the settled
-   *  pose (used for the glow outline, which we don't animate frame-by-frame). */
   function getTerrainAlignmentQuaternion(
     worldX: number,
     worldY: number,
@@ -193,19 +166,12 @@
   }
 
   $effect(() => {
-    if (data.itemDefId === GROUND_BUNDLE_ID) {
+    if (isBundle) {
       const scene = createGroundBundle()
       worldModelScene = scene
       worldModelBox = new THREE.Box3().setFromObject(scene)
-      return () => disposeObjectTree(scene)
+      return () => disposeGroundItem(scene)
     }
-  })
-
-  // Apart from the bundle, so it never reads `data`: the manager replaces the
-  // item on pickup, and a reload there left the old model stuck in the hand.
-  const isBundle = $derived(data.itemDefId === GROUND_BUNDLE_ID)
-  $effect(() => {
-    if (isBundle) return
     const worldModel = def?.worldModel
     if (!worldModel) {
       worldModelScene = undefined
@@ -214,9 +180,7 @@
     }
     let cancelled = false
     let loadedScene: THREE.Object3D | undefined
-    selfMixer = undefined
-    selfClipLastMs = 0
-    selfAnimated = false
+    lastSpillMs = 0
     poured = false
     restPose = null
     const path = getWeaponModelPath(worldModel)
@@ -224,25 +188,17 @@
     loadGLB(path, { leased: true }).then((gltf) => {
       if (cancelled) return
       const scene = cloneGroundItemScene(gltf.scene)
-      // An animated loot model (e.g. the coin pile) plays its spill/settle clip
-      // once on spawn: the model is ticked frame-by-frame (see the mixer effect)
-      // and only becomes interactable once the pour finishes (`poured`, set by
-      // the mixer's own `finished` event). Static models have no clip.
+      let measureSource = scene
       const clip = gltf.animations[0]
       if (clip) {
-        selfMixer = bindClipOnce(scene, clip, false)
-        selfMixer.addEventListener('finished', () => {
+        spillMixer = bindClipOnce(scene, clip, false)
+        spillMixer.addEventListener('finished', () => {
           poured = true
         })
-        selfAnimated = true
         playPropSound('coinSpill')
-      }
-      // Measure the footprint/volume from the pose things actually sit under. An
-      // animated pile is still at frame 0 (pre-spill, tiny) on `scene`, so for
-      // the measurement use a throwaway clone jumped to the settled end pose.
-      let measureSource = scene
-      if (clip) {
-        measureSource = cloneGroundItemScene(gltf.scene)
+
+        // Measure the settled pose without advancing the visible animation.
+        measureSource = gltf.scene.clone()
         bindClipOnce(measureSource, clip, true)
       }
       const box = new THREE.Box3()
@@ -255,45 +211,35 @@
       } else {
         box.setFromObject(measureSource)
       }
-      worldModelBox = {
-        min: { x: box.min.x, y: box.min.y, z: box.min.z },
-        max: { x: box.max.x, y: box.max.y, z: box.max.z },
-      }
+      worldModelBox = box
       loadedScene = scene
       worldModelScene = scene
     })
     return () => {
       cancelled = true
       release()
-      selfMixer?.stopAllAction()
-      selfMixer = undefined
-      if (loadedScene?.parent) loadedScene.parent.remove(loadedScene)
-      if (loadedScene) disposeObjectTree(loadedScene)
+      spillMixer?.stopAllAction()
+      spillMixer = undefined
+      if (loadedScene) disposeGroundItem(loadedScene)
     }
   })
 
-  // Tick the coin pile's spill clip only while it's still pouring. Gating on the
-  // reactive `selfAnimated`/`poured` before reading the frame clock means Svelte
-  // never schedules this for static loot, and stops re-running it once a pile
-  // settles (the `finished` event flips `poured`, which clamps the final pose).
+  // Only active spills subscribe to the frame clock.
   $effect(() => {
-    if (!selfAnimated || poured) return
+    if (!spillMixer || poured) return
     const now = animationTimeMs
-    if (!selfMixer) return
-    if (selfClipLastMs === 0) selfClipLastMs = now
-    const dt = (now - selfClipLastMs) / 1000
-    selfClipLastMs = now
-    if (dt > 0) selfMixer.update(dt)
+    if (lastSpillMs === 0) lastSpillMs = now
+    const dt = (now - lastSpillMs) / 1000
+    lastSpillMs = now
+    if (dt > 0) spillMixer.update(dt)
   })
 
   $effect(() => {
     const scene = worldModelScene
     const ground = groundParentRef
     if (!scene || !ground) return
-    // A spread-out coin pile held up to the face reads as an awkward flat
-    // slab, so self-animating loot is never parented to the hand; the root
-    // group's inHand visibility gate hides it at the grab instead.
-    if (selfAnimated) {
+    // Hide coin piles on pickup instead of attaching them to the hand.
+    if (spillMixer) {
       if (scene.parent !== ground) {
         scene.position.set(0, 0, 0)
         scene.rotation.set(0, 0, 0)
@@ -329,30 +275,14 @@
   }
 
   const nameTexture = $derived(
-    data.itemDefId === GROUND_BUNDLE_ID || def?.worldModel || def?.icon
-      ? null
-      : makeNameTexture(label)
+    isBundle || def?.worldModel || def?.icon ? null : makeNameTexture(label)
   )
 
-  // Keyed on the text, not `data`, so the manager's copy-on-write item
-  // replacements (in-hand, spawn-animation clear) don't rebuild the texture.
   const qtyText = $derived(data.quantity > 1 ? `x${data.quantity}` : null)
   const qtyBadge = $derived(qtyText ? makeTextBadge(qtyText, QTY_STYLE) : null)
-  // Pad sits under the model's visual center and circumscribes its footprint
-  // (radius = half the x/z diagonal, but never under the minimum — a slim
-  // bottle's footprint is a few cm and unclickable); both fall back to
-  // defaults until a model box is known. Derived from the box so there is one
-  // source of truth.
+  // Keep small items easy to click.
   const GROUND_PAD_RADIUS = 0.32
   const GROUND_PAD_MIN_RADIUS = 0.25
-  const worldModelCenter = $derived(
-    worldModelBox
-      ? {
-          x: (worldModelBox.min.x + worldModelBox.max.x) / 2,
-          z: (worldModelBox.min.z + worldModelBox.max.z) / 2,
-        }
-      : { x: 0, z: 0 }
-  )
   const groundPadRadius = $derived(
     worldModelBox
       ? Math.max(
@@ -405,7 +335,7 @@
   )
 
   // Show the pad, sparkles, and name badge once a self-animating pile settles.
-  const showPad = $derived(!data.inHand && (!selfAnimated || poured))
+  const showPad = $derived(!data.inHand && (!spillMixer || poured))
   const isHovered = $derived($hoveredGroundItemId === data.instanceId)
   // Hover or Alt-held name label. The placeholder box already carries a
   // permanent name sprite, so it is the one mode that skips this.
@@ -441,17 +371,11 @@
     nameTexture?.dispose()
   })
 
-  // Self-animating loot pours in via its own clip, so it skips the generic loot
-  // arc and rests near floor level (the clip bakes its own rise/fall) instead of
-  // the usual +0.3 hover. The settled coin pile's lowest coins sink ~0.036m
-  // below the model origin, so a small lift keeps them from clipping under the
-  // floor. Outdoor terrain (non-negative floor) gets a touch more lift than a
-  // dungeon's flat floor (negative floor level) to keep the wide pile from
-  // clipping into small ground rises.
+  // Coin piles need more clearance on uneven terrain.
   const SELF_ANIM_REST_HOVER_TERRAIN = 0.03
   const SELF_ANIM_REST_HOVER_DUNGEON = 0.01
   const spawnTransform = $derived(
-    data.spawnAnimation && !data.inHand && !selfAnimated
+    data.spawnAnimation && !data.inHand && !spillMixer
       ? evaluateSpawnAnimation(data.spawnAnimation, animationTimeMs)
       : null
   )
@@ -463,15 +387,9 @@
       ? (animationTimeMs / 1000) * BOX_SPIN_SPEED
       : 0
   )
-  // Items rendered as a 3D world model are authored to sit on their base
-  // (origin at the model's bottom), so they rest just above the ground with a
-  // small lift to avoid z-fighting and clipping into minor terrain rises
-  // (0.05 read as floating on larger models). The larger +0.3 hover is only
-  // for the icon-billboard fallback, which floats above the spot so the flat
-  // sprite reads clearly.
   const WORLD_MODEL_REST_HOVER = 0.02
   const restHover = $derived(
-    selfAnimated
+    spillMixer
       ? data.floorLevel < 0
         ? SELF_ANIM_REST_HOVER_DUNGEON
         : SELF_ANIM_REST_HOVER_TERRAIN
@@ -496,23 +414,16 @@
   })
   const displayY = $derived(baseY + restHover + (spawnTransform?.offsetY ?? 0))
   const shouldTiltToTerrain = $derived(!data.inHand && !spawnTransform)
-  // Flat pickup pad laid under a grounded item so small models still offer a
-  // generous click target. It is a child of the root group (so a click on it
-  // walks up to `groundItemId`), but counter-offsets the root's hover/spawn-arc
-  // lift so it stays planted on the ground with a hair of clearance.
+  // Keep the pad on the ground during the spawn arc.
   const GROUND_PAD_CLEARANCE = 0.012
   const groundPadY = $derived(
     GROUND_PAD_CLEARANCE - restHover - (spawnTransform?.offsetY ?? 0)
   )
-  // The pad lives at the root (flat, unspun), but the model is yawed by its
-  // resting rotation, so spin the local bbox center by the same yaw to keep the
-  // pad under the model's visual center.
-  const groundPadOffset = $derived(
-    new THREE.Vector3(worldModelCenter.x, 0, worldModelCenter.z).applyAxisAngle(
-      UP,
-      data.restingRotationY
-    )
-  )
+  const groundPadOffset = $derived.by(() => {
+    const center = new THREE.Vector3()
+    worldModelBox?.getCenter(center)
+    return center.setY(0).applyAxisAngle(UP, data.restingRotationY)
+  })
   // Depends only on the (post-animation, constant) display position and tilt
   // flag — so a resting item computes its terrain alignment once and stops,
   // rather than re-running terrain height lookups every frame.

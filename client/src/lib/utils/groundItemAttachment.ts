@@ -1,4 +1,10 @@
 import { Object3D, Vector3 } from 'three'
+import { disposeObjectTree } from './disposeObjectTree'
+
+export function disposeGroundItem(model: Object3D): void {
+  model.removeFromParent()
+  disposeObjectTree(model)
+}
 
 export function reparentGroundItem(model: Object3D, parent: Object3D): void {
   const worldScale = model.getWorldScale(new Vector3())

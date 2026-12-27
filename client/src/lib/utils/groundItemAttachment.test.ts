@@ -6,8 +6,30 @@ import {
   MeshBasicMaterial,
   Vector3,
 } from 'three'
-import { describe, expect, it } from 'vitest'
-import { reparentGroundItem } from './groundItemAttachment'
+import { describe, expect, it, vi } from 'vitest'
+import { createGroundBundle } from './groundBundle'
+import { disposeGroundItem, reparentGroundItem } from './groundItemAttachment'
+
+it('detaches a ground bundle and releases its meshes', () => {
+  const ground = new Group()
+  const bundle = createGroundBundle()
+  const released = vi.fn()
+  bundle.children[0].addEventListener('dispose', released)
+  ground.add(bundle)
+  disposeGroundItem(bundle)
+  expect(ground.children).toHaveLength(0)
+  expect(released).toHaveBeenCalledOnce()
+})
+
+it('removes a picked-up model from the hand without removing the weapon', () => {
+  const hand = new Bone()
+  const weapon = new Group()
+  const item = new Group()
+  hand.add(weapon)
+  reparentGroundItem(item, hand)
+  disposeGroundItem(item)
+  expect(hand.children).toEqual([weapon])
+})
 
 describe('ground item pickup size', () => {
   it.each([1, 1.8, 3])(
