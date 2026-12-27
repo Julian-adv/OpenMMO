@@ -927,8 +927,6 @@
   "instrument.register.middle": "中音",
   "instrument.register.low": "低音",
   "instrument.noteLabel": "{{note}}、{{solfege}}、キー{{key}}",
-  "instrument.playHint": "音はクリック · 和音は長押し",
-  "instrument.exitHint": "{{key}}で演奏を終える",
   "prop.oreHeap": "鉱石の山",
   "prop.crystalCluster": "水晶の群れ",
   "prop.railCart": "鉱石トロッコ",
