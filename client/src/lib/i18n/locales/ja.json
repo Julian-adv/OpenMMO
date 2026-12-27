@@ -108,7 +108,7 @@
   "cape.print.preview": "選んだ絵",
   "cape.print.busy": "転写中…",
   "cape.print.unreadable": "画像として読み込めないファイルです。",
-  "cape.print.sendFailed": "アップロードを送信できませんでした。",
+  "cape.print.sendFailed": "画像をアップロードできませんでした。",
   "cape.print.refused": "アップロードが拒否されました。",
   "season.title": "季節イベント",
   "season.today": "今日（KST）{{date}}",

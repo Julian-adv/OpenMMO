@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t, translate } from '../i18n'
+  import { t, type MessageKey } from '../i18n'
   import { capeTexturePreview } from '../stores/capeTextureStore'
   import { mountOverlay } from '../stores/overlayStack'
   import { PRINT_ASPECT } from '../effects/cape-rig'
@@ -15,23 +15,15 @@
 
   let { onConfirm, onCancel, title, intro, confirmLabel }: Props = $props()
 
-  /** What the server accepts; the picture is fitted to this before upload so
-   *  the round trip never carries a camera-sized file. */
-  /** Tallest a print is stored; its width follows `PRINT_ASPECT`. */
-  const HEIGHT = 512
+  const MAX_HEIGHT = 512
 
   let fileInput = $state<HTMLInputElement | null>(null)
-  /** The picture waiting to be printed: blob and preview URL together, so the
-   *  two can never disagree about whether one was chosen. */
   let chosen = $state<{ blob: Blob; url: string } | null>(null)
   let busy = $state(false)
-  let error = $state<string | null>(null)
+  let error = $state<{ key: MessageKey } | { reason: string } | null>(null)
 
   $effect(() => mountOverlay('capeTexture', onCancel))
 
-  // The wearer sees the picture on their own cape while they decide. One
-  // effect owns the object URL end to end: leaving the dialog by any route, or
-  // picking a different file, puts the worn cape back and frees the old URL.
   $effect(() => {
     const url = chosen?.url ?? null
     capeTexturePreview.set(url)
@@ -41,16 +33,10 @@
     }
   })
 
-  /** The picture, scaled to the square's height and centred; the canvas clips
-   *  anything wider. Where it sits on the cape and how much of its width the
-   *  cloth crops are the cloth's business (`cape-rig.ts`), so tuning that
-   *  re-places prints already uploaded instead of needing them sent again.
-   *  Small pictures are not blown up — the sampler would do that for free, and
-   *  stored pixels cost every viewer, which is also why the file is only as
-   *  wide as the cloth can show. */
+  // Centre and crop to the cape's aspect ratio without upscaling.
   async function toCapePng(file: File): Promise<Blob> {
     const bitmap = await createImageBitmap(file)
-    const height = Math.min(HEIGHT, bitmap.height)
+    const height = Math.min(MAX_HEIGHT, bitmap.height)
     const width = Math.round(height * PRINT_ASPECT)
     const w = Math.round((bitmap.width * height) / bitmap.height)
 
@@ -72,9 +58,7 @@
   async function pick(e: Event) {
     const input = e.currentTarget as HTMLInputElement
     const file = input.files?.[0]
-    // Cleared before anything can fail: a file input fires `change` only when
-    // its value differs, so keeping the last pick would make choosing the same
-    // file again do nothing at all.
+    // Allow picking the same file again after a failed read.
     input.value = ''
     if (!file) return
     error = null
@@ -82,7 +66,7 @@
       const blob = await toCapePng(file)
       chosen = { blob, url: URL.createObjectURL(blob) }
     } catch {
-      error = translate('cape.print.unreadable')
+      error = { key: 'cape.print.unreadable' }
     }
   }
 
@@ -94,8 +78,9 @@
     const result = await uploadCapeTexture(chosen.blob)
     busy = false
     if ('hash' in result) onConfirm(result.hash)
-    else if (result.refused === null) error = translate('cape.print.sendFailed')
-    else error = result.refused || translate('cape.print.refused')
+    else if (result.refused === null) error = { key: 'cape.print.sendFailed' }
+    else if (result.refused) error = { reason: result.refused }
+    else error = { key: 'cape.print.refused' }
   }
 </script>
 
@@ -125,7 +110,7 @@
   {/if}
 
   {#if error}
-    <p class="error">{error}</p>
+    <p class="error">{'key' in error ? $t(error.key) : error.reason}</p>
   {/if}
 
   <div class="print-actions">
@@ -139,9 +124,7 @@
 </div>
 
 <style>
-  /* Left-hand side with no backdrop, like the dye picker: the point is
-     watching the print land on your own cape, and a centred dialog would
-     cover the one thing it is there to show. */
+  /* Keep the character visible during preview. */
   .print-dialog {
     position: fixed;
     left: 16px;
@@ -191,8 +174,7 @@
     margin-bottom: 12px;
     border-radius: 8px;
     border: 1px solid rgba(255, 255, 255, 0.2);
-    /* Checkerboard, so a transparent background reads as transparent rather
-       than as whatever the dialog happens to sit on. */
+    /* Checkerboard for transparency. */
     background-image:
       linear-gradient(45deg, #444 25%, transparent 25%),
       linear-gradient(-45deg, #444 25%, transparent 25%),
