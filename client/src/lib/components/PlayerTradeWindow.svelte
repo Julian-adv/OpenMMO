@@ -382,6 +382,7 @@
     color: #e6edf3;
     font-family: 'Courier New', monospace;
     font-size: 12px;
+    overflow-wrap: anywhere;
     pointer-events: auto;
   }
 
@@ -447,8 +448,9 @@
 
   h3 {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 3px 6px;
     margin: 0 0 4px;
     font-size: 12px;
     font-weight: 700;
@@ -489,6 +491,7 @@
 
   .row {
     display: flex;
+    box-sizing: border-box;
     align-items: center;
     gap: 6px;
     width: 100%;
@@ -678,6 +681,13 @@
 
     footer button {
       min-height: 30px;
+    }
+  }
+
+  @media (max-height: 600px) {
+    .player-trade {
+      top: 50%;
+      max-height: calc(100dvh - 40px);
     }
   }
 </style>
