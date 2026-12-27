@@ -927,8 +927,6 @@
   "instrument.register.middle": "MIDDLE",
   "instrument.register.low": "LOW",
   "instrument.noteLabel": "{{note}}, {{solfege}}, keyboard {{key}}",
-  "instrument.playHint": "CLICK NOTES · HOLD CHORDS",
-  "instrument.exitHint": "Press {{key}} to end performance",
   "prop.oreHeap": "Ore Heap",
   "prop.crystalCluster": "Crystal Cluster",
   "prop.railCart": "Ore Cart",

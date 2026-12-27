@@ -219,9 +219,6 @@
 </script>
 
 {#if $instrumentPanelVisible}
-  {@const [exitBefore, exitAfter] = $t('instrument.exitHint', {
-    key: '|',
-  }).split('|')}
   <section
     class="instrument-panel"
     aria-label={$t('instrument.keyboard')}
@@ -337,15 +334,6 @@
         </div>
       {/each}
     </div>
-
-    <footer class="panel-foot">
-      <span class="hint">
-        <kbd>Q</kbd>—<kbd>I</kbd> · <kbd>A</kbd>—<kbd>J</kbd> ·
-        <kbd>Z</kbd>—<kbd>M</kbd>
-      </span>
-      <span class="hint-center">{$t('instrument.playHint')}</span>
-      <span class="exit-hint">{exitBefore}<kbd>ESC</kbd>{exitAfter}</span>
-    </footer>
   </section>
 {/if}
 
@@ -428,15 +416,11 @@
     pointer-events: none;
   }
 
-  .panel-head,
-  .panel-foot {
+  .panel-head {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
-  }
-
-  .panel-head {
     min-height: 40px;
     padding: 0 8px 6px;
   }
@@ -853,34 +837,6 @@
     transform: translateY(1px);
   }
 
-  .panel-foot {
-    min-height: 21px;
-    padding: 5px 8px 0;
-    color: rgba(245, 230, 196, 0.64);
-    font-family: 'Courier New', monospace;
-    font-size: 10px;
-    letter-spacing: 0.06em;
-  }
-
-  .panel-foot kbd {
-    padding: 1px 3px;
-    border: 1px solid rgba(239, 222, 183, 0.38);
-    border-radius: 3px;
-    background: rgba(0, 0, 0, 0.24);
-    color: rgba(255, 241, 207, 0.88);
-    font-family: inherit;
-    font-size: inherit;
-  }
-
-  .hint-center {
-    color: rgba(124, 248, 215, 0.62);
-    letter-spacing: 0.12em;
-  }
-
-  .exit-hint {
-    color: rgba(250, 233, 197, 0.76);
-  }
-
   .sr-only {
     position: absolute;
     width: 1px;
@@ -946,9 +902,7 @@
       padding-inline: 4px;
     }
 
-    .subtitle,
-    .hint,
-    .hint-center {
+    .subtitle {
       display: none;
     }
 
@@ -1059,10 +1013,6 @@
     .solfege {
       bottom: 6px;
     }
-
-    .panel-foot {
-      justify-content: center;
-    }
   }
 
   @media (max-width: 360px) {
@@ -1130,11 +1080,6 @@
     .solfege {
       bottom: 7px;
       font-size: 9px;
-    }
-
-    .panel-foot {
-      min-height: 17px;
-      padding-top: 2px;
     }
   }
 
