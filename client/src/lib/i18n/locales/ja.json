@@ -1240,6 +1240,7 @@
   "house.rotate": "90°回転 · {{degrees}}°",
   "house.cancelPlacement": "配置をキャンセル",
   "house.reason.pointAtEstate": "自分の領地を指して位置を選んでください",
+  "house.reason.pointAtGround": "屋外の地面を指してください",
   "house.reason.tooFar": "30m以内の位置を選んでください",
   "house.reason.outsideEstate": "家全体が自分の領地に収まる必要があります",
   "house.reason.uneven": "この家を建てるには地面の起伏が大きすぎます",

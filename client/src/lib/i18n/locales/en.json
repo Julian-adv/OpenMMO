@@ -1240,6 +1240,7 @@
   "house.rotate": "Rotate 90° · {{degrees}}°",
   "house.cancelPlacement": "Cancel placement",
   "house.reason.pointAtEstate": "Point at your estate to choose a position",
+  "house.reason.pointAtGround": "Point at outdoor ground",
   "house.reason.tooFar": "Choose a position within 30 metres",
   "house.reason.outsideEstate": "The whole house must fit inside your estate",
   "house.reason.uneven": "The ground is too uneven for this house",

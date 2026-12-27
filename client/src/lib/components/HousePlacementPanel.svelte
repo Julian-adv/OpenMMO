@@ -64,14 +64,14 @@
     <section class="placement-status">
       <strong>{$t('house.placing', { item: placingName })}</strong>
       <span
-        class:error={$housePlacementMode.reason !== null ||
+        class:error={$housePlacementMode.reasonKey !== null ||
           $housePlacementMode.error !== null}
       >
         {$housePlacementMode.pending
           ? $t('house.building')
-          : ($housePlacementMode.reason ??
-            $housePlacementMode.error ??
-            $t('house.clickToBuild'))}
+          : $housePlacementMode.reasonKey
+            ? $t($housePlacementMode.reasonKey)
+            : ($housePlacementMode.error ?? $t('house.clickToBuild'))}
       </span>
       <small>{$t('house.placeHint')}</small>
       <button
@@ -91,7 +91,8 @@
     {#if $houseDemolitionMode}
       <span
         class:error={$houseDemolitionMode.targetHouseId !== null &&
-          !$houseDemolitionMode.valid}>{$houseDemolitionMode.reason}</span
+          !$houseDemolitionMode.valid}
+        >{$t($houseDemolitionMode.reasonKey)}</span
       >
       <small>{$t('house.demolish.hint')}</small>
       <button class="danger" onclick={stopHouseDemolitionSelection}

@@ -1240,6 +1240,7 @@
   "house.rotate": "旋转90° · {{degrees}}°",
   "house.cancelPlacement": "取消放置",
   "house.reason.pointAtEstate": "请指向你的领地来选择位置",
+  "house.reason.pointAtGround": "请指向室外地面",
   "house.reason.tooFar": "请选择30米以内的位置",
   "house.reason.outsideEstate": "整座房屋必须位于你的领地内",
   "house.reason.uneven": "地面太不平整，无法建造这座房屋",

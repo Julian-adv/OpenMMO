@@ -1,5 +1,5 @@
 import { writable } from 'svelte/store'
-import { translate } from '../i18n'
+import type { MessageKey } from '../i18n'
 import type { FencePlot } from '../terrain/fenceEdges'
 import type { HouseData } from '../types/housing'
 
@@ -13,13 +13,13 @@ export interface HousePlacementMode {
   error: string | null
   target: { x: number; y: number; z: number } | null
   valid: boolean
-  reason: string | null
+  reasonKey: MessageKey | null
 }
 
 export interface HouseDemolitionMode {
   targetHouseId: string | null
   valid: boolean
-  reason: string
+  reasonKey: MessageKey
 }
 
 export const housePlacementMode = writable<HousePlacementMode | null>(null)
@@ -46,7 +46,7 @@ export function openHousePlacement(
     error: null,
     target: null,
     valid: false,
-    reason: translate('house.reason.pointAtEstate'),
+    reasonKey: 'house.reason.pointAtEstate',
   })
 }
 
@@ -73,7 +73,7 @@ export function startHouseDemolitionSelection() {
   houseDemolitionMode.set({
     targetHouseId: null,
     valid: false,
-    reason: translate('house.demolish.reason.pointAtHouse'),
+    reasonKey: 'house.demolish.reason.pointAtHouse',
   })
 }
 

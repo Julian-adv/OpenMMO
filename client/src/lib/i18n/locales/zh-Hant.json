@@ -1240,6 +1240,7 @@
   "house.rotate": "旋轉90° · {{degrees}}°",
   "house.cancelPlacement": "取消放置",
   "house.reason.pointAtEstate": "請指向你的領地來選擇位置",
+  "house.reason.pointAtGround": "請指向室外地面",
   "house.reason.tooFar": "請選擇30公尺以內的位置",
   "house.reason.outsideEstate": "整座房屋必須位於你的領地內",
   "house.reason.uneven": "地面太不平整，無法建造這座房屋",

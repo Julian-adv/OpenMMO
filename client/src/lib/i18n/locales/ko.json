@@ -1240,6 +1240,7 @@
   "house.rotate": "90° 회전 · {{degrees}}°",
   "house.cancelPlacement": "놓기 취소",
   "house.reason.pointAtEstate": "내 영지를 가리켜 위치를 고르세요",
+  "house.reason.pointAtGround": "야외의 땅을 가리키세요",
   "house.reason.tooFar": "30m 안에서 위치를 고르세요",
   "house.reason.outsideEstate": "집 전체가 내 영지 안에 들어와야 합니다",
   "house.reason.uneven": "이 집을 짓기에는 땅이 너무 울퉁불퉁합니다",

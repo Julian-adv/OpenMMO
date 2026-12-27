@@ -3,7 +3,7 @@
   import { onMount } from 'svelte'
   import { get } from 'svelte/store'
   import * as THREE from 'three'
-  import { translate } from '../../i18n'
+  import type { MessageKey } from '../../i18n'
   import { networkManager } from '../../network/socket'
   import { housingManager } from '../../managers/housingManager'
   import {
@@ -194,36 +194,36 @@
     })
   }
 
-  function clearTarget(reason = translate('house.reason.pointAtEstate')) {
+  function clearTarget(reasonKey: MessageKey = 'house.reason.pointAtEstate') {
     if (preview) preview.visible = false
     housePlacementMode.update((mode) =>
-      mode ? { ...mode, target: null, valid: false, reason } : mode
+      mode ? { ...mode, target: null, valid: false, reasonKey } : mode
     )
   }
 
   function setDemolitionTarget(
     targetHouseId: string | null,
     valid: boolean,
-    reason: string
+    reasonKey: MessageKey
   ) {
     houseDemolitionMode.update((mode) => {
       if (
         !mode ||
         (mode.targetHouseId === targetHouseId &&
           mode.valid === valid &&
-          mode.reason === reason)
+          mode.reasonKey === reasonKey)
       )
         return mode
-      return { targetHouseId, valid, reason }
+      return { targetHouseId, valid, reasonKey }
     })
   }
 
   function clearDemolitionTarget(
-    reason = translate('house.demolish.reason.pointAtHouse')
+    reasonKey: MessageKey = 'house.demolish.reason.pointAtHouse'
   ) {
     demolitionHelper.visible = false
     demolitionObject = null
-    setDemolitionTarget(null, false, reason)
+    setDemolitionTarget(null, false, reasonKey)
   }
 
   function houseObjectFromHit(object: THREE.Object3D) {
@@ -276,7 +276,7 @@
     }
     const house = housingManager.getHouseById(target.houseId)
     if (!house) {
-      clearDemolitionTarget(translate('house.demolish.reason.notLoaded'))
+      clearDemolitionTarget('house.demolish.reason.notLoaded')
       return
     }
     const ownsHouse =
@@ -285,11 +285,11 @@
       ) ?? false
     const inRange = distanceToHouse(house) <= 30
     const valid = ownsHouse && inRange
-    const reason = !ownsHouse
-      ? translate('house.demolish.reason.notOwn')
+    const reasonKey = !ownsHouse
+      ? 'house.demolish.reason.notOwn'
       : !inRange
-        ? translate('house.demolish.reason.tooFar')
-        : translate('house.demolish.reason.select')
+        ? 'house.demolish.reason.tooFar'
+        : 'house.demolish.reason.select'
     if (demolitionObject !== target.object) {
       demolitionObject = target.object
       demolitionBox.setFromObject(target.object)
@@ -298,7 +298,7 @@
       valid ? '#80ff9a' : '#ff6868'
     )
     demolitionHelper.visible = true
-    setDemolitionTarget(house.id, valid, reason)
+    setDemolitionTarget(house.id, valid, reasonKey)
   }
 
   function updatePreview() {
@@ -311,7 +311,7 @@
     const grounds = terrainMeshes.filter((mesh): mesh is THREE.Mesh => !!mesh)
     const hit = raycaster.intersectObjects(grounds, false)[0]
     if (!hit) {
-      clearTarget('Point at outdoor ground')
+      clearTarget('house.reason.pointAtGround')
       return
     }
     const x = wrapWorldX(Math.round(hit.point.x))
@@ -336,29 +336,29 @@
       ? knownHeights.reduce((sum, height) => sum + height, 0) /
         knownHeights.length
       : hit.point.y
-    let reason: string | null = null
+    let reasonKey: MessageKey | null = null
     if (
       Math.hypot(
         shortestWrappedDeltaX(player.position.x, x),
         z - player.position.z
       ) > 30
     )
-      reason = translate('house.reason.tooFar')
+      reasonKey = 'house.reason.tooFar'
     else if (
       !cells.length ||
       !cells.every(([cx, cz]) => ownsEstatePosition(mode.plots, cx, cz))
     )
-      reason = translate('house.reason.outsideEstate')
+      reasonKey = 'house.reason.outsideEstate'
     else if (
       knownHeights.length !== heights.length ||
       Math.max(...knownHeights) - Math.min(...knownHeights) > 1
     )
-      reason = translate('house.reason.uneven')
+      reasonKey = 'house.reason.uneven'
     else if (overlapsExisting(mode.house, x, z, mode.quarterTurns))
-      reason = translate('house.reason.overlap')
+      reasonKey = 'house.reason.overlap'
     preview.visible = true
     preview.position.set(x, y, z)
-    tintPreview(reason === null)
+    tintPreview(reasonKey === null)
     housePlacementMode.update((current) => {
       if (!current) return current
       const moved = current.target?.x !== x || current.target?.z !== z
@@ -366,16 +366,16 @@
       if (
         !moved &&
         current.target?.y === y &&
-        current.valid === (reason === null) &&
-        current.reason === reason
+        current.valid === (reasonKey === null) &&
+        current.reasonKey === reasonKey
       )
         return current
       return {
         ...current,
         target: { x, y, z },
-        valid: reason === null,
+        valid: reasonKey === null,
         error,
-        reason,
+        reasonKey,
       }
     })
   }
@@ -463,15 +463,18 @@
   let elapsed = 0
   useTask((delta) => {
     group.visible = get(currentDungeonDepth) < 1
+    const placing = get(housePlacementMode)
+    const demolishing = get(houseDemolitionMode)
+    if (!demolishing && demolitionHelper.visible) clearDemolitionTarget()
+    if (!placing && !demolishing) return
     if (
-      (get(housePlacementMode) || get(houseDemolitionMode)) &&
-      (!player ||
-        player.health <= 0 ||
-        get(playerVisualFloorLevel) !== 0 ||
-        get(currentDungeonDepth) > 0 ||
-        get(mapEditorMode) ||
-        get(housingEditorMode) ||
-        get(playerTrade))
+      !player ||
+      player.health <= 0 ||
+      get(playerVisualFloorLevel) !== 0 ||
+      get(currentDungeonDepth) > 0 ||
+      get(mapEditorMode) ||
+      get(housingEditorMode) ||
+      get(playerTrade)
     ) {
       stopHouseInteraction()
       clearDemolitionTarget()
@@ -480,8 +483,8 @@
     elapsed += delta
     if (elapsed >= 0.05) {
       elapsed = 0
-      updatePreview()
-      updateDemolitionTarget()
+      if (placing) updatePreview()
+      if (demolishing) updateDemolitionTarget()
     }
   })
 
