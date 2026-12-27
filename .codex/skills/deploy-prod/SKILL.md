@@ -10,10 +10,13 @@ Read `~/work/notes/DEPLOY_NOTES.md` before preparing a deployment and retain its
 production-data preservation rules. Follow the user's requested scope; preparing
 or editing deployment instructions does not authorize a production deployment.
 
-For a production deployment, immediately after reading the notes, run
-`git fetch origin master` and `git log --oneline origin/master..master`.
-If any commits are listed, run `git push origin master` and verify that local
-and remote `master` match before preparing the deployment or drafting the announcement.
+For a production deployment, immediately after reading the notes, inspect
+`git status -sb`, `git fetch origin master`, and the commits since the commit
+currently deployed on `prod` (including any planned `agent-client` / `openmmo-mcp`
+version bump). Draft the bilingual announcement first and get the user's explicit
+approval before running `git push`, pre-push checks, version-bump commits,
+release packaging, or village data staging. Once approved, commit and push any
+pending deployment changes and verify that local and remote `master` match.
 
 ## Public village transfers
 

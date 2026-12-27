@@ -16,12 +16,11 @@ and the public village transfer procedure in [deploy-prod/SKILL.md](../../../.co
 
 1. **Preflight**
    - Read `~/work/notes/DEPLOY_NOTES.md` first and honor all pending transfers and production data preservation rules.
-   - Before any other preparation or announcement draft, run `git fetch origin master` and `git log --oneline origin/master..master`. If any commits are listed, run `git push origin master` and verify that local and remote `master` match before continuing.
+   - Check `git status -sb`, `git fetch origin master`, and the commits since `prod`'s currently deployed commit (including any planned `agent-client` / `openmmo-mcp` version bump), then **draft the bilingual announcement (`data/announcements/YYYY-MM-DD-*.md`) and get explicit user approval first** — before running `git push`, `pre-push-check.sh`, version-bump commits, release packaging, or village staging. Apply any user edits before continuing (or confirm upfront if a pure internal change needs no announcement).
    - Run `bash tools/check-assets.sh`; if any assets in `client/public/` or `assets/` are unpinned or modified, run `bash tools/push-assets.sh` and commit `assets.lock`.
+   - Commit and push any unpushed or deployment commits (such as `assets.lock` or crate version bumps) to `origin/master`, following the shared runbook's pre-push checks (redirect background output to a file), and verify that local `master` matches `origin/master`.
    - Diff `data/banned_names.txt` against `prod`; merge any prod-only edits locally before copying up, or skip if identical.
    - Inventory public village changes (buildings, `objects/`, terrain `height`/`grass`/`trees`/`landscaping`/`splat`, NPC `config.toml`) against prod's actual baseline, stage patches against prod originals, and numerically verify floor clearance, grass/tree removal, placement bounds, and outside-scope preservation.
-   - Draft bilingual announcement (`data/announcements/YYYY-MM-DD-*.md`) for player-facing changes and get explicit user approval before launching the deploy.
-   - Commit and push any further deployment changes. Verify the final commit on `origin/master`. Follow the shared runbook's pre-push checks for each push.
 2. **Deploy**
    - Prepare a versioned record directory under `~/work/notes/openmmo-YYYYMMDD-vNNN/` and on `prod` under `/home/ubuntu/deploy-YYYYMMDD-vNNN/`.
    - Back up prod binaries, webroot, dashboard, and patched files before changes; hook service stop, SQLite DB backup + integrity check, and atomic village patch + targeted `terrain-manifests` refresh right before `# Publish only after every required build succeeds.`.

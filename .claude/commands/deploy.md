@@ -20,19 +20,14 @@ Gitignored operator data does not ride the deploy. Prepare and validate scoped
 patches before launching. Coordinate their application with runtime caches and
 the planned restart; the script does not discover or transfer village data.
 
-- **Push first.** Immediately after reading the deployment notes, run
-  `git status -sb`, `git fetch origin master` and `git log --oneline origin/master..master`.
-  If any commits are listed, run `git push origin master` before other preparation
-  or announcement drafting. Let the pre-push hook run `tools/pre-push-check.sh`.
-  If the hook is absent, run the checks manually before pushing. Redirect
-  background checks to a file and run only one check at a time.
-  Resolve any failed checks or rejected push before continuing. Verify that
-  `git rev-parse master` matches the hash from `git ls-remote origin refs/heads/master`.
-  Commit and push any further deployment changes and verify the final hash again.
-  Use the commit currently deployed on prod as the baseline for the announcement
-  so it includes changes from the initial push.
-- **Player-facing change? Write an announcement first.** Announcements show on the
-  login screen. They live in `data/announcements/` but are **gitignored**
+- **Draft and get announcement approval first.** Immediately after reading
+  `~/work/notes/DEPLOY_NOTES.md`, inspect `git status -sb`, `git fetch origin master`,
+  and the commits since the commit currently deployed on `prod` (including any
+  planned `agent-client` / `openmmo-mcp` version bump). Before running `git push`,
+  `tools/pre-push-check.sh`, version-bump commits, release packaging, or village
+  staging, write the bilingual announcement first so the user can review and
+  approve it right away without waiting on builds or test suites. Announcements
+  show on the login screen and live in `data/announcements/`, which is **gitignored**
   (operator content — `.gitignore` excludes `*.md` except `_README.md`), so they
   do **not** ride the deploy. Format is in `data/announcements/_README.md`
   (`YYYY-MM-DD-title.md`, `title`/`title_en`/`category` frontmatter, `[en]` marker
@@ -40,12 +35,22 @@ the planned restart; the script does not discover or transfer village data.
   server-restart notice ("업데이트 적용을 위해 서버가 잠시 재시작됩니다…"), write from
   the player's point of view (what they saw, not the mechanism), and if the fix is
   unverified in live play, say so. Show the full draft to the user and wait for
-  their approval before launching the deploy; apply their edits, then copy it up:
+  their approval before continuing; apply their edits, and copy it up when
+  launching the deploy:
   ```bash
   scp data/announcements/<file>.md prod:~/work/OnlineRPG/data/announcements/
   ```
   A pure internal change (logging, refactor with no player-visible effect) needs
-  no announcement — say so and skip it.
+  no announcement — say so upfront and confirm with the user before continuing.
+- **Sync and push `master`.** Once the announcement is approved, run
+  `bash tools/check-assets.sh` (if needed, `bash tools/push-assets.sh` and commit
+  `assets.lock`), apply any required crate version bumps, and if local `master` is
+  ahead of `origin/master` (`git log --oneline origin/master..master`), run
+  `git push origin master`. Let the pre-push hook run `tools/pre-push-check.sh`.
+  If the hook is absent, run the checks manually before pushing. Redirect
+  background checks to a file and run only one check at a time.
+  Resolve any failed checks or rejected push before continuing. Verify that
+  `git rev-parse master` matches the hash from `git ls-remote origin refs/heads/master`.
 - **Banned names.** `data/banned_names.txt` is gitignored too (real names);
   the local copy on this host is the master. Diff against prod first — a
   prod-only line is an operator edit to merge locally, not overwrite — then
