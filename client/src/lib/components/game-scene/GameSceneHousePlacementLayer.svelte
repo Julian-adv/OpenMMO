@@ -3,6 +3,7 @@
   import { onMount } from 'svelte'
   import { get } from 'svelte/store'
   import * as THREE from 'three'
+  import { translate } from '../../i18n'
   import { networkManager } from '../../network/socket'
   import { housingManager } from '../../managers/housingManager'
   import {
@@ -193,7 +194,7 @@
     })
   }
 
-  function clearTarget(reason = 'Point at your estate to choose a position') {
+  function clearTarget(reason = translate('house.reason.pointAtEstate')) {
     if (preview) preview.visible = false
     housePlacementMode.update((mode) =>
       mode ? { ...mode, target: null, valid: false, reason } : mode
@@ -217,7 +218,9 @@
     })
   }
 
-  function clearDemolitionTarget(reason = 'Point at one of your houses') {
+  function clearDemolitionTarget(
+    reason = translate('house.demolish.reason.pointAtHouse')
+  ) {
     demolitionHelper.visible = false
     demolitionObject = null
     setDemolitionTarget(null, false, reason)
@@ -273,7 +276,7 @@
     }
     const house = housingManager.getHouseById(target.houseId)
     if (!house) {
-      clearDemolitionTarget('That house is not loaded')
+      clearDemolitionTarget(translate('house.demolish.reason.notLoaded'))
       return
     }
     const ownsHouse =
@@ -283,10 +286,10 @@
     const inRange = distanceToHouse(house) <= 30
     const valid = ownsHouse && inRange
     const reason = !ownsHouse
-      ? 'You can only demolish your own house'
+      ? translate('house.demolish.reason.notOwn')
       : !inRange
-        ? 'Move within 30 metres of the house'
-        : 'Click to select this house'
+        ? translate('house.demolish.reason.tooFar')
+        : translate('house.demolish.reason.select')
     if (demolitionObject !== target.object) {
       demolitionObject = target.object
       demolitionBox.setFromObject(target.object)
@@ -340,19 +343,19 @@
         z - player.position.z
       ) > 30
     )
-      reason = 'Choose a position within 30 metres'
+      reason = translate('house.reason.tooFar')
     else if (
       !cells.length ||
       !cells.every(([cx, cz]) => ownsEstatePosition(mode.plots, cx, cz))
     )
-      reason = 'The whole house must fit inside your estate'
+      reason = translate('house.reason.outsideEstate')
     else if (
       knownHeights.length !== heights.length ||
       Math.max(...knownHeights) - Math.min(...knownHeights) > 1
     )
-      reason = 'The ground is too uneven for this house'
+      reason = translate('house.reason.uneven')
     else if (overlapsExisting(mode.house, x, z, mode.quarterTurns))
-      reason = 'That position overlaps another house'
+      reason = translate('house.reason.overlap')
     preview.visible = true
     preview.position.set(x, y, z)
     tintPreview(reason === null)
