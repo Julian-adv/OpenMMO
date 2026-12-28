@@ -658,11 +658,7 @@ pub struct GameState {
     /// name, not session, so a relog does not clear it; in-memory only, so a
     /// restart does. Expired entries are pruned on mute/unmute and on lookup.
     muted_until: Arc<RwLock<HashMap<String, (String, Instant)>>>,
-    /// (character_id, dungeon entrance id) → world clock seconds at that
-    /// character's last chest open. DB-backed, so the refill gate survives a
-    /// restart. Seeded at login; entries are dropped once the night they
-    /// record has passed (`claim_chest_open`), not on logout — a logout hook
-    /// would race the session replacement that clears it.
+    /// Per-character chest claims, restored at login and pruned at sunset.
     #[allow(clippy::type_complexity)]
     chest_opens: Arc<RwLock<HashMap<(i64, String), i64>>>,
     /// (character_id, key item id) → that character's last key find, one a

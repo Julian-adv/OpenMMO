@@ -160,7 +160,7 @@ async fn bone_ossuary_matches_skeleton_crypt_difficulty_with_independent_keys_an
 }
 
 #[tokio::test]
-async fn bone_ossuary_and_skeleton_crypt_have_independent_nightly_chests() {
+async fn separate_dungeons_share_the_nightly_gold_schedule() {
     let auth = make_test_auth("independent_skeleton_chests");
     let account = auth.login_npc("npc_independent_chests").unwrap();
     create_test_character(&auth, &account, "Delver");
@@ -169,5 +169,15 @@ async fn bone_ossuary_and_skeleton_crypt_have_independent_nightly_chests() {
     let (_, _, crypt_gold) = open_final_chest_in(&game_state, &auth, "skeleton_crypt").await;
     let (_, _, ossuary_gold) = open_final_chest_in(&game_state, &auth, "bone_ossuary").await;
     assert!((10_000..=30_000).contains(&crypt_gold));
-    assert!((10_000..=30_000).contains(&ossuary_gold));
+    assert!((5_000..=15_000).contains(&ossuary_gold));
+    let (_, items, den_gold) = open_final_chest_in(&game_state, &auth, "thieves_den").await;
+    assert!((2_500..=7_500).contains(&den_gold));
+    assert!(items.iter().any(|id| id == "cutthroat_dirk"));
+    assert_gold_production(
+        &game_state,
+        GoldSource::DungeonChest,
+        3,
+        crypt_gold + ossuary_gold + den_gold,
+    )
+    .await;
 }

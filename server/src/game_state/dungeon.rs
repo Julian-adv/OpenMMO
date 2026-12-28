@@ -21,6 +21,14 @@ use crate::types::{Player, PlayerId};
 use super::localization::localized;
 use super::GameState;
 
+pub(super) fn chest_gold(roll: i64, opening: u32) -> i64 {
+    match opening {
+        1 => roll,
+        2 => roll / 2,
+        _ => roll / 4,
+    }
+}
+
 const MONSTER_RESPAWN_MS_BY_PLAYER_COUNT: [u64; 5] = [
     5 * 60 * 1000,
     4 * 60 * 1000,
@@ -746,9 +754,9 @@ impl GameState {
             .collect()
     }
 
-    /// Seed a character's chest history at login. Without it a reconnect
-    /// would read as "never opened".
-    pub async fn set_chest_opens(&self, character_id: i64, opens: Vec<(String, i64)>) {
+    pub async fn set_chest_opens(&self, character_id: i64, mut opens: Vec<(String, i64)>) {
+        let tonight = Self::night_epoch(self.current_total_game_seconds());
+        opens.retain(|&(_, t)| Self::night_epoch(t) >= tonight);
         if opens.is_empty() {
             return;
         }
@@ -839,25 +847,32 @@ impl GameState {
             .retain(|(id, _)| *id != character_id);
     }
 
-    /// Claim this character's chest open for the current night, returning
-    /// false when they already took it. The chest refills at nightfall, so
-    /// two opens are only ever a night apart.
-    ///
-    /// Entries from earlier nights carry no information — the chest has
-    /// already refilled — so the claim drops them on its way through,
-    /// keeping the map bounded without a logout hook (see `buybacks` for the
-    /// same sweep-as-you-touch-it approach).
     async fn claim_chest_open(
         &self,
+        auth: &crate::auth::AuthService,
         character_id: i64,
         entrance_id: &str,
-        now_seconds: i64,
-    ) -> bool {
-        Self::claim_nightly(&self.chest_opens, character_id, entrance_id, now_seconds).await
+    ) -> Result<Option<u32>, crate::auth::AuthError> {
+        let now = self.current_total_game_seconds();
+        if !Self::claim_nightly(&self.chest_opens, character_id, entrance_id, now).await {
+            return Ok(None);
+        }
+        let auth = auth.clone();
+        let entrance = entrance_id.to_owned();
+        let result =
+            super::auth_db(move || auth.record_dungeon_chest_open(character_id, &entrance, now))
+                .await;
+        if result.is_err() {
+            // A concurrent login may have restored a different timestamp.
+            let key = (character_id, entrance_id.to_owned());
+            let mut claims = self.chest_opens.write().await;
+            if claims.get(&key) == Some(&now) {
+                claims.remove(&key);
+            }
+        }
+        result
     }
 
-    /// Record `(character_id, id)` for the current night; false when tonight
-    /// already holds it. Sweeps earlier nights on the way through.
     async fn claim_nightly(
         claims: &RwLock<HashMap<(i64, String), i64>>,
         character_id: i64,
@@ -870,7 +885,6 @@ impl GameState {
         if Self::opened_since(claims.get(&key), tonight) {
             return false;
         }
-        claims.retain(|_, &mut claimed| Self::night_epoch(claimed) >= tonight);
         claims.insert(key, now_seconds);
         true
     }
@@ -878,23 +892,6 @@ impl GameState {
     /// Whether a recorded chest open falls on or after the night `epoch`.
     fn opened_since(opened: Option<&i64>, epoch: i64) -> bool {
         opened.is_some_and(|&opened| Self::night_epoch(opened) >= epoch)
-    }
-
-    /// Release a claim whose DB write failed, so a repaired storage layer can
-    /// retry tonight. Removes only the timestamp this attempt inserted — a
-    /// relog can rehydrate the key from the DB mid-write (`set_chest_opens`),
-    /// and that value is the durable one.
-    async fn rollback_chest_open_claim(
-        &self,
-        character_id: i64,
-        entrance_id: &str,
-        opened_game_seconds: i64,
-    ) {
-        let key = (character_id, entrance_id.to_string());
-        let mut chest_opens = self.chest_opens.write().await;
-        if chest_opens.get(&key) == Some(&opened_game_seconds) {
-            chest_opens.remove(&key);
-        }
     }
 
     /// Spend dungeon keys for the nightly chest reward; repeat opens show an empty chest.
@@ -963,54 +960,41 @@ impl GameState {
                 return;
             }
         }
-        let now_seconds = self.current_total_game_seconds();
-        if !self
-            .claim_chest_open(character_id, entrance_id, now_seconds)
+        let opening = match self
+            .claim_chest_open(auth_service, character_id, entrance_id)
             .await
         {
-            // Already claimed tonight: an item-less open swings the lid on
-            // an empty box, for the clicker only.
-            self.send_direct_message(
-                player_id,
-                ServerMessage::DungeonChestOpened {
-                    entrance_id: entrance_id.to_string(),
-                    player_id: *player_id,
-                    item_def_ids: Vec::new(),
-                    gold: 0,
-                },
-            )
-            .await;
-            return;
-        }
-        // Persist the claim before handing out loot: a crash between the two
-        // costs the player a chest, the other order costs everyone a refill.
-        let auth = auth_service.clone();
-        let owner = entrance_id.to_string();
-        if let Err(err) = super::auth_db(move || {
-            auth.record_dungeon_chest_open(character_id, &owner, now_seconds)
-        })
-        .await
-        {
-            warn!("Failed to persist chest open for character {character_id}: {err}");
-            self.rollback_chest_open_claim(character_id, entrance_id, now_seconds)
+            Ok(Some(number)) => number,
+            Ok(None) => {
+                self.send_direct_message(
+                    player_id,
+                    ServerMessage::DungeonChestOpened {
+                        entrance_id: entrance_id.to_string(),
+                        player_id: *player_id,
+                        item_def_ids: Vec::new(),
+                        gold: 0,
+                    },
+                )
                 .await;
-            self.send_direct_message(
-                player_id,
-                ServerMessage::InteractionRejected {
-                    reason: "The chest could not be saved; try again".to_string(),
-                },
-            )
-            .await;
-            return;
-        }
+                return;
+            }
+            Err(err) => {
+                warn!("Failed to persist chest open for character {character_id}: {err}");
+                self.send_direct_message(
+                    player_id,
+                    ServerMessage::InteractionRejected {
+                        reason: "The chest could not be saved; try again".to_string(),
+                    },
+                )
+                .await;
+                return;
+            }
+        };
 
         self.take_dungeon_keys(player_id, entrance, total).await;
 
-        // Roll loot: guaranteed signature drops, then an independent chance
-        // roll per pool item (doc/ITEM_TIERS.md — 던전당 기대 ~5회).
         let depth = total as i64;
         let (item_def_ids, gold) = {
-            use rand::Rng;
             let mut rng = rand::thread_rng();
             let items = crate::world_drop_defs::roll_independent(
                 self.item_defs
@@ -1019,7 +1003,7 @@ impl GameState {
                     .map(|(id, chance)| (id.as_str(), *chance)),
                 &mut rng,
             );
-            let gold = rng.gen_range(depth * 500..=depth * 1500);
+            let gold = chest_gold(rng.gen_range(depth * 500..=depth * 1500), opening);
             (items, gold)
         };
 
@@ -1614,6 +1598,12 @@ impl GameState {
                 Some(seen) if seen >= epoch => return,
                 Some(_) => reset.started_epoch = Some(epoch),
             }
+        }
+        for claims in [&self.chest_opens, &self.key_finds] {
+            claims
+                .write()
+                .await
+                .retain(|_, t| Self::night_epoch(*t) >= epoch);
         }
         self.reset_dungeons(epoch).await;
     }

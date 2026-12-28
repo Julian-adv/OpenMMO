@@ -104,8 +104,90 @@ fn assert_chest_empty_opened(rx: &mut DirectRx) {
     }
 }
 
-/// The refill gate is reloaded from the DB on login, otherwise the chest
-/// would be farmable by logging out and back in.
+#[test]
+fn dungeon_chest_gold_scales_the_original_roll_in_copper() {
+    let gold = [1, 2, 3, 4, 10].map(|n| super::dungeon::chest_gold(10_003, n));
+    assert_eq!(gold, [10_003, 5_001, 2_500, 2_500, 2_500]);
+}
+
+fn chest_characters(auth: &crate::auth::AuthService) -> [i64; 2] {
+    let account = auth.login_npc("npc_chest_order").unwrap();
+    ["First", "Second"].map(|name| create_test_character(auth, &account, name).id)
+}
+
+#[test]
+fn dungeon_chest_order_survives_restart_and_resets_at_sunset() {
+    let (auth, path) = make_test_auth_with_path("chest_order");
+    let [a, b] = chest_characters(&auth);
+    let other = auth.login_npc("npc_other_chests").unwrap();
+    let c = create_test_character(&auth, &other, "Other").id;
+    let open = |id| {
+        auth.record_dungeon_chest_open(id, CRYPT_ID, 23 * 3600)
+            .unwrap()
+    };
+    assert_eq!(open(a), Some(1));
+    assert_eq!(open(a), None);
+    assert_eq!(open(b), Some(2));
+    assert_eq!(open(c), Some(1));
+    drop(auth);
+
+    let auth = crate::auth::AuthService::new(path).unwrap();
+    let open = |id, dungeon, hour: i64| {
+        auth.record_dungeon_chest_open(id, dungeon, hour * 3600)
+            .unwrap()
+    };
+    assert_eq!(open(b, CRYPT_ID, 24), None);
+    assert_eq!(open(a, "orc_warrens", 24), Some(3));
+    assert_eq!(open(b, "ogre_stronghold", 36), Some(4));
+    assert_eq!(open(a, CRYPT_ID, 47), Some(1));
+    assert_eq!(open(b, CRYPT_ID, 47), Some(2));
+}
+
+#[test]
+fn dungeon_chest_order_includes_existing_claims_and_rolls_back_failed_writes() {
+    let (auth, path) = make_test_auth_with_path("chest_upgrade");
+    let [a, b] = chest_characters(&auth);
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute(
+        "INSERT INTO character_dungeon_chests VALUES (?1, 'old_crypt', ?2), (?1, 'orc_warrens', 0)",
+        [a, 23 * 3600],
+    )
+    .unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fail_counter BEFORE INSERT ON account_dungeon_chests
+         BEGIN SELECT RAISE(ABORT, 'failed to save'); END;",
+    )
+    .unwrap();
+    let open = || auth.record_dungeon_chest_open(b, CRYPT_ID, 24 * 3600);
+    assert!(open().is_err());
+    assert!(auth.load_dungeon_history(b).unwrap().0.is_empty());
+    conn.execute_batch("DROP TRIGGER fail_counter").unwrap();
+    assert_eq!(open().unwrap(), Some(2));
+    auth.delete_character("npc_chest_order", a).unwrap();
+    assert_eq!(
+        auth.record_dungeon_chest_open(b, "orc_warrens", 24 * 3600)
+            .unwrap(),
+        Some(3)
+    );
+}
+
+#[test]
+fn concurrent_dungeon_chests_get_distinct_account_positions() {
+    let auth = make_test_auth("chest_concurrent");
+    let [a, b] = chest_characters(&auth);
+    let start = std::sync::Barrier::new(2);
+    let open = |id| {
+        start.wait();
+        auth.record_dungeon_chest_open(id, CRYPT_ID, 0).unwrap()
+    };
+    let mut positions = std::thread::scope(|scope| {
+        let first = scope.spawn(|| open(a));
+        [open(b), first.join().unwrap()]
+    });
+    positions.sort();
+    assert_eq!(positions, [Some(1), Some(2)]);
+}
+
 #[tokio::test]
 async fn dungeon_chest_stays_empty_across_a_relog() {
     let auth = make_test_auth("chest_relog");
