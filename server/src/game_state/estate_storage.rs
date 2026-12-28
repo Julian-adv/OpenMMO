@@ -1204,7 +1204,18 @@ impl GameState {
         let rows = rows_with_inserts(inventory, &inserts);
         drop(inventories);
         let auth = auth.clone();
-        let logged = (deposit_plans.len(), withdrawals.len());
+        let audit: Vec<_> = deposit_plans
+            .iter()
+            .map(|plan| ("deposit", &plan.item, plan.quantity))
+            .chain(
+                withdrawal_plans
+                    .iter()
+                    .map(|(item, quantity, ..)| ("withdraw", item, *quantity)),
+            )
+            .map(|(action, item, quantity)| {
+                (action, item.item_def_id.clone(), item.enchant, quantity)
+            })
+            .collect();
         let deposits = deposit_plans;
         let withdrawals = withdrawals.to_vec();
         let outcome = auth_db(move || {
@@ -1226,16 +1237,6 @@ impl GameState {
         let revision = self
             .finish_bag_write(player_id, hold, &inserts, outcome)
             .await?;
-        if state.family {
-            let player = self.player_name_of(player_id).await;
-            tracing::info!(
-                %player,
-                chest_id,
-                deposits = logged.0,
-                withdrawals = logged.1,
-                "family chest transfer"
-            );
-        }
         let furniture = {
             let mut chests = self.estate_chests.write().await;
             chests.by_id.get_mut(&chest_id).map(|chest| {
@@ -1248,6 +1249,13 @@ impl GameState {
                 added: vec![furniture],
                 removed: vec![],
             });
+        }
+        drop(_persistence);
+        let name = self.player_name_of(player_id).await;
+        for (action, item_def_id, enchant, quantity) in audit {
+            tracing::info!(target: "item_audit", action, character_id, %player_id, name,
+                chest_id, family = state.family, item_def_id, enchant, quantity,
+                "estate chest transfer");
         }
         Ok(())
     }
