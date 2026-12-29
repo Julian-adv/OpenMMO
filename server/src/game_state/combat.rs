@@ -1678,9 +1678,8 @@ impl super::GameState {
             return;
         }
 
-        // One `players` guard for the level-up rolls and the HP the notices
-        // carry. Taken after `player_characters` is released — the regen tick
-        // takes the two in the opposite order.
+        let recovery = matches!(source, XpSource::InnRecovery);
+        // Release `player_characters` before taking `players` to match regen lock order.
         let mut notices = Vec::with_capacity(grants.len());
         let mut leveled = Vec::new();
         {
@@ -1728,7 +1727,9 @@ impl super::GameState {
                     self.combat_audit.health(old_health, p, "level_up");
                     leveled.push(*player_id);
                 }
-                self.interest_lock().refresh_player(p);
+                if leveled_up || !recovery {
+                    self.interest_lock().refresh_player(p);
+                }
                 notices.push((
                     *player_id,
                     *xp_amount,
@@ -1760,11 +1761,13 @@ impl super::GameState {
         for (player_id, xp_amount, name, new_xp, new_level, leveled_at, max_hp, current_hp) in
             notices
         {
-            self.publish_subject_change(ServerMessage::PlayerHealthUpdate {
-                player_id,
-                health: current_hp,
-                max_health: max_hp,
-            });
+            if leveled_at.is_some() || !recovery {
+                self.publish_subject_change(ServerMessage::PlayerHealthUpdate {
+                    player_id,
+                    health: current_hp,
+                    max_health: max_hp,
+                });
+            }
             self.send_direct_message(
                 &player_id,
                 ServerMessage::XpGained {
@@ -2635,7 +2638,7 @@ impl super::GameState {
                 entry.0 = penalty.new_xp;
                 // Official NPCs are never registered, so they bank nothing.
                 let banked = recovery.get_mut(player_id).map(|pending| {
-                    pending.bank_loss(penalty.old_xp - penalty.new_xp);
+                    pending.bank_loss(penalty.old_xp - penalty.new_xp, penalty.old_level);
                     *pending
                 });
                 Some((penalty, entry.1.clone(), banked))

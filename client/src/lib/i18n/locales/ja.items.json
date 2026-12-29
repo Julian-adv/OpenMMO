@@ -39,7 +39,7 @@
   "chicken_rice.name": "チキンライス",
   "inn_soup.description": "倒れた者に宿のメイドが運んでくる熱いスープ。宿で飲むと失ったものの一部を取り戻せる。",
   "inn_soup.name": "滋養スープ",
-  "maid_soup.description": "領地のメイドがスープ鍋からよそってくる熱いスープ。救護ベッドで飲むと宿のスープより少し多く取り戻せる。",
+  "maid_soup.description": "領地の救護ベッドで飲むと、宿のスープの1.5倍の速さで失った経験値の65%まで取り戻せる。",
   "maid_soup.name": "滋養スープ",
   "clump_of_kelp.description": "底から引き上げたぬめる海藻の塊。",
   "clump_of_kelp.name": "海藻の塊",

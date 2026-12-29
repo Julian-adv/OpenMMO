@@ -676,7 +676,7 @@ current_hp = min(current_hp, new_max_hp)
 레벨 1에서는 레벨이 내려가지 않는다.
 
 - 구현: `apply_death_penalty` ([shared/src/xp.rs](../shared/src/xp.rs))
-- 실제로 깎인 양은 여관 메이드의 수프로 일부 되찾을 수 있다. 먹은 뒤 전투 없이 보내는 1분마다 1%, 최대 60% ([INN_RECOVERY.md](INN_RECOVERY.md)).
+- [여관 수프](INN_RECOVERY.md)는 실제 손실의 60%까지, [영지 수프](MAID_HIRE.md)는 여관의 1.5배 속도로 65%까지 돌려준다. 마을에서 이동해도 회복하고 침대에서는 두 수프 모두 회복 속도가 20% 오른다. [계산 근거](MAID_BALANCE.md)
 
 ---
 

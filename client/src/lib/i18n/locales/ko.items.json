@@ -39,7 +39,7 @@
   "chicken_rice.name": "닭고기 덮밥",
   "inn_soup.description": "쓰러졌던 이에게 여관 메이드가 가져다주는 뜨거운 수프. 여관에서 먹으면 잃은 것의 일부를 되찾는다.",
   "inn_soup.name": "든든한 수프",
-  "maid_soup.description": "영지 메이드가 수프 솥에서 떠 오는 뜨거운 수프. 구호 침상에서 먹으면 여관 수프보다 조금 더 되찾는다.",
+  "maid_soup.description": "영지 구호 침상에서 먹으면 여관 수프의 1.5배 속도로 잃은 경험치의 65%까지 되찾는다.",
   "maid_soup.name": "든든한 수프",
   "clump_of_kelp.description": "바닥에서 건져 올린 미끈한 해초 뭉치.",
   "clump_of_kelp.name": "해초 뭉치",

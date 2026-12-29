@@ -32,10 +32,10 @@
   <div class="respawn-dialog" role="dialog" aria-modal="true">
     <h2>{$t('respawn.title')}</h2>
     <p>{$t('respawn.prompt')}</p>
-    {#if $xpRecovery && $xpRecovery.soupXp > 0}
+    {#if $xpRecovery && !$xpRecovery.active}
       <p class="recovery">
         {$t('respawn.innRecovery', {
-          amount: $xpRecovery.soupXp.toLocaleString($locale),
+          amount: $xpRecovery.amount.toLocaleString($locale),
         })}
       </p>
     {/if}

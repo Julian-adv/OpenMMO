@@ -6,8 +6,8 @@ use super::{AuthError, AuthService, CharacterSaveData, ItemRow};
 use crate::metrics::{GoldSink, GoldSinkRecord, MaidContractSummary, MaidHireMetrics};
 use onlinerpg_shared::inventory::EquipSlot;
 use onlinerpg_shared::maid::{
-    is_uniform_slot, office_fee, MaidEndReason, MaidRecord, MaidShift, UniformWardrobeItem,
-    OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, SHIFT_WAGE, UNIFORM_WARDROBE,
+    base_wage, is_uniform_slot, office_fee, MaidEndReason, MaidRecord, MaidShift,
+    UniformWardrobeItem, OFFER_LAPSE_MS, OFFICIAL_REHIRE_MS, UNIFORM_WARDROBE,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::HashMap;
@@ -313,7 +313,7 @@ impl AuthService {
                 ));
             }
         }
-        let escrow = i64::from(days) * SHIFT_WAGE;
+        let escrow = i64::from(days) * base_wage(official);
         let fee = if official { 0 } else { office_fee(escrow) };
         if treasury < escrow + fee {
             return Ok(Err(
@@ -1129,6 +1129,7 @@ impl AuthService {
 mod tests {
     use super::*;
     use crate::test_util::temp_auth;
+    use onlinerpg_shared::maid::{shift_wage, SHIFT_WAGE};
 
     fn character(auth: &AuthService, account: &str, name: &str) -> i64 {
         let account = auth.login_npc(account).unwrap();
@@ -1166,6 +1167,37 @@ mod tests {
             |row| row.get(0),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn official_maid_charges_ten_silver_even_without_guests() {
+        let (auth, _dir) = temp_auth("official_maid");
+        let owner = character(&auth, "npc_owner_acct", "Owner");
+        let maid = character(&auth, "npc_maid_acct", "Maid");
+        let estate_id = estate(&auth, owner, 10_000);
+        let row = auth
+            .sign_maid_contract(owner, maid, MaidShift::Day, 10, 10, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (row.escrow, row.fee, treasury(&auth, estate_id)),
+            (10_000, 0, 0)
+        );
+        let shift = MaidSettlement {
+            contract_id: row.id,
+            shift: 10,
+            clocked_in: true,
+            guests: 0,
+            served: 0,
+            wage: shift_wage(row.official, true, 0, 0),
+        };
+        assert!(auth.settle_maid_shift(&shift, MaidPay::Burn).unwrap());
+        assert_eq!(
+            auth.end_maid_contract(row.id, MaidEndReason::OwnerEnded)
+                .unwrap(),
+            Some(9_000)
+        );
+        assert_eq!(treasury(&auth, estate_id), 9_000);
     }
 
     #[test]

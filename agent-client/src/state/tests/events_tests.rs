@@ -1000,8 +1000,8 @@ fn maid_roster_and_contracts_report_wages_fees_and_escrow() {
             shift: MaidShift::Day,
             days: 5,
             shifts_done: 2,
-            escrow: 100_000,
-            paid: 40_000,
+            escrow: 3_000,
+            paid: 2_000,
         }],
         owns_estate: true,
     });
@@ -1012,7 +1012,7 @@ fn maid_roster_and_contracts_report_wages_fees_and_escrow() {
     assert_eq!(events.len(), 1);
     let line = &events[0];
     assert!(
-        line.contains("Bina [office] Lv.4 (2g/shift, max 10d;"),
+        line.contains("Bina [office] Lv.4 (10s/shift, max 10d;"),
         "{line}"
     );
     assert!(
@@ -1020,7 +1020,7 @@ fn maid_roster_and_contracts_report_wages_fees_and_escrow() {
         "{line}"
     );
     assert!(
-        line.contains("Wages: 2g/shift (office maids: max 10 days, no fee; player applicants: max 30 days, +10% office fee = 2g 20s/shift)."),
+        line.contains("Office maids earn 10s/shift (max 10 days, no fee). Player applicants earn 2g/shift (max 30 days, +10% office fee = 2g 20s/shift)."),
         "{line}"
     );
     assert!(
@@ -1028,7 +1028,7 @@ fn maid_roster_and_contracts_report_wages_fees_and_escrow() {
         "{line}"
     );
     assert!(
-        line.contains("Contract #99 (maid Bina) at Oak House: Day shift, 2/5 shifts worked, paid 4g of 10g escrow."),
+        line.contains("Contract #99 (maid Bina) at Oak House: Day shift, 2/5 shifts worked, paid 20s, 30s left in escrow."),
         "{line}"
     );
 

@@ -1,13 +1,11 @@
-//! Death loss won back with the inn maid's soup (doc/INN_RECOVERY.md): the
-//! last death banks its actual loss; eating the soup within ten minutes of
-//! waking, with no fight first, starts a buff that returns 1% of the bank each
-//! minute out of combat, at most 60%. Combat ends it and the rest is gone.
+//! Recover a share of the last death's XP loss with soup and rest.
 
 use std::time::Duration;
 
 use onlinerpg_shared::messages::{XpRecoveryEnd, XpSource};
 use onlinerpg_shared::xp::{
-    soup_recovered_by, SOUP_BED_RATE_PERCENT, SOUP_EAT_WINDOW_MS, SOUP_RECOVERY_MINUTES,
+    inn_soup_bed_secs, soup_recovered_by, INN_SOUP_CAP_PERCENT, SOUP_BED_RATE_PERCENT,
+    SOUP_EAT_WINDOW_MS,
 };
 use onlinerpg_shared::{PlayerId, ServerMessage};
 use tracing::info;
@@ -19,56 +17,69 @@ use super::GameState;
 use crate::auth::XpRecoverySave;
 use crate::types::{CharacterClass, Player};
 
-/// Buff progress is kept in tenths of a second so the faster bed rate adds up.
-const TENTHS_PER_MINUTE: u32 = 600;
-
-/// A running soup buff. `minutes` are paid out; `tenths` (toward the next
-/// minute) and `since_ms` live in memory only, so a relog restarts the
-/// current minute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SoupBuff {
     pub base_xp: u64,
-    /// Minutes the buff runs, 1% each (60 for the inn's soup).
     pub cap: u32,
-    pub minutes: u32,
-    pub tenths: u32,
-    /// Combat after this ends the buff.
-    pub since_ms: u64,
+    percent: u32,
+    progress: u32,
+    units_per_percent: u32,
+    in_bed: bool,
+    since_ms: u64,
 }
+
+// Saved buffs identify estate soup by its souprecovery:65 cap.
+const ESTATE_SOUP_CAP_PERCENT: u32 = 65;
 
 impl SoupBuff {
     fn xp_left(&self) -> u64 {
-        soup_recovered_by(self.base_xp, self.cap) - soup_recovered_by(self.base_xp, self.minutes)
+        soup_recovered_by(self.base_xp, self.cap) - soup_recovered_by(self.base_xp, self.percent)
     }
 
-    /// Time left at the normal (out of bed) rate.
+    fn rate(&self, in_bed: bool) -> u32 {
+        let rate = if in_bed {
+            INN_SOUP_CAP_PERCENT
+        } else {
+            INN_SOUP_CAP_PERCENT * 100 / SOUP_BED_RATE_PERCENT
+        };
+        if self.cap == ESTATE_SOUP_CAP_PERCENT {
+            rate * 3 / 2
+        } else {
+            rate
+        }
+    }
+
     fn secs_left(&self) -> u32 {
-        ((self.cap - self.minutes) * TENTHS_PER_MINUTE - self.tenths).div_ceil(10)
+        ((self.cap - self.percent) * self.units_per_percent)
+            .saturating_sub(self.progress)
+            .div_ceil(self.rate(self.in_bed))
     }
 
-    /// Buff tenths for `secs` of real time, faster in bed.
-    fn tenths_for(secs: u32, in_bed: bool) -> u32 {
-        let rate = if in_bed { SOUP_BED_RATE_PERCENT } else { 100 };
-        secs * rate / 10
+    fn progress_after(&self, secs: u32, in_bed: bool) -> u32 {
+        self.progress + secs * self.rate(in_bed)
     }
 
-    /// Add `secs` of real time; returns the XP of every minute completed.
     fn run_for(&mut self, secs: u32, in_bed: bool) -> u64 {
-        let before = self.minutes;
-        self.tenths += Self::tenths_for(secs, in_bed);
-        self.minutes = (self.minutes + self.tenths / TENTHS_PER_MINUTE).min(self.cap);
-        self.tenths %= TENTHS_PER_MINUTE;
-        soup_recovered_by(self.base_xp, self.minutes) - soup_recovered_by(self.base_xp, before)
+        self.in_bed = in_bed;
+        self.progress = self.progress_after(secs, in_bed);
+        if self.progress < self.units_per_percent {
+            return 0;
+        }
+        let before = self.percent;
+        self.percent = (self.percent + self.progress / self.units_per_percent).min(self.cap);
+        self.progress %= self.units_per_percent;
+        soup_recovered_by(self.base_xp, self.percent) - soup_recovered_by(self.base_xp, before)
     }
 
     fn done(&self) -> bool {
-        self.minutes >= self.cap
+        self.percent >= self.cap
     }
 }
 
 /// One character's last death loss waiting for soup, and the running buff.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct XpRecovery {
+    death_level: u32,
     pub banked_xp: u64,
     /// When the soup must be eaten by; 0 until the player wakes.
     pub eat_by_ms: u64,
@@ -78,7 +89,8 @@ pub(crate) struct XpRecovery {
 impl XpRecovery {
     /// One death, one buff: a death replaces any unclaimed loss and ends a
     /// running buff (dying is combat).
-    pub fn bank_loss(&mut self, lost: u64) {
+    pub fn bank_loss(&mut self, lost: u64, death_level: u32) {
+        self.death_level = death_level;
         self.banked_xp = lost;
         self.eat_by_ms = 0;
         self.buff = None;
@@ -120,7 +132,7 @@ impl XpRecovery {
     }
 
     /// The soup turns the bank into a fresh buff, if eaten in time.
-    fn start_buff(&mut self, now_ms: u64, last_combat_at: u64, cap: u32) -> bool {
+    fn start_buff(&mut self, now_ms: u64, last_combat_at: u64, cap: u32, in_bed: bool) -> bool {
         if self.banked_xp == 0
             || self.eat_by_ms == 0
             || self.bank_lost(now_ms, last_combat_at).is_some()
@@ -131,25 +143,32 @@ impl XpRecovery {
         self.buff = Some(SoupBuff {
             base_xp: std::mem::take(&mut self.banked_xp),
             cap,
-            minutes: 0,
-            tenths: 0,
+            percent: 0,
+            progress: 0,
+            units_per_percent: inn_soup_bed_secs(self.death_level),
+            in_bed,
             since_ms: now_ms,
         });
         true
     }
 
     fn save(&self) -> XpRecoverySave {
-        let (buff_base_xp, buff_cap, buff_minutes) = self
+        let (buff_base_xp, buff_cap, buff_percent) = self
             .buff
-            .map_or((0, 0, 0), |buff| (buff.base_xp, buff.cap, buff.minutes));
+            .map_or((0, 0, 0), |buff| (buff.base_xp, buff.cap, buff.percent));
         XpRecoverySave {
+            death_level: self.death_level,
             banked_xp: self.banked_xp,
             eat_by_ms: self.eat_by_ms,
             buff_base_xp,
             buff_cap,
-            buff_minutes,
+            buff_percent,
         }
     }
+}
+
+fn resting_in_bed(player: &Player) -> bool {
+    player.object_type.as_deref().is_some_and(is_bed)
 }
 
 impl GameState {
@@ -226,19 +245,22 @@ impl GameState {
     /// A saved buff resumes; combat before this login does not count.
     pub async fn register_xp_recovery(&self, player_id: &PlayerId, saved: XpRecoverySave) {
         let cap = if saved.buff_cap == 0 {
-            SOUP_RECOVERY_MINUTES
+            INN_SOUP_CAP_PERCENT
         } else {
             saved.buff_cap
         };
-        let resumes = saved.buff_base_xp > 0 && saved.buff_minutes < cap;
+        let resumes = saved.buff_base_xp > 0 && saved.buff_percent < cap;
         let pending = XpRecovery {
+            death_level: saved.death_level,
             banked_xp: saved.banked_xp,
             eat_by_ms: saved.eat_by_ms,
             buff: resumes.then(|| SoupBuff {
                 base_xp: saved.buff_base_xp,
                 cap,
-                minutes: saved.buff_minutes,
-                tenths: 0,
+                percent: saved.buff_percent,
+                progress: 0,
+                units_per_percent: inn_soup_bed_secs(saved.death_level),
+                in_bed: false,
                 since_ms: Self::now_ms(),
             }),
         };
@@ -282,7 +304,7 @@ impl GameState {
         self.send_direct_message(
             player_id,
             ServerMessage::XpRecoveryUpdate {
-                soup_xp: soup_recovered_by(pending.banked_xp, SOUP_RECOVERY_MINUTES),
+                soup_xp: soup_recovered_by(pending.banked_xp, INN_SOUP_CAP_PERCENT),
                 soup_secs_left: pending.soup_secs_left(Self::now_ms()),
                 buff_xp_left: pending.buff.map_or(0, |buff| buff.xp_left()),
                 buff_secs_left: pending.buff.map_or(0, |buff| buff.secs_left()),
@@ -292,15 +314,13 @@ impl GameState {
         .await;
     }
 
-    /// A soup was eaten: the bank becomes a soup buff of `cap` minutes, if in
-    /// time.
     pub(super) async fn start_soup_buff(&self, player_id: &PlayerId, cap: u32) {
-        let Some(last_combat_at) = self
+        let Some((last_combat_at, in_bed)) = self
             .players
             .read()
             .await
             .get(player_id)
-            .map(|p| p.last_combat_at)
+            .map(|p| (p.last_combat_at, resting_in_bed(p)))
         else {
             return;
         };
@@ -308,7 +328,7 @@ impl GameState {
             let mut recovery = self.xp_recovery.write().await;
             recovery.get_mut(player_id).and_then(|pending| {
                 pending
-                    .start_buff(Self::now_ms(), last_combat_at, cap)
+                    .start_buff(Self::now_ms(), last_combat_at, cap, in_bed)
                     .then_some(*pending)
             })
         };
@@ -323,11 +343,10 @@ impl GameState {
         );
     }
 
-    /// The soup buff's minutes for a dish, if it is a soup.
-    pub(super) fn soup_minutes(&self, item_def_id: &str) -> Option<u32> {
+    pub(super) fn soup_cap_percent(&self, item_def_id: &str) -> Option<u32> {
         self.item_defs
             .get(item_def_id)
-            .and_then(|def| def.soup_minutes())
+            .and_then(|def| def.soup_cap_percent())
     }
 
     /// Calls the maids again for guests in a sick-room bed who are still owed
@@ -362,7 +381,7 @@ impl GameState {
             .await
             .values()
             .filter(|entry| {
-                !entry.meal.eaten && self.soup_minutes(&entry.meal.item_def_id).is_some()
+                !entry.meal.eaten && self.soup_cap_percent(&entry.meal.item_def_id).is_some()
             })
             .map(|entry| (entry.meal.for_player, entry.meal.seat_object_id))
             .collect();
@@ -373,22 +392,13 @@ impl GameState {
         }
     }
 
-    /// Runs every soup buff: each minute out of combat returns 1% of its
-    /// base, and minutes pass faster in a bed. Combat since the buff
-    /// began ends it; paid XP stays.
-    /// `player_characters` is taken only on a tick where a minute completes.
     pub async fn tick_xp_recovery(&self, elapsed: Duration) {
         let secs = elapsed.as_secs().clamp(1, 60) as u32;
         let players = self.players.read().await;
-        let in_bed = |id: &PlayerId| {
-            players
-                .get(id)
-                .and_then(|p| p.object_type.as_deref())
-                .is_some_and(is_bed)
-        };
         let payout_due = self.xp_recovery.read().await.iter().any(|(id, pending)| {
             pending.buff.is_some_and(|buff| {
-                buff.tenths + SoupBuff::tenths_for(secs, in_bed(id)) >= TENTHS_PER_MINUTE
+                let resting = players.get(id).is_some_and(resting_in_bed);
+                buff.progress_after(secs, resting) >= buff.units_per_percent
             })
         });
         let mut characters = if payout_due {
@@ -402,6 +412,9 @@ impl GameState {
         {
             let mut recovery = self.xp_recovery.write().await;
             for (id, pending) in recovery.iter_mut() {
+                if pending.banked_xp == 0 && pending.buff.is_none() {
+                    continue;
+                }
                 let Some(player) = players.get(id) else {
                     continue;
                 };
@@ -429,9 +442,9 @@ impl GameState {
                 };
                 if player.last_combat_at > buff.since_ms {
                     info!(
-                        "Player {} inn recovery: combat ended the soup buff at minute {} of {}, {} XP not returned",
+                        "Player {} inn recovery: combat ended the soup buff at {}% of {}%, {} XP not returned",
                         player.name,
-                        buff.minutes,
+                        buff.percent,
                         buff.cap,
                         buff.xp_left()
                     );
@@ -439,8 +452,10 @@ impl GameState {
                     updates.push((*id, *pending, Some(XpRecoveryEnd::BuffCombat)));
                     continue;
                 }
-                let paid = buff.run_for(secs, in_bed(id));
-                if paid == 0 {
+                let resting = resting_in_bed(player);
+                let changed_bed = buff.in_bed != resting;
+                let paid = buff.run_for(secs, resting);
+                if paid == 0 && !changed_bed && !buff.done() {
                     continue;
                 }
                 if buff.done() {
@@ -448,6 +463,9 @@ impl GameState {
                     info!("Player {} inn recovery: soup buff complete", player.name);
                 }
                 updates.push((*id, *pending, None));
+                if paid == 0 {
+                    continue;
+                }
                 let Some(entry) = characters.as_mut().and_then(|map| map.get_mut(id)) else {
                     continue;
                 };
@@ -481,16 +499,16 @@ mod tests {
     #[test]
     fn the_buff_pays_a_percent_a_minute_and_stops_at_sixty() {
         let mut pending = XpRecovery::default();
-        pending.bank_loss(1_000_000);
-        assert!(!pending.start_buff(5, 0, 60), "still dead");
+        pending.bank_loss(1_000_000, 50);
+        assert!(!pending.start_buff(5, 0, 60, false), "still dead");
         assert!(pending.wake(5));
-        assert!(pending.start_buff(5, 0, 60));
+        assert!(pending.start_buff(5, 0, 60, false));
         assert_eq!(pending.banked_xp, 0);
         let buff = pending.buff.as_mut().unwrap();
         assert_eq!(buff.run_for(59, false), 0);
         assert_eq!(buff.run_for(1, false), 10_000);
         let mut paid = 10_000;
-        for _ in 0..(SOUP_RECOVERY_MINUTES * 60) {
+        for _ in 0..(INN_SOUP_CAP_PERCENT * 60) {
             paid += buff.run_for(1, false);
         }
         assert_eq!(paid, 600_000);
@@ -501,9 +519,9 @@ mod tests {
     #[test]
     fn a_bed_brings_the_sixty_percent_in_fifty_minutes() {
         let mut pending = XpRecovery::default();
-        pending.bank_loss(1_000_000);
+        pending.bank_loss(1_000_000, 50);
         pending.wake(1);
-        pending.start_buff(1, 0, 60);
+        pending.start_buff(1, 0, 60, false);
         let buff = pending.buff.as_mut().unwrap();
         let mut paid = 0;
         for _ in 0..(50 * 60) {
@@ -514,17 +532,76 @@ mod tests {
     }
 
     #[test]
+    fn soup_pays_exactly_the_cap_across_levels_and_beds() {
+        for level in 1..=52 {
+            for cap in [60, 65] {
+                for in_bed in [false, true] {
+                    let mut pending = XpRecovery::default();
+                    pending.bank_loss(1081, level);
+                    pending.wake(1);
+                    assert!(pending.start_buff(1, 0, cap, in_bed));
+                    let buff = pending.buff.as_mut().unwrap();
+                    let rate = match (cap, in_bed) {
+                        (65, true) => 90,
+                        (65, false) => 75,
+                        (_, true) => 60,
+                        (_, false) => 50,
+                    };
+                    let seconds = (inn_soup_bed_secs(level) * cap).div_ceil(rate);
+                    assert_eq!(buff.secs_left(), seconds);
+                    let mut paid = buff.run_for(seconds - 1, in_bed);
+                    assert_eq!(buff.secs_left(), 1);
+                    assert!(!buff.done());
+                    paid += buff.run_for(1, in_bed);
+                    assert_eq!(paid, 1081 * u64::from(cap) / 100);
+                    assert_eq!(buff.secs_left(), 0);
+                    assert!(buff.done());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn town_recovery_beats_p90_hunting_after_a_minute_wait() {
+        use onlinerpg_shared::xp::{apply_death_penalty, xp_for_level};
+
+        // 90th percentile of character medians by level, Dec 21–28, 2026.
+        let p90_xp_per_hour: [u64; 43] = [
+            5704, 5492, 6889, 16263, 18020, 6940, 31256, 38655, 57723, 52478, 39434, 59351, 85921,
+            90557, 78910, 58003, 76020, 62917, 72040, 67085, 58244, 62730, 54052, 80894, 71563,
+            80972, 84901, 76725, 87448, 78434, 64164, 107437, 92570, 79971, 95726, 99799, 95638,
+            90529, 107073, 91237, 91174, 85337, 102718,
+        ];
+        for (level, hourly_xp) in (10..=52).zip(p90_xp_per_hour) {
+            let death = apply_death_penalty(xp_for_level(level));
+            let mut pending = XpRecovery::default();
+            pending.bank_loss(death.old_xp - death.new_xp, level);
+            pending.wake(1);
+            assert!(pending.start_buff(60_001, 0, INN_SOUP_CAP_PERCENT, false));
+            let mut buff = pending.buff.unwrap();
+            let seconds = buff.secs_left();
+            let recovered = buff.run_for(seconds, false);
+            assert!(buff.done());
+            assert!(
+                recovered * 3600 > hourly_xp * u64::from(seconds + 60),
+                "level {level}"
+            );
+        }
+    }
+
+    #[test]
     fn each_death_replaces_the_last_one_and_ends_the_buff() {
         let mut pending = XpRecovery::default();
-        pending.bank_loss(1000);
-        pending.bank_loss(300);
+        pending.bank_loss(1000, 10);
+        pending.bank_loss(300, 10);
         assert_eq!(pending.banked_xp, 300);
         pending.wake(1);
-        pending.start_buff(1, 0, 60);
-        pending.bank_loss(400);
+        pending.start_buff(1, 0, 60, false);
+        pending.bank_loss(400, 10);
         assert_eq!(
             pending,
             XpRecovery {
+                death_level: 10,
                 banked_xp: 400,
                 eat_by_ms: 0,
                 buff: None
@@ -533,6 +610,7 @@ mod tests {
         assert_eq!(
             pending.save(),
             XpRecoverySave {
+                death_level: 10,
                 banked_xp: 400,
                 ..Default::default()
             }
@@ -542,20 +620,20 @@ mod tests {
     #[test]
     fn the_soup_must_come_within_ten_minutes_of_waking_and_before_a_fight() {
         let mut pending = XpRecovery::default();
-        pending.bank_loss(1000);
+        pending.bank_loss(1000, 10);
         assert!(pending.wake(1_000));
         assert!(!pending.wake(2_000), "the clock starts once per death");
         assert_eq!(pending.soup_secs_left(1_000), 600);
         let late = 1_000 + SOUP_EAT_WINDOW_MS + 1;
         assert_eq!(pending.bank_lost(late, 0), Some(XpRecoveryEnd::SoupLapsed));
-        assert!(!pending.start_buff(late, 0, 60));
+        assert!(!pending.start_buff(late, 0, 60, false));
         assert_eq!(
             pending.bank_lost(2_000, 1_500),
             Some(XpRecoveryEnd::CombatBeforeSoup)
         );
-        assert!(!pending.start_buff(2_000, 1_500, 60));
+        assert!(!pending.start_buff(2_000, 1_500, 60, false));
         assert_eq!(pending.bank_lost(2_000, 900), None, "the death's own fight");
-        assert!(pending.start_buff(2_000, 900, 60));
+        assert!(pending.start_buff(2_000, 900, 60, false));
         assert_eq!(pending.eat_by_ms, 0);
         assert_eq!(pending.bank_lost(late, 0), None, "the buff is running");
     }

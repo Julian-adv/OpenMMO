@@ -736,8 +736,8 @@ impl GameState {
         if let Some(units) = alcohol {
             self.apply_alcohol(player_id, units).await;
         }
-        if let Some(minutes) = self.soup_minutes(&meal.item_def_id) {
-            self.start_soup_buff(player_id, minutes).await;
+        if let Some(cap) = self.soup_cap_percent(&meal.item_def_id) {
+            self.start_soup_buff(player_id, cap).await;
         }
     }
 

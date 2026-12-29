@@ -10,6 +10,8 @@
     maidRoster,
     MAX_DAYS,
     OFFICIAL_MAX_DAYS,
+    OFFICIAL_SHIFT_WAGE,
+    SHIFT_WAGE,
     type MaidRosterEntry,
     type MaidShift,
   } from '../stores/maidStore'
@@ -128,7 +130,12 @@
       </div>
 
       {#if tab === 'hire'}
-        <p class="hint">{$t('maid.hireIntro')}</p>
+        <p class="hint">
+          {$t('maid.hireIntro', {
+            official: formatGold(OFFICIAL_SHIFT_WAGE),
+            applicant: formatGold(SHIFT_WAGE),
+          })}
+        </p>
         {#if !roster.ownsEstate}
           <p class="hint">{$t('maid.needEstate')}</p>
         {/if}
@@ -204,7 +211,9 @@
           </div>
         {/if}
       {:else}
-        <p class="hint">{$t('maid.workIntro')}</p>
+        <p class="hint">
+          {$t('maid.workIntro', { wage: formatGold(SHIFT_WAGE) })}
+        </p>
         <label class="field">
           {$t('maid.introLabel')}
           <input maxlength="80" bind:value={intro} />

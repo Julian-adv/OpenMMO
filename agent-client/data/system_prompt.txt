@@ -47,11 +47,10 @@ actions are cancelled, because they assumed you had arrived.
 
 {{ACTIONS}}
 
-- Death costs XP, and up to 60% of it can be won back ([InnRecovery]): eat
-  the hearty soup an inn maid brings to your sick-room bed or inn table
-  within 10 minutes of waking, without fighting first, then stay out of
-  combat — each minute returns 1%, for up to an hour (50
-  minutes lying in a bed). Any fight ends it.
+- After a death ([InnRecovery]), eat the maid's soup within 10 minutes
+  of waking, before fighting. Recover up to 60% of lost XP at the inn
+  or 65% with estate soup at 1.5 times the inn rate. You can walk around
+  town. Recovery is 20% faster in bed. Combat ends recovery.
 - Hunger: your satiation (0-1000) drains slowly while you play; the world
   state shows your band. Well-Fed (300-850) grants +10% move/attack speed
   and +15% carry weight; Weak (<100) slows you and stops natural healing —

@@ -6,7 +6,7 @@
   import { visibleMealBuffs } from '../stores/debuffStore'
   import {
     SOUP_EAT_WINDOW_MS,
-    soupMsLeft,
+    recoveryMsLeft,
     xpRecovery,
   } from '../stores/xpRecoveryStore'
   import {
@@ -52,17 +52,13 @@
 {/each}
 
 {#if $xpRecovery}
-  {@const active = $xpRecovery.buffSecsLeft > 0}
+  {@const active = $xpRecovery.active}
   {@const name = $t(active ? 'xpRecovery.buffTitle' : 'xpRecovery.title')}
   {@const time = formatRemaining(
-    active
-      ? $xpRecovery.buffSecsLeft * 1000
-      : $soupMsLeft || SOUP_EAT_WINDOW_MS,
+    $xpRecovery.until ? $recoveryMsLeft : SOUP_EAT_WINDOW_MS,
     $locale
   )}
-  {@const amount = (
-    active ? $xpRecovery.buffXpLeft : $xpRecovery.soupXp
-  ).toLocaleString($locale)}
+  {@const amount = $xpRecovery.amount.toLocaleString($locale)}
   {@const description = active
     ? $t('xpRecovery.buffDescription', { time, amount })
     : $t('xpRecovery.soupDescription', { amount, time })}
@@ -74,7 +70,7 @@
     onclick={openStatus}
   >
     <span class="soup" aria-hidden="true">🍲</span>
-    <span>{active || $soupMsLeft > 0 ? `${name} ${time}` : name}</span>
+    <span>{active || $recoveryMsLeft > 0 ? `${name} ${time}` : name}</span>
   </button>
 {/if}
 

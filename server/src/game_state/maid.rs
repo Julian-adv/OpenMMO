@@ -636,7 +636,7 @@ impl GameState {
                 guests += waiting.len() as u32;
             }
         }
-        let raw_wage = shift_wage(clocked_in, guests, served);
+        let raw_wage = shift_wage(row.official, clocked_in, guests, served);
         let wage = if cap_unreturned {
             raw_wage.min(LOST_UNIFORM_WAGE)
         } else {

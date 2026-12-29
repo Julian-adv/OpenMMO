@@ -1347,7 +1347,8 @@ impl SharedState {
             } => {
                 use crate::shop_info::format_price;
                 use onlinerpg_shared::maid::{
-                    office_fee, MAX_DAYS, OFFICE_FEE_PERCENT, OFFICIAL_MAX_DAYS, SHIFT_WAGE,
+                    office_fee, MAX_DAYS, OFFICE_FEE_PERCENT, OFFICIAL_MAX_DAYS,
+                    OFFICIAL_SHIFT_WAGE, SHIFT_WAGE,
                 };
                 use std::fmt::Write as _;
 
@@ -1358,9 +1359,10 @@ impl SharedState {
                     .iter()
                     .map(|e| (e.character_id, e.name.clone()))
                     .collect();
+                let office_pay = format_price(OFFICIAL_SHIFT_WAGE);
                 let shift_pay = format_price(SHIFT_WAGE);
                 let applicant_shift_cost = format_price(SHIFT_WAGE + office_fee(SHIFT_WAGE));
-                let office_terms = format!("{shift_pay}/shift, max {OFFICIAL_MAX_DAYS}d");
+                let office_terms = format!("{office_pay}/shift, max {OFFICIAL_MAX_DAYS}d");
                 let applicant_terms = format!(
                     "{shift_pay}/shift (+{OFFICE_FEE_PERCENT}% fee = {applicant_shift_cost}/shift), max {MAX_DAYS}d"
                 );
@@ -1391,7 +1393,7 @@ impl SharedState {
                 }
                 let _ = write!(
                     text,
-                    ". Wages: {shift_pay}/shift (office maids: max {OFFICIAL_MAX_DAYS} days, no fee; player applicants: max {MAX_DAYS} days, +{OFFICE_FEE_PERCENT}% office fee = {applicant_shift_cost}/shift)."
+                    ". Office maids earn {office_pay}/shift (max {OFFICIAL_MAX_DAYS} days, no fee). Player applicants earn {shift_pay}/shift (max {MAX_DAYS} days, +{OFFICE_FEE_PERCENT}% office fee = {applicant_shift_cost}/shift)."
                 );
                 text.push_str(match intro {
                     Some(_) => " You are on the roster.",
@@ -2941,7 +2943,7 @@ fn write_maid_contract(out: &mut String, c: &onlinerpg_shared::maid::MaidContrac
     }
     let _ = write!(
         out,
-        " at {}: {:?} shift, {}/{} shifts worked, paid {} of {} escrow.",
+        " at {}: {:?} shift, {}/{} shifts worked, paid {}, {} left in escrow.",
         c.estate_name,
         c.shift,
         c.shifts_done,

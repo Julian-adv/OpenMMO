@@ -39,7 +39,7 @@
   "chicken_rice.name": "鸡肉饭",
   "inn_soup.description": "旅馆女仆端给倒下之人的热汤。在旅馆里喝下可以找回一部分失去的东西。",
   "inn_soup.name": "暖心汤",
-  "maid_soup.description": "领地女仆从汤锅里盛来的热汤。在救护床上喝下，比旅馆的汤能多找回一点。",
+  "maid_soup.description": "在领地救护床上喝下，以旅馆汤的1.5倍速度找回最多65%的损失经验。",
   "maid_soup.name": "暖心汤",
   "clump_of_kelp.description": "从水底捞起的一团滑腻海藻。",
   "clump_of_kelp.name": "海藻团",

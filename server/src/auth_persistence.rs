@@ -98,17 +98,15 @@ pub struct SkillRow {
     pub skill_id: String,
 }
 
-/// Death loss waiting for the inn soup, and the soup buff's paid minutes
-/// (doc/INN_RECOVERY.md). What survives a logout.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct XpRecoverySave {
+    pub death_level: u32,
     pub banked_xp: u64,
     /// Unix ms the soup must be eaten by; 0 until the player wakes.
     pub eat_by_ms: u64,
     pub buff_base_xp: u64,
-    /// The buff's length in minutes; 0 reads as the inn soup's.
     pub buff_cap: u32,
-    pub buff_minutes: u32,
+    pub buff_percent: u32,
 }
 
 #[derive(Clone)]
@@ -163,7 +161,7 @@ impl AuthService {
              satiation = ?11, last_seen_at = ?12, active_ammo = ?14, mana = ?15, \
              dungeon_epoch = ?16, recover_banked_xp = ?17, recover_buff_base_xp = ?18, \
              recover_buff_minutes = ?19, recover_eat_by_ms = ?20, \
-             recover_buff_cap = ?21, lasting_buff = ?22, lasting_buff_secs = ?23, inn_bill = ?24, inn_bill_item = ?25 \
+             recover_buff_cap = ?21, lasting_buff = ?22, lasting_buff_secs = ?23, inn_bill = ?24, inn_bill_item = ?25, recover_death_level = ?26 \
              WHERE id = ?13",
         )?;
         let now = unix_now();
@@ -190,7 +188,7 @@ impl AuthService {
                 d.dungeon_epoch,
                 d.xp_recovery.banked_xp as i64,
                 d.xp_recovery.buff_base_xp as i64,
-                i64::from(d.xp_recovery.buff_minutes),
+                i64::from(d.xp_recovery.buff_percent),
                 d.xp_recovery.eat_by_ms as i64,
                 i64::from(d.xp_recovery.buff_cap),
                 d.lasting_buff.as_ref().map(|(id, _)| id.as_str()),
@@ -199,6 +197,7 @@ impl AuthService {
                     .map_or(0, |(_, secs)| i64::from(*secs)),
                 d.inn_bill,
                 d.inn_bill_item.as_deref(),
+                d.xp_recovery.death_level,
             ])?;
         }
         Ok(())

@@ -16,7 +16,7 @@ pub const MAID_RETURN_SCROLL: &str = "scroll_of_maid_return";
 pub const SOUP_POT: &str = "furniture_soup_pot";
 /// Estate furniture storing uniform clothes lent to a hired maid.
 pub const UNIFORM_WARDROBE: &str = "furniture_uniform_wardrobe";
-/// One shift's wage, in copper: the watch's 2 gold.
+pub const OFFICIAL_SHIFT_WAGE: i64 = 1_000;
 pub const SHIFT_WAGE: i64 = 20_000;
 /// Wage cap when borrowed uniform clothes are not returned before the next shift.
 pub const LOST_UNIFORM_WAGE: i64 = 100;
@@ -88,14 +88,22 @@ pub fn next_shift(game_minutes: f64, shift: MaidShift) -> i64 {
     number
 }
 
-/// A shift's pay: the full wage, less the share of guests not served in time.
-pub fn shift_wage(clocked_in: bool, guests: u32, served: u32) -> i64 {
+pub fn base_wage(official: bool) -> i64 {
+    if official {
+        OFFICIAL_SHIFT_WAGE
+    } else {
+        SHIFT_WAGE
+    }
+}
+
+pub fn shift_wage(official: bool, clocked_in: bool, guests: u32, served: u32) -> i64 {
+    let wage = base_wage(official);
     if !clocked_in {
         0
     } else if guests == 0 {
-        SHIFT_WAGE
+        wage
     } else {
-        SHIFT_WAGE * i64::from(served.min(guests)) / i64::from(guests)
+        wage * i64::from(served.min(guests)) / i64::from(guests)
     }
 }
 
@@ -291,10 +299,13 @@ mod tests {
 
     #[test]
     fn missed_guests_cost_their_share() {
-        assert_eq!(shift_wage(false, 0, 0), 0);
-        assert_eq!(shift_wage(true, 0, 0), SHIFT_WAGE);
-        assert_eq!(shift_wage(true, 2, 1), SHIFT_WAGE / 2);
-        assert_eq!(shift_wage(true, 1, 0), 0);
+        assert_eq!(shift_wage(false, false, 0, 0), 0);
+        assert_eq!(shift_wage(false, true, 0, 0), SHIFT_WAGE);
+        assert_eq!(shift_wage(false, true, 2, 1), SHIFT_WAGE / 2);
+        assert_eq!(shift_wage(false, true, 1, 0), 0);
+        assert_eq!(shift_wage(true, false, 0, 0), 0);
+        assert_eq!(shift_wage(true, true, 0, 0), 1_000);
+        assert_eq!(shift_wage(true, true, 2, 1), 500);
         assert_eq!(office_fee(10 * SHIFT_WAGE), 20_000);
     }
 }

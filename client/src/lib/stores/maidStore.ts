@@ -30,6 +30,7 @@ export const MAID_SOUP = 'maid_soup'
 export const MAID_RETURN_SCROLL = 'scroll_of_maid_return'
 export const SOUP_POT = 'furniture_soup_pot'
 export const UNIFORM_WARDROBE = 'furniture_uniform_wardrobe'
+export const OFFICIAL_SHIFT_WAGE = 1_000
 export const SHIFT_WAGE = 20_000
 export const OFFICE_FEE_PERCENT = 10
 export const MAX_DAYS = 30
@@ -116,7 +117,7 @@ export const maidSoupCount = bagItemCount(MAID_SOUP)
 export const uniformWardrobe = writable<UniformWardrobeView | null>(null)
 
 export function contractEscrow(days: number, official: boolean) {
-  const escrow = days * SHIFT_WAGE
+  const escrow = days * (official ? OFFICIAL_SHIFT_WAGE : SHIFT_WAGE)
   return {
     escrow,
     fee: official ? 0 : Math.floor((escrow * OFFICE_FEE_PERCENT) / 100),

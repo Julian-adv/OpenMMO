@@ -41,8 +41,7 @@ pub enum ItemEffect {
     Hit(i32),
     /// Food that teaches telepathy to whoever eats it.
     Telepathy,
-    /// Served by a maid, starts the soup buff that wins back death loss for
-    /// up to this many minutes, 1% each (doc/INN_RECOVERY.md).
+    /// Maximum percentage of lost XP restored.
     SoupRecovery(u32),
 }
 
@@ -69,11 +68,11 @@ impl ItemEffect {
         }
         if token == "souprecovery" {
             return Some(ItemEffect::SoupRecovery(
-                onlinerpg_shared::xp::SOUP_RECOVERY_MINUTES,
+                onlinerpg_shared::xp::INN_SOUP_CAP_PERCENT,
             ));
         }
-        if let Some(minutes) = token.strip_prefix("souprecovery:") {
-            return minutes
+        if let Some(cap) = token.strip_prefix("souprecovery:") {
+            return cap
                 .parse()
                 .ok()
                 .filter(|m| (1..=100).contains(m))
@@ -355,10 +354,9 @@ impl ItemDefinition {
         &self.effects
     }
 
-    /// The soup buff's length in minutes, for a soup.
-    pub fn soup_minutes(&self) -> Option<u32> {
+    pub fn soup_cap_percent(&self) -> Option<u32> {
         self.effects.iter().find_map(|effect| match effect {
-            ItemEffect::SoupRecovery(minutes) => Some(*minutes),
+            ItemEffect::SoupRecovery(cap) => Some(*cap),
             _ => None,
         })
     }
