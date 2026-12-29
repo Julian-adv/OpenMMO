@@ -108,6 +108,17 @@ async fn official_mercenary_hire_joins_party_and_attributes_loot_to_employer() {
     }
     assert!(saw_aggressive);
 
+    for floor in [-1, -2, -1, 0] {
+        game.teleport_player(&emp, OFFICE, 0.0, floor).await;
+        let mut reported = None;
+        while let Ok(msg) = willem_rx.try_recv() {
+            if let ServerMessage::PartyPositions { members } = msg {
+                reported = members.iter().find(|m| m.id == emp).map(|m| m.floor_level);
+            }
+        }
+        assert_eq!(reported, Some(floor), "before the next party tick");
+    }
+
     game.mark_official_mercenary_died(&willem);
     game.tick_mercenaries(&auth).await;
     assert_eq!(game.mercenary_employer_of(&willem), None);

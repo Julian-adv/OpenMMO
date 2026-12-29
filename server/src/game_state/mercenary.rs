@@ -251,6 +251,27 @@ impl GameState {
             .employer_of(merc_id)
     }
 
+    pub(super) async fn notify_mercenary_floor_change(&self, employer: &PlayerId) {
+        let merc = {
+            let office = self
+                .mercenary_office
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(contract) = office
+                .by_employer
+                .get(employer)
+                .and_then(|id| office.contracts.get(id))
+            else {
+                return;
+            };
+            if !contract.row.official {
+                return;
+            }
+            PlayerId::of_character(contract.row.mercenary_character_id)
+        };
+        self.send_party_positions(&merc).await;
+    }
+
     pub(super) fn resolve_loot_owner(
         &self,
         damage_by: &[(PlayerId, u32)],

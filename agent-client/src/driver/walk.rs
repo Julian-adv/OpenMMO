@@ -64,6 +64,7 @@ const MAX_SHORTCUT_DOORS: usize = 3;
 
 pub enum WalkTo<'a> {
     Monster(&'a str),
+    Employer,
     Character(&'a PlayerId),
     Merchant(&'a PlayerId),
     GroundItem(u64),
@@ -98,22 +99,35 @@ struct Tuning {
 }
 
 impl WalkTo<'_> {
-    fn resolve(&self, s: &SharedState) -> Option<(Position, u8, bool)> {
+    fn resolve(&self, s: &SharedState) -> Result<(Position, u8, bool), LostReason> {
         let (pos, level, is_live) = match self {
-            Self::Monster(id) => s.chase_monster_location(id)?,
+            Self::Monster(id) => {
+                let target = s.chase_monster_location(id);
+                if s.should_abandon_chase(target) {
+                    return Err(LostReason::ReturnToEmployer);
+                }
+                target.ok_or(LostReason::TargetGone)?
+            }
+            Self::Employer => {
+                let (pos, floor) = s
+                    .mercenary_employer_location()
+                    .filter(|(_, f)| *f == s.self_floor_level)
+                    .ok_or(LostReason::TargetGone)?;
+                (pos, floor, true)
+            }
             Self::Character(id) | Self::Merchant(id) => {
-                let p = s.nearby_players.get(*id)?;
+                let p = s.nearby_players.get(*id).ok_or(LostReason::TargetGone)?;
                 (p.position, p.floor_level, true)
             }
             Self::GroundItem(id) => {
-                let i = s.ground_item(*id)?;
+                let i = s.ground_item(*id).ok_or(LostReason::TargetGone)?;
                 (i.position, i.floor_level, true)
             }
             Self::Point {
                 pos, floor_level, ..
             } => (*pos, *floor_level, true),
             Self::Place { x, z, floor } | Self::Schedule { x, z, floor } => {
-                return Some((
+                return Ok((
                     Position {
                         x: *x,
                         y: 0.0,
@@ -124,7 +138,7 @@ impl WalkTo<'_> {
                 ));
             }
         };
-        Some((
+        Ok((
             pos,
             onlinerpg_shared::dungeon::passability_floor_for_level(level),
             is_live,
@@ -135,13 +149,17 @@ impl WalkTo<'_> {
         match self {
             // Characters carry a little arrive slack over APPROACH_RANGE so
             // reaching the pulled-back path goal always counts as in range.
-            Self::Character(_) | Self::Merchant(_) => Tuning {
+            Self::Character(_) | Self::Merchant(_) | Self::Employer => Tuning {
                 arrive_range: if matches!(self, Self::Merchant(_)) {
                     onlinerpg_shared::world::MAX_TRADE_DISTANCE
                 } else {
                     APPROACH_RANGE + 0.2
                 },
-                max_distance: MAX_MOVE_TARGET_DISTANCE,
+                max_distance: if matches!(self, Self::Employer) {
+                    f32::INFINITY
+                } else {
+                    MAX_MOVE_TARGET_DISTANCE
+                },
                 max_secs: MAX_APPROACH_SECS,
                 needs_clear_line: false,
                 max_doors: MAX_CHASE_DOORS,
@@ -186,6 +204,7 @@ impl std::fmt::Display for WalkTo<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Monster(id) => f.write_str(id),
+            Self::Employer => f.write_str("employer"),
             Self::Character(id) | Self::Merchant(id) => write!(f, "{id}"),
             Self::GroundItem(id) => write!(f, "item {id}"),
             Self::Point { pos, .. } => write!(f, "point ({:.1}, {:.1})", pos.x, pos.z),
@@ -199,6 +218,7 @@ impl std::fmt::Display for WalkTo<'_> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LostReason {
     TargetGone,
+    ReturnToEmployer,
 
     PlayerDied,
 
@@ -221,6 +241,7 @@ impl LostReason {
     pub fn clause(&self) -> String {
         match self {
             Self::TargetGone => "your target is no longer there".to_string(),
+            Self::ReturnToEmployer => "you need to return to your employer".to_string(),
             Self::PlayerDied => "you died on the way".to_string(),
             Self::TooFar(d) => format!("your target is {d:.0}m away, beyond your reach"),
             Self::Timeout => "you ran out of time before arriving".to_string(),
@@ -384,7 +405,7 @@ async fn walk_inner(
     let fixed = matches!(to, WalkTo::Place { .. } | WalkTo::Schedule { .. });
     let moving = matches!(
         to,
-        WalkTo::Monster(_) | WalkTo::Character(_) | WalkTo::Merchant(_)
+        WalkTo::Monster(_) | WalkTo::Employer | WalkTo::Character(_) | WalkTo::Merchant(_)
     );
     let started = Instant::now();
     let deadline = tuning
@@ -392,6 +413,10 @@ async fn walk_inner(
         .is_finite()
         .then(|| started + Duration::from_secs_f32(tuning.max_secs));
     let door_opts = DoorWalkOpts {
+        chase: match to {
+            WalkTo::Monster(id) => Some(*id),
+            _ => None,
+        },
         background,
         sprint,
         deadline,
@@ -420,7 +445,7 @@ async fn walk_inner(
             let target = {
                 let s = state.lock().await;
                 (!s.schedule_combat_active())
-                    .then(|| to.resolve(&s))
+                    .then(|| to.resolve(&s).ok())
                     .flatten()
                     .filter(|(_, floor, _)| s.passability_floor() == *floor)
                     .map(|(pos, _, _)| pos)
@@ -446,7 +471,7 @@ async fn walk_inner(
             return Walked::Lost(LostReason::Desynced);
         }
         try_auto_drink_potion(&mut s, auto_potion, warned_no_potion).await;
-        if let Some(reason) = door_opts.stop_reason(&s) {
+        if let Some(reason) = stop_after.reason(&s) {
             return Walked::Lost(reason);
         }
         if schedule && s.schedule_combat_active() {
@@ -467,8 +492,9 @@ async fn walk_inner(
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         }
-        let Some((target, target_floor, is_live)) = to.resolve(&s) else {
-            return Walked::Lost(LostReason::TargetGone);
+        let (target, target_floor, is_live) = match to.resolve(&s) {
+            Ok(target) => target,
+            Err(reason) => return Walked::Lost(reason),
         };
         let Some(me) = s.self_player.as_ref().filter(|p| p.health > 0) else {
             return Walked::Lost(LostReason::PlayerDied);
@@ -1156,6 +1182,7 @@ fn in_surface_corridor(from: (f32, f32), dest: (f32, f32), point: (f32, f32)) ->
 
 #[derive(Clone, Copy)]
 struct DoorWalkOpts<'a> {
+    chase: Option<&'a str>,
     background: bool,
     sprint: Option<bool>,
     deadline: Option<Instant>,
@@ -1165,6 +1192,12 @@ struct DoorWalkOpts<'a> {
 
 impl DoorWalkOpts<'_> {
     fn stop_reason(self, s: &SharedState) -> Option<LostReason> {
+        if self
+            .chase
+            .is_some_and(|id| s.mercenary_should_break_combat(id))
+        {
+            return Some(LostReason::ReturnToEmployer);
+        }
         self.stop_after.reason(s)
     }
 
@@ -1538,6 +1571,7 @@ async fn open_shortcut_door(
     };
     let mut tried = Vec::new();
     let opts = DoorWalkOpts {
+        chase: None,
         background,
         sprint,
         deadline: None,

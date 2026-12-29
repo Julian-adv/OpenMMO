@@ -83,6 +83,7 @@ pub async fn tick_combat(
     {
         let mut s = state.lock().await;
         if s.player_trade_in_progress()
+            || s.mercenary_should_break_combat(monster_id)
             || s.self_player
                 .as_ref()
                 .is_none_or(|me| me.health == 0 || me.petrified)
@@ -161,8 +162,13 @@ pub async fn tick_combat(
         }
     }
 
+    let mut s = state.lock().await;
+    if s.mercenary_should_break_combat(monster_id) {
+        let _ = s.stop_auto_attack().await;
+        return false;
+    }
     face_and_send_attack(
-        &mut *state.lock().await,
+        &mut s,
         monster_id,
         ClientMessage::StartPlayerAttack {
             monster_id: monster_id.to_string(),

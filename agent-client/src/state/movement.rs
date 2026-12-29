@@ -354,6 +354,7 @@ impl SharedState {
         rotation: f32,
         floor_level: i8,
     ) {
+        self.observe_player_position(*player_id, position, floor_level, false);
         if let Some(p) = self.nearby_players.get_mut(player_id) {
             p.position = position;
             p.rotation = rotation;

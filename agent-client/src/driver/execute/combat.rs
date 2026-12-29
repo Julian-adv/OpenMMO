@@ -247,6 +247,9 @@ pub(super) fn unreachable_note(monster_id: &str, loss: &LostReason) -> String {
         LostReason::PlayerDied => {
             format!("[Unreachable] You died before reaching monster {monster_id}.")
         }
+        LostReason::ReturnToEmployer => {
+            format!("[CombatEnded] You left {monster_id} to return to your employer.")
+        }
         LostReason::TooFar(d) => format!(
             "[Unreachable] Monster {monster_id} is {d:.0}m away, beyond your chase range. \
              Move closer first, or pick a nearer monster."

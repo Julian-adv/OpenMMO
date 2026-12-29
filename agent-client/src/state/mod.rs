@@ -576,6 +576,7 @@ pub struct SharedState {
     pub maid_posting: Option<onlinerpg_shared::maid::MaidPosting>,
     /// Active assignment of a hired official mercenary; replaces office schedule.
     pub mercenary_posting: Option<onlinerpg_shared::mercenary::MercenaryPosting>,
+    pub(crate) employer_floor_notify: Arc<Notify>,
     /// Latest party member locations pushed by `ServerMessage::PartyPositions`.
     pub party_positions: HashMap<PlayerId, (Position, i8)>,
     /// Players seen sitting down on a chair nearby. Drained by the driver's
@@ -869,6 +870,7 @@ impl SharedState {
             estate_cot_guests: VecDeque::new(),
             maid_posting: None,
             mercenary_posting: None,
+            employer_floor_notify: Arc::new(Notify::new()),
             party_positions: HashMap::new(),
             recent_seatings: VecDeque::new(),
             restyled: HashSet::new(),

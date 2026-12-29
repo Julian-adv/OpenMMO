@@ -464,6 +464,29 @@ impl SharedState {
         }
     }
 
+    pub(super) fn observe_player_position(
+        &mut self,
+        id: PlayerId,
+        position: Position,
+        floor: i8,
+        party_update: bool,
+    ) {
+        let employer_changed_floor = self
+            .mercenary_posting
+            .as_ref()
+            .is_some_and(|p| p.employer_id == id)
+            && self
+                .mercenary_employer_location()
+                .is_none_or(|(_, f)| f != floor);
+        if party_update || employer_changed_floor {
+            self.party_positions.insert(id, (position, floor));
+        }
+        if employer_changed_floor {
+            self.cancel_follow();
+            self.employer_floor_notify.notify_one();
+        }
+    }
+
     pub fn push_event(&mut self, msg: ServerMessage) -> EventUrgency {
         if let ServerMessage::SystemMessage {
             localization: Some(line),
@@ -1167,6 +1190,12 @@ impl SharedState {
                 if self.self_player_id == Some(player.id) {
                     self.self_player = Some(player.clone());
                 } else {
+                    self.observe_player_position(
+                        player.id,
+                        player.position,
+                        player.floor_level,
+                        false,
+                    );
                     self.nearby_players.insert(player.id, player.clone());
                 }
             }
@@ -2350,6 +2379,7 @@ impl SharedState {
                     }
                     self.last_face_rotation = None;
                 }
+                self.observe_player_position(*player_id, *position, *floor_level, false);
                 if let Some(p) = self.nearby_players.get_mut(player_id) {
                     p.position = *position;
                     p.floor_level = *floor_level;
@@ -2588,17 +2618,12 @@ impl SharedState {
             ServerMessage::HungerUpdate { .. } if quiet_hunger_tick => return EventUrgency::Noise,
             ServerMessage::PartyPositions { members } => {
                 for m in members {
-                    self.party_positions.insert(
-                        m.id,
-                        (
-                            Position {
-                                x: m.x,
-                                y: 0.0,
-                                z: m.z,
-                            },
-                            m.floor_level,
-                        ),
-                    );
+                    let position = Position {
+                        x: m.x,
+                        y: 0.0,
+                        z: m.z,
+                    };
+                    self.observe_player_position(m.id, position, m.floor_level, true);
                 }
                 return urgency;
             }

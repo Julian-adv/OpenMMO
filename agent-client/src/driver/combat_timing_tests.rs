@@ -493,3 +493,199 @@ fn default_attack_cooldown_matches_server_interval() {
     assert_eq!(state.attack_cooldown, Duration::from_millis(1533));
     assert_eq!(combat::load_attack_cooldown(), Duration::from_millis(1533));
 }
+
+fn hire_guard(s: &mut SharedState) -> onlinerpg_shared::PlayerId {
+    use onlinerpg_shared::mercenary::{MercenaryPosting, MercenaryStance};
+    let id = onlinerpg_shared::PlayerId::from(42);
+    let me = s.self_player.as_mut().unwrap();
+    me.is_official_npc = true;
+    me.name = "Cora".into();
+    s.mercenary_posting = Some(MercenaryPosting {
+        contract_id: 1,
+        employer_id: id,
+        employer_name: "Employer".into(),
+        stance: MercenaryStance::Guard,
+    });
+    s.party_positions.insert(id, (me.position, me.floor_level));
+    id
+}
+
+async fn next_move_goal(rx: &mut mpsc::Receiver<ClientMessage>) -> (f32, f32) {
+    let cmd = tokio::time::timeout(Duration::from_secs(1), rx.recv())
+        .await
+        .unwrap();
+    let Some(ClientMessage::PlayerMoveGoal { x, z, .. }) = cmd else {
+        panic!("expected a movement goal, got {cmd:?}");
+    };
+    (x, z)
+}
+
+fn party_position(
+    id: onlinerpg_shared::PlayerId,
+    x: f32,
+    z: f32,
+    floor_level: i8,
+) -> ServerMessage {
+    ServerMessage::PartyPositions {
+        members: vec![onlinerpg_shared::messages::PartyMemberPosition {
+            id,
+            x,
+            z,
+            floor_level,
+        }],
+    }
+}
+
+async fn interrupt_chase(
+    state: &Arc<Mutex<SharedState>>,
+    rx: &mut mpsc::Receiver<ClientMessage>,
+    monster_id: &'static str,
+    employer_move: ServerMessage,
+) -> ((f32, f32), (f32, f32)) {
+    let chase = tokio::spawn({
+        let state = state.clone();
+        async move { tick_combat(&state, monster_id, Some(true)).await }
+    });
+    let initial = next_move_goal(rx).await;
+    state.lock().await.push_event(employer_move);
+    assert!(!tokio::time::timeout(Duration::from_millis(100), chase)
+        .await
+        .unwrap()
+        .unwrap());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientMessage::PlayerMoveStop { .. })
+    ));
+    tick_mercenary_duty(state, false, &mut None, &Default::default()).await;
+    let returning = next_move_goal(rx).await;
+    state.lock().await.cancel_follow();
+    (initial, returning)
+}
+
+#[tokio::test]
+async fn mercenary_weighs_outward_chases_but_keeps_fighting_near_the_employer() {
+    let (state, _rx) = combat_state();
+    let mut s = state.lock().await;
+    let emp = hire_guard(&mut s);
+    s.party_positions.get_mut(&emp).unwrap().0.x = -16.;
+    s.nearby_monsters.get_mut("first").unwrap().position.x = 14.;
+    assert!(s.mercenary_should_break_combat("first"));
+    assert!(!s.mercenary_should_break_combat("second"));
+    s.nearby_monsters.get_mut("first").unwrap().position.x = -14.;
+    assert!(!s.mercenary_should_break_combat("first"));
+    s.party_positions.get_mut(&emp).unwrap().0.x = -20.;
+    assert!(s.mercenary_should_break_combat("second"));
+    s.mercenary_posting.as_mut().unwrap().stance =
+        onlinerpg_shared::mercenary::MercenaryStance::Aggressive;
+    s.party_positions.get_mut(&emp).unwrap().0.x = -12.;
+    assert!(s.assist_target().is_none());
+    s.party_positions.get_mut(&emp).unwrap().0.x = -8.;
+    assert!(s.assist_target().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn mercenary_interrupts_a_running_chase_and_turns_back() {
+    let (state, mut rx) = combat_state();
+    let emp = {
+        let mut s = state.lock().await;
+        s.nearby_monsters.get_mut("first").unwrap().position.x = 14.;
+        hire_guard(&mut s)
+    };
+    let ((out, _), (back, _)) =
+        interrupt_chase(&state, &mut rx, "first", party_position(emp, -16., 0., 0)).await;
+    assert!(out > 0. && back < 0.);
+}
+
+#[tokio::test(start_paused = true)]
+async fn mercenary_follows_party_position_out_of_sight_on_same_dungeon_floor() {
+    use crate::state::tests::{dungeon_state, stand_at};
+    let (mut s, _, mut rx) = dungeon_state();
+    let d = {
+        let mut world = s.world_cache.write().unwrap();
+        world.set_dungeon_variants(&[("ogre_stronghold".into(), 168727377)]);
+        world.dungeon_by_id("ogre_stronghold").unwrap()
+    };
+    let here = stand_at(&mut s, &d, 4, d.layouts()[3].up_shaft.exit_cell());
+    let emp = hire_guard(&mut s);
+    let goal = d.ascent_position(4).unwrap();
+    assert!(here.dist_xz_sq(&goal) > 32. * 32.);
+    s.push_event(party_position(emp, goal.x, goal.z, -4));
+    assert!(!s.nearby_players.contains_key(&emp));
+    let state = Arc::new(Mutex::new(s));
+    tick_mercenary_duty(&state, false, &mut None, &Default::default()).await;
+    next_move_goal(&mut rx).await;
+    let mut s = state.lock().await;
+    s.push_event(party_position(emp, goal.x, goal.z, -4));
+    assert!(s.follow_task.is_some());
+    s.push_event(party_position(emp, goal.x, goal.z, -5));
+    assert!(s.follow_task.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn mercenary_stops_auto_attack_when_employer_changes_floor() {
+    for floor in [-1, 1] {
+        let (state, mut rx) = combat_state();
+        let emp = {
+            let mut s = state.lock().await;
+            let id = hire_guard(&mut s);
+            let mut employer = test_player(0., 0.);
+            employer.id = id;
+            s.nearby_players.insert(id, employer);
+            s.push_event(ServerMessage::MonsterAttackedPlayer {
+                monster_id: "first".into(),
+                player_id: id,
+                hit: true,
+                roll: 15,
+                damage: 3,
+                current_health: 10,
+                ranged: false,
+            });
+            assert_eq!(s.assist_target().as_deref(), Some("first"));
+            assert_eq!(s.self_defense_target().as_deref(), Some("first"));
+            id
+        };
+        assert!(tick_combat(&state, "first", None).await);
+        assert_eq!(started_attacks(&mut rx).len(), 1);
+        let notify = {
+            let mut s = state.lock().await;
+            s.push_event(party_position(emp, 0., 0., floor));
+            assert!(s.assist_target().is_none());
+            assert!(s.self_defense_target().is_none());
+            s.employer_floor_notify.clone()
+        };
+        tokio::time::timeout(Duration::from_millis(1), notify.notified())
+            .await
+            .unwrap();
+        assert!(!tick_combat(&state, "first", None).await);
+        assert_eq!(stopped_attacks(&mut rx), [1]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn mercenary_leaves_a_chase_for_the_employers_stairs_in_both_directions() {
+    use crate::state::tests::{dungeon_state, stand_at};
+    for to in [1, 3] {
+        let (mut s, d, mut rx) = dungeon_state();
+        let layout = &d.layouts()[1];
+        let cell = if to == 1 {
+            layout.up_shaft.exit_cell()
+        } else {
+            layout.down_shaft.unwrap().entry_cell()
+        };
+        let here = stand_at(&mut s, &d, 2, cell);
+        let emp = hire_guard(&mut s);
+        let (_, landing, _) = d.step_towards(2, to).unwrap();
+        let mut mob = monster("chase");
+        mob.position = here;
+        mob.position.x += 6.;
+        mob.floor_level = -2;
+        s.nearby_monsters.insert(mob.id.clone(), mob);
+        let state = Arc::new(Mutex::new(s));
+        let moved = party_position(emp, landing.x, landing.z, -(to as i8));
+        let (_, (x, z)) = interrupt_chase(&state, &mut rx, "chase", moved).await;
+        assert!(
+            (x - landing.x).hypot(z - landing.z) < 1.,
+            "depth {to} ({x}, {z}) expected {landing:?}"
+        );
+    }
+}

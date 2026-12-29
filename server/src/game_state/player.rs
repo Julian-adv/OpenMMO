@@ -1354,6 +1354,7 @@ impl super::GameState {
                 &new_position,
             )
             .await;
+            self.notify_mercenary_floor_change(player_id).await;
         }
         self.fanout_player_position_update(
             player_id,

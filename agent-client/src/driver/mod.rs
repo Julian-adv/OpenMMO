@@ -722,9 +722,13 @@ pub async fn llm_driver(
         claims,
         api_base_url,
     } = config;
-    let (urgent_notify, combat_notify) = {
+    let (urgent_notify, combat_notify, employer_floor_notify) = {
         let s = state.lock().await;
-        (Arc::clone(&s.urgent_notify), Arc::clone(&s.combat_notify))
+        (
+            s.urgent_notify.clone(),
+            s.combat_notify.clone(),
+            s.employer_floor_notify.clone(),
+        )
     };
 
     // Wait until we're in the game
@@ -1011,6 +1015,7 @@ pub async fn llm_driver(
                 }
             }
             _ = combat_notify.notified(), if attack_target.is_some() => {}
+            _ = employer_floor_notify.notified(), if merc_posted.is_some() => {}
             _ = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
 
@@ -1039,14 +1044,8 @@ pub async fn llm_driver(
 
         // === Combat tick ===
         if let Some((monster_id, sprint, targeted_at)) = attack_target.as_ref() {
-            let (relocated, leashed) = {
-                let s = state.lock().await;
-                (
-                    s.relocations != *targeted_at,
-                    s.mercenary_should_break_combat(),
-                )
-            };
-            if relocated || leashed || !tick_combat(&state, monster_id, *sprint).await {
+            let relocated = state.lock().await.relocations != *targeted_at;
+            if relocated || !tick_combat(&state, monster_id, *sprint).await {
                 let mut s = state.lock().await;
                 let _ = s.stop_auto_attack().await;
                 s.forget_combat(monster_id);
@@ -1054,11 +1053,7 @@ pub async fn llm_driver(
             }
         } else {
             defend_self(&state).await;
-            // A protector or hired mercenary runs to a fight.
-            let target = {
-                let s = state.lock().await;
-                s.mercenary_combat_target().or_else(|| s.assist_target())
-            };
+            let target = state.lock().await.assist_target();
             if let Some(monster_id) = target {
                 info!("[{label}] Joining the fight against {monster_id}");
                 let relocations = {
@@ -2111,7 +2106,7 @@ impl MercDoorWait {
         };
         if door_opened_seq != b.door_opened_seq
             || self_floor != b.self_floor
-            || (b.emp_floor < b.self_floor && emp_floor >= b.self_floor)
+            || b.emp_floor.cmp(&b.self_floor) != emp_floor.cmp(&self_floor)
         {
             if self_floor != b.self_floor {
                 self.last_notified = None;
@@ -2224,7 +2219,7 @@ async fn tick_mercenary_duty(
     door_wait: &Arc<std::sync::Mutex<MercDoorWait>>,
 ) -> Option<String> {
     enum MercFollow {
-        Nearby(onlinerpg_shared::PlayerId),
+        Employer(onlinerpg_shared::PlayerId),
         DungeonFloor {
             depth: i32,
             goal_xz: Option<(f32, f32)>,
@@ -2252,16 +2247,7 @@ async fn tick_mercenary_duty(
                 if running {
                     return None;
                 }
-                let (nearby, emp_pos, emp_floor) =
-                    if let Some(p) = s.nearby_players.get(&post.employer_id) {
-                        (true, p.position, p.floor_level)
-                    } else {
-                        let (pos, floor) = s.party_positions.get(&post.employer_id).copied()?;
-                        if floor < 0 && floor == s.self_floor_level {
-                            return None;
-                        }
-                        (false, pos, floor)
-                    };
+                let (emp_pos, emp_floor) = s.mercenary_employer_location()?;
                 {
                     let mut wait = door_wait.lock().unwrap();
                     checked_door_wait = true;
@@ -2275,9 +2261,15 @@ async fn tick_mercenary_duty(
                         return None;
                     }
                 }
-                let kind = if nearby {
-                    MercFollow::Nearby(post.employer_id)
-                } else if emp_floor != s.self_floor_level && emp_floor < 0 {
+                let kind = if emp_floor == s.self_floor_level
+                    && (emp_floor < 0 || s.nearby_players.contains_key(&post.employer_id))
+                {
+                    if emp_floor < 0 && !s.dungeon_here()?.footprint_contains(emp_pos.x, emp_pos.z)
+                    {
+                        return None;
+                    }
+                    MercFollow::Employer(post.employer_id)
+                } else if emp_floor < 0 {
                     let dungeon_id = s
                         .world_cache
                         .read()
@@ -2329,7 +2321,7 @@ async fn tick_mercenary_duty(
 
     let task_state = Arc::clone(state);
     let handle = match kind {
-        MercFollow::Nearby(employer_id) => {
+        MercFollow::Employer(employer_id) => {
             let task_wait = Arc::clone(door_wait);
             let task_employer = employer_name.clone();
             tokio::spawn(async move {
@@ -2343,17 +2335,17 @@ async fn tick_mercenary_duty(
                     if !still_hired {
                         break;
                     }
-                    match combat::follow_player(&task_state, &employer_id, Some(true)).await {
-                        combat::ChaseResult::InRange => {
+                    match walk::walk(&task_state, &walk::WalkTo::Employer, true, Some(true)).await {
+                        walk::Walked::Arrived => {
                             task_wait.lock().unwrap().clear_active();
                             tokio::time::sleep(Duration::from_millis(1000)).await;
                         }
-                        combat::ChaseResult::Lost(walk::LostReason::LockedDoor) => {
+                        walk::Walked::Lost(walk::LostReason::LockedDoor) => {
                             record_merc_locked_door(&task_state, &task_wait, &task_employer, None)
                                 .await;
                             break;
                         }
-                        combat::ChaseResult::Lost(_) | combat::ChaseResult::Error => {
+                        walk::Walked::Lost(_) | walk::Walked::Error => {
                             tokio::time::sleep(Duration::from_millis(1000)).await;
                             break;
                         }
@@ -3321,6 +3313,17 @@ mod merc_door_wait_tests {
         );
         assert_eq!(d, Duration::from_secs(10));
         assert!(wait.take_notice().is_none());
+    }
+
+    #[test]
+    fn leaving_the_floor_ends_a_same_floor_door_wait_in_either_direction() {
+        let t0 = Instant::now();
+        for floor in [-9, -11] {
+            let mut wait = MercDoorWait::default();
+            wait.record_block(-10, -10, 5, "Employer", None, t0);
+            assert!(wait.is_holding(-10, -10, 5, t0));
+            assert!(!wait.is_holding(-10, floor, 5, t0));
+        }
     }
 
     #[test]

@@ -3,6 +3,9 @@ use super::*;
 const COMBAT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const ASSIST_RANGE_M: f32 = 20.0;
 const RETALIATE_RANGE_M: f32 = 10.0;
+const ESCORT_LEASH_M: f32 = 20.0;
+const ESCORT_ENGAGE_M: f32 = 10.0;
+const OUTWARD_CHASE_WEIGHT: f32 = 0.5;
 
 fn set_id(slot: &mut Option<String>, value: &str) {
     match slot {
@@ -246,6 +249,9 @@ impl SharedState {
         let player = self
             .live_official_npc()
             .filter(|p| crate::shop_info::self_defense(&p.name))?;
+        if self.mercenary_posting.is_some() && self.escort_combat_anchor(player).is_none() {
+            return None;
+        }
         let reach = self.attack_reach();
         self.nearest_recent_combat(player, reach, false)
     }
@@ -263,51 +269,70 @@ impl SharedState {
         })
     }
 
-    /// The nearest monster in a recent fight a protector should run to.
-    pub(crate) fn assist_target(&self) -> Option<String> {
-        let player = self.live_official_npc().filter(|_| self.protects())?;
-        self.nearest_recent_combat(player, ASSIST_RANGE_M, false)
-    }
-
     pub(crate) fn mercenary_employer_location(&self) -> Option<(Position, i8)> {
         let emp_id = self.mercenary_posting.as_ref()?.employer_id;
-        if let Some(p) = self.nearby_players.get(&emp_id) {
-            return Some((p.position, p.floor_level));
-        }
-        self.party_positions.get(&emp_id).copied()
+        let party = self.party_positions.get(&emp_id).copied();
+        self.nearby_players
+            .get(&emp_id)
+            .filter(|p| party.is_none_or(|(_, floor)| floor == p.floor_level))
+            .map(|p| (p.position, p.floor_level))
+            .or(party)
     }
 
-    pub(crate) fn mercenary_should_break_combat(&self) -> bool {
-        const MERCENARY_LEASH_SQ: f32 = 20.0 * 20.0;
-        let Some((emp_pos, emp_floor)) = self.mercenary_employer_location() else {
+    fn escort_combat_anchor(&self, me: &Player) -> Option<Position> {
+        let (anchor, floor) = self.mercenary_employer_location()?;
+        (floor == me.floor_level
+            && anchor.dist_xz_sq(&me.position) <= ESCORT_ENGAGE_M * ESCORT_ENGAGE_M)
+            .then_some(anchor)
+    }
+
+    pub(crate) fn mercenary_should_break_combat(&self, monster_id: &str) -> bool {
+        self.mercenary_posting.is_some()
+            && self.should_abandon_chase(self.chase_monster_location(monster_id))
+    }
+
+    pub(crate) fn should_abandon_chase(&self, target: Option<(Position, i8, bool)>) -> bool {
+        let Some(post) = &self.mercenary_posting else {
             return false;
         };
         let Some(me) = self.live_official_npc() else {
             return false;
         };
-        emp_floor != me.floor_level || emp_pos.dist_xz_sq(&me.position) > MERCENARY_LEASH_SQ
+        let Some((employer, floor)) = self.mercenary_employer_location() else {
+            return true;
+        };
+        let gap = employer.dist_xz_sq(&me.position).sqrt();
+        if floor != me.floor_level
+            || gap >= ESCORT_LEASH_M
+            || post.stance == onlinerpg_shared::mercenary::MercenaryStance::Follow
+        {
+            return true;
+        }
+        let Some((target, target_floor, _)) = target else {
+            return false;
+        };
+        let outward = (employer.dist_xz_sq(&target).sqrt() - self.attack_reach() - gap).max(0.0);
+        target_floor != floor || gap + OUTWARD_CHASE_WEIGHT * outward >= ESCORT_LEASH_M
     }
 
-    pub(crate) fn mercenary_combat_target(&self) -> Option<String> {
-        let post = self.mercenary_posting.as_ref()?;
-        if post.stance == onlinerpg_shared::mercenary::MercenaryStance::Follow
-            || self.mercenary_should_break_combat()
-        {
+    pub(crate) fn assist_target(&self) -> Option<String> {
+        let me = self.live_official_npc()?;
+        let Some(post) = &self.mercenary_posting else {
+            if !crate::shop_info::protects(&me.name) {
+                return None;
+            }
+            return self.nearest_recent_combat(me, ASSIST_RANGE_M, false);
+        };
+        if post.stance == onlinerpg_shared::mercenary::MercenaryStance::Follow {
             return None;
         }
-        let me = self.live_official_npc()?;
+        let anchor = self.escort_combat_anchor(me)?;
         if let Some(id) = self.nearest_recent_combat(me, ASSIST_RANGE_M, false) {
             return Some(id);
         }
         if post.stance != onlinerpg_shared::mercenary::MercenaryStance::Aggressive {
             return None;
         }
-        let anchor = self
-            .nearby_players
-            .get(&post.employer_id)
-            .filter(|e| e.floor_level == me.floor_level)
-            .map(|e| e.position)
-            .unwrap_or(me.position);
         const AGGRESSIVE_RANGE_SQ: f32 = 12.0 * 12.0;
         self.nearby_monsters
             .iter()
@@ -328,6 +353,9 @@ impl SharedState {
         use onlinerpg_shared::CharacterClass;
         let post = self.mercenary_posting.as_ref()?;
         let me = self.live_official_npc()?;
+        if self.mercenary_employer_location()?.1 != me.floor_level {
+            return None;
+        }
         let now = tokio::time::Instant::now();
         let ready = |a: AbilityId| {
             self.self_mana
