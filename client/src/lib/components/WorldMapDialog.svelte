@@ -12,15 +12,21 @@
     layoutMapLabels,
     type ScreenRect,
   } from '../utils/worldMapLabelLayout'
-  import { pickMinimapSourceSize } from '../terrain/regionMinimapGenerator'
+  import {
+    planWorldMapTiles,
+    WorldMapTileLoader,
+    type MapViewport,
+  } from '../terrain/worldMapTiles'
+  import {
+    REGION_CELLS as REGION_PX,
+    TILE_DIM,
+    regionKey,
+  } from '../terrain/terrain-constants'
   import {
     persistWorldMapView,
     resolveWorldMapView,
   } from '../utils/worldMapViewState'
 
-  const REGION_SIZE = 16
-  const TILE_DIM = 64
-  const REGION_PX = REGION_SIZE * TILE_DIM // 1024
   const ATLAS_PADDING_PX = 2
   /** Floor on the image-cache size for LODs small enough to keep many of. */
   const COARSE_CACHE_LIMIT: Record<number, number> = { 128: 1024, 256: 512 }
@@ -68,6 +74,8 @@
   import { locale, t, translate } from '../i18n'
   import { placeName } from '../i18n/places'
   import { SvelteMap } from 'svelte/reactivity'
+  import { devicePixelRatio } from 'svelte/reactivity/window'
+  import { onDestroy } from 'svelte'
   import { assetUrl } from '../utils/assetUrl'
   import { gameStore, isAdminUser, addChatMessage } from '../stores/gameStore'
   import { partyRoster, partyPositions } from '../stores/partyStore'
@@ -90,13 +98,7 @@
     graphicsQuality,
     getEffectivePreset,
   } from '../stores/graphicsSettings'
-  import {
-    wrapWorldX,
-    wrapRegionX,
-    unwrapWorldXNear,
-    WORLD_MIN_REGION_Z,
-    WORLD_MAX_REGION_Z,
-  } from '../terrain/world-wrap'
+  import { wrapWorldX, shortestWrappedDeltaX } from '../terrain/world-wrap'
   import { mountOverlay } from '../stores/overlayStack'
   import {
     MAP_ROTATE_ANGLE,
@@ -119,7 +121,6 @@
     plotAddress,
     type OwnedLandPlot,
   } from '../terrain/landPlots'
-  import { regionKey } from '../terrain/terrain-constants'
   import { buildLandOwnerColors } from '../utils/landPlotColors'
   import { familyInfo } from '../stores/familyStore'
   import { getTerrainApiUrl } from '../utils/networkUtils'
@@ -282,17 +283,26 @@
   let dragStartCamZ = 0
 
   // --- Canvas rendering ---
-  interface RenderedView {
-    camX: number
-    camZ: number
-    zoomSpan: number
-    width: number
-    height: number
-  }
-
-  let renderGeneration = 0
+  const tileLoader = new WorldMapTileLoader(regionImages)
+  const view = $derived({
+    camX,
+    camZ,
+    zoomSpan,
+    width: containerW,
+    height: containerH,
+  })
+  const dpr = $derived(
+    Math.min(devicePixelRatio.current ?? 1, graphicsPreset.pixelRatioCap)
+  )
+  const plan = $derived(
+    view.width > 0 && view.height > 0 ? planWorldMapTiles(view, dpr) : null
+  )
   let renderAtlas: HTMLCanvasElement | null = null
-  let renderedView = $state<RenderedView | null>(null)
+  let terrainFrame = $state(0)
+  const renderedView = $derived(
+    canvasEl && plan ? { ...view, scale: plan.scale } : null
+  )
+
   const destinationMarker = $derived(
     $travelDestination && renderedView
       ? worldToScreen($travelDestination.x, $travelDestination.z, renderedView)
@@ -300,198 +310,112 @@
   )
 
   $effect(() => {
-    if (!canvasEl || containerW <= 0 || containerH <= 0) return
-
-    const mmVer = $minimapVersion // re-render when minimaps change
-    const span = zoomSpan
-    const cx = camX
-    const cz = camZ
-    const houses = $houseMapFootprints
-    const landGrid = $landPlotsVisible
-    const ownership = ownersByRegion
-    const ownerColors = landOwnerColors
-    const ownLabels = [currentPlayerName, familyName].filter(
-      (name): name is string => !!name
-    )
-    void $landGradeVersion
-    const cw = containerW
-    const ch = containerH
-    const dpr = Math.min(
-      window.devicePixelRatio || 1,
-      graphicsPreset.pixelRatioCap
-    )
-    const gen = ++renderGeneration
-
-    const backingW = Math.max(1, Math.round(cw * dpr))
-    const backingH = Math.max(1, Math.round(ch * dpr))
-    if (canvasEl.width !== backingW || canvasEl.height !== backingH) {
-      canvasEl.width = backingW
-      canvasEl.height = backingH
-      renderedView = null
+    if (!plan) {
+      tileLoader.clear()
+      return
     }
-    const ctx = canvasEl.getContext('2d')!
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.imageSmoothingEnabled = true
+    const { sourceSize, scale, extent, left, top } = plan
+    const atlas = (renderAtlas ??= document.createElement('canvas'))
+    const pixels = scale * dpr
+    const side = Math.ceil(extent * pixels) + ATLAS_PADDING_PX * 2
+    if (atlas.width !== side) atlas.width = side
+    if (atlas.height !== side) atlas.height = side
+    const ctx = atlas.getContext('2d')!
+    ctx.clearRect(0, 0, side, side)
     ctx.imageSmoothingQuality = 'high'
-
-    // Show `span` regions across the shorter dimension.
-    const viewSize = span * REGION_PX // world units visible along shorter axis
-    const canvasSize = Math.min(cw, ch)
-    const scale = canvasSize / viewSize
-    const projectedRegionPx = REGION_PX * scale * dpr
-    const sourceSize = pickMinimapSourceSize(projectedRegionPx)
-    // Coarse tiles allow a larger image cache.
+    const edge = (index: number, origin: number) =>
+      ATLAS_PADDING_PX +
+      Math.round((index * REGION_PX - TILE_DIM / 2 - origin) * pixels)
+    let frame = 0
+    let initial = true
+    tileLoader.update(plan, $minimapVersion, ({ copies, rz }, image) => {
+      const y = edge(rz, top)
+      const h = edge(rz + 1, top) - y
+      for (const rx of copies) {
+        const x = edge(rx, left)
+        ctx.drawImage(image, x, y, edge(rx + 1, left) - x, h)
+      }
+      if (!initial && !frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          terrainFrame++
+        })
+      }
+    })
+    initial = false
     regionImages.limit = mobileMapBudget
       ? imageCacheLimit
       : Math.max(imageCacheLimit, COARSE_CACHE_LIMIT[sourceSize] ?? 0)
+    return () => cancelAnimationFrame(frame)
+  })
 
-    // World-space extents of the viewport
-    const viewWorldW = cw / scale
-    const viewWorldH = ch / scale
+  const plottedTiles = $derived(
+    plan && $landPlotsVisible && plotsLegible(plan.scale) ? plan.tiles : []
+  )
 
-    // World-space top-left of viewport
-    const viewLeft = cx - viewWorldW / 2
-    const viewTop = cz - viewWorldH / 2
+  $effect(() => {
+    for (const { rx, rz } of plottedTiles) requestLandGrades(rx, rz)
+  })
 
-    // Bounding square of the viewport after undoing its 45-degree rotation.
-    const expandedViewWorldSize = (viewWorldW + viewWorldH) / Math.SQRT2
-    const expandedViewLeft = cx - expandedViewWorldSize / 2
-    const expandedViewTop = cz - expandedViewWorldSize / 2
+  const gradeRegions = $derived.by<LandGradeRegion[]>(() => {
+    void $landGradeVersion
+    return plottedTiles.map(({ rx, rz }) => ({
+      rx,
+      rz,
+      grades: getCachedLandGrades(rx, rz),
+      owners: ownersByRegion.get(regionKey(rx, rz)),
+    }))
+  })
 
-    const expRegionMinRx = Math.floor(
-      (expandedViewLeft + TILE_DIM / 2) / REGION_PX
+  $effect(() => {
+    void terrainFrame
+    void $minimapVersion
+    if (!canvasEl || !plan || !renderAtlas) return
+    const { width, height } = view
+    const { scale, extent, left, top } = plan
+    const backingW = Math.max(1, Math.round(width * dpr))
+    const backingH = Math.max(1, Math.round(height * dpr))
+    if (canvasEl.width !== backingW) canvasEl.width = backingW
+    if (canvasEl.height !== backingH) canvasEl.height = backingH
+    const ctx = canvasEl.getContext('2d')!
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.fillStyle = OUT_OF_WORLD_OCEAN
+    ctx.fillRect(0, 0, width, height)
+    ctx.save()
+    ctx.translate(width / 2, height / 2)
+    ctx.rotate(MAP_ROTATE_ANGLE)
+    ctx.translate((-extent * scale) / 2, (-extent * scale) / 2)
+    const pad = ATLAS_PADDING_PX / dpr
+    ctx.drawImage(
+      renderAtlas,
+      -pad,
+      -pad,
+      renderAtlas.width / dpr,
+      renderAtlas.height / dpr
     )
-    const expRegionMaxRx = Math.floor(
-      (expandedViewLeft + expandedViewWorldSize + TILE_DIM / 2) / REGION_PX
-    )
-    const expRegionMinRz = Math.floor(
-      (expandedViewTop + TILE_DIM / 2) / REGION_PX
-    )
-    const expRegionMaxRz = Math.floor(
-      (expandedViewTop + expandedViewWorldSize + TILE_DIM / 2) / REGION_PX
-    )
 
-    interface LoadedRegion {
-      image: HTMLImageElement
-      worldX: number
-      worldZ: number
+    const transform = {
+      centerX: view.camX,
+      viewLeft: left,
+      viewTop: top,
+      scale,
     }
-
-    const promises: Promise<LoadedRegion | null>[] = []
-    const gradeRegions: LandGradeRegion[] = []
-    const wantGrades = landGrid && plotsLegible(scale)
-    for (let rz = expRegionMinRz; rz <= expRegionMaxRz; rz++) {
-      if (rz < WORLD_MIN_REGION_Z || rz > WORLD_MAX_REGION_Z) continue
-      for (let rx = expRegionMinRx; rx <= expRegionMaxRx; rx++) {
-        const regionWorldX = rx * REGION_PX - TILE_DIM / 2
-        const regionWorldZ = rz * REGION_PX - TILE_DIM / 2
-
-        promises.push(
-          regionImages.load(rx, rz, mmVer, sourceSize).then((img) => {
-            if (!img || gen !== renderGeneration) return null
-            return {
-              image: img,
-              worldX: regionWorldX,
-              worldZ: regionWorldZ,
-            }
-          })
-        )
-        if (wantGrades) {
-          const grades = getCachedLandGrades(rx, rz)
-          const owners = ownership.get(regionKey(wrapRegionX(rx), rz))
-          gradeRegions.push({ rx, rz, grades, owners })
-          if (!grades) requestLandGrades(rx, rz)
-        }
-      }
-    }
-
-    Promise.all(promises).then((regions) => {
-      if (gen !== renderGeneration) return
-
-      const atlas = (renderAtlas ??= document.createElement('canvas'))
-      const atlasWidth =
-        Math.max(1, Math.ceil(expandedViewWorldSize * scale * dpr)) +
-        ATLAS_PADDING_PX * 2
-      const atlasHeight =
-        Math.max(1, Math.ceil(expandedViewWorldSize * scale * dpr)) +
-        ATLAS_PADDING_PX * 2
-      if (atlas.width !== atlasWidth) atlas.width = atlasWidth
-      if (atlas.height !== atlasHeight) atlas.height = atlasHeight
-      const atlasCtx = atlas.getContext('2d')!
-      atlasCtx.setTransform(1, 0, 0, 1, 0, 0)
-      atlasCtx.clearRect(0, 0, atlas.width, atlas.height)
-      atlasCtx.imageSmoothingEnabled = true
-      atlasCtx.imageSmoothingQuality = 'high'
-
-      for (const region of regions) {
-        if (!region) continue
-        const x0 =
-          ATLAS_PADDING_PX +
-          Math.round((region.worldX - expandedViewLeft) * scale * dpr)
-        const y0 =
-          ATLAS_PADDING_PX +
-          Math.round((region.worldZ - expandedViewTop) * scale * dpr)
-        const x1 =
-          ATLAS_PADDING_PX +
-          Math.round(
-            (region.worldX + REGION_PX - expandedViewLeft) * scale * dpr
-          )
-        const y1 =
-          ATLAS_PADDING_PX +
-          Math.round(
-            (region.worldZ + REGION_PX - expandedViewTop) * scale * dpr
-          )
-
-        atlasCtx.save()
-        atlasCtx.beginPath()
-        atlasCtx.rect(x0, y0, x1 - x0, y1 - y0)
-        atlasCtx.clip()
-        atlasCtx.drawImage(region.image, x0, y0, x1 - x0, y1 - y0)
-        atlasCtx.restore()
-      }
-
-      atlasCtx.setTransform(dpr, 0, 0, dpr, ATLAS_PADDING_PX, ATLAS_PADDING_PX)
-      const atlasTransform = {
-        centerX: cx,
-        viewLeft: expandedViewLeft,
-        viewTop: expandedViewTop,
-        scale,
-      }
-      if (landGrid) {
-        drawLandPlotCells(
-          atlasCtx,
-          gradeRegions,
-          atlasTransform,
-          ownerColors,
-          ownLabels
-        )
-        drawLandPlotGrid(atlasCtx, expandedViewWorldSize, atlasTransform)
-      }
-      drawHouseMapFootprints(atlasCtx, houses, atlasTransform)
-
-      ctx.clearRect(0, 0, cw, ch)
-      ctx.fillStyle = OUT_OF_WORLD_OCEAN
-      ctx.fillRect(0, 0, cw, ch)
-      ctx.save()
-      ctx.translate(cw / 2, ch / 2)
-      ctx.rotate(MAP_ROTATE_ANGLE)
-      ctx.translate(-cw / 2, -ch / 2)
-      ctx.drawImage(
-        atlas,
-        (expandedViewLeft - viewLeft) * scale - ATLAS_PADDING_PX / dpr,
-        (expandedViewTop - viewTop) * scale - ATLAS_PADDING_PX / dpr,
-        atlas.width / dpr,
-        atlas.height / dpr
+    if (plottedTiles.length) {
+      const ownLabels = [currentPlayerName, familyName].filter(
+        (name): name is string => !!name
       )
-      ctx.restore()
-      renderedView = {
-        camX: cx,
-        camZ: cz,
-        zoomSpan: span,
-        width: cw,
-        height: ch,
-      }
-    })
+      drawLandPlotCells(
+        ctx,
+        gradeRegions,
+        transform,
+        landOwnerColors,
+        ownLabels
+      )
+      drawLandPlotGrid(ctx, extent, transform)
+    }
+    drawHouseMapFootprints(ctx, $houseMapFootprints, transform)
+    ctx.restore()
   })
 
   // --- Place-name label overlay (HTML layer, not burned into the canvas) ---
@@ -508,14 +432,13 @@
   }
 
   // Unwrap toward the camera, then apply the canvas scale and rotation.
-  function worldToScreen(x: number, z: number, view: RenderedView) {
-    x = unwrapWorldXNear(view.camX, x)
-    const scale =
-      Math.min(view.width, view.height) / (view.zoomSpan * REGION_PX)
-    const lx = (x - (view.camX - view.width / scale / 2)) * scale
-    const ly = (z - (view.camZ - view.height / scale / 2)) * scale
-    const ox = lx - view.width / 2
-    const oy = ly - view.height / 2
+  function worldToScreen(
+    x: number,
+    z: number,
+    view: MapViewport & { scale: number }
+  ) {
+    const ox = shortestWrappedDeltaX(view.camX, x) * view.scale
+    const oy = (z - view.camZ) * view.scale
     return {
       left: ox * COS_R - oy * SIN_R + view.width / 2,
       top: ox * SIN_R + oy * COS_R + view.height / 2,
@@ -753,11 +676,9 @@
   }
 
   function handlePointerMove(event: PointerEvent) {
-    if (!isDragging) return
+    if (!isDragging || !plan) return
     event.preventDefault()
-    const viewSize = zoomSpan * REGION_PX
-    const canvasSize = Math.min(containerW, containerH)
-    const scale = canvasSize / viewSize
+    const { scale } = plan
 
     // Rotate mouse delta by +45 degrees to undo the canvas rotation
     const rawDx = event.clientX - dragStartMouseX
@@ -813,29 +734,23 @@
     }
   })
 
-  // Save view state on component destroy (covers all close paths)
-  $effect(() => {
-    return () => {
-      const saved = persistWorldMapView(
-        { camX, camZ, zoomSpan },
-        { followPlayerOnOpen, useDefaultZoomOnOpen }
-      )
-      savedCamX = saved.camX
-      savedCamZ = saved.camZ
-      savedZoom = saved.zoomSpan
-    }
+  onDestroy(() => {
+    tileLoader.clear()
+    if (mobileMapBudget) regionImages.flush()
+    const saved = persistWorldMapView(view, {
+      followPlayerOnOpen,
+      useDefaultZoomOnOpen,
+    })
+    savedCamX = saved.camX
+    savedCamZ = saved.camZ
+    savedZoom = saved.zoomSpan
   })
 
   // --- Actions ---
   function close() {
-    if (mobileMapBudget) {
-      renderGeneration++
-      regionImages.flush()
-    }
     worldMapVisible.set(false)
   }
 
-  // Registering `close` keeps the mobile cache teardown on Escape.
   $effect(() => mountOverlay('worldMap', close))
 
   function handleBackdropClick(event: MouseEvent) {
@@ -907,7 +822,6 @@
     teleportAt(event.clientX, event.clientY)
   }
 
-  // Resolve clicks against the rendered view while pan/zoom is loading.
   function screenToWorld(clientX: number, clientY: number) {
     const view = renderedView
     if (!containerEl || !view) return null
@@ -916,9 +830,7 @@
     const pixelX = clientX - rect.left
     const pixelY = clientY - rect.top
 
-    const viewSize = view.zoomSpan * REGION_PX
-    const canvasSize = Math.min(view.width, view.height)
-    const scale = canvasSize / viewSize
+    const { scale } = view
 
     const delta = screenDeltaToWorld(
       (pixelX - view.width / 2) / scale,
