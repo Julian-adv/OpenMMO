@@ -23,6 +23,15 @@ describe('rift ring', () => {
   })
 })
 
+describe('great swords', () => {
+  it.each(['great_sword', 'rune_blade'])(
+    'shows the critical chance of %s without the duplicate line',
+    (id) => {
+      expect(statLabels(itemDefs[id], 0, 'ko')).toEqual(['치명타 확률 +20%p'])
+    }
+  )
+})
+
 describe('weapon types', () => {
   it.each(Object.entries(WEAPON_TYPE_LABELS))(
     'labels %s as %s',

@@ -177,8 +177,8 @@ amulet_of_life_saving·ring_of_regeneration은 성능이 강력해 확정 파밍
 | 1 | goblin_sword·small_sword (1d4), spear (1d6) | 1d4~1d6 | 1,500~3,500 | 몬스터 9% 드랍, 상점 | 있음 |
 | 2 | iron_sword | 1d8 | 10,000 | Orc Warrens 상자 확정, 월드 드랍 0.5% (상점 비판매) | 있음 |
 | 3 | steel_longsword | 1d10 | 16,000 | 티어 3 던전 무장 몬스터 + Ogre Stronghold 상자 확정 | 있음. 일반 오거는 아직 greatclub(600c) 9% |
-| 4 | great_sword | 2d8 | 28,000 | 티어 4 던전 무장 몬스터 + 상자 확정 | 모델·아이콘 등록; 양손무기; 던전 미구현 |
-| 5 | rune_blade | 2d10 | 50,000 | Sundered Bastion 상자 전용 롤 20% (ring_of_protection과 동일 철학) | 있음. 양손무기, 바르칸도 들고 싸운다 |
+| 4 | great_sword | 2d8 | 28,000 | 티어 4 던전 무장 몬스터 + 상자 확정 | 모델·아이콘 등록; 양손무기, 치명타 +20%p; 던전 미구현 |
+| 5 | rune_blade | 2d10 | 50,000 | Sundered Bastion 상자 전용 롤 20% (ring_of_protection과 동일 철학) | 있음. 양손무기, 치명타 +20%p. 바르칸도 들고 싸운다 |
 | 5 | foreman_pickaxe | 3d6 | 46,000 | Blackvein Mine 상자 전용 롤 20% | 양손무기. 평균 10.5로 rune_blade보다 0.5 낮고 편차가 작다. 채굴 도구를 겸해 광석 확률 40%(광부의 곡괭이 20%의 2배). 아이콘·모델은 광부의 곡괭이 재사용 |
 
 단검(`weaponType=dagger`, DEX 판정, 한손, 사거리 1.5, 1,200ms)은 별도 사다리다. 상점 단검 뒤로 도적 던전 두 곳에서 한 자루씩 오른다.
