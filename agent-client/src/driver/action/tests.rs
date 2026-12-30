@@ -1783,3 +1783,36 @@ fn the_sit_doc_lists_every_inn_special_with_its_effect() {
         assert!(doc.contains(special), "sit doc lacks {special}");
     }
 }
+
+#[test]
+fn pawnshop_actions_parse_with_defaults() {
+    use onlinerpg_shared::pawnshop::PawnSort;
+
+    let turn = parse_turn_tolerant(
+        r#"{"actions": [{"type": "pawnshop"},
+            {"type": "browse_pawnshop", "item": "sword", "sort": "price_asc", "page": 2},
+            {"type": "list_pawn_item", "instance_id": 12, "quantity": 1, "price": 15000}]}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        turn.actions[0],
+        AgentAction::Pawnshop {
+            item: None,
+            sort: PawnSort::Newest,
+            page: None
+        }
+    ));
+    assert!(matches!(
+        &turn.actions[1],
+        AgentAction::Pawnshop { item: Some(item), sort: PawnSort::PriceAsc, page: Some(2) }
+            if item == "sword"
+    ));
+    assert!(matches!(
+        turn.actions[2],
+        AgentAction::ListPawnItem {
+            instance_id: 12,
+            quantity: 1,
+            price: 15_000
+        }
+    ));
+}

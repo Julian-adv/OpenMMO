@@ -373,6 +373,7 @@ impl AuthService {
                 UNION ALL SELECT MAX(item_id) FROM items WHERE item_id IS NOT NULL
                 UNION ALL SELECT MAX(item_id) FROM estate_chests
                 UNION ALL SELECT MAX(item_id) FROM estate_defense_trophies
+                UNION ALL SELECT MAX(item_id) FROM pawn_listings
                 UNION ALL SELECT 0
             )",
             [],

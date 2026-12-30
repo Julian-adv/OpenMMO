@@ -1,3 +1,4 @@
+import type { PawnSort } from '../stores/pawnshopStore'
 import type { RespawnPlace, ShelterAccess } from '../stores/respawnStore'
 import type { AbilityId } from '../data/abilities'
 import { setLocalFishingAction } from '../stores/fishingStore'
@@ -1353,6 +1354,58 @@ class NetworkManager {
     this.sendMessage({
       ChangeAppearance: { npc_player_id: npcPlayerId, appearance },
     })
+  }
+
+  sendOpenPawnshop(npcPlayerId: number) {
+    this.sendMessage({ OpenPawnshop: { npc_player_id: npcPlayerId } })
+  }
+
+  sendBrowsePawnshop(
+    npcPlayerId: number,
+    itemDefIds: string[],
+    sort: PawnSort,
+    page: number
+  ) {
+    this.sendMessage({
+      BrowsePawnshop: {
+        npc_player_id: npcPlayerId,
+        item_def_ids: itemDefIds,
+        sort,
+        page,
+      },
+    })
+  }
+
+  sendListPawnItem(
+    npcPlayerId: number,
+    instanceId: number,
+    quantity: number,
+    price: number
+  ) {
+    this.sendMessage({
+      ListPawnItem: {
+        npc_player_id: npcPlayerId,
+        instance_id: instanceId,
+        quantity,
+        price,
+      },
+    })
+  }
+
+  sendBuyPawnItem(npcPlayerId: number, listingId: number, price: number) {
+    this.sendMessage({
+      BuyPawnItem: { npc_player_id: npcPlayerId, listing_id: listingId, price },
+    })
+  }
+
+  sendWithdrawPawnItem(npcPlayerId: number, listingId: number) {
+    this.sendMessage({
+      WithdrawPawnItem: { npc_player_id: npcPlayerId, listing_id: listingId },
+    })
+  }
+
+  sendCollectPawnProceeds(npcPlayerId: number) {
+    this.sendMessage({ CollectPawnProceeds: { npc_player_id: npcPlayerId } })
   }
 
   sendLandAccount(merchantPlayerId: number) {

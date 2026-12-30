@@ -13,6 +13,10 @@ import {
 } from '../stores/maidStore'
 import { mailSession } from '../stores/mailStore'
 import { noticeBoard } from '../stores/noticeBoardStore'
+import {
+  handlePawnshopPage,
+  handlePawnshopState,
+} from '../stores/pawnshopStore'
 import { playerTrade } from '../stores/playerTradeStore'
 import { salonSession } from '../stores/salonStore'
 import { openStall } from '../stores/stallStore'
@@ -276,6 +280,70 @@ const PREVIEWS: Record<string, () => void> = {
         },
       ],
     }),
+  pawnshop: () => {
+    const listing = {
+      id: 1,
+      item_def_id: 'iron_sword',
+      quantity: 1,
+      enchant: 4,
+      price: 15_000,
+      tax: 1_500,
+      seller_name: 'Merchant',
+      secs_left: 500_000,
+      own: true,
+    }
+    handlePawnshopState({
+      npc_player_id: PREVIEW_ID,
+      terms: {
+        max_listings: 15,
+        listing_days: 7,
+        tax_percent: 10,
+        max_price: 10_000_000_000,
+      },
+      listings: [
+        listing,
+        {
+          ...listing,
+          id: 2,
+          item_def_id: 'healing_potion',
+          quantity: 5,
+          enchant: 0,
+          price: 2_500,
+          tax: 250,
+          secs_left: 0,
+        },
+      ],
+      sales: [
+        {
+          item_def_id: 'bread',
+          quantity: 10,
+          enchant: 0,
+          price: 1_200,
+          tax: 120,
+        },
+      ],
+      proceeds: 1_080,
+    })
+    handlePawnshopPage({
+      listings: [
+        { ...listing, id: 3, own: false },
+        {
+          ...listing,
+          id: 4,
+          item_def_id: 'healing_potion',
+          quantity: 20,
+          enchant: 0,
+          price: 9_000,
+          seller_name: 'Trader',
+          secs_left: 5_000,
+          own: false,
+        },
+        listing,
+      ],
+      page: 0,
+      total: 3,
+    })
+  },
   impound: () =>
     impoundSession.set({
       npcPlayerId: PREVIEW_ID,

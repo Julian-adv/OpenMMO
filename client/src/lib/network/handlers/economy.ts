@@ -14,6 +14,15 @@ import { setInventory, playerGold } from '../../stores/inventoryStore'
 import { queueEnchantSuccess } from '../../stores/enchantSuccessStore'
 import { stallManager } from '../../managers/stallManager'
 import { tipHatManager } from '../../managers/tipHatManager'
+import {
+  handlePawnshopCollected,
+  handlePawnshopDone,
+  handlePawnshopPage,
+  handlePawnshopRefused,
+  handlePawnshopState,
+  pendingPawnNotice,
+  refreshPawnshop,
+} from '../../stores/pawnshopStore'
 import { closeStallPanel, openStall } from '../../stores/stallStore'
 import { getItemDef, itemDisplayName } from '../../data/itemDefs'
 import {
@@ -312,6 +321,25 @@ export const economyHandlers: HandlerMap = {
   },
   StallState(data) {
     openStall.set(data)
+  },
+  PawnshopState(data) {
+    handlePawnshopState(data)
+  },
+  PawnshopPage(data) {
+    handlePawnshopPage(data)
+  },
+  PawnshopDone(data) {
+    handlePawnshopDone(data)
+  },
+  PawnshopCollected(data) {
+    handlePawnshopCollected(data.copper)
+  },
+  PawnshopRefused(data) {
+    handlePawnshopRefused(data.reason)
+  },
+  PawnshopNotice(data) {
+    pendingPawnNotice.set(data)
+    refreshPawnshop()
   },
   ...aliasHandlers(['TipHatPlaced', 'TipHatAppeared'], (data) => {
     tipHatManager.spawn(data.tip_hat)

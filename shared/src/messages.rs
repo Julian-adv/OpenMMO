@@ -1658,6 +1658,38 @@ pub enum ClientMessage {
     PayInnBill {
         npc_player_id: PlayerId,
     },
+    /// Every pawnshop request names the pawnbroker the sender stands beside.
+    OpenPawnshop {
+        npc_player_id: PlayerId,
+    },
+    /// Lots for sale; an empty `item_def_ids` means every kind.
+    BrowsePawnshop {
+        npc_player_id: PlayerId,
+        item_def_ids: Vec<String>,
+        sort: crate::pawnshop::PawnSort,
+        page: u32,
+    },
+    /// Hand over `quantity` units of a bag item to sell as one lot at `price`.
+    ListPawnItem {
+        npc_player_id: PlayerId,
+        instance_id: u64,
+        quantity: u32,
+        price: i64,
+    },
+    /// Refused when the lot's price is not `price`.
+    BuyPawnItem {
+        npc_player_id: PlayerId,
+        listing_id: i64,
+        price: i64,
+    },
+    /// Take an unsold lot back, expired or not.
+    WithdrawPawnItem {
+        npc_player_id: PlayerId,
+        listing_id: i64,
+    },
+    CollectPawnProceeds {
+        npc_player_id: PlayerId,
+    },
 }
 
 impl ClientMessage {
@@ -1776,6 +1808,12 @@ impl ClientMessage {
             | OpenStall { .. }
             | BuyFromStall { .. }
             | SellToStall { .. }
+            | OpenPawnshop { .. }
+            | BrowsePawnshop { .. }
+            | ListPawnItem { .. }
+            | BuyPawnItem { .. }
+            | WithdrawPawnItem { .. }
+            | CollectPawnProceeds { .. }
             | OrderInnMeal { .. }
             | DeliverInnMeal { .. }
             | ServeMeal { .. }
@@ -3394,6 +3432,37 @@ pub enum ServerMessage {
         kind: crate::pet::PetKind,
         instance_id: u64,
     },
+    /// The viewer account's side of the pawnshop, sent on opening it and
+    /// after every change they make.
+    PawnshopState {
+        npc_player_id: PlayerId,
+        terms: crate::pawnshop::PawnTerms,
+        listings: Vec<crate::pawnshop::PawnListing>,
+        sales: Vec<crate::pawnshop::PawnSale>,
+        proceeds: i64,
+    },
+    PawnshopPage {
+        listings: Vec<crate::pawnshop::PawnListing>,
+        page: u32,
+        total: u32,
+    },
+    PawnshopDone {
+        action: crate::pawnshop::PawnAction,
+        listing: crate::pawnshop::PawnListing,
+    },
+    PawnshopCollected {
+        copper: i64,
+    },
+    PawnshopRefused {
+        reason: crate::pawnshop::PawnRefusal,
+    },
+    /// Uncollected sales and expired lots; sent on entering the game and to a
+    /// seller online when something sells.
+    PawnshopNotice {
+        sold: u32,
+        proceeds: i64,
+        expired: u32,
+    },
 }
 
 pub use crate::entity::PlayerId;
@@ -3773,7 +3842,13 @@ impl ServerMessage {
             | Self::BuffUpdate { .. }
             | Self::AbilityRejected { .. }
             | Self::InspectionResult { .. }
-            | Self::BowMarkUpdate { .. } => DeliveryClass::Participants,
+            | Self::BowMarkUpdate { .. }
+            | Self::PawnshopState { .. }
+            | Self::PawnshopPage { .. }
+            | Self::PawnshopDone { .. }
+            | Self::PawnshopCollected { .. }
+            | Self::PawnshopRefused { .. }
+            | Self::PawnshopNotice { .. } => DeliveryClass::Participants,
             Self::GameTimeSync { .. }
             | Self::DungeonLayoutVariants { .. }
             | Self::WeatherSync { .. }

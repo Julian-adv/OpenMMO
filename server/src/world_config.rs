@@ -20,6 +20,42 @@ pub struct WorldConfig {
     pub ambient_spawns: Vec<AmbientSpawnRule>,
     #[serde(default)]
     pub pricing: PricingConfig,
+    #[serde(deserialize_with = "pawnshop_config")]
+    pub pawnshop: PawnshopConfig,
+}
+
+/// doc/PAWNSHOP.md.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PawnshopConfig {
+    pub max_listings: u32,
+    /// Real days.
+    pub listing_days: u32,
+    pub tax_percent: u32,
+}
+
+impl PawnshopConfig {
+    pub fn terms(&self) -> onlinerpg_shared::pawnshop::PawnTerms {
+        onlinerpg_shared::pawnshop::PawnTerms {
+            max_listings: self.max_listings,
+            listing_days: self.listing_days,
+            tax_percent: self.tax_percent,
+            max_price: onlinerpg_shared::pawnshop::PAWN_MAX_PRICE,
+        }
+    }
+}
+
+fn pawnshop_config<'de, D: serde::Deserializer<'de>>(de: D) -> Result<PawnshopConfig, D::Error> {
+    let config = PawnshopConfig::deserialize(de)?;
+    if config.max_listings == 0 || !(1..=365).contains(&config.listing_days) {
+        return Err(serde::de::Error::custom(
+            "pawnshop needs maxListings >= 1 and listingDays 1-365",
+        ));
+    }
+    if config.tax_percent > 100 {
+        return Err(serde::de::Error::custom("pawnshop taxPercent is over 100"));
+    }
+    Ok(config)
 }
 
 /// doc/PRICING.md.

@@ -156,6 +156,24 @@ pub fn get(item_def_id: &str) -> Option<&'static ItemDef> {
     defs().get(item_def_id)
 }
 
+/// Ids of every kind `asked` names, an exact match alone, as a pawnshop filter.
+pub fn kinds_named(asked: &str) -> Vec<String> {
+    let wanted = asked.to_lowercase();
+    let mut found = Vec::new();
+    for (id, def) in defs() {
+        let name = def.name.to_lowercase();
+        if *id == wanted || name == wanted {
+            return vec![id.clone()];
+        }
+        if id.contains(&wanted) || name.contains(&wanted) {
+            found.push(id.clone());
+        }
+    }
+    found.sort_unstable();
+    found.truncate(onlinerpg_shared::pawnshop::PAWN_FILTER_MAX);
+    found
+}
+
 /// Everything an inn maid may set on a table.
 fn dish_ids() -> &'static [&'static str] {
     static DISHES: OnceLock<Vec<&'static str>> = OnceLock::new();

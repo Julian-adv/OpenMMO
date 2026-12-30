@@ -1447,7 +1447,7 @@ impl AuthService {
 
     /// Inserts this hour's gold totals; returns the hour, or None if it
     /// already had a row. Active = seen within `active_days`. Estate
-    /// treasuries count toward the total only: they are escrowed, so the
+    /// treasuries and uncollected pawnshop proceeds count toward the total only: they are escrowed, so the
     /// per-active reading leaves them out.
     pub fn record_gold_snapshot(
         &self,
@@ -1460,7 +1460,9 @@ impl AuthService {
         let written = conn.execute(
             "INSERT OR IGNORE INTO gold_snapshots \
              (ts, total_gold, characters, npc_gold, active_gold, active_characters) \
-             SELECT ?1, COALESCE(SUM(gold), 0) + (SELECT COALESCE(SUM(treasury), 0) FROM land_estates), COUNT(*), \
+             SELECT ?1, COALESCE(SUM(gold), 0) + (SELECT COALESCE(SUM(treasury), 0) FROM land_estates) \
+                + (SELECT COALESCE(SUM(price - tax), 0) FROM pawn_listings \
+                   WHERE state = 'sold' AND collected_at IS NULL), COUNT(*), \
                 COALESCE(SUM(CASE WHEN account_name LIKE ?3 THEN gold END), 0), \
                 COALESCE(SUM(CASE WHEN last_seen_at >= ?2 THEN gold END), 0), \
                 COUNT(CASE WHEN last_seen_at >= ?2 THEN 1 END) \

@@ -94,9 +94,12 @@ mod metrics;
 mod notice_board;
 pub(crate) use land::EstateCleanup;
 pub use land::{LandAccount, OwnedLandPlot};
+#[path = "auth_pawnshop.rs"]
+mod pawnshop;
 pub use mail::{NewLetter, MESSAGE_RETENTION_SECS};
 pub use notice_board::{BoardKey, NewNoticePost, NoticeClock, PostView, StoredPaper};
 use onlinerpg_shared::{CharacterClass, Gender};
+pub use pawnshop::{NewPawnListing, StoredPawnListing};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::Connection;
 use std::collections::HashSet;

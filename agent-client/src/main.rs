@@ -429,6 +429,7 @@ always_sprint = true
             "hairdresser",
             "chef",
             "pet_keeper",
+            "pawnbroker",
         ] {
             let config = parse(&format!(
                 "server = \"ws://127.0.0.1:10006\"\n\n[[npcs]]\nid = \"{id}\"\n"
