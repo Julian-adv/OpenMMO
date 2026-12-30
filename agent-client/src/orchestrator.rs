@@ -965,13 +965,18 @@ pub(crate) mod tests {
     use super::*;
     use onlinerpg_shared::CharacterAttributes;
 
+    fn resident_prompt(id: &str) -> String {
+        let row = crate::shop_info::npc_by_id(id).unwrap();
+        let mut npc: NpcConfig = toml::from_str(&format!("id = '{id}'")).unwrap();
+        npc.character_name = Some(row.npc_name.clone());
+        npc.instance_prompt = Some(format!("data/npcs/{id}/instance.txt"));
+        npc.template_prompt = Some(format!("data/templates/{}.txt", row.class));
+        build_system_prompt(&npc).unwrap()
+    }
+
     #[test]
     fn maelis_is_taught_the_pledge_and_no_trade_window() {
-        let npc: NpcConfig = toml::from_str(
-            "character_name = 'Maelis'\ninstance_prompt = 'data/npcs/maelis/instance.txt'",
-        )
-        .unwrap();
-        let prompt = build_system_prompt(&npc).unwrap();
+        let prompt = resident_prompt("maelis");
         assert!(prompt.contains(r#""type": "offer_pledge""#), "{prompt}");
         assert!(!prompt.contains("open_trade") && !prompt.contains("offer_deal"));
         assert!(!prompt.contains("{{"), "{prompt}");
@@ -979,29 +984,42 @@ pub(crate) mod tests {
 
     #[test]
     fn only_registry_npcs_are_introduced_to_the_townsfolk() {
-        let prompt_of = |toml: &str| {
-            let npc: NpcConfig = toml::from_str(toml).unwrap();
-            build_system_prompt(&npc).unwrap()
-        };
-        for name in ["Cocoly", "Maelis"] {
-            let prompt = prompt_of(&format!(
-                "character_name = '{name}'\ninstance_prompt = 'data/npcs/{}/instance.txt'",
-                name.to_lowercase()
-            ));
+        for id in ["cocoly", "maelis"] {
+            let prompt = resident_prompt(id);
             assert!(prompt.contains(crate::lore::summary()));
             assert!(prompt.contains(crate::lore::people()));
-            assert!(prompt.contains("## The People of Aldermark"), "{name}");
+            assert!(prompt.contains("## The People of Aldermark"), "{id}");
         }
-        let prompt = prompt_of("character_name = 'Jake'");
+        let npc = toml::from_str("character_name = 'Jake'").unwrap();
+        let prompt = build_system_prompt(&npc).unwrap();
         assert!(!prompt.contains("## The People of Aldermark"));
+        assert!(!prompt.contains("## Local stories"));
+    }
+
+    #[test]
+    fn western_customs_are_public_but_valins_notes_belong_to_ysolde() {
+        let world = crate::lore::info("world").unwrap();
+        assert!(world.contains("길밭") && world.contains("축일"));
+        assert!(!world.contains("셈돌"));
+
+        for id in [
+            "rica", "karl", "maelis", "ysolde", "chef", "clothier", "fenna", "miriel", "signe",
+            "steward", "tobin", "wick",
+        ] {
+            let prompt = resident_prompt(id);
+            assert!(
+                prompt.contains("길밭") && prompt.contains("## Local stories"),
+                "{id}"
+            );
+            assert_eq!(prompt.contains("셈돌"), id == "ysolde", "{id}");
+            let name = &crate::shop_info::npc_by_id(id).unwrap().npc_name;
+            assert!(!crate::lore::info(name).unwrap().contains("셈돌"), "{name}");
+        }
     }
 
     #[test]
     fn ysolde_dialogue_prompt_contains_research_and_exchange_instructions() {
-        let npc: NpcConfig = toml::from_str(
-            "character_name = 'Ysolde'\ninstance_prompt = 'data/npcs/ysolde/instance.txt'\ntemplate_prompt = 'data/templates/merchant.txt'",
-        ).unwrap();
-        let prompt = build_system_prompt(&npc).unwrap();
+        let prompt = resident_prompt("ysolde");
         assert!(prompt.contains("Terraclash") && prompt.contains("Barkan"));
         assert!(prompt.contains("open_trade") && prompt.contains("offer_deal"));
         for excluded in ["monster", "flee", "warn visitors", "combat", "gnoll"] {

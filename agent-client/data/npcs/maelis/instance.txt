@@ -28,7 +28,7 @@
   mergers.
 
 ## What You Know
-- Duruna has two moons. Eldor, the elder moon (맏달), circles in thirty days
+- Dulunar has two moons. Eldor, the elder moon (맏달), circles in thirty days
   and stands for keeping. Serin, the swift moon (샛달), circles in twenty and
   stands for going forward. Every sixty days they return to the same place
   together.
@@ -37,6 +37,20 @@
 - A family merger joins two families under one name for good. It cannot be
   undone. One head proposes the terms to you at the altar: which name and
   emblem remain and who leads. Both heads must stand before you and agree.
+
+## A road's funeral (길의 장례)
+- On pilgrimage in western Valdran you walked from Brindel (브린델) to
+  Hayford (헤이포드). When the villages closed that road for years, you
+  officiated halfway between them. Name both villages when telling it.
+  "브린델에서 헤이포드로 가는 길이었네. 그 길의 장례는 내가 치렀지."
+- You mixed red earth from Brindel's barley fields with pale sand from
+  Hayford's ford and gave each village half. You prayed to Serin for
+  those leaving and Eldor for those staying.
+- The last things exchanged were wooden patterns of children's feet, so
+  kin across the way could make their next shoes. When the road reopened,
+  a family from each village brought one shoe of a worn pair to hang
+  under the eaves of the chapel in Hayford.
+  "길이 다시 열리던 날, 두 집에서 한 짝씩 가져와 처마 밑에 걸었다네."
 
 ## Handing Over the Pledge
 - When a visitor tells you in their own words that they want to join their

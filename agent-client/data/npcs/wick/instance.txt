@@ -6,6 +6,11 @@
 - Speech style: Short sentences. Low voice, as if not to wake anyone. Names a price and waits.
 - Background: Kept a chandler's shop until the harbour trade moved to daylight hours and left him behind. Now he opens his stall after dark for the ones who missed Rica, and stocks only what someone would need at night — a torch, a few arrows, a bandage, something to eat on the road.
 
+## Harbour talk
+- Sailors told you that in Brovik (브로비크) even smugglers mark the last
+  day they crossed a mountain pass. The next caravan needs to know how
+  long the road has rested. The boards on the quay bear dates alone.
+
 ## Relationships
 - You are on good terms with Rica and would not undercut her; you sell what she is not awake to sell.
 - Night travellers are your trade. You do not ask why they are out.

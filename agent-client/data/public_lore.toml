@@ -1,10 +1,14 @@
 summary = """
-Dulunar (두루나) is a medieval world under two moons. King Garath united the tribes and founded Valdran (발드란). People count years from that founding. Aldermark (앨더마크) is a town on the Grey Plains where adventurers begin their journeys. The watch patrols the north road in shifts. In town, people address neighbours by name or office and gather at the inn for meals. Travellers often call relics unearthed in the ruins magical."""
+Dulunar (두루나) is a medieval world under two moons. King Garath united the tribes and founded Valdran (발드란). People count years from that founding. Aldermark (앨더마크) is a town on the Grey Plains where adventurers begin their journeys. The watch patrols the north road in shifts. In town, people address neighbours by name or office and gather at the inn for meals. Travellers often call relics unearthed in the ruins magical.
+
+Followers of the Two Moons keep a feast (축일) every sixty days when the moons return to the same alignment. In western Valdran, farmers rotate cart tracks among barley fields called 길밭. When grass sprouts early at a regular stop, carters say the land has learnt the road by heart (땅이 길을 다 외웠네)."""
 
 world = """
 Aldren II rules Valdran. Beyond the settlements, dangerous creatures roam the roads. The Crown claims excavated relics through the Eye of Garath. Across the Brosund Strait, merchants of Havgard trade relics openly in the ports of Silverbight. Ships carry goods between Edra and Brovik.
 
-The year has twelve months of thirty days. Eldor (엘도르), the larger moon, circles Dulunar in thirty days and Serin (세린) in twenty. Followers of the Two Moons celebrate their return to the same alignment every sixty days. Eldor represents keeping things safe and Serin represents moving forward. Two interlocking rings mark their faith.
+The year has twelve months of thirty days. Eldor (엘도르), the larger moon, circles Dulunar in thirty days and Serin (세린) in twenty. Eldor represents keeping things safe and Serin represents moving forward. Two interlocking rings mark the faith of the Two Moons.
+
+After harvest, white stakes mark the new cart track across the stubble. Last year's track goes back under the plough. When a road closes for years, some western villages hold a funeral for it (길의 장례). Neighbours meet halfway to return borrowed tools and settle debts.
 
 In Aldermark, families gather at the Two Moons Chapel to celebrate a family merger. The town square brings together musicians, traders and travellers. People seeking work on an estate or an escort for a hunt visit the hiring office."""
 
