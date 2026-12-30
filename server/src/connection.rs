@@ -563,6 +563,17 @@ async fn watcher_message(game_state: &GameState, state: &mut ConnectionState, ms
     }
 }
 
+async fn pawnshop_visitor(state: &mut ConnectionState, game_state: &GameState) -> Option<PlayerId> {
+    let id = state.require_in_game("pawnshop request")?;
+    if state.pawnshop_limiter.allow() {
+        return Some(id);
+    }
+    game_state
+        .refuse_pawn(&id, onlinerpg_shared::pawnshop::PawnRefusal::Busy)
+        .await;
+    None
+}
+
 async fn handle_client_message(
     message: &[u8],
     game_state: &Arc<GameState>,
@@ -803,6 +814,12 @@ async fn handle_client_message(
         | ClientMessage::AskBlessing { .. }
         | ClientMessage::BlessScrolls { .. }
         | ClientMessage::ChangeAppearance { .. }
+        | ClientMessage::OpenPawnshop { .. }
+        | ClientMessage::BrowsePawnshop { .. }
+        | ClientMessage::ListPawnItem { .. }
+        | ClientMessage::BuyPawnItem { .. }
+        | ClientMessage::WithdrawPawnItem { .. }
+        | ClientMessage::CollectPawnProceeds { .. }
         | ClientMessage::StartLandscapingMode { .. }
         | ClientMessage::SelectFurnitureDisplay { .. }
         | ClientMessage::CheckoutFurniture { .. }
@@ -2085,6 +2102,72 @@ async fn handle_estate_and_family_message(
             if let Some(id) = &state.player_id {
                 game_state
                     .change_appearance(id, &npc_player_id, appearance, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::OpenPawnshop { npc_player_id } => {
+            if let Some(id) = &pawnshop_visitor(state, game_state).await {
+                game_state
+                    .open_pawnshop(id, &npc_player_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::BrowsePawnshop {
+            npc_player_id,
+            item_def_ids,
+            sort,
+            page,
+        } => {
+            if let Some(id) = &pawnshop_visitor(state, game_state).await {
+                game_state
+                    .browse_pawnshop(id, &npc_player_id, item_def_ids, sort, page, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::ListPawnItem {
+            npc_player_id,
+            instance_id,
+            quantity,
+            price,
+        } => {
+            if let Some(id) = &pawnshop_visitor(state, game_state).await {
+                game_state
+                    .list_pawn_item(
+                        id,
+                        &npc_player_id,
+                        instance_id,
+                        quantity,
+                        price,
+                        auth_service,
+                    )
+                    .await;
+            }
+        }
+        ClientMessage::BuyPawnItem {
+            npc_player_id,
+            listing_id,
+            price,
+        } => {
+            if let Some(id) = &pawnshop_visitor(state, game_state).await {
+                game_state
+                    .buy_pawn_item(id, &npc_player_id, listing_id, price, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::WithdrawPawnItem {
+            npc_player_id,
+            listing_id,
+        } => {
+            if let Some(id) = &pawnshop_visitor(state, game_state).await {
+                game_state
+                    .withdraw_pawn_item(id, &npc_player_id, listing_id, auth_service)
+                    .await;
+            }
+        }
+        ClientMessage::CollectPawnProceeds { npc_player_id } => {
+            if let Some(id) = &pawnshop_visitor(state, game_state).await {
+                game_state
+                    .collect_pawn_proceeds(id, &npc_player_id, auth_service)
                     .await;
             }
         }

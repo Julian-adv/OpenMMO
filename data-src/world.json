@@ -22,6 +22,11 @@
     "indexMin": 0.5,
     "indexMax": 2.0
   },
+  "pawnshop": {
+    "maxListings": 15,
+    "listingDays": 7,
+    "taxPercent": 10
+  },
   "ambientSpawns": [
     { "monsterType": "scp939" },
     { "monsterType": "kobold" },

@@ -767,13 +767,13 @@ impl super::GameState {
     /// Settle a bag change after its DB round trip. A failed write pushes
     /// the bag too: a concurrent writer may have shown the client a bag
     /// without the held units.
-    pub(super) async fn finish_bag_write<T>(
+    pub(super) async fn finish_bag_write<T, E>(
         &self,
         player_id: &PlayerId,
         hold: BagHold,
         inserts: &[BagInsert<'_>],
-        outcome: Result<T, &'static str>,
-    ) -> Result<T, &'static str> {
+        outcome: Result<T, E>,
+    ) -> Result<T, E> {
         let snapshot = {
             let mut inventories = self.inventories.write().await;
             let Some(inv) = inventories.get_mut(player_id) else {

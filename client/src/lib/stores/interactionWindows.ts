@@ -15,6 +15,7 @@ import { maidRoster, uniformWardrobe } from './maidStore'
 import { mercenaryRoster } from './mercenaryStore'
 import { closeMailbox } from './mailStore'
 import { closeNoticeBoard } from './noticeBoardStore'
+import { closePawnshop } from './pawnshopStore'
 import { playerTrade } from './playerTradeStore'
 import { salonSession } from './salonStore'
 import { openStall } from './stallStore'
@@ -65,6 +66,7 @@ export function closeInteractionWindows() {
   blessSession.set(null)
   bookmarkDialog.set(null)
   salonSession.set(null)
+  closePawnshop()
   landClaimDialog.set(null)
   mergerPledgeOpen.set(false)
   closeNoticeBoard()

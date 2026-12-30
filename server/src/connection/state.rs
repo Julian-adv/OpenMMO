@@ -12,6 +12,8 @@ use tracing::warn;
 
 const INSTRUMENT_BATCHES_PER_SEC: f32 = 4.0;
 const INSTRUMENT_BATCH_BURST: f32 = 4.0;
+const PAWNSHOP_REQUESTS_PER_SEC: f32 = 4.0;
+const PAWNSHOP_REQUEST_BURST: f32 = 12.0;
 
 pub(super) struct Watcher {
     pub(super) watch: Arc<AccountWatch>,
@@ -72,6 +74,7 @@ pub(super) struct ConnectionState {
     /// to expire anything.
     pub(super) cape_upload_token: Option<String>,
     pub(super) instrument_batch_limiter: RateLimiter,
+    pub(super) pawnshop_limiter: RateLimiter,
 }
 
 /// Positions snapshot requests inside this window are dropped. Steady-state
@@ -130,6 +133,7 @@ impl ConnectionState {
                 INSTRUMENT_BATCHES_PER_SEC,
                 INSTRUMENT_BATCH_BURST,
             ),
+            pawnshop_limiter: RateLimiter::new(PAWNSHOP_REQUESTS_PER_SEC, PAWNSHOP_REQUEST_BURST),
         }
     }
 

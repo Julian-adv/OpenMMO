@@ -37,6 +37,11 @@ impl AgentAction {
             | Self::LandDeposit { .. }
             | Self::LandWithdraw { .. }
             | Self::Salon { .. }
+            | Self::Pawnshop { .. }
+            | Self::ListPawnItem { .. }
+            | Self::BuyPawnItem { .. }
+            | Self::WithdrawPawnItem { .. }
+            | Self::CollectPawnProceeds
             | Self::Inspect { .. }
             | Self::Fish { .. }
             | Self::Respawn { .. }
@@ -294,6 +299,11 @@ impl AgentAction {
             | Self::LandDeposit { .. }
             | Self::LandWithdraw { .. }
             | Self::Salon { .. }
+            | Self::Pawnshop { .. }
+            | Self::ListPawnItem { .. }
+            | Self::BuyPawnItem { .. }
+            | Self::WithdrawPawnItem { .. }
+            | Self::CollectPawnProceeds
             | Self::Inspect { .. }
             | Self::Fish { .. }
             | Self::StopFishing
@@ -426,6 +436,11 @@ impl AgentAction {
             Self::LandDeposit { .. } => "land_deposit",
             Self::LandWithdraw { .. } => "land_withdraw",
             Self::Salon { .. } => "salon",
+            Self::Pawnshop { .. } => "pawnshop",
+            Self::ListPawnItem { .. } => "list_pawn_item",
+            Self::BuyPawnItem { .. } => "buy_pawn_item",
+            Self::WithdrawPawnItem { .. } => "withdraw_pawn_item",
+            Self::CollectPawnProceeds => "collect_pawn_proceeds",
             Self::Inspect { .. } => "inspect",
             Self::WatchWork => "watch_work",
             Self::WatchAccept => "watch_accept",

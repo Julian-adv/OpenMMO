@@ -42,6 +42,7 @@ impl Roles {
             | "land_deposit"
             | "land_withdraw"
             | "salon"
+            | "pawnshop"
             | "open_storage_chest"
             | "storage_chest_deposit"
             | "storage_chest_withdraw"
@@ -571,6 +572,29 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
   names, "original", or "#rrggbb" — charged only for changed parts; aliases:
   "change_appearance", "restyle"):
   {"type": "salon", "face": "rugged", "hair": "wavy_bone", "hair_color": "blond", "eye_color": "blue"}"##,
+    },
+    ActionSpec {
+        names: &[
+            "pawnshop",
+            "list_pawn_item",
+            "buy_pawn_item",
+            "withdraw_pawn_item",
+            "collect_pawn_proceeds",
+        ],
+        aliases: &["open_pawnshop", "browse_pawnshop", "pawn_item"],
+        doc: r#"- At the Pawnshop (Edda, 24h), goods sell while their owner is offline. See
+  your account's goods and proceeds, the terms, and what is for sale (all
+  fields optional; sort is newest, price_asc or price_desc):
+  {"type": "pawnshop", "item": "iron_sword", "sort": "price_asc", "page": 1}
+  Put bag items up for sale. price is copper for the whole lot, and the seller
+  pays the tax when it sells:
+  {"type": "list_pawn_item", "instance_id": 12, "quantity": 1, "price": 15000}
+  Buy a lot at the price shown:
+  {"type": "buy_pawn_item", "listing_id": 7, "price": 15000}
+  Take back your own unsold lot, expired or not:
+  {"type": "withdraw_pawn_item", "listing_id": 7}
+  Collect what your sales brought in:
+  {"type": "collect_pawn_proceeds"}"#,
     },
     ActionSpec {
         names: &["inspect"],

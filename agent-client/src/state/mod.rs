@@ -233,6 +233,7 @@ mod music;
 mod notice_board;
 pub use notice_board::refusal_text as notice_board_refusal_text;
 pub(crate) use notice_board::BOARD_SIGHT_M;
+mod pawnshop;
 mod perception;
 mod player_trade;
 mod skill_info;
@@ -651,6 +652,9 @@ pub struct SharedState {
     pub(crate) bookmark_replies: u64,
     pub(crate) bless_replies: u64,
     pub(crate) stall_replies: u64,
+    pub(crate) pawnshop_replies: u64,
+    pub(crate) pawnshop_refusals: u64,
+    pawnshop_state_follows: bool,
     pub(crate) social_replies: u64,
     chat_reply: Option<social::ChatReply>,
     pub(crate) door_opened_seq: u64,
@@ -920,6 +924,9 @@ impl SharedState {
             bookmark_replies: 0,
             bless_replies: 0,
             stall_replies: 0,
+            pawnshop_replies: 0,
+            pawnshop_refusals: 0,
+            pawnshop_state_follows: false,
             social_replies: 0,
             chat_reply: None,
             door_opened_seq: 0,

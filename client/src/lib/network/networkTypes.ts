@@ -1,3 +1,4 @@
+import type { PawnSort } from '../stores/pawnshopStore'
 import type { RespawnPlace, ShelterAccess } from '../stores/respawnStore'
 import type { MailboxRef } from '../stores/mailStore'
 import type { NoticeBoardRef } from '../stores/noticeBoardStore'
@@ -563,6 +564,32 @@ export type ClientMessage =
         appearance: CharacterAppearance
       }
     }
+  | { OpenPawnshop: { npc_player_id: number } }
+  | {
+      BrowsePawnshop: {
+        npc_player_id: number
+        item_def_ids: string[]
+        sort: PawnSort
+        page: number
+      }
+    }
+  | {
+      ListPawnItem: {
+        npc_player_id: number
+        instance_id: number
+        quantity: number
+        price: number
+      }
+    }
+  | {
+      BuyPawnItem: {
+        npc_player_id: number
+        listing_id: number
+        price: number
+      }
+    }
+  | { WithdrawPawnItem: { npc_player_id: number; listing_id: number } }
+  | { CollectPawnProceeds: { npc_player_id: number } }
   | { LandDeposit: { merchant_player_id: number; amount: number } }
   | { LandWithdraw: { merchant_player_id: number; amount: number } }
   | {

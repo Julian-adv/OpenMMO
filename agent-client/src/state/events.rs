@@ -2048,6 +2048,12 @@ impl SharedState {
                     "[Mail] {unread} unread letters wait for you; open_mailbox at any mailbox to read them."
                 ));
             }
+            ServerMessage::PawnshopState { .. }
+            | ServerMessage::PawnshopPage { .. }
+            | ServerMessage::PawnshopDone { .. }
+            | ServerMessage::PawnshopCollected { .. }
+            | ServerMessage::PawnshopRefused { .. }
+            | ServerMessage::PawnshopNotice { .. } => self.on_pawnshop(&msg),
             ServerMessage::NoticesTakenDown { object_id, count } => {
                 self.board_replies += 1;
                 self.on_notices_taken_down(*object_id, *count);

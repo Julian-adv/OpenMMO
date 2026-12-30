@@ -3126,3 +3126,119 @@ async fn bundle_actions_use_the_open_version_and_wait_for_receipt() {
     });
     take.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn pawnshop_opens_then_browses_and_refuses_locked_items() {
+    use onlinerpg_shared::pawnshop::{PawnAction, PawnListing, PawnTerms};
+    use onlinerpg_shared::{ClientMessage, PlayerId, ServerMessage};
+
+    let (mut s, mut rx) = test_state();
+    let me = test_player(0.0, 0.0);
+    s.self_player_id = Some(me.id);
+    s.self_player = Some(me);
+    let mut locked = crate::state::tests::bag_item(11, "dagger", 1);
+    locked.locked = true;
+    s.self_bag = vec![locked, crate::state::tests::bag_item(12, "dagger", 1)];
+    let state = Arc::new(Mutex::new(s));
+    let run = |action: serde_json::Value| {
+        let state = Arc::clone(&state);
+        async move {
+            let turn = serde_json::json!({ "actions": [action] }).to_string();
+            handle_response(&state, &turn, &None, &None, false).await;
+            let events = state.lock().await.drain_agent_events();
+            events.join("\n")
+        }
+    };
+
+    let events = run(serde_json::json!({"type": "pawnshop"})).await;
+    assert!(
+        events.contains("[PawnshopFailed] Edda (Pawnbroker) is not nearby"),
+        "{events}"
+    );
+    let mut edda = test_player(2.0, 0.0);
+    edda.id = PlayerId::from(21);
+    edda.name = "Edda".into();
+    edda.is_official_npc = true;
+    state.lock().await.nearby_players.insert(edda.id, edda);
+
+    let events =
+        run(serde_json::json!({"type": "list_pawn_item", "instance_id": 11, "quantity": 1, "price": 10}))
+            .await;
+    assert!(
+        events.contains("Locked or lent items cannot be sold"),
+        "{events}"
+    );
+    let events = run(serde_json::json!({"type": "pawnshop", "item": "no such thing"})).await;
+    assert!(events.contains("No item is called"), "{events}");
+
+    let sim_state = Arc::clone(&state);
+    let sim = tokio::spawn(async move {
+        let lot = |own| PawnListing {
+            id: 7,
+            item_def_id: "dagger".into(),
+            quantity: 1,
+            enchant: 2,
+            cape_color: None,
+            cape_texture: None,
+            price: 15_000,
+            tax: 1_500,
+            seller_name: "Mira".into(),
+            secs_left: 90_000,
+            own,
+        };
+        while let Some(cmd) = rx.recv().await {
+            let answer = match cmd {
+                ClientMessage::OpenPawnshop { npc_player_id } => ServerMessage::PawnshopState {
+                    npc_player_id,
+                    terms: PawnTerms {
+                        max_listings: 15,
+                        listing_days: 7,
+                        tax_percent: 10,
+                        max_price: 1_000_000,
+                    },
+                    listings: vec![],
+                    sales: vec![],
+                    proceeds: 900,
+                },
+                ClientMessage::BrowsePawnshop {
+                    item_def_ids, page, ..
+                } => {
+                    assert_eq!((item_def_ids, page), (vec!["dagger".to_string()], 0));
+                    ServerMessage::PawnshopPage {
+                        listings: vec![lot(false)],
+                        page,
+                        total: 1,
+                    }
+                }
+                ClientMessage::ListPawnItem {
+                    instance_id, price, ..
+                } => {
+                    assert_eq!((instance_id, price), (12, 15_000));
+                    ServerMessage::PawnshopDone {
+                        action: PawnAction::Listed,
+                        listing: lot(true),
+                    }
+                }
+                _ => continue,
+            };
+            sim_state.lock().await.push_event(answer);
+        }
+    });
+    let events = run(serde_json::json!({"type": "pawnshop", "item": "dagger"})).await;
+    for part in [
+        "goods 0/15; lots stay for sale 7 days, 10% tax",
+        "Your bag [instance_id 12] dagger +0 x1",
+        "[listing_id 7] dagger +2 x1, 1g 50s (15000c) for the lot, 1d left, from Mira",
+    ] {
+        assert!(events.contains(part), "{part}: {events}");
+    }
+    assert!(!events.contains("instance_id 11"), "{events}");
+    let events =
+        run(serde_json::json!({"type": "list_pawn_item", "instance_id": 12, "quantity": 1, "price": 15000}))
+            .await;
+    assert!(
+        events.contains("[Pawnshop] Listed [listing_id 7]"),
+        "{events}"
+    );
+    sim.abort();
+}

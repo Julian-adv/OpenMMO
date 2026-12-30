@@ -113,6 +113,18 @@ static TOWN_PLACES: &[TownPlace] = &[
         aliases: &["Animal Shelter", "Pets", "Pippa", "피파", "동물 보호소", "애완동물"],
     },
     TownPlace {
+        id: "pawnshop",
+        entrance: None,
+        name: "Pawnshop",
+        npc: "Edda",
+        summary: "goods sell for their owners even while they are offline: list, buy, take back, collect proceeds",
+        x: -1476.5,
+        z: 4748.0,
+        floor: 0,
+        hours: "24h",
+        aliases: &["Pawnbroker", "Edda", "에다", "전당포"],
+    },
+    TownPlace {
         id: "moonthread_tailor",
         name: "Moonthread Tailor",
         npc: "Linnea",
@@ -414,6 +426,10 @@ mod tests {
             (
                 "pet_shelter",
                 include_str!("../data/npcs/pet_keeper/schedule.json"),
+            ),
+            (
+                "pawnshop",
+                include_str!("../data/npcs/pawnbroker/schedule.json"),
             ),
             (
                 "moonthread_tailor",

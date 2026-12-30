@@ -160,6 +160,7 @@ impl AuthService {
         Self::ensure_estate_defense_schema(conn)?;
         Self::ensure_notice_board_schema(conn)?;
         Self::ensure_mail_schema(conn)?;
+        Self::ensure_pawnshop_schema(conn)?;
         Self::ensure_road_patrol_schema(conn)?;
         Self::ensure_watch_shift_schema(conn)?;
         Self::ensure_maid_schema(conn)?;
@@ -245,10 +246,14 @@ impl AuthService {
     }
 
     pub(super) fn migrate_item_definition_ids(conn: &Connection) -> Result<(), rusqlite::Error> {
-        let mut stmt = conn.prepare("UPDATE items SET item_def_id = ?1 WHERE item_def_id = ?2")?;
         let mut migrated = 0;
-        for &(old, new) in RENAMED_ITEM_IDS {
-            migrated += stmt.execute(params![new, old])?;
+        for table in ["items", "pawn_listings"] {
+            let mut stmt = conn.prepare(&format!(
+                "UPDATE {table} SET item_def_id = ?1 WHERE item_def_id = ?2"
+            ))?;
+            for &(old, new) in RENAMED_ITEM_IDS {
+                migrated += stmt.execute(params![new, old])?;
+            }
         }
         if migrated > 0 {
             tracing::info!(migrated, "Migrated legacy item definition ids");

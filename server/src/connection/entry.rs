@@ -84,11 +84,13 @@ async fn entry_notices(
     }
     if state.is_official_npc {
         notices.push(game_state.pricing_notice(auth_service).await);
-    } else if let Some(mail) = game_state
-        .unread_mail_notice(character_id, auth_service)
-        .await
-    {
-        notices.push(mail);
+    } else {
+        notices.extend(
+            game_state
+                .unread_mail_notice(character_id, auth_service)
+                .await,
+        );
+        notices.extend(game_state.pawnshop_notice(character_id, auth_service).await);
     }
     notices
 }
