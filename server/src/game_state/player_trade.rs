@@ -866,7 +866,7 @@ impl super::GameState {
         }
     }
 
-    async fn live_session(&self, player_id: &PlayerId) -> Option<u64> {
+    pub(super) async fn live_session(&self, player_id: &PlayerId) -> Option<u64> {
         self.player_trades.read().await.session_id_of(player_id)
     }
 

@@ -287,6 +287,11 @@ pub(in crate::driver) fn action_to_command(
         | AgentAction::LandDeposit { .. }
         | AgentAction::LandWithdraw { .. }
         | AgentAction::Salon { .. }
+        | AgentAction::Pawnshop { .. }
+        | AgentAction::ListPawnItem { .. }
+        | AgentAction::BuyPawnItem { .. }
+        | AgentAction::WithdrawPawnItem { .. }
+        | AgentAction::CollectPawnProceeds
         | AgentAction::Inspect { .. }
         | AgentAction::Reroll
         | AgentAction::Wait => None,

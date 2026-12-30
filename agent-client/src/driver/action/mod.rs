@@ -373,6 +373,32 @@ pub(in crate::driver) enum AgentAction {
         #[serde(default)]
         eye_color: Option<String>,
     },
+    #[serde(
+        rename = "pawnshop",
+        alias = "open_pawnshop",
+        alias = "browse_pawnshop"
+    )]
+    Pawnshop {
+        #[serde(default, alias = "search", alias = "item_def_id")]
+        item: Option<String>,
+        #[serde(default)]
+        sort: onlinerpg_shared::pawnshop::PawnSort,
+        /// Counted from 1, as the page is shown.
+        #[serde(default)]
+        page: Option<u32>,
+    },
+    #[serde(rename = "list_pawn_item", alias = "pawn_item")]
+    ListPawnItem {
+        instance_id: u64,
+        quantity: u32,
+        price: i64,
+    },
+    #[serde(rename = "buy_pawn_item")]
+    BuyPawnItem { listing_id: i64, price: i64 },
+    #[serde(rename = "withdraw_pawn_item")]
+    WithdrawPawnItem { listing_id: i64 },
+    #[serde(rename = "collect_pawn_proceeds")]
+    CollectPawnProceeds,
     /// Ask the guard captain for a day's watch work, or for the pay.
     #[serde(rename = "watch_work")]
     WatchWork,

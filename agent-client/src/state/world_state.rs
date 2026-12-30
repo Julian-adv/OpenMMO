@@ -757,6 +757,11 @@ impl SharedState {
                 if let Some(salon) = crate::salon_info::salon_hint_line_for(&p.name) {
                     lines.push(salon.to_string());
                 }
+                if crate::shop_info::npc_by_id(onlinerpg_shared::pawnshop::PAWNBROKER)
+                    .is_some_and(|npc| npc.npc_name == p.name)
+                {
+                    lines.push(super::pawnshop::HINT.to_string());
+                }
             }
         }
 

@@ -42,6 +42,7 @@ pub mod mount_movement;
 pub mod notice_board;
 pub mod occupancy;
 pub mod pathfinding;
+pub mod pawnshop;
 pub mod pet;
 pub mod pricing;
 pub mod reach;
@@ -371,7 +372,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v212: mine lifts (`PullDungeonLift`, `DungeonLift`, `DungeonLiftFloor`).
 /// v213: ground bundles and private contents.
 /// v214: keep bundle expiry times on the server.
-pub const PROTOCOL_VERSION: u32 = 214;
+/// v215: consignment pawnshop (`*Pawn*` messages, doc/PAWNSHOP.md).
+pub const PROTOCOL_VERSION: u32 = 215;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

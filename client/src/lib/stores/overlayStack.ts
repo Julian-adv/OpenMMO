@@ -26,6 +26,7 @@ export type OverlayId =
   | 'estateStorage'
   | 'playerTrade'
   | 'stall'
+  | 'pawnshop'
   | 'bundle'
   | 'settings'
   | 'loading'
@@ -82,6 +83,7 @@ const OVERLAYS: Record<OverlayId, { layer: number; close?: () => void }> = {
   playerTrade: { layer: 1 },
   bundle: { layer: 1 },
   stall: { layer: 1, close: () => closeStallPanel() },
+  pawnshop: { layer: 1 },
   loading: { layer: 2 },
   respawn: { layer: 3 },
   tipHat: { layer: 3 },

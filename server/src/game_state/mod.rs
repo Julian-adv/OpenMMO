@@ -260,6 +260,7 @@ mod party;
 mod passability;
 mod passability_snapshot;
 mod path_search;
+mod pawnshop;
 mod pets;
 mod player;
 mod player_interaction;

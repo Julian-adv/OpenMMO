@@ -39,6 +39,12 @@
   import PlayerTradeWindow from './PlayerTradeWindow.svelte'
   import BundleWindow from './BundleWindow.svelte'
   import StallWindow from './StallWindow.svelte'
+  import PawnshopWindow from './PawnshopWindow.svelte'
+  import {
+    pawnshopSession,
+    pendingPawnNotice,
+    showPendingPawnNotice,
+  } from '../stores/pawnshopStore'
   import PlayerTradeRequestToast from './PlayerTradeRequestToast.svelte'
   import PartySummonToast from './PartySummonToast.svelte'
   import PartyPanel from './PartyPanel.svelte'
@@ -159,17 +165,16 @@
   let clusterWidth = $state(0)
 
   $effect(() => {
-    if (
-      $pendingMailNotice !== null &&
-      !isSceneCompiling &&
-      !isCurrentPlayerLoading &&
-      !$teleportLoading
-    )
-      showPendingMailNotice()
+    if (!isSceneCompiling && !isCurrentPlayerLoading && !$teleportLoading) {
+      if ($pendingMailNotice !== null) showPendingMailNotice()
+      if ($pendingPawnNotice !== null) showPendingPawnNotice()
+    }
   })
   $effect(() => () => {
     pendingMailNotice.set(null)
     mailSession.set(null)
+    pendingPawnNotice.set(null)
+    pawnshopSession.set(null)
   })
 
   const playerLevel = $derived(
@@ -321,6 +326,7 @@
     <UniformWardrobeWindow />
     <PlayerTradeWindow />
     <StallWindow />
+    {#if $pawnshopSession}<PawnshopWindow />{/if}
     <BundleWindow />
     {#if !watchMode}
       <TradeOfferToast />

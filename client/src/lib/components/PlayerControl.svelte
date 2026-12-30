@@ -267,6 +267,7 @@
     shelterAccessKey,
   } from '../stores/respawnStore'
   import { estateChests } from '../stores/estateFurnitureStore'
+  import { openPawnshop } from '../stores/pawnshopStore'
   import { objectManager } from '../managers/objectManager'
   import { SitAnimationName } from '../types/animations'
 
@@ -1868,6 +1869,14 @@
     )
   }
 
+  function visitPawnshop(
+    intent: Extract<ClickIntent, { type: 'interact_npc' }>
+  ) {
+    approachAndAct({ position: intent.position, ...NPC_TRADE_APPROACH }, () =>
+      openPawnshop(intent.playerId)
+    )
+  }
+
   function viewInnBill(intent: Extract<ClickIntent, { type: 'interact_npc' }>) {
     approachAndAct({ position: intent.position, ...NPC_TRADE_APPROACH }, () =>
       networkManager.sendViewInnBill(intent.playerId)
@@ -2338,6 +2347,11 @@
             label: translate('pet.title'),
             action: () => visitShelter(intent),
           })
+        if (npc.name === npcNameById('pawnbroker'))
+          entries.push({
+            label: translate('pawnshop.title'),
+            action: () => visitPawnshop(intent),
+          })
         if (npc.name === npcNameById('chef')) {
           entries.push({
             label: translate('trade.payInnBill'),
@@ -2651,6 +2665,10 @@
           return
         }
         const caps = getNpcCapabilities(npc.name)
+        if (npc.name === npcNameById('pawnbroker')) {
+          visitPawnshop(intent)
+          return
+        }
         if (npc.name === npcNameById('chef')) {
           viewInnBill(intent)
           return

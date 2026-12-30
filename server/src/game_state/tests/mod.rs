@@ -59,6 +59,7 @@ mod movement_tests;
 mod notice_board_tests;
 mod object_door_tests;
 mod party_tests;
+mod pawnshop_tests;
 mod persistence_tests;
 mod pet_tests;
 mod petrify_tests;

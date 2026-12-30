@@ -143,6 +143,14 @@ pub(super) async fn try_handle(
             handle_land_account(state, Some((*amount, false)), action.label()).await;
             return true;
         }
+        AgentAction::Pawnshop { .. }
+        | AgentAction::ListPawnItem { .. }
+        | AgentAction::BuyPawnItem { .. }
+        | AgentAction::WithdrawPawnItem { .. }
+        | AgentAction::CollectPawnProceeds => {
+            handle_pawnshop(state, action).await;
+            return true;
+        }
         AgentAction::Salon {
             face,
             hair,
@@ -999,6 +1007,14 @@ const LAND_REGISTRAR: OfficialNpc = OfficialNpc {
     fallback_name: "Aldwin",
 };
 
+const PAWNBROKER: OfficialNpc = OfficialNpc {
+    fail_tag: "PawnshopFailed",
+    npc_id: onlinerpg_shared::pawnshop::PAWNBROKER,
+    role_label: "Pawnbroker",
+    place_name: "Pawnshop",
+    fallback_name: "Edda",
+};
+
 const SALON_HAIRDRESSER: OfficialNpc = OfficialNpc {
     fail_tag: "SalonFailed",
     npc_id: onlinerpg_shared::salon::HAIRDRESSER,
@@ -1090,6 +1106,93 @@ async fn handle_land_account(
             .wrapping_add(s.system_message_replies)
     })
     .await;
+}
+
+/// `None` when the action is not the pawnshop's.
+fn pawnshop_command(
+    s: &SharedState,
+    action: &AgentAction,
+    npc_player_id: onlinerpg_shared::PlayerId,
+) -> Option<Result<ClientMessage, String>> {
+    Some(Ok(match action {
+        AgentAction::Pawnshop { item, sort, page } => {
+            let item_def_ids = match item.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
+                None => Vec::new(),
+                Some(asked) => {
+                    let kinds = crate::item_defs::kinds_named(asked);
+                    if kinds.is_empty() {
+                        return Some(Err(format!("No item is called '{asked}'.")));
+                    }
+                    kinds
+                }
+            };
+            ClientMessage::BrowsePawnshop {
+                npc_player_id,
+                item_def_ids,
+                sort: *sort,
+                page: page.unwrap_or(1).saturating_sub(1),
+            }
+        }
+        AgentAction::ListPawnItem {
+            instance_id,
+            quantity,
+            price,
+        } => {
+            if s.self_bag
+                .iter()
+                .any(|i| i.instance_id == *instance_id && (i.locked || i.lent))
+            {
+                return Some(Err(format!(
+                    "Locked or lent items cannot be sold (instance_id {instance_id})."
+                )));
+            }
+            ClientMessage::ListPawnItem {
+                npc_player_id,
+                instance_id: *instance_id,
+                quantity: *quantity,
+                price: *price,
+            }
+        }
+        AgentAction::BuyPawnItem { listing_id, price } => ClientMessage::BuyPawnItem {
+            npc_player_id,
+            listing_id: *listing_id,
+            price: *price,
+        },
+        AgentAction::WithdrawPawnItem { listing_id } => ClientMessage::WithdrawPawnItem {
+            npc_player_id,
+            listing_id: *listing_id,
+        },
+        AgentAction::CollectPawnProceeds => ClientMessage::CollectPawnProceeds { npc_player_id },
+        _ => return None,
+    }))
+}
+
+async fn handle_pawnshop(state: &Arc<Mutex<SharedState>>, action: &AgentAction) {
+    let Some(npc_player_id) = reach_official_npc(state, &PAWNBROKER).await else {
+        return;
+    };
+    let cmd = {
+        let mut s = state.lock().await;
+        match pawnshop_command(&s, action, npc_player_id) {
+            Some(Ok(cmd)) => cmd,
+            Some(Err(reason)) => {
+                s.push_agent_event(format!("[PawnshopFailed] {reason}"));
+                return;
+            }
+            None => return,
+        }
+    };
+    let answered = |s: &SharedState| s.pawnshop_replies.wrapping_add(s.system_message_replies);
+    if matches!(action, AgentAction::Pawnshop { .. }) {
+        let before = state.lock().await.pawnshop_refusals;
+        let open = ClientMessage::OpenPawnshop { npc_player_id };
+        if !send_and_wait(state, open, action.label(), answered).await
+            || state.lock().await.pawnshop_refusals != before
+        {
+            return;
+        }
+    }
+    send_and_wait(state, cmd, action.label(), answered).await;
 }
 
 async fn handle_salon(state: &Arc<Mutex<SharedState>>, req: &crate::salon_info::SalonRequest<'_>) {
