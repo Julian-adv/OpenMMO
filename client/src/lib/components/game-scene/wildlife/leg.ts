@@ -100,8 +100,6 @@ export function foldLeg(
 ) {
   const dx = x - anchor.x * 100
   const dy = anchor.y * 100 - y
-  const roll = new Quaternion().setFromAxisAngle(zAxis, Math.atan2(dx, dy))
-  const upper = bones[limb.index]
   placeFoot(
     bones,
     limb,
@@ -109,6 +107,17 @@ export function foldLeg(
     limb.z + z - anchor.z * 100,
     pitch
   )
+  tiltLeg(bones, limb, Math.atan2(dx, dy), anchor)
+}
+
+export function tiltLeg(
+  bones: Bone[],
+  limb: ReturnType<typeof leg>,
+  angle: number,
+  anchor = bones[limb.index].position
+) {
+  const roll = new Quaternion().setFromAxisAngle(zAxis, angle)
+  const upper = bones[limb.index]
   for (const joint of [bones[limb.index + 1], bones[limb.index + 2]]) {
     joint.position.sub(upper.position).applyQuaternion(roll).add(anchor)
     joint.quaternion.premultiply(roll)

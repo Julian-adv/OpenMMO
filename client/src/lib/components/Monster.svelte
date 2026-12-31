@@ -52,14 +52,14 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { get, readable } from 'svelte/store'
   import { wildlifeModel } from './game-scene/wildlife/wildlife'
-  import { DoeTurn } from './game-scene/wildlife/doeTurn'
+  import { DeerTurn } from './game-scene/wildlife/deerTurn'
   import { onDestroy, untrack } from 'svelte'
   import ChatBubble from './ChatBubble.svelte'
   import { translate } from '../i18n'
   import { timeScale } from '../stores/timeStore'
   import { DamageTextEmitter } from '../effects/damage-text-pool'
 
-  import type { MonsterData } from '../types/Monster'
+  import { isDeer, type MonsterData } from '../types/Monster'
   import { withBarkanRuneGrip } from '../utils/barkanRuneGrip'
   import { seatMonsterWeapon } from '../utils/monsterWeapon'
   import {
@@ -211,7 +211,7 @@
   let mixer = $state<THREE.AnimationMixer | undefined>(undefined)
   let currentAction = $state<THREE.AnimationAction | undefined>(undefined)
   let bodyTrail: BodyTrail | undefined
-  let doeTurn: DoeTurn | undefined
+  let deerTurn: DeerTurn | undefined
   let displayedYaw = untrack(() => rotation)
   function initFacing(ref: THREE.Group) {
     ref.rotation.y = displayedYaw
@@ -607,8 +607,8 @@
   }
 
   function visualYaw(deltaTime: number) {
-    if (doeTurn)
-      return doeTurn.update(displayedYaw, rotation, monsterState, deltaTime)
+    if (deerTurn)
+      return deerTurn.update(displayedYaw, rotation, monsterState, deltaTime)
     if (!bodyTrail) return rotation
     const now = performance.now()
     if (initialDef?.bodyTrail !== 'locomotion')
@@ -636,6 +636,8 @@
     const slept = sinkAt === undefined ? 0 : Date.now() - sinkAt
     const sink = sleepSink(slept)
     const sunk = sink * nametagHeight
+    const hitCounterChanged = lastHitCounter !== hitCounter
+    if (hitCounterChanged && lastHitCounter !== undefined) deerTurn?.flinch()
     displayedYaw = visualYaw(deltaTime)
     if (group) {
       group.position.set(position.x, position.y - sunk, position.z)
@@ -672,16 +674,13 @@
     }
     if (
       lastAttackCounter !== attackCounter ||
-      lastHitCounter !== hitCounter ||
+      hitCounterChanged ||
       lastMonsterState !== monsterState ||
       lastCombatIdle !== combatIdle ||
       lastDeadAnimFinished !== isDeadAnimationFinished ||
       lastAttackAnimFinished !== isAttackAnimationFinished
     ) {
       const attackCounterChanged = lastAttackCounter !== attackCounter
-      // A repeat hit re-lands while the clip is clamped on its last frame; the
-      // restart also re-arms the 'finished' event a pending death waits on.
-      const hitCounterChanged = lastHitCounter !== hitCounter
       if (attackCounterChanged && monsterState === 'attack') {
         isAttackAnimationFinished = false
         const pool = attackClipNames(def, attackFromLeft)
@@ -834,7 +833,8 @@
         ).then(() => {
           modelReady = true
         })
-        if (initialModel === 'wildlife/doe') doeTurn = new DoeTurn(clonedScene)
+        if (initialDef && isDeer(initialDef.id))
+          deerTurn = new DeerTurn(clonedScene)
         mixer = new THREE.AnimationMixer(clonedScene)
         if (initialDef?.bodyTrail) bodyTrail = new BodyTrail(clonedScene)
 

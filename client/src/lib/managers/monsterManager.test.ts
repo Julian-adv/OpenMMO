@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../wasm/onlinerpg_shared', () => ({
-  doe_turn: vi.fn(),
+  deer_turn: vi.fn(),
   monster_body_engage_point: vi.fn(),
   passability_remove_monster_body: vi.fn(),
   passability_set_monster_body: vi.fn(() => false),
@@ -16,7 +16,7 @@ vi.mock('./sfxManager', () => ({
 }))
 
 const { monsterManager } = await import('./monsterManager')
-const { doe_turn } = await import('../wasm/onlinerpg_shared')
+const { deer_turn } = await import('../wasm/onlinerpg_shared')
 
 function spawn(id: string, type: string, state: 'idle' | 'dead' = 'idle') {
   monsterManager.spawnWithId({
@@ -42,16 +42,21 @@ function landHit(id: string) {
   return monster.state
 }
 
-it.each(['walk', 'run'] as const)(
-  'doe %s follows a circular turn and spends the rest of the step going straight',
-  (state) => {
+it.each([
+  ['doe', 'walk'],
+  ['doe', 'run'],
+  ['stag', 'walk'],
+  ['stag', 'run'],
+] as const)(
+  '%s %s follows a circular turn and spends the rest of the step going straight',
+  (kind, state) => {
     const radius = state === 'run' ? 1.55 : 0.46
     const speed = state === 'run' ? 5.2 : 1.1
-    const id = 'doe_turn_' + state
-    const start = spawn(id, 'doe')
+    const id = kind + '_turn_' + state
+    const start = spawn(id, kind)
     const target = { x: radius + 5, y: 0, z: radius }
     const turn = new Float32Array([radius, Math.PI / 2])
-    vi.mocked(doe_turn).mockReturnValue(turn)
+    vi.mocked(deer_turn).mockReturnValue(turn)
     monsterManager.updateMonsterFromNetwork(
       id,
       start.position,
@@ -59,7 +64,7 @@ it.each(['walk', 'run'] as const)(
       state,
       target
     )
-    expect(doe_turn).toHaveBeenLastCalledWith(
+    expect(deer_turn).toHaveBeenLastCalledWith(
       target.x,
       target.z,
       0,
@@ -83,11 +88,25 @@ it.each(['walk', 'run'] as const)(
     expect(out.rotation).toBeCloseTo(Math.PI / 2)
     expect(out.position.x).toBeCloseTo(radius + 0.1 * speed)
     expect(out.position.z).toBeCloseTo(radius)
-    expect(out.doeArc).toBeUndefined()
+    expect(out.deerArc).toBeUndefined()
     monsterManager.remove(id)
-    vi.mocked(doe_turn).mockReset()
+    vi.mocked(deer_turn).mockReset()
   }
 )
+
+it('a countering stag follows the server chase without adding a turn', () => {
+  const id = 'stag_counter'
+  const stag = spawn(id, 'stag')
+  const target = { x: 3, y: 0, z: 0 }
+  vi.mocked(deer_turn).mockClear()
+  monsterManager.updateMonsterFromNetwork(id, stag.position, 0, 'run', target, {
+    player_id: 1,
+    stop_range: 1,
+  })
+  expect(deer_turn).not.toHaveBeenCalled()
+  expect(monsterManager.monsters.get(id)!.deerArc).toBeUndefined()
+  monsterManager.remove(id)
+})
 
 describe('monster re-entry', () => {
   it('replaces a moving monster awaiting removal with its corpse', () => {
@@ -161,6 +180,62 @@ describe('pending death handling', () => {
 })
 
 describe('hit flinch', () => {
+  it('lands a blade hit on contact and leaves a missed deer alone', () => {
+    const id = 'stag_blade'
+    spawn(id, 'stag')
+    monsterManager.handleMonsterAttacked(id, 77, false, 0)
+    monsterManager.update(monsterManager.monsters.get(id)!.impactDelay!)
+    expect(monsterManager.monsters.get(id)).toMatchObject({
+      state: 'idle',
+      hitCounter: 0,
+    })
+    monsterManager.handleMonsterAttacked(id, 77, true, 2)
+    monsterManager.update(monsterManager.monsters.get(id)!.impactDelay! - 1)
+    expect(monsterManager.monsters.get(id)!.state).toBe('idle')
+    monsterManager.update(1)
+    expect(monsterManager.monsters.get(id)).toMatchObject({
+      state: 'hit',
+      hitCounter: 1,
+    })
+    monsterManager.remove(id)
+  })
+
+  it('lands an arrow after flight without stopping a fleeing doe', async () => {
+    const items = await import('../data/itemDefs')
+    const { remotePlayerManager } = await import('./remotePlayerManager')
+    const { PLAYER_RANGED_IMPACT_DELAY_MS } =
+      await import('../data/combatTiming')
+    const ranged = vi.spyOn(items, 'isRangedWeapon').mockReturnValueOnce(true)
+    const shooter = vi
+      .spyOn(remotePlayerManager.players, 'get')
+      .mockReturnValueOnce({
+        position: { x: 0, y: 0, z: -6 },
+      } as NonNullable<ReturnType<typeof remotePlayerManager.players.get>>)
+    vi.stubGlobal('window', { setTimeout: vi.fn() })
+    const id = 'doe_arrow'
+    try {
+      const doe = spawn(id, 'doe')
+      monsterManager.handleMonsterAttacked(id, 77, true, 2)
+      monsterManager.update(PLAYER_RANGED_IMPACT_DELAY_MS)
+      monsterManager.updateMonsterFromNetwork(id, doe.position, 0, 'run', {
+        x: 0,
+        y: 0,
+        z: 10,
+      })
+      monsterManager.update(199)
+      expect(monsterManager.monsters.get(id)!.hitCounter).toBe(0)
+      monsterManager.update(1)
+      const hit = monsterManager.monsters.get(id)!
+      expect(hit).toMatchObject({ state: 'run', hitCounter: 1 })
+      expect(hit.position.z).toBeCloseTo(5.2 * 0.2)
+    } finally {
+      monsterManager.remove(id)
+      shooter.mockRestore()
+      ranged.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('flinches an ordinary monster but not a raid boss', () => {
     spawn('kobold_1', 'kobold')
     spawn('terraclash_1', 'terraclash')

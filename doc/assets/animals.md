@@ -129,11 +129,14 @@ blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 
 2026-12-31에 암사슴, 수사슴, 멧돼지의 [모델과 골격](../../client/src/lib/components/game-scene/wildlife/hoofedModel.ts), [동작](../../client/src/lib/components/game-scene/wildlife/hoofedMotion.ts)을 Three.js로 자체 제작했다. 외부 모델이나 텍스처를 사용하지 않았으며 저장소 라이선스를 따른다.
 
-- 암사슴은 삼각형 4,756개, 수사슴은 5,476개다. 두 사슴 모두 꼬리 끝으로 갈수록 폭이 좁아지고 털결은 아래로 흐른다. 수사슴은 목의 털이 짙고 양쪽에 가지뿔이 있다. 쓰러질 때 고개를 돌려 뿔과 몸통이 함께 지면에 닿는다.
+- 암사슴은 삼각형 4,756개, 수사슴은 5,476개다. 두 사슴 모두 꼬리 끝으로 갈수록 폭이 좁아지고 털결은 아래로 흐른다. 수사슴은 목의 털이 짙고 양쪽에 가지뿔이 있다.
+- 2027-01-01에 [사슴의 피격 동작](../../client/src/lib/components/game-scene/wildlife/deerReactions.ts)을 Three.js로 자체 제작했다. 칼이나 화살이 닿으면 목을 젖히고 한쪽 앞발을 들며 나머지 세 발로 버틴다. 이동 중에는 보폭을 유지하면서 목만 움츠린다.
+- 2027-01-01에 [사슴이 쓰러지는 동작](../../client/src/lib/components/game-scene/wildlife/deerReactions.ts)을 Three.js로 자체 제작했다. [수사슴의 피격 반응](https://elements.envato.com/deer-wound-7737VU5)에서 한쪽 앞다리로 버티는 자세를, [앉는 동작](https://elements.envato.com/deer-sit-down-left-view-QTZP42F)에서 앞다리와 뒷다리가 접히는 순서를 참고했다. 앞무릎이 먼저 닿고 엉덩이가 내려앉은 뒤 옆구리와 머리가 바닥에 닿는다. 옆구리가 닿는 순간 몸이 한 번 움찔하고, 머리와 위쪽 앞발, 뒷발 순으로 반동이 이어진다. 수사슴은 뿔이 지면에 닿도록 머리 각도를 조절했다. 참고 영상은 게임에 포함하지 않았으며 피격과 사망 동작은 저장소 라이선스를 따른다.
+- 수사슴이 [반격할 때](../../data-src/behavior_trees.json)는 뒷발로 버티며 목을 낮춘 뒤 0.3초에 뿔을 앞으로 민다. 상대가 8m 밖으로 벗어나거나 4초 안에 공격할 수 없으면 추격을 포기한다.
 - 멧돼지는 삼각형 4,312개다. 어깨가 높고 양쪽 엄니가 위로 휘었다. 공격할 때 뒷발을 딛고 머리를 낮춘 뒤 0.34초에 엄니로 들이받는다.
-- 암사슴은 본 18개, 수사슴과 멧돼지는 각각 15개를 쓴다. 서버 이동 속도에 맞춰 보폭과 발굽의 접지 시간을 조절한다.
-- 2026-12-31에 [암사슴 달리기](../../client/src/lib/components/game-scene/wildlife/doeRun.ts)를 Three.js로 자체 제작했다. [눈밭의 사슴 무리](https://www.pexels.com/video/a-herd-of-deer-running-854687/)에서 머리와 목의 움직임을, [초지의 수사슴](https://www.pexels.com/video/a-deer-running-on-grassfield-5608093/)과 [산비탈의 사슴](https://www.pexels.com/video/aerial-footage-of-deer-running-on-a-mountain-9331381/)에서 발을 딛고 뛰어오르는 동작을 참고했다. 머리와 양쪽 뒷발목에 관절을 추가했다. 한 보폭은 2.72m이며 뒷발로 지면을 밀고 나면 네 발이 모두 뜬다. 영상은 게임에 포함하지 않았으며 제작한 동작은 저장소 라이선스를 따른다.
-- 암사슴은 걸을 때 반경 0.46m, 달릴 때 반경 1.55m의 [원호](../../shared/src/monster_ai/doe.rs)를 따라 돌다가 다음 경유지를 향해 직진한다. 서버와 클라이언트가 같은 함수를 써서 원호를 계산한다. 장애물이 가깝거나 회전할 공간이 부족하면 원래 경로를 따른다. [방향을 바꿀 때](../../client/src/lib/components/game-scene/wildlife/doeTurn.ts)는 고개가 먼저 돌아가고 몸통이 뒤따른다.
+- 암사슴과 수사슴은 각각 본 18개, 멧돼지는 15개를 쓴다. 서버 이동 속도에 맞춰 보폭과 발굽의 접지 시간을 조절한다.
+- 2026-12-31에 [암사슴과 수사슴의 달리기](../../client/src/lib/components/game-scene/wildlife/deerRun.ts)를 Three.js로 자체 제작했다. [눈밭의 사슴 무리](https://www.pexels.com/video/a-herd-of-deer-running-854687/)에서 머리와 목의 움직임을, [초지의 수사슴](https://www.pexels.com/video/a-deer-running-on-grassfield-5608093/)과 [산비탈의 사슴](https://www.pexels.com/video/aerial-footage-of-deer-running-on-a-mountain-9331381/)에서 발을 딛고 뛰어오르는 동작을 참고했다. 두 사슴 모두 머리와 양쪽 뒷발목에 관절을 추가했다. 수사슴은 목이 숙여질 때 머리를 반대로 기울여 뿔의 흔들림을 줄인다. 한 보폭은 2.72m이며 뒷발로 지면을 밀고 나면 네 발이 모두 뜬다. 영상은 게임에 포함하지 않았으며 제작한 동작은 저장소 라이선스를 따른다.
+- 두 사슴은 걸을 때 반경 0.46m, 달릴 때 반경 1.55m의 [원호](../../shared/src/monster_ai/deer.rs)를 따라 돌다가 다음 경유지를 향해 직진한다. 서버와 클라이언트가 같은 함수를 써서 원호를 계산한다. 장애물이 가깝거나 회전할 공간이 부족하면 원래 경로를 따른다. [방향을 바꿀 때](../../client/src/lib/components/game-scene/wildlife/deerTurn.ts)는 고개가 먼저 돌아가고 몸통이 뒤따른다.
 - 앞다리 단면의 중심을 어깨와 발굽을 잇는 직선에 맞췄다. 걷거나 달릴 때 앞발을 디디면 다리가 펴지고 발을 들면 접힌다. 얼굴 밖으로 돌출된 눈을 제거하고 [512×512 털 텍스처](../../client/src/lib/components/game-scene/wildlife/hoofedCoat.ts)에 눈꺼풀, 홍채와 동공을 그렸다. 암사슴과 수사슴은 텍스처를 공유한다.
 - [암사슴 전신](https://commons.wikimedia.org/wiki/File:Red_deer_(Cervus_elaphus)_hind.jpg), [암사슴 얼굴](https://commons.wikimedia.org/wiki/File:Cervus_elaphus_(female).jpg), [수사슴](https://commons.wikimedia.org/wiki/File:Red_deer_stag.jpg), [멧돼지 전신](https://commons.wikimedia.org/wiki/File:Sus_scrofa_libycus.jpg), [멧돼지 정면](https://commons.wikimedia.org/wiki/File:Wild_Boar_frontal.jpg)과 [옆얼굴](https://commons.wikimedia.org/wiki/File:Wildschwein_Sus_scrofa.jpg) 사진으로 비율을 확인했다. 사진은 게임에 포함하지 않았다.
 
@@ -142,7 +145,8 @@ blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 | 동물 | 주요 서식지 | 행동 |
 | --- | --- | --- |
 | 토끼 | 풀이 짧은 초지, 숲과 고지대의 빈터 | 가까이 온 플레이어에게서 달아난다. |
-| 암사슴, 수사슴 | 초지, 숲과 고지대 | [쉬면서 짧게 걷다가 멀리 이동할 때만 잠깐 뛴다.](../../shared/src/monster_ai/grazing.rs) 이동 중에도 플레이어가 가까이 오면 달아난다. |
+| 암사슴 | 초지, 숲과 고지대 | [쉬면서 짧게 걷다가 멀리 이동할 때만 잠깐 뛴다.](../../shared/src/monster_ai/grazing.rs) 플레이어가 가까이 오거나 공격하면 달아난다. |
+| 수사슴 | 초지, 숲과 고지대 | 평소에는 암사슴처럼 달아난다. 같은 플레이어가 10~18m를 뒤쫓으면 0.8초 동안 멈춰 돌아선다. 피해를 입으면 바로 반격한다. 한 번 뿔로 들이받고 다시 달아난다. |
 | 멧돼지 | 숲과 고지대 | 가까이 온 플레이어를 엄니로 들이받는다. |
 | 여우 | 초지, 키 큰 풀밭, 숲과 고지대 | 가까이에서 공격하고 체력이 낮으면 달아날 수 있다. |
 | 늑대 | 숲과 고지대, 일부 초지 | 플레이어를 추격한다. |

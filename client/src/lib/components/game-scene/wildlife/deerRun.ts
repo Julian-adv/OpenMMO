@@ -1,15 +1,14 @@
 import { MathUtils, type Bone } from 'three'
-import { deerLegs } from './hoofedMotion'
+import { deerLegs, deerStrides } from './hoofedMotion'
 import { footSwing, placeFoot } from './leg'
 
-export const doeStride = 2.72
-export const doeHock = { y: 31, z: -43 }
+export const deerHock = { y: 31, z: -43 }
 const touchdown = [29 / 32, 0, 6 / 32, 9 / 32]
 const hind = deerLegs[2]
-const shin = Math.hypot(hind.kneeY - doeHock.y, hind.kneeZ - doeHock.z)
-const cannon = Math.hypot(doeHock.y - hind.footY, doeHock.z - hind.footZ)
-const shinAngle = Math.atan2(hind.kneeZ - doeHock.z, hind.kneeY - doeHock.y)
-const cannonAngle = Math.atan2(doeHock.z - hind.footZ, doeHock.y - hind.footY)
+const shin = Math.hypot(hind.kneeY - deerHock.y, hind.kneeZ - deerHock.z)
+const cannon = Math.hypot(deerHock.y - hind.footY, deerHock.z - hind.footZ)
+const shinAngle = Math.atan2(hind.kneeZ - deerHock.z, hind.kneeY - deerHock.y)
+const cannonAngle = Math.atan2(deerHock.z - hind.footZ, deerHock.y - hind.footY)
 
 function hindStep(
   bones: Bone[],
@@ -37,23 +36,30 @@ function hindStep(
   knee.children[0].rotation.x = shinAngle - cannonAngle - flex
 }
 
-export function doeRun(bones: Bone[], phase: number) {
+export function deerRun(bones: Bone[], phase: number, stag: boolean) {
   const [body, neck, tail] = bones
   const t = 2 * Math.PI * phase
-  const pitch = 0.1 * Math.cos(t - 0.38)
+  const pitch = (stag ? 0.082 : 0.1) * Math.cos(t - 0.38)
   const arc = Math.cos(t - 2 * Math.PI * 0.73)
   body.rotation.x = pitch
   body.position.z = -0.81 * Math.sin(pitch)
-  body.position.y = -0.012 + 0.072 * arc + 0.81 * (1 - Math.cos(pitch))
-  const stretch = 0.225 + 0.18 * Math.cos(t - 4.27)
+  body.position.y =
+    -0.012 + (stag ? 0.068 : 0.072) * arc + 0.81 * (1 - Math.cos(pitch))
+  const stretch = stag
+    ? 0.18 + 0.17 * Math.cos(t - 4.27)
+    : 0.225 + 0.18 * Math.cos(t - 4.27)
   neck.rotation.x = stretch - pitch
-  neck.children[0].rotation.x = 0.04 * Math.sin(t) - stretch
-  tail.rotation.x = 0.65 + 0.18 * Math.sin(t - 0.4)
+  // Counter the neck pitch so the rack stays level through the bound.
+  const nod = stag ? 0.018 * Math.sin(t - 0.32) : 0.04 * Math.sin(t)
+  neck.children[0].rotation.x = nod - stretch
+  tail.rotation.x = stag
+    ? 0.32 + 0.12 * Math.sin(t - 0.4)
+    : 0.65 + 0.18 * Math.sin(t - 0.4)
   tail.rotation.y = 0.08 * Math.sin(t)
 
   for (const [i, leg] of deerLegs.entries()) {
     const step = (phase + 1 - touchdown[i]) % 1
-    const { reach, lift, swing } = footSwing(step, 0.25, doeStride * 100)
+    const { reach, lift, swing } = footSwing(step, 0.25, deerStrides[1] * 100)
     if (leg.z > 0) {
       placeFoot(
         bones,

@@ -13,7 +13,7 @@ import { bearLegs } from './bearMotion'
 import { crocodileLegs } from './crocodileMotion'
 import { wolfLegs } from './wolfMotion'
 import { boarLegs, deerLegs } from './hoofedMotion'
-import { DoeTurn } from './doeTurn'
+import { DeerTurn } from './deerTurn'
 import { angleDelta } from '../../../utils/horseMovement'
 import { foreleg, hindleg } from './rabbitHop'
 
@@ -371,6 +371,122 @@ it('wolf holds the recoil on planted hind paws and lands chest first', () => {
   expect(head.children[0].scale.y).toBeLessThan(0.1)
 })
 
+it.each(['doe', 'stag'] as const)(
+  '%s braces on three hooves and recovers after a hit',
+  (kind) => {
+    const { bones, sample } = instance(kind, 'Hit')
+    const hooves = () =>
+      deerLegs.map(({ index }) =>
+        bones[index + 2].getWorldPosition(new THREE.Vector3())
+      )
+    sample(0)
+    const start = hooves()
+    sample(0.2)
+    expect(bones[1].rotation.x).toBeLessThan(-0.25)
+    sample(0.3)
+    const feet = hooves()
+    expect(feet[0].y).toBeGreaterThan(start[0].y + 0.08)
+    for (let i = 1; i < feet.length; i++)
+      expect(feet[i].distanceTo(start[i])).toBeLessThan(0.001)
+    sample(0.5)
+    expect(bones[1].rotation.x).toBeGreaterThan(0.1)
+    sample(0.999)
+    expect(bones[0].position.length()).toBeLessThan(0.001)
+    expect(bones[1].rotation.x).toBeCloseTo(0)
+  }
+)
+
+it('a running deer flinches without interrupting its stride or turn', () => {
+  const normal = instance('doe', 'Run')
+  const hit = instance('doe', 'Run')
+  const a = new DeerTurn(normal.mesh)
+  const b = new DeerTurn(hit.mesh)
+  b.flinch()
+  let yaw = 0
+  for (let i = 1; i <= 30; i++) {
+    const expected = a.update(yaw, 1.3, 'run', 1 / 60)
+    yaw = b.update(yaw, 1.3, 'run', 1 / 60)
+    expect(yaw).toBe(expected)
+    normal.sample(i / 60 / normal.duration)
+    hit.sample(i / 60 / hit.duration)
+    for (const { index } of deerLegs) {
+      expect(
+        hit.bones[index + 2].matrixWorld.equals(
+          normal.bones[index + 2].matrixWorld
+        )
+      ).toBe(true)
+    }
+    if (i === 5) expect(hit.bones[1].parent!.rotation.x).toBeLessThan(-0.25)
+  }
+  expect(hit.bones[1].matrixWorld.equals(normal.bones[1].matrixWorld)).toBe(
+    true
+  )
+})
+
+it.each(['doe', 'stag'] as const)(
+  '%s buckles at the front before the hips fall and the head settles',
+  (kind) => {
+    const { bones, mesh, sample, duration } = instance(kind, 'Die')
+    const [front, other, hind] = deerLegs.map(({ index }) => index)
+    const height = (i: number) =>
+      bones[i].getWorldPosition(new THREE.Vector3()).y
+    sample(0.32 / duration)
+    expect(height(front + 2)).toBeGreaterThan(height(other + 2) + 0.08)
+    sample(0.56 / duration)
+    expect(height(front + 1)).toBeLessThan(0.05)
+    expect(height(front)).toBeLessThan(height(hind) - 0.15)
+    expect(Math.abs(bones[0].rotation.z)).toBeLessThan(0.35)
+
+    const head = bones[1].children[0]
+    sample(0.8 / duration)
+    expect(head.getWorldPosition(new THREE.Vector3()).y).toBeGreaterThan(0.4)
+    sample(0.999)
+    expect(height(hind)).toBeLessThan(0.15)
+    for (const { index } of deerLegs)
+      expect(height(index + 2)).toBeLessThan(0.12)
+
+    const vertex = new THREE.Vector3()
+    const { position, skinIndex } = mesh.geometry.attributes
+    const headIndex = bones.indexOf(head as THREE.Bone)
+    let cheek = Infinity
+    let antlers = Infinity
+    for (let i = 0; i < position.count; i++) {
+      if (skinIndex.getX(i) !== headIndex) continue
+      const y = mesh.getVertexPosition(i, vertex).y
+      if (position.getY(i) < 1.47) cheek = Math.min(cheek, y)
+      else antlers = Math.min(antlers, y)
+    }
+    expect(Math.abs(cheek)).toBeLessThan(0.03)
+    if (kind === 'stag') expect(Math.abs(antlers)).toBeLessThan(0.03)
+  }
+)
+
+it.each(['doe', 'stag'] as const)(
+  '%s flinches once at impact and rests before the clip ends',
+  (kind) => {
+    const { bones, sample, duration } = instance(kind, 'Die')
+    const head = bones[1].children[0]
+    const hoof = bones[deerLegs[1].index + 2]
+    const pose = (seconds: number) => {
+      sample(seconds / duration)
+      return {
+        head: head.getWorldPosition(new THREE.Vector3()),
+        hoof: hoof.getWorldPosition(new THREE.Vector3()),
+      }
+    }
+
+    const impact = pose(1.03)
+    const flinch = pose(1.14)
+    const rest = pose(1.4)
+    expect(flinch.head.y).toBeGreaterThan(impact.head.y + 0.025)
+    expect(flinch.hoof.z).toBeLessThan(impact.hoof.z - 0.06)
+    expect(rest.hoof.z).toBeGreaterThan(flinch.hoof.z + 0.06)
+    const end = pose(duration - 0.001)
+    expect(end.head.distanceTo(rest.head)).toBeLessThan(0.001)
+    expect(end.hoof.distanceTo(rest.hoof)).toBeLessThan(0.001)
+  }
+)
+
 it.each([
   ['bear', bearLegs],
   ['doe', deerLegs],
@@ -432,13 +548,18 @@ it.each(['doe', 'stag', 'boar'] as const)(
   }
 )
 
-it.each(['walk', 'run'] as const)(
-  'doe leads a %s turn with its neck without changing the stride',
-  (state) => {
+it.each([
+  ['doe', 'walk'],
+  ['doe', 'run'],
+  ['stag', 'walk'],
+  ['stag', 'run'],
+] as const)(
+  '%s leads a %s turn with its neck without changing the stride',
+  (kind, state) => {
     const clip = state === 'walk' ? 'Walk' : 'Run'
-    const straight = instance('doe', clip)
-    const turning = instance('doe', clip)
-    const turn = new DoeTurn(turning.mesh)
+    const straight = instance(kind, clip)
+    const turning = instance(kind, clip)
+    const turn = new DeerTurn(turning.mesh)
     const target = Math.PI / 2
     let yaw = 0
     for (let i = 1; i <= 60; i++) {
@@ -470,76 +591,112 @@ it.each(['walk', 'run'] as const)(
   }
 )
 
-it('doe follows the short arc across ±π and finishes turning after stopping', () => {
-  const results = [30, 60, 120].map((fps) => {
-    const turn = new DoeTurn(instance('doe', 'Walk').mesh)
-    const start = Math.PI - 0.25
-    const target = -Math.PI + 0.25
-    let yaw = start
-    for (let i = 0; i < fps / 10; i++)
-      yaw = turn.update(yaw, target, 'walk', 1 / fps)
-    const progress = angleDelta(start, yaw)
-    expect(progress).toBeGreaterThan(0)
-    expect(progress).toBeLessThan(0.5)
-    for (let i = 0; i < fps; i++)
-      yaw = turn.update(yaw, target, 'idle', 1 / fps)
-    expect(yaw).toBe(target)
-    return progress
-  })
-  expect(results[0]).toBeCloseTo(results[1], 10)
-  expect(results[1]).toBeCloseTo(results[2], 10)
-})
-
-it('doe bounds once per stride and keeps its head steady', () => {
-  const { bones, sample } = instance('doe', 'Run')
-  const head = bones[1].children[0]
-  const skull: number[] = []
-  const chest: number[] = []
-  let flights = 0
-  let airborne = false
-  for (let i = 0; i < 64; i++) {
-    sample(i / 64)
-    skull.push(head.getWorldPosition(new THREE.Vector3()).y)
-    chest.push(bones[1].getWorldPosition(new THREE.Vector3()).y)
-    const feet = deerLegs.map(({ index }) =>
-      bones[index + 2].getWorldPosition(new THREE.Vector3())
-    )
-    for (const side of [0, 1]) {
-      expect(feet[side].z - feet[side + 2].z).toBeGreaterThan(0.11)
-      const knee = bones[deerLegs[side + 2].index + 1]
-      const hock = knee.children[0].getWorldPosition(new THREE.Vector3())
-      expect(hock.distanceTo(feet[side + 2])).toBeCloseTo(
-        Math.hypot(0.26, 0.05),
-        2
-      )
-    }
-    const clear = feet.every((foot) => foot.y > 0.06)
-    if (clear && !airborne) flights++
-    airborne = clear
+it.each(['doe', 'stag'] as const)(
+  '%s follows the short arc across ±π and finishes turning after stopping',
+  (kind) => {
+    const results = [30, 60, 120].map((fps) => {
+      const turn = new DeerTurn(instance(kind, 'Walk').mesh)
+      const start = Math.PI - 0.25
+      const target = -Math.PI + 0.25
+      let yaw = start
+      for (let i = 0; i < fps / 10; i++)
+        yaw = turn.update(yaw, target, 'walk', 1 / fps)
+      const progress = angleDelta(start, yaw)
+      expect(progress).toBeGreaterThan(0)
+      expect(progress).toBeLessThan(0.5)
+      for (let i = 0; i < fps; i++)
+        yaw = turn.update(yaw, target, 'idle', 1 / fps)
+      expect(yaw).toBe(target)
+      return progress
+    })
+    expect(results[0]).toBeCloseTo(results[1], 10)
+    expect(results[1]).toBeCloseTo(results[2], 10)
   }
-  const range = (values: number[]) => Math.max(...values) - Math.min(...values)
-  expect(flights).toBe(1)
-  expect(range(chest)).toBeGreaterThan(0.13)
-  expect(range(skull)).toBeLessThan(range(chest) / 2)
-})
+)
 
-it('doe plants each hoof without slipping through the whole stance', () => {
-  const { bones, sample, duration } = instance('doe', 'Run')
-  const speed = getMonsterDef('doe')!.runSpeed
-  const touchdown = [29, 0, 6, 9]
-  for (const [i, { index, footY }] of deerLegs.entries()) {
-    const start = touchdown[i] / 32
-    sample(start)
-    const hoof = bones[index + 2]
-    const planted = hoof.getWorldPosition(new THREE.Vector3())
-    expect(planted.y).toBeCloseTo(footY / 100, 5)
-    for (let frame = 1; frame <= 16; frame++) {
-      const elapsed = frame / 64
-      sample(start + elapsed)
-      const position = hoof.getWorldPosition(new THREE.Vector3())
-      position.z += elapsed * duration * speed
-      expect(position.distanceTo(planted)).toBeLessThan(0.001)
+it.each(['doe', 'stag'] as const)(
+  '%s bounds once per stride and keeps its head steady',
+  (kind) => {
+    const { bones, sample } = instance(kind, 'Run')
+    const head = bones[1].children[0]
+    const skull: number[] = []
+    const chest: number[] = []
+    let flights = 0
+    let airborne = false
+    for (let i = 0; i < 64; i++) {
+      sample(i / 64)
+      skull.push(head.getWorldPosition(new THREE.Vector3()).y)
+      chest.push(bones[1].getWorldPosition(new THREE.Vector3()).y)
+      const feet = deerLegs.map(({ index }) =>
+        bones[index + 2].getWorldPosition(new THREE.Vector3())
+      )
+      for (const side of [0, 1]) {
+        expect(feet[side].z - feet[side + 2].z).toBeGreaterThan(0.11)
+        const knee = bones[deerLegs[side + 2].index + 1]
+        const hock = knee.children[0].getWorldPosition(new THREE.Vector3())
+        expect(hock.distanceTo(feet[side + 2])).toBeCloseTo(
+          Math.hypot(0.26, 0.05),
+          2
+        )
+      }
+      const clear = feet.every((foot) => foot.y > 0.06)
+      if (clear && !airborne) flights++
+      airborne = clear
     }
+    const range = (values: number[]) =>
+      Math.max(...values) - Math.min(...values)
+    expect(flights).toBe(1)
+    expect(range(chest)).toBeGreaterThan(0.13)
+    expect(range(skull)).toBeLessThan(range(chest) / 2)
+  }
+)
+
+it.each(['doe', 'stag'] as const)(
+  '%s plants each hoof without slipping through the whole stance',
+  (kind) => {
+    const { bones, sample, duration } = instance(kind, 'Run')
+    const speed = getMonsterDef(kind)!.runSpeed
+    const touchdown = [29, 0, 6, 9]
+    for (const [i, { index, footY }] of deerLegs.entries()) {
+      const start = touchdown[i] / 32
+      sample(start)
+      const hoof = bones[index + 2]
+      const planted = hoof.getWorldPosition(new THREE.Vector3())
+      expect(planted.y).toBeCloseTo(footY / 100, 5)
+      for (let frame = 1; frame <= 16; frame++) {
+        const elapsed = frame / 64
+        sample(start + elapsed)
+        const position = hoof.getWorldPosition(new THREE.Vector3())
+        position.z += elapsed * duration * speed
+        expect(position.distanceTo(planted)).toBeLessThan(0.001)
+      }
+    }
+  }
+)
+
+it('stag lowers its rack and drives forward at impact with its hind hooves planted', () => {
+  const def = getMonsterDef('stag')!
+  const { bones, sample, duration } = instance('stag', def.animAttack)
+  const head = bones[1].children[0]
+  const tip = () => head.localToWorld(new THREE.Vector3(0.31, 0.63, -0.37))
+  sample(0)
+  const rest = tip()
+  const hind = deerLegs.slice(2).map(({ index }) => bones[index + 2])
+  const planted = hind.map((bone) => bone.getWorldPosition(new THREE.Vector3()))
+  sample(0.34)
+  const lowered = tip()
+  sample(def.attackImpactDelay / (1000 * duration))
+  expect(tip().z).toBeGreaterThan(def.attackRange)
+  expect(tip().y).toBeLessThan(rest.y - 0.7)
+  expect(tip().y).toBeGreaterThan(0.85)
+  expect(tip().y).toBeGreaterThan(lowered.y)
+  for (let i = 0; i < 32; i++) {
+    sample(i / 32)
+    hind.forEach((bone, j) => {
+      expect(
+        bone.getWorldPosition(new THREE.Vector3()).distanceTo(planted[j])
+      ).toBeLessThan(0.001)
+    })
   }
 })
 
@@ -618,3 +775,18 @@ it('shares the deer coat and maps each face to its own eye markings', () => {
   expect(coat('doe')).toBe(coat('stag'))
   expect(coat('boar')).not.toBe(coat('doe'))
 })
+
+it.each(['Walk', 'Run'])(
+  'stag keeps the antlers steady through each %s stride',
+  (motion) => {
+    const { bones, sample } = instance('stag', motion)
+    const head = bones[1].children[0]
+    const up = new THREE.Vector3(0, 1, 0)
+    const q = new THREE.Quaternion()
+    for (let i = 0; i < 64; i++) {
+      sample(i / 64)
+      const axis = up.clone().applyQuaternion(head.getWorldQuaternion(q))
+      expect(axis.angleTo(up)).toBeLessThan(0.021)
+    }
+  }
+)

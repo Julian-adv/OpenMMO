@@ -3,14 +3,22 @@ import { bearDeath, bearMotion, bearStride, bearSwipe } from './bearMotion'
 import * as THREE from 'three'
 import type { MonsterDefinition } from '../../../data/monsterDefs'
 import { isHoofed, sculptAnimal, species, type Species } from './models'
-import { doeRun, doeStride } from './doeRun'
+import { isDeer } from '../../../types/Monster'
+import {
+  deerFall,
+  deerFallDuration,
+  deerHit,
+  deerHitDuration,
+} from './deerReactions'
+import { deerRun } from './deerRun'
 import { rabbitHop, rabbitStride } from './rabbitHop'
 import {
   boarStrike,
+  stagStrike,
   boarStrides,
   deerStrides,
   hoofedStride,
-  hoofedFall,
+  boarFall,
 } from './hoofedMotion'
 import {
   wolfDeath,
@@ -22,7 +30,7 @@ import {
 const tau = 2 * Math.PI
 const strideLengths: Record<Species, [number, number]> = {
   rabbit: [rabbitStride, rabbitStride],
-  doe: [deerStrides[0], doeStride],
+  doe: deerStrides,
   stag: deerStrides,
   boar: boarStrides,
   fox: [0.48, 1.1],
@@ -38,10 +46,12 @@ function stride(
   running: boolean
 ) {
   const [body, head, tail] = bones
-  if (kind === 'doe' && running) return doeRun(bones, phase)
   if (kind === 'rabbit') return rabbitHop(bones, phase)
-  if (isHoofed(kind))
-    return hoofedStride(bones, phase, running, kind === 'boar')
+  if (isHoofed(kind)) {
+    if (running && kind !== 'boar')
+      return deerRun(bones, phase, kind === 'stag')
+    return hoofedStride(bones, phase, running, kind)
+  }
   if (kind === 'wolf') return wolfStride(bones, phase, running)
   if (kind === 'bear') return bearMotion(bones, phase, running)
   if (kind === 'crocodile' && running) return crocodileRun(bones, phase)
@@ -140,11 +150,15 @@ function buildModel(kind: Species, def: MonsterDefinition) {
 
   const [walk, run] = strideLengths[kind]
   const low = kind === 'crocodile'
+  const deer = isDeer(kind)
   const height = head.position.y
 
   function deathClip() {
-    if (isHoofed(kind))
-      return clip('Die', 0.9, (p) => hoofedFall(bones, p, kind === 'boar'))
+    if (kind === 'boar') return clip('Die', 0.9, (p) => boarFall(bones, p))
+    if (deer)
+      return clip('Die', deerFallDuration, (p) =>
+        deerFall(bones, p, kind === 'stag')
+      )
     if (kind === 'bear') return clip('Die', 2, (p) => bearDeath(bones, p))
     if (kind === 'wolf')
       return clip('Die', wolfDeathDuration, (p) => wolfDeath(bones, p))
@@ -164,6 +178,12 @@ function buildModel(kind: Species, def: MonsterDefinition) {
         (low ? -0.05 : 0.36) * Math.max(0, Math.sin(t)) ** 3 +
         0.04 * Math.sin(t * 4)
       head.rotation.y = (low ? 0.12 : 0.45) * Math.sin(t * 2) * Math.sin(t)
+      if (kind === 'stag') {
+        head.rotation.x *= 0.72
+        head.children[0].rotation.x = -0.42 * head.rotation.x
+        head.children[0].rotation.y =
+          0.065 * Math.sin(2 * t + 0.35) * Math.sin(t)
+      }
       tail.rotation.y = (low ? 0.06 : 0.27) * Math.sin(t * 3)
     }),
     clip('Walk', walk / def.walkSpeed, (p) => stride(kind, bones, p, false)),
@@ -172,6 +192,7 @@ function buildModel(kind: Species, def: MonsterDefinition) {
       if (kind === 'crocodile') return crocodileBite(bones, p)
       if (kind === 'bear') return bearSwipe(bones, p)
       if (kind === 'boar') return boarStrike(bones, p)
+      if (kind === 'stag') return stagStrike(bones, p)
       const thrust = Math.sin(Math.PI * p) ** 5
       const windup = Math.sin(tau * p)
       body.position.z = 0.28 * thrust - 0.08 * windup
@@ -179,7 +200,8 @@ function buildModel(kind: Species, def: MonsterDefinition) {
       head.rotation.x = 0.28 * thrust - 0.19 * windup
       tail.rotation.y = 0.32 * windup
     }),
-    clip('Hit', 0.28, (p) => {
+    clip('Hit', deer ? deerHitDuration : 0.28, (p) => {
+      if (deer) return deerHit(bones, p)
       const recoil = Math.sin(Math.PI * p)
       body.position.z = -0.1 * recoil
       head.rotation.x = -0.25 * recoil

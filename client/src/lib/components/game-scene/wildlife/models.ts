@@ -1,3 +1,4 @@
+import { isDeer } from '../../../types/Monster'
 import { crocodileLegs, crocodileRig } from './crocodileMotion'
 import { bearSpine, bearLegs, bearLeg, bearUnit } from './bearMotion'
 import * as THREE from 'three'
@@ -19,7 +20,7 @@ export const species = [
 export type Species = (typeof species)[number]
 
 export function isHoofed(kind: Species) {
-  return kind === 'doe' || kind === 'stag' || kind === 'boar'
+  return isDeer(kind) || kind === 'boar'
 }
 
 // Cross sections in cm, along +Z (or +Y for limbs and ears).
@@ -667,16 +668,15 @@ function crocodile(m: Sculpt) {
 export function sculptAnimal(species: Species) {
   const m = new Sculpt()
   if (species === 'rabbit') rabbit(m)
-  else if (species === 'doe' || species === 'stag') deer(m, species === 'stag')
+  else if (isDeer(species)) deer(m, species === 'stag')
   else if (species === 'boar') boar(m)
   else if (species === 'wolf') wolf(m)
   else if (species === 'crocodile') crocodile(m)
   else mammal(m, species)
   const model = m.finish()
   if (isHoofed(species)) {
-    const isBoar = species === 'boar'
-    blendShoulders(model.geometry, isBoar)
-    model.map = hoofedCoat(model.geometry, isBoar)
+    blendShoulders(model.geometry, species)
+    model.map = hoofedCoat(model.geometry, species === 'boar')
   }
   return model
 }

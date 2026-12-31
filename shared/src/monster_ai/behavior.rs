@@ -104,6 +104,7 @@ impl MonsterBrain {
     ) -> BehaviorStatus {
         match name {
             "has_target" => self.current_target(nearby_players).is_some().into(),
+            "countering" => self.countering(nearby_players),
             "target_in_range" => {
                 let range = param(params, "range", self.chase_range);
                 self.select_target_in_range(nearby_players, range).into()
@@ -157,9 +158,14 @@ impl MonsterBrain {
             }
             "wander" => self.bt_wander(params, commands, path_provider, rng),
             "return_to_spawn" => self.bt_return_to_spawn(params, delta_ms, commands, path_provider),
-            "flee_from_target" => {
-                self.bt_flee_from_target(params, delta_ms, nearby_players, commands, path_provider)
-            }
+            "flee_from_target" => self.bt_flee_from_target(
+                params,
+                delta_ms,
+                nearby_players,
+                commands,
+                path_provider,
+                rng,
+            ),
             "attack_target" => {
                 self.bt_attack_target(params, nearby_players, commands, path_provider, rng)
             }
@@ -289,6 +295,36 @@ impl MonsterBrain {
         BehaviorStatus::Running
     }
 
+    fn countering(&mut self, players: &[NearbyPlayer]) -> BehaviorStatus {
+        let Some(stag) = &self.stag else {
+            return BehaviorStatus::Failure;
+        };
+        if !stag.countering() && !self.state.is_engaged() {
+            return BehaviorStatus::Failure;
+        }
+        if let Some(target) = self.current_target(players) {
+            if stag.turning() {
+                return BehaviorStatus::Running;
+            }
+            if (self.state == AiState::Attack && self.swing_left_ms > 0.0)
+                || (stag.countering()
+                    && self.position.dist_xz_sq(&target.position) <= self.chase_range.powi(2))
+            {
+                return BehaviorStatus::Success;
+            }
+        } else {
+            self.target_player_id = None;
+        }
+        self.finish_counter();
+        BehaviorStatus::Failure
+    }
+
+    fn finish_counter(&mut self) {
+        if let Some(stag) = self.stag.as_deref_mut() {
+            *stag = super::deer::StagDefense::Calm;
+        }
+    }
+
     fn bt_flee_from_target(
         &mut self,
         params: &HashMap<String, f32>,
@@ -296,6 +332,7 @@ impl MonsterBrain {
         nearby_players: &[NearbyPlayer],
         commands: &mut Vec<AiCommand>,
         path_provider: &dyn PathProvider,
+        rng: &mut impl Rng,
     ) -> BehaviorStatus {
         if self.target_player_id.is_none() && self.state != AiState::Flee {
             return BehaviorStatus::Failure;
@@ -304,15 +341,27 @@ impl MonsterBrain {
         let safe_dist = param(params, "safeDist", self.chase_range + FLEE_SAFE_DIST_MARGIN);
         let max_duration_ms = param(params, "maxDurationMs", DEFAULT_FLEE_MAX_DURATION_MS);
 
-        if let Some(target) = self.current_target(nearby_players) {
+        // Finish the step clients predicted before stopping or turning.
+        let reached = self.state == AiState::Flee && self.follow_path(delta_ms);
+        let target = self.current_target(nearby_players);
+        if let Some(target) = target {
             self.last_known_target_pos = Some(target.position);
+        }
+        if self.beyond_safe_dist(safe_dist) {
+            self.finish_flee(commands);
+            return BehaviorStatus::Success;
+        }
+
+        if let (Some(stag), Some(target)) = (&mut self.stag, target) {
+            if stag.turn_on_pursuer(self.position, target, rng) {
+                self.retry_chase();
+                self.set_facing(self.position.bearing_xz_to(&target.position));
+                self.transition_to_idle(commands);
+                return BehaviorStatus::Running;
+            }
         }
 
         if self.state != AiState::Flee {
-            if self.beyond_safe_dist(safe_dist) {
-                self.finish_flee(commands);
-                return BehaviorStatus::Success;
-            }
             self.transition_to_flee(safe_dist, commands, path_provider);
             if self.state != AiState::Flee {
                 return BehaviorStatus::Failure;
@@ -320,10 +369,7 @@ impl MonsterBrain {
             return BehaviorStatus::Running;
         }
 
-        // Clients have already advanced this tick. Report the stop at the same position.
-        let reached = self.follow_path(delta_ms);
-        if self.beyond_safe_dist(safe_dist)
-            || self.state_timer_ms >= max_duration_ms
+        if self.state_timer_ms >= max_duration_ms
             || (reached && self.last_known_target_pos.is_none())
         {
             self.finish_flee(commands);
@@ -345,13 +391,9 @@ impl MonsterBrain {
         BehaviorStatus::Running
     }
 
-    /// True when the last known threat position is far enough away to stop
-    /// fleeing. Returns false while the threat position is unknown.
     fn beyond_safe_dist(&self, safe_dist: f32) -> bool {
-        match &self.last_known_target_pos {
-            Some(threat) => self.position.dist_xz_sq(threat) >= safe_dist * safe_dist,
-            None => false,
-        }
+        self.last_known_target_pos
+            .is_some_and(|threat| self.position.dist_xz_sq(&threat) >= safe_dist * safe_dist)
     }
 
     fn finish_flee(&mut self, commands: &mut Vec<AiCommand>) {
@@ -417,6 +459,7 @@ impl MonsterBrain {
                 return BehaviorStatus::Running;
             }
             self.swing_left_ms = self.swing_commit_ms;
+            self.finish_counter();
             commands.push(self.make_move_cmd());
             commands.push(AiCommand::Attack {
                 target_player_id: target_id,

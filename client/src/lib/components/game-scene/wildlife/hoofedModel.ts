@@ -1,6 +1,6 @@
 import { MathUtils, Vector3, type BufferGeometry } from 'three'
 import type { Ring, Sculpt } from './models'
-import { doeHock } from './doeRun'
+import { deerHock } from './deerRun'
 import { boarLegs, deerLegs } from './hoofedMotion'
 
 const ink = 0x251c1c
@@ -76,9 +76,7 @@ function hindleg(boar: boolean, dark: number): Ring[] {
       ]
 }
 
-function legs(m: Sculpt, fur: number, kind: 'doe' | 'stag' | 'boar') {
-  const boar = kind === 'boar'
-  const doe = kind === 'doe'
+function legs(m: Sculpt, fur: number, boar: boolean) {
   const dark = boar ? 0x493b32 : 0x805537
   const toe = boar ? 2.3 : 1.65
   const limbs = boar ? boarLegs : deerLegs
@@ -89,11 +87,11 @@ function legs(m: Sculpt, fur: number, kind: 'doe' | 'stag' | 'boar') {
   }
   for (const { x, y, z, kneeY, kneeZ, footZ, index } of limbs) {
     const front = z > 0
-    const blend = y - (doe ? (front ? 14 : 22) : 7)
+    const blend = y - (boar ? 7 : front ? 14 : 22)
     const hoof = index + 2
     const hock =
-      doe && !front
-        ? m.joint(0, doeHock.y - kneeY, doeHock.z - kneeZ, index + 1)
+      !boar && !front
+        ? m.joint(0, deerHock.y - kneeY, deerHock.z - kneeZ, index + 1)
         : index + 1
     const rings = front ? foreleg(boar, z, dark) : hindleg(boar, dark)
     m.loft(
@@ -102,9 +100,9 @@ function legs(m: Sculpt, fur: number, kind: 'doe' | 'stag' | 'boar') {
       fur,
       (h) => {
         if (h > blend)
-          return [index, 0, 1 - smoothstep(h, blend, doe ? y + 6 : y + 13)]
+          return [index, 0, 1 - smoothstep(h, blend, boar ? y + 13 : y + 6)]
         if (h <= 12) return [hoof, hock, 1 - smoothstep(h, 5, 12)]
-        if (doe && !front && h <= 40)
+        if (!boar && !front && h <= 40)
           return [hock, index + 1, 1 - smoothstep(h, 26, 38)]
         return [index, index + 1, smoothstep(h, kneeY - 8, kneeY + 8)]
       },
@@ -189,7 +187,7 @@ function antler(m: Sculpt, head: number, side: number) {
 export function deer(m: Sculpt, stag: boolean) {
   const fur = stag ? 0x996340 : 0xb88153
   const back = stag ? 0x734b36 : 0x956039
-  const mane = stag ? 0x74513e : fur
+  const mane = stag ? 0x905d3e : fur
   const neck = m.joint(0, 91, 35)
   const tail = m.joint(0, 96, -53)
   m.loft(
@@ -204,10 +202,10 @@ export function deer(m: Sculpt, stag: boolean) {
       [-16, 85, 16, 18],
       [-4, 82, 17, 21],
       [14, 81, 19, 24],
-      [28, 82, 19, 26, stag ? 0x87583c : fur],
-      [38, 85, 16, 25, fur],
-      [46, 88, 12, 19, mane],
-      [51, 91, 0, 0, mane],
+      [28, 82, 19, 26],
+      [38, 85, 16, 25],
+      [46, 88, 12, 19],
+      [51, 91, 0, 0],
     ],
     fur,
     cream,
@@ -221,22 +219,22 @@ export function deer(m: Sculpt, stag: boolean) {
       [73, 35, 0, 0],
       [83, 34, 15, 16, fur],
       [94, 36, 16, 19, fur],
-      [105, 40, stag ? 15 : 12, stag ? 19 : 15],
+      [105, 40, stag ? 15 : 12, stag ? 19 : 15, fur],
       [119, 48, stag ? 12 : 10, stag ? 15 : 12],
       [132, 54, 9, 11],
       [141, 59, 8, 9],
       [146, 60, 0, 0],
     ],
     mane,
-    stag ? 0x926e55 : cream,
+    stag ? 0xb88459 : cream,
     neck,
     0,
     true,
     24,
     [80, 111]
   )
-  legs(m, fur, stag ? 'stag' : 'doe')
-  const head = stag ? neck : m.joint(0, 46, 25, neck)
+  legs(m, fur, false)
+  const head = m.joint(0, 46, 25, neck)
   m.loft(
     [
       [48, 137, 0, 0],
@@ -381,22 +379,33 @@ export function boar(m: Sculpt) {
       12
     )
   }
-  legs(m, hide, 'boar')
+  legs(m, hide, true)
 }
 
-export function blendShoulders(geometry: BufferGeometry, boar: boolean) {
+export function blendShoulders(
+  geometry: BufferGeometry,
+  kind: 'doe' | 'stag' | 'boar'
+) {
+  const boar = kind === 'boar'
   const { position, normal, skinIndex } = geometry.attributes
   const direction = new Vector3()
   const flank = new Vector3()
   for (let i = 0; i < position.count; i++) {
     const joint = skinIndex.getX(i)
-    if (joint < 3 || joint >= 15) continue
+    const neck = kind === 'stag' && joint === 1
+    if (!neck && (joint < 3 || joint >= 15)) continue
     const y = position.getY(i)
-    const weight = boar ? smoothstep(y, 0.24, 0.49) : smoothstep(y, 0.53, 0.78)
+    const weight = neck
+      ? 1 - smoothstep(y, 1.03, 1.26)
+      : boar
+        ? smoothstep(y, 0.24, 0.49)
+        : smoothstep(y, 0.53, 0.78)
     if (!weight) continue
     const x = position.getX(i)
     const z = position.getZ(i)
-    flank.set(x, (y - (boar ? 0.53 : 0.84)) * 0.68, z * 0.16).normalize()
+    if (neck) flank.set(x, (y - 0.84) * 0.55, (z - 0.29) * 0.62)
+    else flank.set(x, (y - (boar ? 0.53 : 0.84)) * 0.68, z * 0.16)
+    flank.normalize()
     direction
       .fromBufferAttribute(normal, i)
       .lerp(flank, weight * 0.85)

@@ -6,7 +6,7 @@ import { gameStore, isFocalPlayer, type GameState } from '../stores/gameStore'
 import { inventoryStore } from '../stores/inventoryStore'
 import { partyRoster } from '../stores/partyStore'
 import { remotePlayerManager } from './remotePlayerManager'
-import type { MonsterData } from '../types/Monster'
+import { isDeer, type MonsterData } from '../types/Monster'
 import type { ServerMonster } from '../network/networkTypes'
 import { getMonsterDef } from '../data/monsterDefs'
 import { getItemDef, isRangedWeapon } from '../data/itemDefs'
@@ -30,7 +30,7 @@ import {
 } from './sfxManager'
 import { clearXpArrival, releaseXpArrival } from './xpArrival'
 import {
-  doe_turn,
+  deer_turn,
   monster_body_engage_point,
   monster_radial_point,
   passability_remove_monster_body,
@@ -244,7 +244,7 @@ class MonsterManager {
       id,
       type,
       position: monster.position,
-      rotation: def?.footprint || type === 'doe' ? monster.rotation : 0,
+      rotation: def?.footprint || isDeer(type) ? monster.rotation : 0,
       state: spawnDead ? 'dead' : 'idle',
       moveSpeed: def?.walkSpeed ?? 1,
       attackCounter: 0,
@@ -365,6 +365,20 @@ class MonsterManager {
     monster.deadPendingTimer = 0
   }
 
+  private landHit(monster: MonsterData) {
+    // The server can resume a deer's flight before the arrow arrives.
+    if (
+      isDeer(monster.type) &&
+      this.isMovementState(monster.state) &&
+      !monster.standingStill
+    ) {
+      this.playPendingSwordHitSound(monster)
+    } else {
+      this.applyMonsterPose(monster, { state: 'hit' })
+    }
+    this.restartHitClip(monster)
+  }
+
   handleMonsterAttacked(
     monsterId: string,
     playerId: number,
@@ -417,10 +431,7 @@ class MonsterManager {
         )
       }
       if (!hit) playSwordMissSound(getMaterialMissSoundUrl('metal'), 0)
-      if (hit) {
-        this.applyMonsterPose(monster, { state: 'hit' })
-        this.restartHitClip(monster)
-      }
+      if (hit) this.landHit(monster)
       this.monsters.set(monsterId, { ...monster })
       return
     }
@@ -746,10 +757,12 @@ class MonsterManager {
               monster.deadPendingDeadline = undefined
             }
           } else if (monster.isLastHitSuccess) {
-            // Restart the hit clip for repeated impacts.
-            this.applyMonsterPose(monster, { state: 'hit' })
-            this.restartHitClip(monster)
-          } else if (monster.targetPlayerId && monster.state !== 'attack') {
+            this.landHit(monster)
+          } else if (
+            monster.targetPlayerId &&
+            monster.state !== 'attack' &&
+            !isDeer(monster.type)
+          ) {
             // Show retaliation after a missed swing.
             this.applyMonsterPose(monster, { state: 'attack' })
           }
@@ -959,10 +972,10 @@ class MonsterManager {
       const snappedTargetPosition = pinTarget
         ? snappedPosition
         : (this.snapToMonsterGround(monster, targetPosition) ?? targetPosition)
-      if (monster.type === 'doe') {
-        monster.doeArc =
-          !pinTarget && this.isMovementState(state)
-            ? doe_turn(
+      if (isDeer(monster.type)) {
+        monster.deerArc =
+          !chasing && !pinTarget && this.isMovementState(state)
+            ? deer_turn(
                 shortestWrappedDeltaX(position.x, targetPosition.x),
                 targetPosition.z - position.z,
                 rotation,
@@ -1074,8 +1087,8 @@ class MonsterManager {
   ): boolean {
     let { x, z } = monster.position
     let moveStep = (speed * deltaTime) / 1000
-    if (face && monster.doeArc) {
-      const [radius, exit] = monster.doeArc
+    if (face && monster.deerArc) {
+      const [radius, exit] = monster.deerArc
       const yaw = monster.rotation
       const arc = Math.abs((exit - yaw) * radius)
       const next = moveStep < arc ? yaw + moveStep / radius : exit
@@ -1083,7 +1096,7 @@ class MonsterManager {
       z += radius * (Math.sin(next) - Math.sin(yaw))
       monster.rotation = next
       if (moveStep < arc) return this.finishMoveStep(monster, x, z, false)
-      monster.doeArc = undefined
+      monster.deerArc = undefined
       moveStep -= arc
     }
     const dx = shortestWrappedDeltaX(x, target.x)

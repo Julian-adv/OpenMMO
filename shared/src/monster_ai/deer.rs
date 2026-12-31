@@ -1,17 +1,103 @@
-use super::PathProvider;
+use super::{NearbyPlayer, PathProvider};
 use crate::mount_movement::angle_delta;
 use crate::pathfinding::PathWaypoint;
 use crate::world::shortest_world_delta_x;
-use crate::Position;
+use crate::{PlayerId, Position};
+use rand::Rng;
 use std::f32::consts::TAU;
 
+const COUNTER_MS: f32 = 4000.0;
+const TURN_MS: f32 = 800.0;
+const PURSUIT_GRACE_MS: f32 = 3000.0;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) enum StagDefense {
+    #[default]
+    Calm,
+    Pursued {
+        player: PlayerId,
+        last: Position,
+        remaining_m: f32,
+        grace_ms: f32,
+    },
+    Counter(f32),
+}
+
+impl StagDefense {
+    pub(super) fn advance(&mut self, delta_ms: f32) {
+        let left = match self {
+            Self::Calm => return,
+            Self::Pursued { grace_ms, .. } => grace_ms,
+            Self::Counter(left) => left,
+        };
+        *left -= delta_ms;
+        if *left <= 0.0 {
+            *self = Self::Calm;
+        }
+    }
+
+    pub(super) fn counter_hit(&mut self) {
+        *self = Self::Counter(COUNTER_MS);
+    }
+
+    pub(super) fn countering(&self) -> bool {
+        matches!(self, Self::Counter(_))
+    }
+
+    pub(super) fn turning(&self) -> bool {
+        matches!(self, Self::Counter(left) if *left > COUNTER_MS)
+    }
+
+    pub(super) fn turn_on_pursuer(
+        &mut self,
+        deer: Position,
+        player: &NearbyPlayer,
+        rng: &mut impl Rng,
+    ) -> bool {
+        match self {
+            Self::Pursued {
+                player: id,
+                last,
+                remaining_m,
+                grace_ms,
+            } if *id == player.id => {
+                if *last == player.position {
+                    return false;
+                }
+                // Measure the player's approach independently of the stag's own movement.
+                let advance =
+                    deer.dist_xz_sq(last).sqrt() - deer.dist_xz_sq(&player.position).sqrt();
+                *last = player.position;
+                *remaining_m -= advance;
+                if advance <= 0.0 {
+                    return false;
+                }
+                *grace_ms = PURSUIT_GRACE_MS;
+                if *remaining_m <= 0.0 {
+                    *self = Self::Counter(TURN_MS + COUNTER_MS);
+                    return true;
+                }
+            }
+            _ => {
+                *self = Self::Pursued {
+                    player: player.id,
+                    last: player.position,
+                    remaining_m: rng.gen_range(10.0..18.0),
+                    grace_ms: PURSUIT_GRACE_MS,
+                };
+            }
+        }
+        false
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DoeTurn {
+pub(crate) struct DeerTurn {
     pub radius: f32,
     pub exit: f32,
 }
 
-impl DoeTurn {
+impl DeerTurn {
     // Follow a circle until its tangent points at the waypoint.
     pub fn plan(dx: f32, dz: f32, yaw: f32, running: bool) -> Option<Self> {
         let delta = angle_delta(yaw, dx.atan2(dz));
@@ -56,7 +142,7 @@ impl DoeTurn {
 }
 
 pub(super) fn plan_route(
-    turns: &mut Vec<Option<DoeTurn>>,
+    turns: &mut Vec<Option<DeerTurn>>,
     start: Position,
     mut yaw: f32,
     running: bool,
@@ -67,7 +153,7 @@ pub(super) fn plan_route(
     for wp in waypoints {
         let dx = shortest_world_delta_x(x, wp.x);
         let dz = wp.z - z;
-        let turn = DoeTurn::plan(dx, dz, yaw, running)
+        let turn = DeerTurn::plan(dx, dz, yaw, running)
             .filter(|turn| paths.turn_clear(x, z, x + dx, wp.z, 2.0 * turn.radius.abs() + 0.3));
         yaw = turn.map_or_else(|| dx.atan2(dz), |turn| angle_delta(0.0, turn.exit));
         turns.push(turn);
@@ -85,9 +171,9 @@ mod tests {
         for yaw in [0.0, PI - 0.1, -PI + 0.1] {
             for a in [FRAC_PI_2, -FRAC_PI_2, 0.3, PI] {
                 let (dx, dz) = (10.0 * (yaw + a).sin(), 10.0 * (yaw + a).cos());
-                let turn = DoeTurn::plan(dx, dz, yaw, true).unwrap();
+                let turn = DeerTurn::plan(dx, dz, yaw, true).unwrap();
                 let (x, z, next, _) = turn.advance(yaw, 0.15);
-                let resume = DoeTurn::plan(dx - x, dz - z, next, true).unwrap();
+                let resume = DeerTurn::plan(dx - x, dz - z, next, true).unwrap();
                 assert!((resume.exit - turn.exit).abs() < 1e-5);
                 let (tx, tz, exit, rest) = turn.advance(yaw, 20.0);
                 assert!(rest > 0.0);
@@ -99,8 +185,8 @@ mod tests {
 
     #[test]
     fn short_legs_do_not_orbit_the_target() {
-        assert!(DoeTurn::plan(0.6, 0.0, 0.0, true).is_none());
-        assert!(DoeTurn::plan(0.0, -0.6, 0.0, true).is_none());
-        assert!(DoeTurn::plan(0.0, 4.0, 0.0, true).is_none());
+        assert!(DeerTurn::plan(0.6, 0.0, 0.0, true).is_none());
+        assert!(DeerTurn::plan(0.0, -0.6, 0.0, true).is_none());
+        assert!(DeerTurn::plan(0.0, 4.0, 0.0, true).is_none());
     }
 }

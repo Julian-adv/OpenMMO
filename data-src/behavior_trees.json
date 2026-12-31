@@ -304,10 +304,23 @@
       }
     },
     "prey": {
-      "description": "Flees nearby players and attackers.",
+      "description": "Flees nearby players. Stags counter hits and persistent pursuit.",
       "root": {
         "type": "selector",
         "children": [
+          {
+            "type": "sequence",
+            "children": [
+              { "type": "condition", "name": "countering" },
+              {
+                "type": "selector",
+                "children": [
+                  { "type": "action", "name": "attack_target" },
+                  { "type": "action", "name": "chase_target" }
+                ]
+              }
+            ]
+          },
           {
             "type": "sequence",
             "children": [

@@ -3047,41 +3047,43 @@ fn doe_reports_its_stop_on_the_tick_it_reaches_safety() {
 }
 
 #[test]
-fn doe_walks_and_flees_on_an_arc_before_rejoining_the_leg() {
+fn deer_walk_and_flee_on_an_arc_before_rejoining_the_leg() {
     let cache = crate::pathfinding::PassabilityCache::new();
     let open = CachePathProvider { cache: &cache };
-    for (state, speed, radius) in [(AiState::Walk, 1.1, 0.46), (AiState::Flee, 5.2, 1.55)] {
-        let mut brain = deer_at("doe", WORLD_MAX_X - 0.2, 10.0);
-        brain.state = state;
-        brain.move_speed = speed;
-        let start = brain.position;
-        let goal = WORLD_MIN_X + 9.8;
-        brain.compute_path(goal, start.z, &open);
-        brain.face_first_waypoint();
-        assert_eq!(brain.rotation, 0.0);
-        let mut split = brain.clone();
-        assert!(!brain.follow_path(200.0));
-        let dx = shortest_world_delta_x(start.x, brain.position.x);
-        let dz = brain.position.z - start.z;
-        assert!(dx > 0.0 && dz > dx);
-        assert!(((radius - dx).hypot(dz) - radius).abs() < 0.003);
-        assert!((brain.rotation - speed * 0.2 / radius).abs() < 1e-5);
-        brain.follow_path(800.0);
-        for _ in 0..10 {
-            split.follow_path(100.0);
-        }
-        assert!(brain.position.dist_xz_sq(&split.position) < 0.0001);
-        assert!(brain.follow_path(12000.0));
-        assert_eq!(brain.position.x, goal);
-        assert_eq!(brain.position.z, start.z);
+    for kind in ["doe", "stag"] {
+        for (state, speed, radius) in [(AiState::Walk, 1.1, 0.46), (AiState::Flee, 5.2, 1.55)] {
+            let mut brain = deer_at(kind, WORLD_MAX_X - 0.2, 10.0);
+            brain.state = state;
+            brain.move_speed = speed;
+            let start = brain.position;
+            let goal = WORLD_MIN_X + 9.8;
+            brain.compute_path(goal, start.z, &open);
+            brain.face_first_waypoint();
+            assert_eq!(brain.rotation, 0.0);
+            let mut split = brain.clone();
+            assert!(!brain.follow_path(200.0));
+            let dx = shortest_world_delta_x(start.x, brain.position.x);
+            let dz = brain.position.z - start.z;
+            assert!(dx > 0.0 && dz > dx);
+            assert!(((radius - dx).hypot(dz) - radius).abs() < 0.003);
+            assert!((brain.rotation - speed * 0.2 / radius).abs() < 1e-5);
+            brain.follow_path(800.0);
+            for _ in 0..10 {
+                split.follow_path(100.0);
+            }
+            assert!(brain.position.dist_xz_sq(&split.position) < 0.0001);
+            assert!(brain.follow_path(12000.0));
+            assert_eq!(brain.position.x, goal);
+            assert_eq!(brain.position.z, start.z);
 
-        brain.position = start;
-        brain.rotation = 0.0;
-        brain.compute_path(goal, start.z, &DirectPath);
-        brain.face_first_waypoint();
-        assert!((brain.rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
-        brain.follow_path(200.0);
-        assert_eq!(brain.position.z, start.z);
+            brain.position = start;
+            brain.rotation = 0.0;
+            brain.compute_path(goal, start.z, &DirectPath);
+            brain.face_first_waypoint();
+            assert!((brain.rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+            brain.follow_path(200.0);
+            assert_eq!(brain.position.z, start.z);
+        }
     }
 }
 
@@ -3174,4 +3176,182 @@ fn blocked_grazing_walk_waits_before_trying_again() {
     let commands = brain.tick_with_behavior_tree(2800.0, &[], &[], tree, &DirectPath, &mut rng);
     assert!(commands.is_empty());
     assert_eq!(brain.state, AiState::Idle);
+}
+
+#[test]
+fn a_wounded_stag_counters_only_its_attacker_once_then_flees() {
+    let tree = prey_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+    let mut stag = deer_at("stag", 0.0, 0.0);
+    let mut players = attacker_at(0.0, -3.0);
+    let attacker = players[0].id;
+    for _ in 0..2 {
+        stag.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+    }
+    assert_eq!(stag.state, AiState::Flee);
+    let hit_at = stag.position;
+    stag.handle_hit_with_behavior_tree(&attacker, true, 1);
+    let mut bystander = attacker_at(1.0, 1.0).remove(0);
+    bystander.id = 2.into();
+    players.push(bystander);
+    stag.handle_hit_with_behavior_tree(&players[1].id, false, 0);
+    let mut attacks = 0;
+    let mut chased = false;
+    let mut fled = false;
+    for _ in 0..32 {
+        let commands =
+            stag.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        if stag.state == AiState::Chase {
+            chased = true;
+            assert!(stag.position.z < hit_at.z);
+        }
+        for cmd in commands {
+            if let AiCommand::Attack {
+                target_player_id,
+                reach,
+            } = cmd
+            {
+                assert_eq!(target_player_id, attacker);
+                assert_eq!(reach, SwingReach::Melee);
+                assert!(
+                    stag.position.dist_xz_sq(&players[0].position) <= stag.attack_range.powi(2)
+                );
+                attacks += 1;
+            }
+        }
+        if stag.state == AiState::Flee {
+            assert_eq!(attacks, 1);
+            fled = true;
+        }
+    }
+    assert!(chased && fled);
+    assert_eq!(attacks, 1);
+}
+
+#[test]
+fn immediate_counterattacks_require_damage_and_a_nearby_attacker() {
+    let tree = prey_tree();
+    for (kind, hit, damage, distance) in [
+        ("doe", true, 1, 1.0),
+        ("stag", false, 0, 1.0),
+        ("stag", true, 0, 1.0),
+        ("stag", true, 1, 8.5),
+    ] {
+        let mut brain = deer_at(kind, 0.0, 0.0);
+        let players = attacker_at(0.0, -distance);
+        let mut rng = SmallRng::seed_from_u64(42);
+        brain.handle_hit_with_behavior_tree(&players[0].id, hit, damage);
+        brain.tick_with_behavior_tree(800.0, &players, &[], &tree, &DirectPath, &mut rng);
+        assert_eq!(brain.state, AiState::Flee);
+    }
+}
+
+#[test]
+fn a_stag_gives_up_if_the_attacker_disappears_or_is_unreachable() {
+    let tree = prey_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+    for lost in [true, false] {
+        let mut stag = deer_at("stag", 0.0, 0.0);
+        let mut players = attacker_at(0.0, -4.0);
+        stag.handle_hit_with_behavior_tree(&players[0].id, true, 1);
+        for i in 0..25 {
+            if lost && i == 5 {
+                players[0].id = 2.into();
+            }
+            let commands =
+                stag.tick_with_behavior_tree(200.0, &players, &[], &tree, &unreachable(), &mut rng);
+            assert!(!commands
+                .iter()
+                .any(|cmd| matches!(cmd, AiCommand::Attack { .. })));
+        }
+        assert!(!stag.state.is_engaged());
+        assert!(!stag.stag.as_ref().unwrap().countering());
+        stag.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        assert_eq!(stag.state, AiState::Flee);
+    }
+}
+
+#[test]
+fn only_stags_turn_on_a_persistent_pursuer_then_flee_again() {
+    let tree = prey_tree();
+    for kind in ["stag", "doe"] {
+        let mut deer = deer_at(kind, 0.0, 0.0);
+        let mut rng = SmallRng::seed_from_u64(42);
+        let mut players = attacker_at(0.0, -3.0);
+        let mut turned = None;
+        let mut attacks = 0;
+        for tick in 0..50 {
+            if turned.is_none() {
+                players[0].position.z = deer.position.z - 3.0;
+            }
+            let before = deer.position;
+            let commands =
+                deer.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+            if turned.is_none() && deer.state == AiState::Idle {
+                assert_eq!(kind, "stag");
+                assert!((10.0..19.1).contains(&(players[0].position.z + 3.0)));
+                assert!(deer.position.z > before.z);
+                assert!(deer.rotation.cos() < -0.99);
+                turned = Some(tick);
+            }
+            if turned.is_some_and(|start| tick - start < 4) {
+                assert_eq!(deer.state, AiState::Idle);
+            }
+            for command in commands {
+                if let AiCommand::Attack {
+                    target_player_id, ..
+                } = command
+                {
+                    assert_eq!(target_player_id, players[0].id);
+                    attacks += 1;
+                }
+            }
+            if attacks > 0 && deer.state == AiState::Flee {
+                break;
+            }
+        }
+        assert_eq!(turned.is_some(), kind == "stag");
+        assert_eq!(attacks, usize::from(kind == "stag"));
+        assert_eq!(deer.state, AiState::Flee);
+    }
+}
+
+#[test]
+fn a_stag_remembers_pursuit_across_brief_stops_at_safety() {
+    let tree = prey_tree();
+    let mut stag = deer_at("stag", 0.0, 0.0);
+    let mut rng = SmallRng::seed_from_u64(42);
+    let mut players = attacker_at(0.0, -7.9);
+    let mut stops = 0;
+    for _ in 0..50 {
+        let fleeing = stag.state == AiState::Flee;
+        stag.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        if fleeing && stag.state == AiState::Idle && stag.target_player_id.is_none() {
+            stops += 1;
+        }
+        if stag.state == AiState::Chase {
+            assert!(stops >= 2);
+            return;
+        }
+        players[0].position.z += 0.6;
+    }
+    panic!("stag never turned on the pursuing player");
+}
+
+#[test]
+fn a_stag_does_not_combine_separate_pursuits() {
+    let mut rng = SmallRng::seed_from_u64(42);
+    let mut defense = deer::StagDefense::default();
+    let mut player = attacker_at(0.0, 0.0).remove(0);
+    for (id, pause_ms) in [(1, 0.0), (2, 200.0), (2, 3000.0)] {
+        player.id = id.into();
+        defense.advance(pause_ms);
+        for _ in 0..10 {
+            player.position.z += 1.0;
+            let mut stag = player.position;
+            stag.z += 4.0;
+            assert!(!defense.turn_on_pursuer(stag, &player, &mut rng));
+            defense.advance(200.0);
+        }
+    }
 }

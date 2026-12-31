@@ -164,8 +164,8 @@ impl MonsterBrain {
         ));
     }
 
-    pub(super) fn current_turn(&self) -> Option<super::doe::DoeTurn> {
-        *self.doe_turns.as_ref()?.get(self.current_waypoint_idx)?
+    pub(super) fn current_turn(&self) -> Option<super::deer::DeerTurn> {
+        *self.deer_turns.as_ref()?.get(self.current_waypoint_idx)?
     }
 
     pub(super) fn face_first_waypoint(&mut self) {
@@ -239,8 +239,8 @@ impl MonsterBrain {
     ) {
         let waypoints = self.query_path(goal_x, goal_z, path_provider).waypoints;
         self.install_path(waypoints);
-        if let Some(turns) = &mut self.doe_turns {
-            super::doe::plan_route(
+        if let Some(turns) = &mut self.deer_turns {
+            super::deer::plan_route(
                 turns,
                 self.position,
                 self.rotation,
@@ -256,7 +256,7 @@ impl MonsterBrain {
     pub(super) fn install_path(&mut self, waypoints: Vec<PathWaypoint>) {
         let turned_mid_leg = self.current_waypoint_idx < self.waypoints.len();
         self.waypoints = waypoints;
-        if let Some(turns) = &mut self.doe_turns {
+        if let Some(turns) = &mut self.deer_turns {
             turns.clear();
         }
         self.current_waypoint_idx = 0;
@@ -389,7 +389,7 @@ impl MonsterBrain {
             if yaw != turn.exit {
                 return (false, false);
             }
-            self.doe_turns.as_mut().unwrap()[self.current_waypoint_idx] = None;
+            self.deer_turns.as_mut().unwrap()[self.current_waypoint_idx] = None;
             step = remaining;
         }
         let dx = shortest_world_delta_x(self.position.x, wp_x);

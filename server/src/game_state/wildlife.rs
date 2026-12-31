@@ -368,6 +368,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stag_flees_until_hit_then_strikes_and_retreats() {
+        let game = make_flat_world_game_state("stag_counter");
+        let player = make_player("hunter", 0.0, 0.0);
+        let id = player.id;
+        game.add_player(player).await;
+        let stag = game
+            .spawn_monster(
+                "stag".into(),
+                Position {
+                    x: 3.0,
+                    y: 5.0,
+                    z: 0.0,
+                },
+                std::f32::consts::FRAC_PI_2,
+                0,
+                MonsterLifecycle::Wildlife { cell: (0, 0) },
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        game.tick_monster_ai_by(200.0).await;
+        assert_eq!(
+            game.brain_state(&stag.id).await,
+            Some(onlinerpg_shared::monster_ai::AiState::Flee)
+        );
+        game.brain_hit(&stag.id, &id, true, 1).await;
+        for _ in 0..24 {
+            game.tick_monster_ai_by(200.0).await;
+        }
+        let monsters = game.monsters.read().await;
+        let end = &monsters[&stag.id];
+        assert!(end.last_attack_at > 0);
+        assert!(end.position.x >= 9.0);
+    }
+
+    #[tokio::test]
     async fn server_drives_prey_and_predators() {
         for kind in [
             "rabbit",

@@ -15,7 +15,7 @@ mod aggro;
 mod behavior;
 mod brain;
 mod command;
-pub(crate) mod doe;
+pub(crate) mod deer;
 mod grazing;
 mod movement;
 mod path;

@@ -1,5 +1,9 @@
 import type { PlayerDamageInfo } from '../stores/gameStore'
 
+export function isDeer(kind: string): kind is 'doe' | 'stag' {
+  return kind === 'doe' || kind === 'stag'
+}
+
 export interface MonsterData {
   id: string
   type: string
@@ -7,7 +11,7 @@ export interface MonsterData {
   rotation: number
   state: 'idle' | 'walk' | 'run' | 'attack' | 'hit' | 'dead'
   targetPosition?: { x: number; y: number; z: number }
-  doeArc?: Float32Array
+  deerArc?: Float32Array
   syncCorrection?: { x: number; z: number } // server offset still to absorb
   targetPlayerId?: number // Who the monster is attacking
   chaseAim?: { playerId: number; stopRange: number } // engage-ring chase leg from the last Move sync

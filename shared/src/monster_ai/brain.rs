@@ -52,8 +52,9 @@ pub struct MonsterBrain {
     pub(super) move_speed: f32,
     pub(super) target_position: Option<Position>,
     pub(super) waypoints: Vec<PathWaypoint>,
-    pub(super) doe_turns: Option<Vec<Option<super::doe::DoeTurn>>>,
+    pub(super) deer_turns: Option<Vec<Option<super::deer::DeerTurn>>>,
     pub(super) grazing: Option<super::grazing::Grazing>,
+    pub(super) stag: Option<Box<super::deer::StagDefense>>,
     pub(super) current_waypoint_idx: usize,
     pub(super) path_elapsed_ms: f32,
     pub(super) return_retry_left_ms: f32,
@@ -171,9 +172,11 @@ impl MonsterBrain {
     ) -> Self {
         let swing_commit_ms = super::attack_clip_ms(monster_type);
         let skills = super::skill::skills_for(monster_type);
+        let deer = matches!(monster_type, "doe" | "stag");
         Self {
             monster_id,
-            grazing: (behavior == super::PREY_BEHAVIOR && matches!(monster_type, "doe" | "stag"))
+            stag: (monster_type == "stag" && behavior == super::PREY_BEHAVIOR).then(Box::default),
+            grazing: (deer && behavior == super::PREY_BEHAVIOR)
                 .then(super::grazing::Grazing::default),
             behavior,
             rotation: 0.0,
@@ -198,7 +201,7 @@ impl MonsterBrain {
             move_speed: walk_speed,
             target_position: None,
             waypoints: Vec::new(),
-            doe_turns: (monster_type == "doe").then(Vec::new),
+            deer_turns: deer.then(Vec::new),
             current_waypoint_idx: 0,
             path_elapsed_ms: 0.0,
             return_retry_left_ms: 0.0,
@@ -400,6 +403,9 @@ impl MonsterBrain {
         self.sync_elapsed_ms += delta_ms;
         self.attack_cooldown_left_ms = (self.attack_cooldown_left_ms - delta_ms).max(0.0);
         self.swing_left_ms = (self.swing_left_ms - delta_ms).max(0.0);
+        if let Some(stag) = &mut self.stag {
+            stag.advance(delta_ms);
+        }
         for cooldown in &mut self.skill_cooldowns_ms {
             *cooldown = (*cooldown - delta_ms).max(0.0);
         }
@@ -937,10 +943,7 @@ impl MonsterBrain {
     // Event handlers
     // =========================================================================
 
-    /// Apply incoming damage and acquire `attacker_id` as the target (an aggro
-    /// brain only tallies it and keeps its pick). Returns
-    /// `false` if the brain is already dead or the hit was lethal (in which
-    /// case no further reaction should be produced).
+    /// Apply damage and acquire the attacker if still alive.
     fn apply_hit(&mut self, attacker_id: &PlayerId, hit: bool, damage: u32) -> bool {
         if self.state == AiState::Dead {
             return false;
@@ -948,6 +951,18 @@ impl MonsterBrain {
 
         let damage = if hit { damage } else { 0 };
         self.health = self.health.saturating_sub(damage);
+        if let Some(stag) = &mut self.stag {
+            if damage > 0 {
+                stag.counter_hit();
+                // The existing flee path can point away from this same attacker.
+                self.retry_chase();
+                self.install_path(Vec::new());
+                self.target_position = None;
+            } else if stag.countering() || self.swing_left_ms > 0.0 {
+                // A bystander's miss must not redirect the counterattack.
+                return true;
+            }
+        }
         match &mut self.aggro {
             Some(aggro) => {
                 aggro.record(*attacker_id, damage);
