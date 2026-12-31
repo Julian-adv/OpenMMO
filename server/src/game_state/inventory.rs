@@ -163,6 +163,13 @@ impl<'a> BagInsert<'a> {
         }
     }
 
+    pub(super) fn overflows_stack(&self, bag: &[ItemInstance]) -> bool {
+        self.stackable
+            && bag.iter().any(|item| {
+                self.matches_stack(item) && item.quantity.checked_add(self.quantity).is_none()
+            })
+    }
+
     fn matches_stack(&self, item: &ItemInstance) -> bool {
         item.item_def_id == self.item_def_id
             && item.locked == self.locked
@@ -403,17 +410,40 @@ pub(super) fn rows_with_inserts(
     serialize_inventory(&updated)
 }
 
-/// Units taken out of the live bag before a DB write commits them elsewhere.
-/// Taking them first keeps a concurrent consumer (grill tick, award) from
-/// spending a unit the DB is about to move; `restore` puts them back exactly
-/// if the write fails. Nothing may bail between the hold and
-/// `finish_bag_write`, or the held units are lost.
+/// Restore held units if their database write fails.
 #[derive(Default)]
 pub(super) struct BagHold {
     taken: Vec<(usize, ItemInstance)>,
 }
 
 impl BagHold {
+    /// Drop a validated batch in one pass, keeping positions for rollback.
+    fn take_drops(
+        bag: &mut Vec<ItemInstance>,
+        quantities: &std::collections::HashMap<u64, u32>,
+        keep_for_rollback: bool,
+    ) -> Self {
+        let mut hold = Self::default();
+        let mut index = 0;
+        bag.retain_mut(|item| {
+            if let Some(&quantity) = quantities.get(&item.instance_id) {
+                if keep_for_rollback {
+                    hold.taken.push((
+                        index,
+                        ItemInstance {
+                            quantity,
+                            ..item.clone()
+                        },
+                    ));
+                }
+                item.quantity -= quantity;
+            }
+            index += usize::from(item.quantity > 0);
+            item.quantity > 0
+        });
+        hold
+    }
+
     pub(super) fn restore(self, bag: &mut Vec<ItemInstance>) {
         for (index, unit) in self.taken.into_iter().rev() {
             match bag
@@ -550,10 +580,12 @@ impl super::GameState {
         self.reserve_instance_ids(1).await
     }
 
-    /// Continue after the last id issued before the restart.
-    pub async fn load_item_ids(&self, auth: &AuthService) -> Result<(), crate::auth::AuthError> {
-        let auth = auth.clone();
-        let last = super::auth_db(move || auth.last_item_id()).await?;
+    pub async fn init_item_store(&self, auth: &AuthService) -> Result<(), crate::auth::AuthError> {
+        let db = auth.clone();
+        let last = super::auth_db(move || db.last_item_id()).await?;
+        self.item_store
+            .set(auth.clone())
+            .map_err(|_| crate::auth::AuthError::InvalidInput("Item store already initialized"))?;
         *self.next_item_instance_id.write().await = last + 1;
         Ok(())
     }
@@ -844,11 +876,7 @@ impl super::GameState {
             let inv = inventories
                 .get_mut(player_id)
                 .ok_or("Give: inventory unavailable.")?;
-            if stackable
-                && inv.bag.iter().any(|item| {
-                    insert.matches_stack(item) && item.quantity.checked_add(quantity).is_none()
-                })
-            {
+            if insert.overflows_stack(&inv.bag) {
                 return Err("Give: item stack is full.".to_string());
             }
             stack_into_bag(&mut inv.bag, insert);
@@ -2373,8 +2401,29 @@ impl super::GameState {
             .collect::<Vec<_>>();
         self.loot_drop_positions(player_position, floor_level, &mut positions)
             .await;
+        // A split or merged stack cannot be traced by its original item id.
+        let drops_stack = self
+            .inventories
+            .read()
+            .await
+            .get(player_id)
+            .is_some_and(|inv| {
+                inv.bag.iter().any(|item| {
+                    quantities.contains_key(&item.instance_id)
+                        && self.item_defs.stackable(&item.item_def_id)
+                })
+            });
+        let save = if let Some(db) = self.item_store.get().filter(|_| drops_stack) {
+            let guard = self.persistence_lock.lock().await;
+            let Some(character) = self.get_player_save_data(player_id).await else {
+                return;
+            };
+            Some((guard, db.clone(), character))
+        } else {
+            None
+        };
         let mut audit = Vec::new();
-        let (snapshot, notice, bundle_id) = {
+        let (notice, bundle_id) = {
             let mut ground = self.ground_items.write().await;
             let mut inventories = self.inventories.write().await;
             let Some(inv) = inventories.get_mut(player_id) else {
@@ -2474,9 +2523,9 @@ impl super::GameState {
                         "Too many items here. Move a little farther away.",
                     ));
                 }
-                Ok((target, entries, equipped))
+                Ok((target, entries, equipped, treat_count > 0))
             })();
-            let (target, entries, equipped) = match result {
+            let (mut target, entries, equipped, treats) = match result {
                 Ok(ok) => ok,
                 Err(msg) => {
                     drop(inventories);
@@ -2485,6 +2534,45 @@ impl super::GameState {
                     return;
                 }
             };
+            let gear: Vec<_> = equipped
+                .into_iter()
+                .filter_map(|slot| inv.equipped.remove(&slot).map(|item| (slot, item)))
+                .collect();
+            let hold = BagHold::take_drops(&mut inv.bag, &quantities, save.is_some());
+            if let Some((_guard, db, character)) = save {
+                let rows = serialize_inventory(inv);
+                drop(inventories);
+                drop(ground);
+                let saved = super::auth_db(move || {
+                    let inventory = (character.character_id, rows);
+                    db.save_batch(&[character], &[inventory], &[], &[], None)
+                })
+                .await;
+                if let Err(error) = saved {
+                    warn!(%error, "Failed to save dropped items");
+                    if let Some(inv) = self.inventories.write().await.get_mut(player_id) {
+                        hold.restore(&mut inv.bag);
+                        inv.equipped.extend(gear);
+                    }
+                    self.push_inventory_update(player_id).await;
+                    self.send_system_message(
+                        player_id,
+                        "Could not save the drop. Your items were returned.",
+                    )
+                    .await;
+                    return;
+                }
+                ground = self.ground_items.write().await;
+                if !treats {
+                    target = ground.placement(
+                        self,
+                        player_position,
+                        floor_level,
+                        entries.len(),
+                        Self::now_ms(),
+                    );
+                }
+            }
             let wrapping = u64::from(matches!(target, bundles::Placement::Wrap(_)));
             let needed = entries.iter().filter(|(_, fresh, _)| *fresh).count() as u64 + wrapping;
             let first = if needed == 0 {
@@ -2507,26 +2595,16 @@ impl super::GameState {
                     item,
                 });
             }
-            for slot in equipped {
-                inv.equipped.remove(&slot);
-            }
-            inv.bag.retain_mut(|item| {
-                let Some(qty) = quantities.get(&item.instance_id) else {
-                    return true;
-                };
-                item.quantity -= qty;
-                item.quantity > 0
-            });
             let bundle_id = match &target {
                 bundles::Placement::Append(id) => Some(*id),
                 bundles::Placement::Wrap(_) => Some(first),
                 bundles::Placement::Loose => None,
             };
             let notice = ground.place(self, target, drops, first);
-            (inv.clone(), notice, bundle_id)
+            (notice, bundle_id)
         };
         self.mark_inventory_dirty(player_id).await;
-        self.send_inventory_snapshot(player_id, snapshot).await;
+        self.push_inventory_update(player_id).await;
         self.notify_bundle(notice).await;
         self.abort_fishing_if_rod_lost(player_id).await;
         self.abort_instrument_if_lost(player_id).await;

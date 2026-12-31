@@ -1135,7 +1135,7 @@ async fn a_straight_leg_into_an_unseen_obstacle_is_replanned_not_abandoned() {
     task.abort();
 }
 
-fn guard_schedule(json: &str) -> Vec<ScheduleEntry> {
+fn npc_schedule(json: &str) -> Vec<ScheduleEntry> {
     #[derive(serde::Deserialize)]
     struct File {
         schedule: Vec<ScheduleEntry>,
@@ -1143,6 +1143,87 @@ fn guard_schedule(json: &str) -> Vec<ScheduleEntry> {
     let mut schedule = serde_json::from_str::<File>(json).unwrap().schedule;
     assert!(onlinerpg_shared::schedule::parse_conditions(&mut schedule).is_empty());
     schedule
+}
+
+#[test]
+fn edda_sleeps_eats_at_home_and_returns_to_the_counter() {
+    let schedule = npc_schedule(include_str!("../../data/npcs/pawnbroker/schedule.json"));
+    for minute in 0..1440 {
+        let (index, _) =
+            resolve_active_schedule(&schedule, None, Some(minute / 60), Some(minute % 60), None);
+        let entry = &schedule[index.unwrap()];
+        match minute {
+            0..360 | 1320.. => {
+                assert!(entry.is_sleeping());
+                assert_eq!(entry.object_id, Some(225));
+            }
+            360..390 | 1080..1110 => {
+                let dish = if minute < 390 {
+                    "bread"
+                } else {
+                    "chicken_rice"
+                };
+                assert_eq!(entry.action.as_deref(), Some("chair"));
+                assert_eq!(entry.object_id, Some(227));
+                assert_eq!(entry.home_meal.as_deref(), Some(dish));
+                assert!(crate::item_defs::get(dish).unwrap().is_dish(dish));
+            }
+            _ => {
+                assert_eq!(entry.pos, [-1486.5, 0.9, 4823.5]);
+                assert!(entry.action.is_none());
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_meal_requires_confirmation_of_the_scheduled_chair() {
+    for seated in [false, true] {
+        let (state, mut rx) = walker();
+        let task = spawn_move(
+            &state,
+            ScheduleEntry {
+                pos: [3.5, 1.3, 0.5],
+                action: Some("chair".into()),
+                object_id: Some(227),
+                home_meal: Some("bread".into()),
+                ..Default::default()
+            },
+        );
+        let request = next_goal(&mut rx, 3.5).await;
+        state
+            .lock()
+            .await
+            .push_event(progress(request, 3.5, MoveStatus::Arrived));
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::PlayerFace { .. })
+        ));
+        assert!(matches!(
+            rx.recv().await,
+            Some(ClientMessage::InteractObject { object_id: 227, .. })
+        ));
+        assert!(rx.try_recv().is_err());
+        let player_id = state.lock().await.self_player_id.unwrap();
+        state
+            .lock()
+            .await
+            .push_event(ServerMessage::PlayerInteractionChanged {
+                player_id,
+                object_type: seated.then(|| "chair".into()),
+                object_id: seated.then_some(227),
+                position: p(3.5, 1.3, 0.5),
+                rotation: 0.0,
+                floor_level: 0,
+            });
+        task.await.unwrap();
+        if seated {
+            assert!(matches!(rx.try_recv(), Ok(ClientMessage::ServeMeal {
+                seat_object_id: 227, item_def_id
+            }) if item_def_id == "bread"));
+        }
+        assert!(rx.try_recv().is_err());
+    }
 }
 
 #[test]
@@ -1154,7 +1235,7 @@ fn the_guard_watches_hand_over_without_sharing_a_bunk_or_a_seat() {
         include_str!("../../data/npcs/osric/schedule.json"),
         include_str!("../../data/npcs/halda/schedule.json"),
     ]
-    .map(guard_schedule);
+    .map(npc_schedule);
     let at = |guard: usize, minute: u32| {
         let (i, _) = resolve_active_schedule(
             &guards[guard],

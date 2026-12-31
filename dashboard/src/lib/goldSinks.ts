@@ -3,11 +3,11 @@ import { hasValidGoldRanking, type GoldRanking, type GoldRankingEntry } from './
 
 export const itemSinkLabels = { item_purchase: '상인 구매', item_buyback: '상인 재매입', impound_fee: '압수품 반환' } as const
 
-const unitSinks = new Set(['stall_tax', 'pawn_tax', 'land_tax', 'land_recovery', 'salon', 'blessing', 'other'])
+const unitSinks = new Set(['stall_tax', 'pawn_listing_fee', 'pawn_tax', 'land_tax', 'land_recovery', 'salon', 'blessing', 'other'])
 const knownSink = (sink: unknown) => typeof sink === 'string' && (sink in itemSinkLabels || unitSinks.has(sink))
 
 export type GoldSinkEntry = GoldRankingEntry & ({ sink: keyof typeof itemSinkLabels, item_def_id: string } |
-  { sink: 'stall_tax' | 'pawn_tax' | 'land_tax' | 'land_recovery' | 'salon' | 'blessing' | 'other', item_def_id?: never })
+  { sink: 'stall_tax' | 'pawn_listing_fee' | 'pawn_tax' | 'land_tax' | 'land_recovery' | 'salon' | 'blessing' | 'other', item_def_id?: never })
 
 export type GoldSinks = GoldRanking<GoldSinkEntry>
 

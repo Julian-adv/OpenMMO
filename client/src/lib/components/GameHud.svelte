@@ -41,6 +41,7 @@
   import StallWindow from './StallWindow.svelte'
   import PawnshopWindow from './PawnshopWindow.svelte'
   import {
+    closePawnshop,
     pawnshopSession,
     pendingPawnNotice,
     showPendingPawnNotice,
@@ -174,7 +175,7 @@
     pendingMailNotice.set(null)
     mailSession.set(null)
     pendingPawnNotice.set(null)
-    pawnshopSession.set(null)
+    closePawnshop()
   })
 
   const playerLevel = $derived(

@@ -373,7 +373,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v213: ground bundles and private contents.
 /// v214: keep bundle expiry times on the server.
 /// v215: consignment pawnshop (`*Pawn*` messages, doc/PAWNSHOP.md).
-pub const PROTOCOL_VERSION: u32 = 215;
+/// v216: PawnTerms includes the prepaid listing fee.
+pub const PROTOCOL_VERSION: u32 = 216;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

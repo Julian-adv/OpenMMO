@@ -12,7 +12,8 @@ const entries = [
   { sink: 'blessing', name: '순간이동 주문서 축복', quantity: 1, gold: 500 },
   { sink: 'stall_tax', name: '가판 판매 수수료', quantity: 2, gold: 15 },
   { sink: 'other', name: '기타', quantity: 1, gold: 10 },
-  { sink: 'pawn_tax', name: '전당포 판매세', quantity: 1, gold: 5 },
+  { sink: 'pawn_tax', name: '전당포 판매세', quantity: 1, gold: 4 },
+  { sink: 'pawn_listing_fee', name: '전당포 등록 수수료', quantity: 1, gold: 1 },
 ]
 const data = { from: until - 86400, until, collection_started_at: until - 3600, total_gold: 21530, entries }
 
@@ -21,7 +22,7 @@ describe('gold consumption ranking', () => {
     const response = { ...data, from: until - hours * 3600 }
     const parsed = parseGoldSinks(response, hours)
     expect(parsed).toEqual(response)
-    expect(new Set(parsed.entries.map(goldSinkKey)).size).toBe(9)
+    expect(new Set(parsed.entries.map(goldSinkKey)).size).toBe(entries.length)
   })
 
   it('accepts empty and zero-value periods during the first collection hour', () => {

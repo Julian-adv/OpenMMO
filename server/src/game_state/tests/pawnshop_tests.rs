@@ -48,7 +48,7 @@ async fn setup(tag: &str, buyer_gold: i64) -> Shop {
     let mut edda = make_player("Edda", 1.0, 0.0);
     edda.is_official_npc = true;
     game.add_player(edda).await;
-    game.load_item_ids(&auth).await.unwrap();
+    game.init_item_store(&auth).await.unwrap();
     *game.next_item_instance_id.write().await = 1000;
     Shop {
         game,
@@ -211,18 +211,23 @@ fn outcome(messages: &[ServerMessage], wanted: PawnAction) -> Result<PawnListing
 fn the_shop_opens_with_the_terms_players_were_told() {
     let terms = world_config().pawnshop.terms();
     assert_eq!(
-        (terms.max_listings, terms.listing_days, terms.tax_percent),
-        (15, 7, 10)
+        (
+            terms.max_listings,
+            terms.listing_days,
+            terms.tax_percent,
+            terms.listing_fee_bps
+        ),
+        (15, 7, 5, 50)
     );
-    assert!(
-        serde_json::from_value::<crate::world_config::WorldConfig>(serde_json::json!({
-            "spawnPosition": {"x": 0.0, "y": 0.0, "z": 0.0, "rotation": 0.0},
-            "respawn": {"x": 0.0, "y": 0.0, "z": 0.0, "rotationDeg": 0.0, "floorLevel": 0},
-            "maxNearbyMonsters": 1,
-            "pawnshop": {"maxListings": 15, "listingDays": 7, "taxPercent": 101}
-        }))
-        .is_err()
-    );
+    let mut config: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../data-src/world.json")).unwrap();
+    for (tax, fee) in [(101, 50), (5, 501)] {
+        config["pawnshop"]["taxPercent"] = tax.into();
+        config["pawnshop"]["listingFeeBps"] = fee.into();
+        assert!(
+            serde_json::from_value::<crate::world_config::WorldConfig>(config.clone()).is_err()
+        );
+    }
 }
 
 #[tokio::test]
@@ -233,8 +238,11 @@ async fn goods_sell_while_the_seller_is_offline_and_pay_out_once() {
     cape.cape_color = Some("#aabbcc".into());
     cape.cape_texture = Some("texture".into());
     give(&shop.game, &shop.seller, cape.clone()).await;
+    shop.game.adjust_gold(&shop.seller, 100).await;
     let listing = shop.list(7, 1, 12_345).await.unwrap();
-    assert_eq!((listing.price, listing.tax), (12_345, 1_234));
+    assert_eq!((listing.price, listing.tax), (12_345, 556));
+    assert_eq!(shop.game.get_player_gold(&shop.seller).await, 39);
+    assert_eq!(shop.saved_gold("Seller", &shop.seller), 39);
     assert!(listing.own);
     assert_eq!(listing.seller_name, "Seller");
     assert_eq!(listing.secs_left, 7 * 24 * 60 * 60);
@@ -255,8 +263,9 @@ async fn goods_sell_while_the_seller_is_offline_and_pay_out_once() {
     assert_eq!(shop.game.get_player_gold(&shop.buyer).await, 37_655);
     assert_eq!(shop.saved_gold("Buyer", &shop.buyer), 37_655);
     assert_eq!(shop.saved(&shop.buyer), [("wool_cape".to_string(), 1)]);
-    assert_eq!(shop.saved_gold("Seller", &shop.seller), 0);
-    assert_gold_consumption(&shop.game, GoldSink::PawnTax, 1, 1_234).await;
+    assert_eq!(shop.saved_gold("Seller", &shop.seller), 39);
+    assert_gold_consumption(&shop.game, GoldSink::PawnListingFee, 1, 61).await;
+    assert_gold_consumption(&shop.game, GoldSink::PawnTax, 1, 556).await;
     assert_eq!(shop.buy(listing.id, 12_345).await, Err(Refusal::Gone));
 
     // Another character of the account collects.
@@ -270,16 +279,16 @@ async fn goods_sell_while_the_seller_is_offline_and_pay_out_once() {
         notice,
         Some(ServerMessage::PawnshopNotice {
             sold: 1,
-            proceeds: 11_111,
+            proceeds: 11_789,
             expired: 0
         })
     ));
     let (_, sales, proceeds) = shop.state(&alt).await;
-    assert_eq!((sales.len(), proceeds), (1, 11_111));
-    assert_eq!(shop.collect(&alt).await, Ok(11_111));
+    assert_eq!((sales.len(), proceeds), (1, 11_789));
+    assert_eq!(shop.collect(&alt).await, Ok(11_789));
     assert_eq!(shop.collect(&alt).await, Err(Refusal::NothingToCollect));
-    assert_eq!(shop.game.get_player_gold(&alt).await, 11_211);
-    assert_eq!(shop.saved_gold("Seller", &alt), 11_211);
+    assert_eq!(shop.game.get_player_gold(&alt).await, 11_889);
+    assert_eq!(shop.saved_gold("Seller", &alt), 11_889);
     assert!(shop
         .game
         .pawnshop_notice(alt.character_id(), &shop.auth)
@@ -324,7 +333,9 @@ async fn fifteen_lots_belong_to_the_account_not_the_character() {
     for _ in 0..7 {
         shop.list_as(&alt, 2, 1, 10).await.unwrap();
     }
-    assert_eq!(shop.list(1, 1, 10).await, Err(Refusal::ListingsFull));
+    shop.game.adjust_gold(&shop.seller, 1).await;
+    assert_eq!(shop.list(1, 1, 200).await, Err(Refusal::ListingsFull));
+    assert_eq!(shop.game.get_player_gold(&shop.seller).await, 1);
     assert_eq!(
         shop.list_as(&alt, 2, 1, 10).await,
         Err(Refusal::ListingsFull)
@@ -345,6 +356,9 @@ async fn fifteen_lots_belong_to_the_account_not_the_character() {
 async fn an_expired_lot_is_kept_for_its_owner_and_cannot_be_bought() {
     let shop = setup("pawn_expiry", 1_000).await;
     give(&shop.game, &shop.seller, bag_item(1, "dagger", 1)).await;
+    assert_eq!(shop.list(1, 1, 500).await, Err(Refusal::NotEnoughGold));
+    assert_eq!(shop.bag(&shop.seller).await[0].instance_id, 1);
+    shop.game.adjust_gold(&shop.seller, 4).await;
     let id = shop.list(1, 1, 500).await.unwrap().id;
     shop.auth.expire_pawn_listing(id);
     assert_eq!(shop.browse(&[], PawnSort::Newest, 0).await.1, 0);
@@ -359,6 +373,13 @@ async fn an_expired_lot_is_kept_for_its_owner_and_cannot_be_bought() {
     assert_eq!(shop.state(&shop.seller).await.0[0].secs_left, 0);
     shop.withdraw(&shop.seller, id).await.unwrap();
     assert_eq!(shop.bag(&shop.seller).await[0].instance_id, 1);
+    assert_eq!(shop.saved_gold("Seller", &shop.seller), 2);
+    let relisted = shop.list(1, 1, 500).await.unwrap();
+    shop.withdraw(&shop.seller, relisted.id).await.unwrap();
+    assert_eq!(shop.game.get_player_gold(&shop.seller).await, 0);
+    assert_eq!(shop.saved_gold("Seller", &shop.seller), 0);
+    assert_gold_consumption(&shop.game, GoldSink::PawnListingFee, 2, 4).await;
+    assert_gold_consumption(&shop.game, GoldSink::PawnTax, 0, 0).await;
 }
 
 #[tokio::test]
@@ -448,6 +469,7 @@ async fn a_buyer_needs_the_gold_the_room_the_right_price_and_another_account() {
 #[tokio::test]
 async fn one_of_two_simultaneous_buyers_gets_the_lot() {
     let shop = setup("pawn_race", 1_000).await;
+    shop.game.adjust_gold(&shop.seller, 2).await;
     let account = shop.auth.login_google("Rival").unwrap();
     let rival = enter(&shop.game, &shop.auth, &account, "Rival", 1_000).await;
     give(&shop.game, &shop.seller, bag_item(1, "dagger", 1)).await;
@@ -458,17 +480,21 @@ async fn one_of_two_simultaneous_buyers_gets_the_lot() {
     let gold =
         shop.game.get_player_gold(&shop.buyer).await + shop.game.get_player_gold(&rival).await;
     assert_eq!((bags, gold), (1, 1_600));
-    assert_eq!(shop.state(&shop.seller).await.2, 360);
+    assert_eq!(shop.state(&shop.seller).await.2, 382);
 }
 
 #[tokio::test]
 async fn a_failed_save_leaves_goods_and_gold_where_they_were() {
     let shop = setup("pawn_save_failure", 1_000).await;
+    shop.game.adjust_gold(&shop.seller, 2).await;
     give(&shop.game, &shop.seller, bag_item(1, "apple", 5)).await;
     let id = shop.list(1, 2, 300).await.unwrap().id;
 
     shop.auth.break_pawnshop(true);
     assert_eq!(shop.list(1, 3, 300).await, Err(Refusal::ServerError));
+    assert_eq!(shop.game.get_player_gold(&shop.seller).await, 1);
+    assert_eq!(shop.saved_gold("Seller", &shop.seller), 1);
+    assert_gold_consumption(&shop.game, GoldSink::PawnListingFee, 1, 1).await;
     assert_eq!(shop.buy(id, 300).await, Err(Refusal::ServerError));
     assert_eq!(
         shop.withdraw(&shop.seller, id).await,
@@ -483,9 +509,9 @@ async fn a_failed_save_leaves_goods_and_gold_where_they_were() {
     shop.buy(id, 300).await.unwrap();
     shop.auth.break_pawnshop(true);
     assert_eq!(shop.collect(&shop.seller).await, Err(Refusal::ServerError));
-    assert_eq!(shop.game.get_player_gold(&shop.seller).await, 0);
+    assert_eq!(shop.game.get_player_gold(&shop.seller).await, 1);
     shop.auth.break_pawnshop(false);
-    assert_eq!(shop.collect(&shop.seller).await, Ok(270));
+    assert_eq!(shop.collect(&shop.seller).await, Ok(286));
 }
 
 #[tokio::test]
@@ -502,7 +528,7 @@ async fn deleting_the_seller_keeps_lots_and_proceeds_for_the_account() {
         .unwrap();
     shop.buy(dagger, 100).await.unwrap();
     let alt = enter(&shop.game, &shop.auth, &account, "SellerAlt", 0).await;
-    assert_eq!(shop.collect(&alt).await, Ok(90));
+    assert_eq!(shop.collect(&alt).await, Ok(95));
     shop.withdraw(&alt, apple).await.unwrap();
     assert_eq!(shop.saved(&alt), [("apple".to_string(), 1)]);
 }
@@ -612,6 +638,7 @@ async fn the_shop_needs_the_pawnbroker_beside_a_living_player() {
 #[tokio::test]
 async fn an_online_seller_hears_of_the_sale() {
     let shop = setup("pawn_notice", 1_000).await;
+    shop.game.adjust_gold(&shop.seller, 1).await;
     give(&shop.game, &shop.seller, bag_item(1, "dagger", 1)).await;
     let id = shop.list(1, 1, 200).await.unwrap().id;
     let mut rx = shop.rx(&shop.seller).await;
@@ -620,7 +647,7 @@ async fn an_online_seller_hears_of_the_sale() {
         message,
         ServerMessage::PawnshopNotice {
             sold: 1,
-            proceeds: 180,
+            proceeds: 191,
             expired: 0
         }
     )));
@@ -629,6 +656,7 @@ async fn an_online_seller_hears_of_the_sale() {
 #[tokio::test]
 async fn proceeds_stay_at_the_shop_when_collected_during_a_logout() {
     let shop = setup("pawn_logout_race", 1_000).await;
+    shop.game.adjust_gold(&shop.seller, 5).await;
     give(&shop.game, &shop.seller, bag_item(1, "dagger", 1)).await;
     give(&shop.game, &shop.seller, bag_item(2, "peddler_stall", 1)).await;
     let id = shop.list(1, 1, 1_000).await.unwrap().id;
@@ -640,7 +668,7 @@ async fn proceeds_stay_at_the_shop_when_collected_during_a_logout() {
         .persist_and_detach_player(&shop.seller, &shop.auth)
         .await;
     assert_eq!(shop.collect(&shop.seller).await, Err(Refusal::ServerError));
-    assert_eq!(shop.state(&shop.seller).await.2, 900);
+    assert_eq!(shop.state(&shop.seller).await.2, 955);
     assert_eq!(shop.saved_gold("Seller", &shop.seller), 0);
 }
 
@@ -670,4 +698,94 @@ async fn a_bought_stack_joins_the_one_in_the_bag() {
     let bag = shop.bag(&shop.buyer).await;
     assert_eq!((bag.len(), bag[0].quantity), (1, 7));
     assert_eq!(shop.saved(&shop.buyer), [("apple".to_string(), 7)]);
+}
+
+#[tokio::test]
+async fn collecting_proceeds_saves_a_recent_merchant_sale() {
+    let shop = setup("pawn_merchant", 1_000).await;
+    let mut rica = make_player("npc_rica", 0.0, 0.0);
+    rica.is_official_npc = true;
+    rica.name = "Rica".into();
+    shop.game.add_player(rica).await;
+    give(&shop.game, &shop.seller, bag_item(7, "iron_sword", 1)).await;
+    give(&shop.game, &shop.seller, bag_item(8, "apple", 1)).await;
+    let id = shop.list(8, 1, 100).await.unwrap().id;
+    shop.buy(id, 100).await.unwrap();
+    shop.game.sell_item(&shop.seller, &pid("npc_rica"), 7).await;
+    assert!(shop.bag(&shop.seller).await.is_empty());
+    let payout = shop.game.get_player_gold(&shop.seller).await;
+    assert!(payout > 0);
+    assert_eq!(shop.collect(&shop.seller).await, Ok(95));
+    let gold = shop.saved_gold("Seller", &shop.seller);
+    assert_eq!(gold, payout + 95);
+    assert_eq!(
+        shop.saved(&shop.seller),
+        vec![],
+        "saved gold {gold}, payout {payout}"
+    );
+}
+
+#[tokio::test]
+async fn listing_a_picked_up_stack_leaves_no_copy_with_the_dropper() {
+    let shop = setup("pawn_stack_transfer", 1_000).await;
+    give(&shop.game, &shop.buyer, bag_item(7, "apple", 10)).await;
+    let id = shop.list_as(&shop.buyer, 7, 1, 100).await.unwrap().id;
+    shop.withdraw(&shop.buyer, id).await.unwrap();
+    assert_eq!(shop.saved(&shop.buyer), [("apple".to_string(), 10)]);
+    shop.game
+        .drop_items(
+            &shop.buyer,
+            vec![BagLineItem {
+                instance_id: 7,
+                qty: 10,
+            }],
+        )
+        .await;
+    assert!(shop.bag(&shop.buyer).await.is_empty());
+    shop.game.pickup_nearby_items(&shop.seller).await;
+    let taken = shop.bag(&shop.seller).await[0].clone();
+    shop.list(taken.instance_id, 10, 100).await.unwrap();
+    assert_eq!(shop.state(&shop.seller).await.0[0].quantity, 10);
+    assert_eq!(shop.saved(&shop.buyer), vec![]);
+}
+
+#[tokio::test]
+async fn a_failed_stack_drop_restores_the_whole_batch() {
+    let shop = setup("pawn_stack_rollback", 0).await;
+    let game = &shop.game;
+    let seller = &shop.seller;
+    give(game, seller, bag_item(1, "iron_arrow", 10)).await;
+    give(game, seller, bag_item(2, "dagger", 1)).await;
+    give(game, seller, bag_item(3, "iron_sword", 1)).await;
+    game.equip_item(seller, 3).await;
+    let before = game.get_player_inventory(seller).await.unwrap();
+    assert!(before.equipped.contains_key(&EquipSlot::MainHand));
+    let conn = rusqlite::Connection::open(&shop.db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fail_drop BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT, 'down'); END;",
+    )
+    .unwrap();
+    let lines = vec![
+        BagLineItem {
+            instance_id: 1,
+            qty: 4,
+        },
+        BagLineItem {
+            instance_id: 2,
+            qty: 1,
+        },
+        BagLineItem {
+            instance_id: 3,
+            qty: 1,
+        },
+    ];
+    game.drop_items(seller, lines.clone()).await;
+    let after = game.get_player_inventory(seller).await.unwrap();
+    assert_eq!(after.bag, before.bag);
+    assert_eq!(after.equipped, before.equipped);
+    assert_eq!(game.ground_items.read().await.all_items().count(), 0);
+    conn.execute_batch("DROP TRIGGER fail_drop").unwrap();
+    game.drop_items(seller, lines).await;
+    assert_eq!(shop.saved(seller), [("iron_arrow".to_string(), 6)]);
+    assert_eq!(game.ground_items.read().await.all_items().count(), 3);
 }

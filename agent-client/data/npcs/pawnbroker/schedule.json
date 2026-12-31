@@ -1,26 +1,47 @@
 {
   "schedule": [
     {
-      "at": "day",
-      "pos": [
-        -1476.5,
-        0.9,
-        4748.0
-      ],
-      "rotation": 180.0,
+      "at": "22:00-06:00",
+      "pos": [-1491.1, 0.95, 4821.5],
+      "rotation": 0.0,
       "floor_level": 0,
-      "label": "minding the pawnshop counter on the west side of the square"
+      "label": "sleeping in the bedroom west of the pawnshop counter until 06:00",
+      "action": "bed",
+      "object_id": 225
     },
     {
-      "at": "night",
-      "pos": [
-        -1476.5,
-        0.9,
-        4748.0
-      ],
-      "rotation": 180.0,
+      "at": "06:00-06:30",
+      "pos": [-1490.5, 0.95, 4823.45],
+      "rotation": 0.0,
       "floor_level": 0,
-      "label": "minding the pawnshop counter on the west side of the square"
+      "label": "eating breakfast at the table in the back room until 06:30",
+      "action": "chair",
+      "object_id": 227,
+      "home_meal": "bread"
+    },
+    {
+      "at": "06:30-18:00",
+      "pos": [-1486.5, 0.9, 4823.5],
+      "rotation": 90.0,
+      "floor_level": 0,
+      "label": "minding the pawnshop counter until dinner at 18:00"
+    },
+    {
+      "at": "18:00-18:30",
+      "pos": [-1490.5, 0.95, 4823.45],
+      "rotation": 0.0,
+      "floor_level": 0,
+      "label": "eating dinner at the table in the back room until 18:30",
+      "action": "chair",
+      "object_id": 227,
+      "home_meal": "chicken_rice"
+    },
+    {
+      "at": "18:30-22:00",
+      "pos": [-1486.5, 0.9, 4823.5],
+      "rotation": 90.0,
+      "floor_level": 0,
+      "label": "minding the pawnshop counter until bedtime at 22:00"
     }
   ]
 }

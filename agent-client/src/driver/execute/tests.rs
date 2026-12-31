@@ -3181,7 +3181,7 @@ async fn pawnshop_opens_then_browses_and_refuses_locked_items() {
             cape_color: None,
             cape_texture: None,
             price: 15_000,
-            tax: 1_500,
+            tax: 675,
             seller_name: "Mira".into(),
             secs_left: 90_000,
             own,
@@ -3193,7 +3193,8 @@ async fn pawnshop_opens_then_browses_and_refuses_locked_items() {
                     terms: PawnTerms {
                         max_listings: 15,
                         listing_days: 7,
-                        tax_percent: 10,
+                        tax_percent: 5,
+                        listing_fee_bps: 50,
                         max_price: 1_000_000,
                     },
                     listings: vec![],
@@ -3226,7 +3227,7 @@ async fn pawnshop_opens_then_browses_and_refuses_locked_items() {
     });
     let events = run(serde_json::json!({"type": "pawnshop", "item": "dagger"})).await;
     for part in [
-        "goods 0/15; lots stay for sale 7 days, 10% tax",
+        "goods 0/15; lots stay for sale 7 real days. 5% total tax includes a nonrefundable 0.5% fee",
         "Your bag [instance_id 12] dagger +0 x1",
         "[listing_id 7] dagger +2 x1, 1g 50s (15000c) for the lot, 1d left, from Mira",
     ] {

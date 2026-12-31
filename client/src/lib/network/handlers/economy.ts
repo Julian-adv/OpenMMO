@@ -322,15 +322,9 @@ export const economyHandlers: HandlerMap = {
   StallState(data) {
     openStall.set(data)
   },
-  PawnshopState(data) {
-    handlePawnshopState(data)
-  },
-  PawnshopPage(data) {
-    handlePawnshopPage(data)
-  },
-  PawnshopDone(data) {
-    handlePawnshopDone(data)
-  },
+  PawnshopState: handlePawnshopState,
+  PawnshopPage: handlePawnshopPage,
+  PawnshopDone: handlePawnshopDone,
   PawnshopCollected(data) {
     handlePawnshopCollected(data.copper)
   },

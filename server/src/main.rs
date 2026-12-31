@@ -626,7 +626,7 @@ async fn main() -> ExitCode {
             false,
         )
         .await;
-    if let Err(err) = game_state.load_item_ids(&auth_service).await {
+    if let Err(err) = game_state.init_item_store(&auth_service).await {
         error!("Failed to read the last item id: {}", err);
         return ExitCode::FAILURE;
     }

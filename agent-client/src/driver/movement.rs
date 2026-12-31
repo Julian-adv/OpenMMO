@@ -709,7 +709,26 @@ pub(super) async fn execute_schedule_move(state: &Arc<Mutex<SharedState>>, entry
     {
         error!("Failed to face schedule target: {e}");
     }
+    let seen = s.self_pose_echoes;
     send_interact_if_needed(&mut s, entry).await;
+    let (Some(dish), Some(chair)) = (&entry.home_meal, entry.object_id) else {
+        return;
+    };
+    if entry.action.as_deref() != Some(crate::state::SIT_OBJECT_TYPE) || entry.seat_only {
+        return;
+    }
+    drop(s);
+    super::execute::wait_for_answer(state, seen, |s| s.self_pose_echoes).await;
+    let mut s = state.lock().await;
+    if s.self_pose_echoes != seen && s.own_chair() == Some(chair) {
+        let cmd = ClientMessage::ServeMeal {
+            seat_object_id: chair,
+            item_def_id: dish.clone(),
+        };
+        if let Err(e) = s.send_command(cmd).await {
+            error!("Failed to serve scheduled meal: {e}");
+        }
+    }
 }
 
 async fn perform_waypoint_activity(

@@ -89,11 +89,12 @@ impl SharedState {
                 ..
             } => {
                 let mut lines = vec![format!(
-                    "[Pawnshop] Your account's goods {}/{}; lots stay for sale {} days, {}% tax on a sale. Proceeds to collect: {} ({proceeds}c).",
+                    "[Pawnshop] Your account's goods {}/{}; lots stay for sale {} real days. {}% total tax includes a nonrefundable {}% fee paid each time you list. Proceeds to collect: {} ({proceeds}c).",
                     listings.len(),
                     terms.max_listings,
                     terms.listing_days,
                     terms.tax_percent,
+                    f64::from(terms.listing_fee_bps) / 100.0,
                     format_price(*proceeds),
                 )];
                 lines.extend(

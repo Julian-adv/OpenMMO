@@ -32,6 +32,7 @@ pub struct PawnshopConfig {
     /// Real days.
     pub listing_days: u32,
     pub tax_percent: u32,
+    pub listing_fee_bps: u32,
 }
 
 impl PawnshopConfig {
@@ -40,6 +41,7 @@ impl PawnshopConfig {
             max_listings: self.max_listings,
             listing_days: self.listing_days,
             tax_percent: self.tax_percent,
+            listing_fee_bps: self.listing_fee_bps,
             max_price: onlinerpg_shared::pawnshop::PAWN_MAX_PRICE,
         }
     }
@@ -54,6 +56,11 @@ fn pawnshop_config<'de, D: serde::Deserializer<'de>>(de: D) -> Result<PawnshopCo
     }
     if config.tax_percent > 100 {
         return Err(serde::de::Error::custom("pawnshop taxPercent is over 100"));
+    }
+    if config.listing_fee_bps > config.tax_percent * 100 {
+        return Err(serde::de::Error::custom(
+            "pawnshop listing fee exceeds total tax",
+        ));
     }
     Ok(config)
 }

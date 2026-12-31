@@ -1,11 +1,22 @@
 import { get, writable } from 'svelte/store'
-import { translate, type MessageKey } from '../i18n'
-import { itemDisplayName } from '../data/itemDefs'
+import { translate } from '../i18n'
+import { getItemDef, itemDisplayName } from '../data/itemDefs'
+import type { PlayerInventory } from '../network/networkTypes'
 import { networkManager } from '../network/socket'
 import { formatGold } from '../utils/currency'
 import { addChatMessage } from './gameStore'
 import { showAnnouncement } from './announcementStore'
-import { watchMode } from './watchStore'
+import { inventoryVisible } from './debugStore'
+import {
+  inventoryStore,
+  wornAmmoStack,
+  type ItemInstance,
+} from './inventoryStore'
+import {
+  closeWatchAutoPanel,
+  openWatchAutoPanel,
+  watchMode,
+} from './watchStore'
 
 /** Mirrors shared/src/pawnshop.rs. */
 export const PAWN_PAGE_SIZE = 20
@@ -15,6 +26,7 @@ export interface PawnTerms {
   max_listings: number
   listing_days: number
   tax_percent: number
+  listing_fee_bps: number
   max_price: number
 }
 
@@ -32,13 +44,10 @@ export interface PawnListing {
   own: boolean
 }
 
-export interface PawnSale {
-  item_def_id: string
-  quantity: number
-  enchant: number
-  price: number
-  tax: number
-}
+export type PawnSale = Pick<
+  PawnListing,
+  'item_def_id' | 'quantity' | 'enchant' | 'price' | 'tax'
+>
 
 export type PawnSort = 'newest' | 'price_asc' | 'price_desc'
 export type PawnAction = 'listed' | 'bought' | 'withdrawn'
@@ -73,6 +82,8 @@ export interface PawnQuery {
 
 export interface PawnshopSession {
   npcPlayerId: number
+  tab: 'browse' | 'mine'
+  draftId: number | null
   terms: PawnTerms
   mine: PawnListing[]
   sales: PawnSale[]
@@ -80,7 +91,6 @@ export interface PawnshopSession {
   lots: PawnListing[]
   total: number
   query: PawnQuery
-  /** Set while a change is in flight; any answer clears it. */
   pending: boolean
   notice: { text: string; failed: boolean } | null
 }
@@ -93,11 +103,11 @@ export interface PawnNotice {
 
 export const pawnshopSession = writable<PawnshopSession | null>(null)
 
-export function pawnTax(price: number, percent: number): number {
-  return (
-    Math.floor(price / 100) * percent +
-    Math.floor(((price % 100) * percent) / 100)
-  )
+export function pawnCharges(price: number, terms: PawnTerms) {
+  const total = Math.floor((price * terms.tax_percent) / 100)
+  const fee = Math.floor((price * terms.listing_fee_bps) / 10_000)
+  const saleTax = total - fee
+  return { total, fee, saleTax, proceeds: price - saleTax }
 }
 
 /** Time left for sale as a short label; under an hour still shows an hour. */
@@ -108,7 +118,6 @@ export function pawnTimeLeft(secs: number): string {
   return translate('pawnshop.daysLeft', { count: Math.floor(hours / 24) })
 }
 
-// Closing mid-change must not let the trailing state reopen the window.
 let ignoreState = false
 
 export function openPawnshop(npcPlayerId: number) {
@@ -117,15 +126,66 @@ export function openPawnshop(npcPlayerId: number) {
 }
 
 export function closePawnshop() {
-  ignoreState = get(pawnshopSession)?.pending ?? false
+  ignoreState = true
+  if (get(pawnshopSession)?.tab === 'mine')
+    closeWatchAutoPanel(inventoryVisible)
   pawnshopSession.set(null)
 }
 
-export function browsePawnshop(change: Partial<PawnQuery> = {}) {
+export function setPawnshopTab(tab: PawnshopSession['tab']) {
+  const session = get(pawnshopSession)
+  if (!session) return
+  if (tab === 'mine') openWatchAutoPanel(inventoryVisible)
+  else closeWatchAutoPanel(inventoryVisible)
+  if (tab === session.tab) return
+  pawnshopSession.set({ ...session, tab, draftId: null })
+  if (tab === 'browse') browsePawnshop()
+}
+
+export function pawnItemProblem(
+  item: ItemInstance | undefined,
+  inventory: PlayerInventory
+): PawnRefusal | null {
+  if (!item) return 'item_missing'
+  if (wornAmmoStack(inventory)?.instance_id === item.instance_id)
+    return 'item_in_use'
+  if (item.locked) return 'item_locked'
+  if (item.lent) return 'item_lent'
+  const def = getItemDef(item.item_def_id)
+  return !def || def.untradeable ? 'item_untradeable' : null
+}
+
+/** Consume the inventory gesture even if this item can't be listed. */
+export function selectPawnItem(instanceId: number | null): boolean {
+  const session = get(pawnshopSession)
+  if (session?.tab !== 'mine') return false
+  if (session.pending || watchMode) return true
+  if (instanceId !== null && session.mine.length >= session.terms.max_listings)
+    return true
+  const inventory = get(inventoryStore)
+  const reason =
+    instanceId === null
+      ? null
+      : pawnItemProblem(
+          inventory.bag.find((item) => item.instance_id === instanceId),
+          inventory
+        )
+  pawnshopSession.set({
+    ...session,
+    draftId: reason ? null : instanceId,
+    notice: reason
+      ? { text: translate(`pawnshop.refused.${reason}`), failed: true }
+      : null,
+  })
+  return true
+}
+
+export function browsePawnshop(change?: Partial<PawnQuery>) {
   const session = get(pawnshopSession)
   if (!session || watchMode) return
-  const query = { ...session.query, ...change }
-  pawnshopSession.set({ ...session, query })
+  const query = change ? { ...session.query, ...change } : session.query
+  if (change) pawnshopSession.set({ ...session, query })
+  if (session.tab !== 'browse') return
   networkManager.sendBrowsePawnshop(
     session.npcPlayerId,
     query.itemDefIds,
@@ -177,6 +237,8 @@ export function handlePawnshopState(data: {
   const kept = open?.npcPlayerId === data.npc_player_id ? open : null
   pawnshopSession.set({
     npcPlayerId: data.npc_player_id,
+    tab: kept?.tab ?? 'browse',
+    draftId: kept?.draftId ?? null,
     terms: data.terms,
     mine: data.listings,
     sales: data.sales,
@@ -184,7 +246,7 @@ export function handlePawnshopState(data: {
     lots: kept?.lots ?? [],
     total: kept?.total ?? 0,
     query: kept?.query ?? { itemDefIds: [], sort: 'newest', page: 0 },
-    pending: false,
+    pending: kept?.pending ?? false,
     notice: kept?.notice ?? null,
   })
   browsePawnshop()
@@ -208,12 +270,13 @@ export function handlePawnshopPage(data: {
   if (data.page > last) browsePawnshop({ page: last })
 }
 
-function announce(text: string, failed: boolean) {
+function announce(text: string, failed: boolean, action?: PawnAction) {
   const session = get(pawnshopSession)
   if (session) {
     pawnshopSession.set({
       ...session,
       pending: false,
+      draftId: action === 'listed' ? null : session.draftId,
       notice: { text, failed },
     })
   } else {
@@ -228,11 +291,12 @@ export function handlePawnshopDone(data: {
   const { listing } = data
   const name = itemDisplayName(listing.item_def_id, listing.enchant)
   announce(
-    translate(`pawnshop.done.${data.action}` as MessageKey, {
+    translate(`pawnshop.done.${data.action}`, {
       item: listing.quantity > 1 ? `${name} ×${listing.quantity}` : name,
       price: formatGold(listing.price),
     }),
-    false
+    false,
+    data.action
   )
 }
 
@@ -244,18 +308,12 @@ export function handlePawnshopCollected(copper: number) {
 }
 
 export function handlePawnshopRefused(reason: PawnRefusal) {
-  announce(translate(`pawnshop.refused.${reason}` as MessageKey), true)
-  if (reason === 'too_far' || reason === 'asleep') {
-    const text = get(pawnshopSession)?.notice?.text
-    closePawnshop()
-    if (text) addChatMessage({ text, sender: 'system' })
-    return
-  }
+  if (reason === 'too_far' || reason === 'asleep') closePawnshop()
+  announce(translate(`pawnshop.refused.${reason}`), true)
   if (reason === 'gone') refreshPawnshop()
   else if (reason === 'price_changed') browsePawnshop()
 }
 
-/** Asks for the account's goods again; the page follows the answer. */
 export function refreshPawnshop() {
   const session = get(pawnshopSession)
   if (session && !watchMode) openPawnshop(session.npcPlayerId)

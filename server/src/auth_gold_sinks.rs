@@ -115,6 +115,7 @@ impl AuthService {
                 "item_buyback" => GoldSink::ItemBuyback { item_def_id },
                 "impound_fee" => GoldSink::ImpoundFee { item_def_id },
                 "stall_tax" => GoldSink::StallTax,
+                "pawn_listing_fee" => GoldSink::PawnListingFee,
                 "pawn_tax" => GoldSink::PawnTax,
                 "land_tax" => GoldSink::LandTax,
                 "land_recovery" => GoldSink::LandRecovery,
@@ -132,6 +133,7 @@ impl AuthService {
             };
             let name = match &sink {
                 GoldSink::StallTax => "가판 판매 수수료".into(),
+                GoldSink::PawnListingFee => "전당포 등록 수수료".into(),
                 GoldSink::PawnTax => "전당포 판매세".into(),
                 GoldSink::LandTax => "토지세".into(),
                 GoldSink::LandRecovery => "토지 체납 복구 비용".into(),

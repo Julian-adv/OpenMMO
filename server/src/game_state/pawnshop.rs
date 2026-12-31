@@ -8,7 +8,6 @@ use crate::auth::{AuthError, AuthService, CharacterSaveData, NewPawnListing, Sto
 use crate::metrics::GoldSink;
 use crate::types::{PlayerId, ServerMessage};
 use crate::world_config::world_config;
-use onlinerpg_shared::inventory::PlayerInventory;
 use onlinerpg_shared::pawnshop::{
     PawnAction, PawnListing, PawnRefusal, PawnSort, PAWNBROKER, PAWN_FILTER_MAX, PAWN_MAX_PRICE,
 };
@@ -52,38 +51,17 @@ impl GameState {
             .await;
     }
 
-    async fn pawnshop_state(
-        &self,
-        character_id: i64,
-        npc_player_id: &PlayerId,
-        auth: &AuthService,
-    ) -> Result<ServerMessage, PawnRefusal> {
-        let db = auth.clone();
-        let account = auth_db(move || db.pawn_account(character_id))
-            .await
-            .map_err(failed)?;
-        Ok(ServerMessage::PawnshopState {
-            npc_player_id: *npc_player_id,
-            terms: world_config().pawnshop.terms(),
-            listings: account.listings,
-            sales: account.sales,
-            proceeds: account.proceeds,
-        })
-    }
-
     pub async fn open_pawnshop(
         &self,
         player_id: &PlayerId,
         npc_player_id: &PlayerId,
         auth: &AuthService,
     ) {
-        match self.at_pawnbroker(player_id, npc_player_id).await {
-            Ok(_) => {
-                self.send_pawnshop_state(player_id, npc_player_id, auth)
-                    .await
-            }
-            Err(reason) => self.refuse_pawn(player_id, reason).await,
+        if let Err(reason) = self.at_pawnbroker(player_id, npc_player_id).await {
+            return self.refuse_pawn(player_id, reason).await;
         }
+        self.send_pawnshop_state(player_id, npc_player_id, auth)
+            .await;
     }
 
     async fn send_pawnshop_state(
@@ -92,14 +70,21 @@ impl GameState {
         npc_player_id: &PlayerId,
         auth: &AuthService,
     ) {
-        let state = match self.character_id_of(player_id).await {
-            Some(character_id) => self.pawnshop_state(character_id, npc_player_id, auth).await,
-            None => Err(PawnRefusal::ServerError),
+        let db = auth.clone();
+        let character_id = player_id.character_id();
+        let message = match auth_db(move || db.pawn_account(character_id)).await {
+            Ok(account) => ServerMessage::PawnshopState {
+                npc_player_id: *npc_player_id,
+                terms: world_config().pawnshop.terms(),
+                listings: account.listings,
+                sales: account.sales,
+                proceeds: account.proceeds,
+            },
+            Err(error) => ServerMessage::PawnshopRefused {
+                reason: failed(error),
+            },
         };
-        match state {
-            Ok(message) => self.send_direct_message(player_id, message).await,
-            Err(reason) => self.refuse_pawn(player_id, reason).await,
-        }
+        self.send_direct_message(player_id, message).await;
     }
 
     pub async fn browse_pawnshop(
@@ -237,10 +222,6 @@ impl GameState {
         if self.live_session(player_id).await.is_some() {
             return Err(PawnRefusal::Trading);
         }
-        // Logging out: gold may already live on with an offline stall.
-        if !self.inventories.read().await.contains_key(player_id) {
-            return Err(PawnRefusal::ServerError);
-        }
         self.get_player_save_data(player_id)
             .await
             .ok_or(PawnRefusal::ServerError)
@@ -262,11 +243,18 @@ impl GameState {
         if quantity == 0 {
             return Err(PawnRefusal::BadQuantity);
         }
-        let _persistence = self.persistence_lock.lock().await;
-        let character = self.pawn_save_data(player_id).await?;
+        let terms = world_config().pawnshop.terms();
+        let fee = terms.listing_fee(price);
+        let persistence = self.persistence_lock.lock().await;
+        let mut character = self.pawn_save_data(player_id).await?;
         let stall_locked = self.stall_locked_instances(player_id).await;
         let tip_hat_out = self.tip_hats.read().await.contains_key(player_id);
         let (hold, rows, lot) = {
+            let mut gold = self.player_gold.write().await;
+            let balance = gold.get_mut(player_id).ok_or(PawnRefusal::ServerError)?;
+            if *balance < fee {
+                return Err(PawnRefusal::NotEnoughGold);
+            }
             let mut inventories = self.inventories.write().await;
             let inventory = inventories
                 .get_mut(player_id)
@@ -304,20 +292,29 @@ impl GameState {
             };
             let hold = hold_from_bag(&mut inventory.bag, [(instance_id, quantity)])
                 .ok_or(PawnRefusal::ItemMissing)?;
+            *balance -= fee;
+            character.gold = *balance;
             (hold, serialize_inventory(inventory), lot)
         };
         let db = auth.clone();
         let item_id = lot.item_id;
-        let saved = auth_db(move || {
-            db.list_pawn_item(&character, &rows, &lot, &world_config().pawnshop.terms())
-        })
-        .await
-        .unwrap_or_else(|error| Err(failed(error)));
+        let saved = auth_db(move || db.list_pawn_item(&character, &rows, &lot, &terms))
+            .await
+            .unwrap_or_else(|error| Err(failed(error)));
+        if saved.is_err() && fee > 0 {
+            self.adjust_gold(player_id, fee).await;
+        }
         let listing = self.finish_bag_write(player_id, hold, &[], saved).await?;
         self.mark_dirty(player_id).await;
+        drop(persistence);
+        if fee > 0 {
+            self.send_gold_update(player_id).await;
+            self.record_gold_sink(GoldSink::PawnListingFee, 1, fee)
+                .await;
+        }
         tracing::info!(target: "item_audit", action = "pawn_list", listing = listing.id,
             character_id, item_def_id = listing.item_def_id, quantity, enchant = listing.enchant,
-            ?item_id, price, "pawnshop");
+            ?item_id, price, fee, "pawnshop");
         Ok(listing)
     }
 
@@ -352,17 +349,14 @@ impl GameState {
         let mut character = self.pawn_save_data(player_id).await?;
         let max_weight = self.max_carry_weight(player_id).await;
         let armor_mult = self.armor_weight_mult(player_id).await;
-        let insert = BagInsert {
+        let mut insert = BagInsert {
             quantity: listing.quantity,
             kept_id: item_id,
             ..BagInsert::one(stackable, &listing.item_def_id, listing.enchant, 0)
         }
         .with_cape_skin(listing.cape_color.clone(), listing.cape_texture.clone());
-        let first_id = self.reserve_instance_ids(insert.ids_reserved()).await;
-        let inserts = [BagInsert {
-            first_instance_id: first_id,
-            ..insert
-        }];
+        insert.first_instance_id = self.reserve_instance_ids(insert.ids_reserved()).await;
+        let inserts = std::slice::from_ref(&insert);
         let rows = {
             let mut gold = self.player_gold.write().await;
             let balance = gold.get_mut(player_id).ok_or(PawnRefusal::ServerError)?;
@@ -374,13 +368,13 @@ impl GameState {
             let added = self.item_defs.weight_with(&listing.item_def_id, armor_mult)
                 * listing.quantity as f32;
             if self.calc_total_weight(inventory, armor_mult) + added > max_weight
-                || !stack_has_room(inventory, &listing)
+                || insert.overflows_stack(&inventory.bag)
             {
                 return Err(PawnRefusal::TooHeavy);
             }
             *balance -= cost;
             character.gold = *balance;
-            rows_with_inserts(inventory, &inserts)
+            rows_with_inserts(inventory, inserts)
         };
         let db = auth.clone();
         let saved = auth_db(move || match price {
@@ -395,7 +389,7 @@ impl GameState {
             self.adjust_gold(player_id, cost).await;
         }
         let sellers = self
-            .finish_bag_write(player_id, BagHold::default(), &inserts, saved)
+            .finish_bag_write(player_id, BagHold::default(), inserts, saved)
             .await?;
         self.mark_dirty(player_id).await;
         drop(persistence);
@@ -431,21 +425,22 @@ impl GameState {
         auth: &AuthService,
     ) -> Result<i64, PawnRefusal> {
         let character_id = self.at_pawnbroker(player_id, npc_player_id).await?;
-        let db = auth.clone();
-        let standing = auth_db(move || db.pawn_standing(character_id))
-            .await
-            .map_err(failed)?;
-        if standing.sold == 0 {
-            return Err(PawnRefusal::NothingToCollect);
-        }
-        let _persistence = self.persistence_lock.lock().await;
+        let persistence = self.persistence_lock.lock().await;
         let character = self.pawn_save_data(player_id).await?;
         let db = auth.clone();
-        let copper = auth_db(move || db.collect_pawn_proceeds(character))
+        let rows = self
+            .inventories
+            .read()
+            .await
+            .get(player_id)
+            .map(serialize_inventory)
+            .ok_or(PawnRefusal::ServerError)?;
+        let copper = auth_db(move || db.collect_pawn_proceeds(character, &rows))
             .await
             .map_err(failed)??;
         self.adjust_gold(player_id, copper).await;
         self.mark_dirty(player_id).await;
+        drop(persistence);
         self.send_gold_update(player_id).await;
         tracing::info!(target: "item_audit", action = "pawn_collect", character_id, copper,
             "pawnshop");
@@ -472,13 +467,4 @@ impl GameState {
             }
         }
     }
-}
-
-/// Whether merging the lot into a stack in the bag keeps every unit.
-fn stack_has_room(inventory: &PlayerInventory, listing: &PawnListing) -> bool {
-    inventory
-        .bag
-        .iter()
-        .filter(|item| item.item_def_id == listing.item_def_id)
-        .all(|item| item.quantity.checked_add(listing.quantity).is_some())
 }

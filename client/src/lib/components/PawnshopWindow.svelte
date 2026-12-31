@@ -8,8 +8,9 @@
     buyPawnItem,
     closePawnshop,
     collectPawnProceeds,
-    listPawnItem,
-    pawnTax,
+    pawnItemProblem,
+    selectPawnItem,
+    setPawnshopTab,
     pawnTimeLeft,
     pawnshopSession,
     withdrawPawnItem,
@@ -27,59 +28,61 @@
   import { draggablePanel } from '../actions/draggablePanel'
   import { itemTooltip } from '../actions/itemTooltip'
   import { closeOnLeaveNpc } from '../utils/closeOnLeave'
-  import { parseGold } from '../utils/currency'
-  import { sortBag } from './inventorySort'
+  import { dragMeta } from '../stores/dragStore'
+  import { raisePanel } from '../stores/panelLayout'
+  import PawnshopListingForm from './PawnshopListingForm.svelte'
   import GoldAmount from './GoldAmount.svelte'
-  import type { ItemInstance } from '../network/networkTypes'
 
-  type Tab = 'browse' | 'sell' | 'mine'
   const SORTS: PawnSort[] = ['newest', 'price_asc', 'price_desc']
   const catalogue = getTradeableItemDefs()
 
   const session = $derived($pawnshopSession)
   const npcId = $derived(session?.npcPlayerId)
-  let tab = $state<Tab>('browse')
+  const mine = $derived(session?.tab === 'mine')
   let search = $state('')
-  let chosen = $state<PawnListing | null>(null)
-  let draft = $state<{ item: ItemInstance; quantity: number } | null>(null)
-  let priceText = $state('')
+  let chosenId = $state<number | null>(null)
+  let minePanel = $state<HTMLDivElement>()
+  const draftId = $derived(session?.draftId)
+  const draft = $derived(
+    draftId == null
+      ? undefined
+      : $inventoryStore.bag.find((i) => i.instance_id === draftId)
+  )
+  const full = $derived(
+    !!session && session.mine.length >= session.terms.max_listings
+  )
+  const dragging = $derived(
+    mine &&
+      !full &&
+      !session?.pending &&
+      $dragMeta &&
+      !('skill' in $dragMeta) &&
+      $dragMeta.source.type === 'bag' &&
+      !$dragMeta.groupItems
+  )
 
   $effect(() => mountOverlay('pawnshop', closePawnshop))
   $effect(() => closeOnLeaveNpc(npcId, closePawnshop))
 
-  // A lot that sold or a bag item that left closes its form.
   $effect(() => {
-    if (chosen && !session?.lots.some((lot) => lot.id === chosen?.id))
-      chosen = null
+    if (chosenId !== null && !session?.lots.some((lot) => lot.id === chosenId))
+      chosenId = null
   })
   $effect(() => {
-    if (draft && !bag.some((i) => i.instance_id === draft?.item.instance_id))
-      draft = null
+    if (draftId == null || !minePanel) return
+    minePanel.scrollTop = 0
+    raisePanel('pawnshop')
   })
 
-  const bag = $derived(
-    sortBag($inventoryStore.bag).filter(
-      (item) =>
-        !item.locked && !item.lent && !getItemDef(item.item_def_id)?.untradeable
+  $effect(() => {
+    if (
+      draftId != null &&
+      !session?.pending &&
+      (full || pawnItemProblem(draft, $inventoryStore))
     )
-  )
-  const slotsLeft = $derived(
-    session ? session.terms.max_listings - session.mine.length : 0
-  )
-  const price = $derived(parseGold(priceText))
-  const tax = $derived(
-    session && price !== null ? pawnTax(price, session.terms.tax_percent) : 0
-  )
-  const draftValid = $derived(
-    !!session &&
-      !!draft &&
-      Number.isSafeInteger(draft.quantity) &&
-      draft.quantity > 0 &&
-      draft.quantity <= draft.item.quantity &&
-      price !== null &&
-      price > 0 &&
-      price <= session.terms.max_price
-  )
+      selectPawnItem(null)
+  })
+
   const pages = $derived(
     session ? Math.max(1, Math.ceil(session.total / PAWN_PAGE_SIZE)) : 1
   )
@@ -112,12 +115,6 @@
       })
     }, 300)
   }
-
-  function submit() {
-    if (!draft || !draftValid || price === null) return
-    listPawnItem(draft.item.instance_id, draft.quantity, price)
-    draft = null
-  }
 </script>
 
 {#snippet lotRow(lot: PawnListing, onclick?: () => void, selected = false)}
@@ -146,7 +143,9 @@
         <span class="price"><GoldAmount copper={lot.price} /></span>
       </span>
       <span class="lot-line muted">
-        <span class="seller">{lot.seller_name}</span>
+        {#if !mine}
+          <span class="seller">{lot.seller_name}</span>
+        {/if}
         <span class:warn={lot.secs_left <= 0}
           >{pawnTimeLeft(lot.secs_left)}</span
         >
@@ -158,6 +157,9 @@
 {#if session}
   <div
     class="trade-window pawnshop"
+    class:mine
+    class:dragging
+    data-panel="pawnshop"
     role="dialog"
     aria-label={$t('pawnshop.title')}
     use:draggablePanel={'pawnshop'}
@@ -172,13 +174,10 @@
     </header>
 
     <nav class="tabs" aria-label={$t('pawnshop.title')}>
-      <button class:active={tab === 'browse'} onclick={() => (tab = 'browse')}
+      <button class:active={!mine} onclick={() => setPawnshopTab('browse')}
         >{$t('pawnshop.browse')}</button
       >
-      <button class:active={tab === 'sell'} onclick={() => (tab = 'sell')}
-        >{$t('pawnshop.sell')}</button
-      >
-      <button class:active={tab === 'mine'} onclick={() => (tab = 'mine')}
+      <button class:active={mine} onclick={() => setPawnshopTab('mine')}
         >{$t('pawnshop.mine', {
           used: session.mine.length,
           max: session.terms.max_listings,
@@ -192,7 +191,7 @@
       </p>
     {/if}
 
-    {#if tab === 'browse'}
+    {#if !mine}
       <div class="filters">
         <input
           class="text-field"
@@ -221,10 +220,10 @@
         {#each session.lots as lot (lot.id)}
           {@render lotRow(
             lot,
-            () => (chosen = chosen?.id === lot.id ? null : lot),
-            chosen?.id === lot.id
+            () => (chosenId = chosenId === lot.id ? null : lot.id),
+            chosenId === lot.id
           )}
-          {#if chosen?.id === lot.id}
+          {#if chosenId === lot.id}
             <div class="lot-action">
               {#if lot.own}
                 <span class="muted">{$t('pawnshop.refused.own_listing')}</span>
@@ -262,138 +261,73 @@
           >›</button
         >
       </div>
-    {:else if tab === 'sell'}
-      <p class="terms">
-        {$t('pawnshop.terms', {
-          days: session.terms.listing_days,
-          tax: session.terms.tax_percent,
-        })}
-      </p>
-      <div class="item-list">
-        {#each bag as item (item.instance_id)}
-          {@const def = getItemDef(item.item_def_id)}
-          <button
-            class="item-row"
-            class:selected={draft?.item.instance_id === item.instance_id}
-            onclick={() => {
-              draft = { item, quantity: item.quantity }
-              priceText = ''
-            }}
-            use:itemTooltip={def ? { def, item, side: 'right' } : null}
-          >
-            {#if def}
-              <img
-                class="item-icon"
-                src="/items/{def.icon}"
-                alt=""
-                draggable="false"
-              />
-            {/if}
-            <span class="item-name"
-              >{itemDisplayName(item.item_def_id, item.enchant, $locale)}</span
-            >
-            <span class="muted">×{item.quantity}</span>
-          </button>
-        {:else}
-          <div class="empty-note">{$t('pawnshop.emptyBag')}</div>
-        {/each}
-      </div>
-      {#if draft}
-        <div class="draft">
-          <span class="draft-name"
-            >{itemDisplayName(
-              draft.item.item_def_id,
-              draft.item.enchant,
-              $locale
-            )}</span
-          >
-          {#if draft.item.quantity > 1}
-            <label>
-              <span class="muted">{$t('pawnshop.quantity')}</span>
-              <input
-                class="text-field qty"
-                type="number"
-                min="1"
-                max={draft.item.quantity}
-                bind:value={draft.quantity}
-              />
-            </label>
-          {/if}
-          <label class="price-field">
-            <span class="muted">{$t('pawnshop.price')}</span>
-            <input
-              class="text-field"
-              placeholder="1g 20s, 350"
-              bind:value={priceText}
-              onkeydown={(e) => e.key === 'Enter' && submit()}
+    {:else}
+      <div class="mine-panel" bind:this={minePanel}>
+        {#if full}
+          <p class="notice failed">{$t('pawnshop.refused.listings_full')}</p>
+        {:else if draft}
+          {#key draft.instance_id}
+            <PawnshopListingForm
+              item={draft}
+              terms={session.terms}
+              pending={session.pending}
             />
-          </label>
-          <div class="lot-line receipt">
-            <span class="muted"
-              >{$t('pawnshop.tax', { percent: session.terms.tax_percent })}
-              <GoldAmount copper={tax} /></span
-            >
-            <span
-              >{$t('pawnshop.receive')}
-              <GoldAmount copper={(price ?? 0) - tax} /></span
-            >
-          </div>
-          {#if slotsLeft <= 0}
-            <p class="notice failed">{$t('pawnshop.refused.listings_full')}</p>
-          {/if}
+          {/key}
+        {:else}
+          <button class="drop-zone" onclick={() => setPawnshopTab('mine')}>
+            <strong>＋ {$t('pawnshop.sell')}</strong>
+            <span>{$t('pawnshop.dropHint')}</span>
+          </button>
+        {/if}
+        <p class="terms">
+          {$t('pawnshop.terms', { days: session.terms.listing_days })}
+        </p>
+        <div class="proceeds">
+          <span
+            >{$t('pawnshop.proceeds')}
+            <GoldAmount copper={session.proceeds} /></span
+          >
           <button
             class="confirm-btn"
-            disabled={!draftValid || slotsLeft <= 0 || session.pending}
-            onclick={submit}>{$t('pawnshop.list')}</button
+            disabled={session.sales.length === 0 || session.pending}
+            onclick={collectPawnProceeds}>{$t('pawnshop.collect')}</button
           >
         </div>
-      {/if}
-    {:else}
-      <div class="proceeds">
-        <span
-          >{$t('pawnshop.proceeds')}
-          <GoldAmount copper={session.proceeds} /></span
-        >
-        <button
-          class="confirm-btn"
-          disabled={session.sales.length === 0 || session.pending}
-          onclick={collectPawnProceeds}>{$t('pawnshop.collect')}</button
-        >
-      </div>
-      <div class="item-list">
-        {#each session.sales as sale, index (index)}
-          <div class="lot-line sale">
-            <span class="lot-name"
-              >{itemDisplayName(
-                sale.item_def_id,
-                sale.enchant,
-                $locale
-              )}{sale.quantity > 1 ? ` ×${sale.quantity}` : ''}</span
-            >
-            <span class="muted">{$t('pawnshop.sold')}</span>
-            <GoldAmount copper={sale.price - sale.tax} />
-          </div>
-        {/each}
-        {#each session.mine as lot (lot.id)}
-          {@render lotRow(lot)}
-          <div class="lot-action">
-            <span class="muted">
-              {#if lot.secs_left > 0}
-                {$t('pawnshop.receive')}
-                <GoldAmount copper={lot.price - lot.tax} />
-              {/if}
-            </span>
-            <button
-              class="confirm-btn"
-              disabled={session.pending}
-              onclick={() => withdrawPawnItem(lot.id)}
-              >{$t('pawnshop.withdraw')}</button
-            >
-          </div>
-        {/each}
-        {#if session.mine.length === 0 && session.sales.length === 0}
-          <div class="empty-note">{$t('pawnshop.emptyMine')}</div>
-        {/if}
+        <div class="item-list">
+          {#each session.sales as sale, index (index)}
+            <div class="lot-line sale">
+              <span class="lot-name"
+                >{itemDisplayName(
+                  sale.item_def_id,
+                  sale.enchant,
+                  $locale
+                )}{sale.quantity > 1 ? ` ×${sale.quantity}` : ''}</span
+              >
+              <span class="muted">{$t('pawnshop.sold')}</span>
+              <GoldAmount copper={sale.price - sale.tax} />
+            </div>
+          {/each}
+          {#each session.mine as lot (lot.id)}
+            {@render lotRow(lot)}
+            <div class="lot-action">
+              <span class="muted">
+                {#if lot.secs_left > 0}
+                  {$t('pawnshop.receive')}
+                  <GoldAmount copper={lot.price - lot.tax} />
+                {/if}
+              </span>
+              <button
+                class="confirm-btn"
+                disabled={session.pending}
+                onclick={() => withdrawPawnItem(lot.id)}
+                >{$t('pawnshop.withdraw')}</button
+              >
+            </div>
+          {/each}
+          {#if session.mine.length === 0 && session.sales.length === 0}
+            <div class="empty-note">{$t('pawnshop.emptyMine')}</div>
+          {/if}
+        </div>
       </div>
     {/if}
 
@@ -449,7 +383,7 @@
     margin-bottom: 8px;
   }
 
-  .text-field {
+  .pawnshop :global(.text-field) {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
@@ -461,7 +395,7 @@
     font: inherit;
   }
 
-  .text-field:focus-visible {
+  .pawnshop :global(.text-field:focus-visible) {
     border-color: #f0c040;
     outline: none;
   }
@@ -553,35 +487,71 @@
     color: #9fb2c3;
   }
 
-  .draft {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.15);
+  .mine-panel {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
 
-  .draft label {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    white-space: nowrap;
+  .mine-panel .item-list {
+    max-height: none;
+    overflow: visible;
   }
 
-  .draft-name,
-  .receipt,
-  .draft .notice {
-    flex: 1 1 100%;
+  .drop-zone {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    padding: 10px;
+    border: 1px dashed #657889;
+    border-radius: 5px;
+    background: rgba(122, 158, 180, 0.06);
+    color: #b6c6d4;
+    font: inherit;
+    cursor: pointer;
   }
 
-  .price-field {
-    flex: 1;
+  .drop-zone strong {
+    color: #f0c040;
   }
 
-  .qty {
-    width: 70px;
+  .dragging .drop-zone,
+  .drop-zone:hover {
+    border-color: #f0c040;
+    background: rgba(240, 192, 64, 0.12);
+  }
+
+  .pawnshop.dragging {
+    border-color: #f0c040;
+  }
+
+  .mine-panel .terms {
+    margin: 8px 0;
+  }
+
+  @media (min-width: 800px) {
+    .pawnshop.mine {
+      left: min(50%, calc(100vw - 590px));
+    }
+  }
+
+  @media (min-width: 641px) and (max-width: 799px) {
+    .pawnshop.mine {
+      left: 12px;
+      width: min(380px, calc(100vw - 330px));
+      transform: translateY(-50%);
+    }
+  }
+
+  @media (max-width: 640px) {
+    .pawnshop.mine {
+      top: 10px;
+      transform: translateX(-50%);
+      max-height: max(
+        190px,
+        calc(100dvh - 342px - env(safe-area-inset-bottom))
+      );
+    }
   }
 
   .pager {

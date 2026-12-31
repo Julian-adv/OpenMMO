@@ -287,7 +287,7 @@ const PREVIEWS: Record<string, () => void> = {
       quantity: 1,
       enchant: 4,
       price: 15_000,
-      tax: 1_500,
+      tax: 675,
       seller_name: 'Merchant',
       secs_left: 500_000,
       own: true,
@@ -297,7 +297,8 @@ const PREVIEWS: Record<string, () => void> = {
       terms: {
         max_listings: 15,
         listing_days: 7,
-        tax_percent: 10,
+        tax_percent: 5,
+        listing_fee_bps: 50,
         max_price: 10_000_000_000,
       },
       listings: [
@@ -309,7 +310,7 @@ const PREVIEWS: Record<string, () => void> = {
           quantity: 5,
           enchant: 0,
           price: 2_500,
-          tax: 250,
+          tax: 113,
           secs_left: 0,
         },
       ],
@@ -319,10 +320,10 @@ const PREVIEWS: Record<string, () => void> = {
           quantity: 10,
           enchant: 0,
           price: 1_200,
-          tax: 120,
+          tax: 54,
         },
       ],
-      proceeds: 1_080,
+      proceeds: 1_146,
     })
     handlePawnshopPage({
       listings: [
@@ -334,6 +335,7 @@ const PREVIEWS: Record<string, () => void> = {
           quantity: 20,
           enchant: 0,
           price: 9_000,
+          tax: 405,
           seller_name: 'Trader',
           secs_left: 5_000,
           own: false,

@@ -59,6 +59,7 @@
   import { splitItemLines } from './inventoryGroups'
   import QuantityPopup from './QuantityPopup.svelte'
   import { playerTrade, reservedQuantity } from '../stores/playerTradeStore'
+  import { pawnshopSession, selectPawnItem } from '../stores/pawnshopStore'
   import { SvelteSet } from 'svelte/reactivity'
   import { draggablePanel } from '../actions/draggablePanel'
   import { watchMode } from '../stores/watchStore'
@@ -205,6 +206,7 @@
 
   function onDblClick(slot: ItemInstance | null) {
     if (watchMode || !slot || selectMode) return
+    if (selectPawnItem(slot.instance_id)) return
     const def = getItemDef(slot.item_def_id)
     if (def?.equipSlot) {
       networkManager.sendEquipItem(slot.instance_id)
@@ -285,6 +287,15 @@
         icon: def?.icon ?? FALLBACK_ICON,
       },
       (x, y) => {
+        if ($pawnshopSession?.tab === 'mine') {
+          const panel = document
+            .elementsFromPoint(x, y)
+            .find((el) => el.matches('[role="dialog"]'))
+          if (panel?.matches('[data-panel="pawnshop"]')) {
+            selectPawnItem(slot.instance_id)
+            return
+          }
+        }
         for (const slotEl of document.querySelectorAll<HTMLElement>(
           '[data-equip-slot]'
         )) {
@@ -382,6 +393,7 @@
 {#if visible}
   <div
     class="inventory-panel"
+    class:pawning={$pawnshopSession?.tab === 'mine'}
     class:drop-target={$dragMeta?.source.type === 'equipped' ||
       $dragMeta?.source.type === 'storage' ||
       $dragMeta?.source.type === 'bundle' ||
@@ -772,6 +784,22 @@
 
     .bag-grid {
       -webkit-overflow-scrolling: touch;
+    }
+  }
+
+  @media (min-width: 601px) and (max-width: 799px) {
+    .inventory-panel.pawning {
+      --inventory-slot-size: 48px;
+      --inventory-slot-gap: 5px;
+      --inventory-visible-rows: 3;
+    }
+  }
+
+  @media (min-width: 601px) and (max-width: 640px) {
+    .inventory-panel.pawning {
+      top: auto;
+      bottom: calc(72px + env(safe-area-inset-bottom));
+      transform: none;
     }
   }
 

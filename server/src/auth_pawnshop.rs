@@ -3,10 +3,11 @@
 
 use super::{unix_now, AuthError, AuthService, CharacterSaveData, ItemRow};
 use onlinerpg_shared::pawnshop::{
-    pawn_tax, PawnListing, PawnRefusal, PawnSale, PawnSort, PawnTerms, PAWN_PAGE_SIZE,
-    PAWN_SALES_SHOWN,
+    PawnListing, PawnRefusal, PawnSale, PawnSort, PawnTerms, PAWN_PAGE_SIZE, PAWN_SALES_SHOWN,
 };
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, TransactionBehavior};
+use rusqlite::{
+    params, Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior,
+};
 
 const DAY_SECS: i64 = 24 * 60 * 60;
 const COLUMNS: &str = "id, item_def_id, quantity, enchant, cape_color, cape_texture, price, tax,
@@ -76,24 +77,12 @@ fn account_of(conn: &Connection, character_id: i64) -> Result<String, AuthError>
         .ok_or(AuthError::CharacterNotFound)
 }
 
-fn standing(conn: &Connection, account: &str) -> Result<PawnStanding, rusqlite::Error> {
-    let (sold, proceeds) = conn
-        .prepare_cached(
-            "SELECT COUNT(*), COALESCE(SUM(price - tax), 0) FROM pawn_listings
-             WHERE account_name = ?1 AND state = 'sold' AND collected_at IS NULL",
-        )?
-        .query_row([account], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    let expired = conn
-        .prepare_cached(
-            "SELECT COUNT(*) FROM pawn_listings
-             WHERE account_name = ?1 AND state = 'listed' AND expires_at <= ?2",
-        )?
-        .query_row(params![account, unix_now()], |row| row.get(0))?;
-    Ok(PawnStanding {
-        sold,
-        proceeds,
-        expired,
-    })
+fn unpaid_sales(conn: &Connection, account: &str) -> rusqlite::Result<(u32, i64)> {
+    conn.prepare_cached(
+        "SELECT COUNT(*), COALESCE(SUM(price - tax), 0) FROM pawn_listings
+         WHERE account_name = ?1 AND state = 'sold' AND collected_at IS NULL",
+    )?
+    .query_row([account], |row| Ok((row.get(0)?, row.get(1)?)))
 }
 
 impl AuthService {
@@ -133,13 +122,31 @@ impl AuthService {
             CREATE INDEX IF NOT EXISTS idx_pawn_unpaid
                 ON pawn_listings(account_name)
                 WHERE state = 'sold' AND collected_at IS NULL;",
-        )
+        )?;
+        if !Self::table_columns(conn, "pawn_listings")?.contains("listing_fee") {
+            conn.execute_batch(
+                "ALTER TABLE pawn_listings ADD COLUMN listing_fee INTEGER NOT NULL DEFAULT 0
+                 CHECK (listing_fee BETWEEN 0 AND price - tax)",
+            )?;
+        }
+        Ok(())
     }
 
     pub fn pawn_standing(&self, character_id: i64) -> Result<PawnStanding, AuthError> {
         let conn = self.open_connection()?;
         let account = account_of(&conn, character_id)?;
-        Ok(standing(&conn, &account)?)
+        let (sold, proceeds) = unpaid_sales(&conn, &account)?;
+        let expired = conn
+            .prepare_cached(
+                "SELECT COUNT(*) FROM pawn_listings
+                 WHERE account_name = ?1 AND state = 'listed' AND expires_at <= ?2",
+            )?
+            .query_row(params![account, unix_now()], |row| row.get(0))?;
+        Ok(PawnStanding {
+            sold,
+            proceeds,
+            expired,
+        })
     }
 
     pub fn pawn_account(&self, character_id: i64) -> Result<PawnAccount, AuthError> {
@@ -172,7 +179,7 @@ impl AuthService {
                 })
             })?
             .collect::<Result<_, _>>()?;
-        let proceeds = standing(&tx, &account)?.proceeds;
+        let (_, proceeds) = unpaid_sales(&tx, &account)?;
         Ok(PawnAccount {
             listings,
             sales,
@@ -192,28 +199,31 @@ impl AuthService {
         let tx = conn.unchecked_transaction()?;
         let account = account_of(&tx, character_id)?;
         let now = unix_now();
-        let mut filter = format!("state = 'listed' AND expires_at > {now}");
+        let mut filter = String::from("state = 'listed' AND expires_at > ?");
+        let mut args: Vec<&dyn ToSql> = vec![&now];
         if !item_def_ids.is_empty() {
             let marks = vec!["?"; item_def_ids.len()].join(",");
             filter.push_str(&format!(" AND item_def_id IN ({marks})"));
+            args.extend(item_def_ids.iter().map(|id| id as &dyn ToSql));
         }
-        let total = tx.query_row(
-            &format!("SELECT COUNT(*) FROM pawn_listings WHERE {filter}"),
-            params_from_iter(item_def_ids),
-            |row| row.get(0),
-        )?;
+        let total = tx
+            .prepare_cached(&format!(
+                "SELECT COUNT(*) FROM pawn_listings WHERE {filter}"
+            ))?
+            .query_row(args.as_slice(), |row| row.get(0))?;
         let order = match sort {
             PawnSort::Newest => "id DESC",
             PawnSort::PriceAsc => "price, id",
             PawnSort::PriceDesc => "price DESC, id DESC",
         };
         let offset = u64::from(page) * u64::from(PAWN_PAGE_SIZE);
+        args.push(&offset);
         let listings = tx
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM pawn_listings WHERE {filter}
-                 ORDER BY {order} LIMIT {PAWN_PAGE_SIZE} OFFSET {offset}"
+                 ORDER BY {order} LIMIT {PAWN_PAGE_SIZE} OFFSET ?"
             ))?
-            .query_map(params_from_iter(item_def_ids), |row| {
+            .query_map(args.as_slice(), |row| {
                 Ok(stored_listing(row, &account, now)?.listing)
             })?
             .collect::<Result<_, _>>()?;
@@ -238,7 +248,16 @@ impl AuthService {
         Ok(stored)
     }
 
-    /// Store `lot`, with `inventory` being the seller's items without it.
+    fn commit_pawn_change(
+        tx: Transaction<'_>,
+        character: &CharacterSaveData,
+        inventory: &[ItemRow],
+    ) -> rusqlite::Result<()> {
+        Self::write_character_states(&tx, std::slice::from_ref(character))?;
+        Self::replace_inventories(&tx, [(character.character_id, inventory)])?;
+        tx.commit()
+    }
+
     pub fn list_pawn_item(
         &self,
         character: &CharacterSaveData,
@@ -261,9 +280,9 @@ impl AuthService {
         tx.execute(
             "INSERT INTO pawn_listings
                 (account_name, seller_id, seller_name, item_def_id, quantity, enchant,
-                 cape_color, cape_texture, item_id, price, tax, listed_at, expires_at)
+                 cape_color, cape_texture, item_id, price, tax, listing_fee, listed_at, expires_at)
              VALUES (?1, ?2, (SELECT character_name FROM characters WHERE id = ?2),
-                 ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 account,
                 character.character_id,
@@ -274,7 +293,8 @@ impl AuthService {
                 lot.cape_texture,
                 lot.item_id.map(|id| id as i64),
                 lot.price,
-                pawn_tax(lot.price, terms.tax_percent),
+                terms.sale_tax(lot.price),
+                terms.listing_fee(lot.price),
                 now,
                 now + i64::from(terms.listing_days) * DAY_SECS,
             ],
@@ -284,14 +304,11 @@ impl AuthService {
             [tx.last_insert_rowid()],
             |row| stored_listing(row, &account, now),
         )?;
-        Self::write_character_states(&tx, std::slice::from_ref(character))?;
-        Self::replace_inventories(&tx, [(character.character_id, inventory)])?;
-        // A former holder's row stays until their next save; without this a
-        // crash before it would leave the item both there and here.
+        // A former holder may still have an unsaved copy.
         if let Some(item_id) = lot.item_id {
             tx.execute("DELETE FROM items WHERE item_id = ?1", [item_id as i64])?;
         }
-        tx.commit()?;
+        Self::commit_pawn_change(tx, character, inventory)?;
         Ok(Ok(listed.listing))
     }
 
@@ -323,8 +340,6 @@ impl AuthService {
         if sold == 0 {
             return Ok(Err(PawnRefusal::Gone));
         }
-        Self::write_character_states(&tx, std::slice::from_ref(character))?;
-        Self::replace_inventories(&tx, [(character.character_id, inventory)])?;
         let sellers = tx
             .prepare_cached(
                 "SELECT id FROM characters
@@ -332,7 +347,7 @@ impl AuthService {
             )?
             .query_map([listing_id], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
-        tx.commit()?;
+        Self::commit_pawn_change(tx, character, inventory)?;
         Ok(Ok(sellers))
     }
 
@@ -354,19 +369,19 @@ impl AuthService {
         if taken == 0 {
             return Ok(Err(PawnRefusal::Gone));
         }
-        Self::write_character_states(&tx, std::slice::from_ref(character))?;
-        Self::replace_inventories(&tx, [(character.character_id, inventory)])?;
-        tx.commit()?;
+        Self::commit_pawn_change(tx, character, inventory)?;
         Ok(Ok(()))
     }
 
-    /// Pay every uncollected sale of the account to `character`, whose `gold`
-    /// is the balance before the payment.
-    pub fn collect_pawn_proceeds(&self, mut character: CharacterSaveData) -> PawnResult<i64> {
+    pub fn collect_pawn_proceeds(
+        &self,
+        mut character: CharacterSaveData,
+        inventory: &[ItemRow],
+    ) -> PawnResult<i64> {
         let mut conn = self.open_connection()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let account = account_of(&tx, character.character_id)?;
-        let PawnStanding { sold, proceeds, .. } = standing(&tx, &account)?;
+        let (sold, proceeds) = unpaid_sales(&tx, &account)?;
         if sold == 0 {
             return Ok(Err(PawnRefusal::NothingToCollect));
         }
@@ -379,8 +394,7 @@ impl AuthService {
              WHERE account_name = ?1 AND state = 'sold' AND collected_at IS NULL",
             params![account, unix_now(), character.character_id],
         )?;
-        Self::write_character_states(&tx, &[character])?;
-        tx.commit()?;
+        Self::commit_pawn_change(tx, &character, inventory)?;
         Ok(Ok(proceeds))
     }
 
@@ -410,4 +424,25 @@ impl AuthService {
             })
             .unwrap();
     }
+}
+
+#[test]
+fn pawnshop_migration_preserves_existing_sale_terms() {
+    let conn = Connection::open_in_memory().unwrap();
+    AuthService::ensure_pawnshop_schema(&conn).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE pawn_listings DROP COLUMN listing_fee;
+         INSERT INTO pawn_listings (account_name, seller_id, seller_name, item_def_id,
+             quantity, enchant, price, tax, listed_at, expires_at)
+         VALUES ('seller', 1, 'Seller', 'apple', 1, 0, 1000, 100, 0, 1);",
+    )
+    .unwrap();
+    AuthService::ensure_pawnshop_schema(&conn).unwrap();
+    AuthService::ensure_pawnshop_schema(&conn).unwrap();
+    let terms: (i64, i64) = conn
+        .query_row("SELECT listing_fee, tax FROM pawn_listings", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(terms, (0, 100));
 }

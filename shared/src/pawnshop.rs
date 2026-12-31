@@ -21,9 +21,20 @@ pub struct PawnTerms {
     pub listing_days: u32,
     pub tax_percent: u32,
     pub max_price: i64,
+    pub listing_fee_bps: u32,
 }
 
-/// Tax on a sale, rounded down; the seller keeps the rest.
+impl PawnTerms {
+    pub fn listing_fee(&self, price: i64) -> i64 {
+        (i128::from(price) * i128::from(self.listing_fee_bps) / 10_000) as i64
+    }
+
+    pub fn sale_tax(&self, price: i64) -> i64 {
+        pawn_tax(price, self.tax_percent) - self.listing_fee(price)
+    }
+}
+
+/// Total tax, including the prepaid fee, rounded down to copper.
 pub fn pawn_tax(price: i64, tax_percent: u32) -> i64 {
     let percent = i64::from(tax_percent);
     price / 100 * percent + price % 100 * percent / 100
@@ -106,6 +117,28 @@ pub enum PawnRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sale_deducts_only_the_unpaid_part_of_the_tax() {
+        let terms = PawnTerms {
+            max_listings: 15,
+            listing_days: 7,
+            tax_percent: 5,
+            max_price: PAWN_MAX_PRICE,
+            listing_fee_bps: 50,
+        };
+        for (price, fee, tax) in [
+            (19, 0, 0),
+            (199, 0, 9),
+            (200, 1, 9),
+            (12_345, 61, 556),
+            (PAWN_MAX_PRICE, 50_000_000, 450_000_000),
+        ] {
+            assert_eq!(terms.listing_fee(price), fee);
+            assert_eq!(terms.sale_tax(price), tax);
+            assert_eq!(fee + tax, price / 20);
+        }
+    }
 
     #[test]
     fn tax_rounds_down_and_never_overflows() {

@@ -25,7 +25,8 @@
   "pawnshop": {
     "maxListings": 15,
     "listingDays": 7,
-    "taxPercent": 10
+    "taxPercent": 5,
+    "listingFeeBps": 50
   },
   "ambientSpawns": [
     { "monsterType": "scp939" },

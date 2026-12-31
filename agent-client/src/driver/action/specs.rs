@@ -582,12 +582,12 @@ pub(super) const ACTION_SPECS: &[ActionSpec] = &[
             "collect_pawn_proceeds",
         ],
         aliases: &["open_pawnshop", "browse_pawnshop", "pawn_item"],
-        doc: r#"- At the Pawnshop (Edda, 24h), goods sell while their owner is offline. See
+        doc: r#"- At the Pawnshop (while Edda is awake), goods sell while their owner is offline. See
   your account's goods and proceeds, the terms, and what is for sale (all
   fields optional; sort is newest, price_asc or price_desc):
   {"type": "pawnshop", "item": "iron_sword", "sort": "price_asc", "page": 1}
-  Put bag items up for sale. price is copper for the whole lot, and the seller
-  pays the tax when it sells:
+  List bag items at a price in copper for the whole lot. Each listing costs
+  a nonrefundable fee. It counts toward the total tax if the lot sells:
   {"type": "list_pawn_item", "instance_id": 12, "quantity": 1, "price": 15000}
   Buy a lot at the price shown:
   {"type": "buy_pawn_item", "listing_id": 7, "price": 15000}

@@ -490,14 +490,14 @@ async fn login_load_keeps_instance_ids_distinct_across_row_shapes() {
 async fn item_ids_count_on_from_the_last_one_after_a_restart() {
     let (auth, _db) = super::make_test_auth_with_path("item_ids_restart");
     let game = make_test_game_state("item_ids_restart");
-    game.load_item_ids(&auth).await.unwrap();
+    game.init_item_store(&auth).await.unwrap();
     let first = game.next_instance_id().await;
     assert_eq!(first, 1, "a fresh world starts at 1");
     game.reserve_instance_ids(41).await;
     game.flush_dirty_saves(&auth).await;
 
     let restarted = make_test_game_state("item_ids_restarted");
-    restarted.load_item_ids(&auth).await.unwrap();
+    restarted.init_item_store(&auth).await.unwrap();
     assert_eq!(restarted.next_instance_id().await, 43);
 }
 

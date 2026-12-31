@@ -1108,20 +1108,19 @@ async fn handle_land_account(
     .await;
 }
 
-/// `None` when the action is not the pawnshop's.
 fn pawnshop_command(
     s: &SharedState,
     action: &AgentAction,
     npc_player_id: onlinerpg_shared::PlayerId,
-) -> Option<Result<ClientMessage, String>> {
-    Some(Ok(match action {
+) -> Result<ClientMessage, String> {
+    Ok(match action {
         AgentAction::Pawnshop { item, sort, page } => {
             let item_def_ids = match item.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
                 None => Vec::new(),
                 Some(asked) => {
                     let kinds = crate::item_defs::kinds_named(asked);
                     if kinds.is_empty() {
-                        return Some(Err(format!("No item is called '{asked}'.")));
+                        return Err(format!("No item is called '{asked}'."));
                     }
                     kinds
                 }
@@ -1142,9 +1141,9 @@ fn pawnshop_command(
                 .iter()
                 .any(|i| i.instance_id == *instance_id && (i.locked || i.lent))
             {
-                return Some(Err(format!(
+                return Err(format!(
                     "Locked or lent items cannot be sold (instance_id {instance_id})."
-                )));
+                ));
             }
             ClientMessage::ListPawnItem {
                 npc_player_id,
@@ -1163,8 +1162,8 @@ fn pawnshop_command(
             listing_id: *listing_id,
         },
         AgentAction::CollectPawnProceeds => ClientMessage::CollectPawnProceeds { npc_player_id },
-        _ => return None,
-    }))
+        _ => unreachable!("only pawnshop actions reach this handler"),
+    })
 }
 
 async fn handle_pawnshop(state: &Arc<Mutex<SharedState>>, action: &AgentAction) {
@@ -1174,12 +1173,11 @@ async fn handle_pawnshop(state: &Arc<Mutex<SharedState>>, action: &AgentAction) 
     let cmd = {
         let mut s = state.lock().await;
         match pawnshop_command(&s, action, npc_player_id) {
-            Some(Ok(cmd)) => cmd,
-            Some(Err(reason)) => {
+            Ok(cmd) => cmd,
+            Err(reason) => {
                 s.push_agent_event(format!("[PawnshopFailed] {reason}"));
                 return;
             }
-            None => return,
         }
     };
     let answered = |s: &SharedState| s.pawnshop_replies.wrapping_add(s.system_message_replies);

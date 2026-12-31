@@ -589,6 +589,7 @@ pub struct GameState {
     pet_clock: Arc<std::sync::atomic::AtomicI64>,
     shelter_meals: Arc<Mutex<HashMap<pets::Diner, pets::ShelterMeal>>>,
     ground_items: Arc<RwLock<inventory::GroundStore>>,
+    item_store: Arc<std::sync::OnceLock<crate::auth::AuthService>>,
     /// The next lasting item id (doc/ITEM_IDS.md).
     next_item_instance_id: Arc<RwLock<u64>>,
     /// Live haggled price modifiers granted by LLM NPCs (economy phase 2).
@@ -969,6 +970,7 @@ impl GameState {
             pet_clock: Arc::new(std::sync::atomic::AtomicI64::new(-1)),
             shelter_meals: Default::default(),
             ground_items: Default::default(),
+            item_store: Default::default(),
             next_item_instance_id: Arc::new(RwLock::new(1)),
             deals: Arc::new(RwLock::new(HashMap::new())),
             deal_ledgers: Arc::new(RwLock::new(deals::DealLedgers::default())),
