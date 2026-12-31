@@ -29,6 +29,7 @@ async-trait = "0.1"
 axum = "0.8"
 
 [dev-dependencies]
+onlinerpg-test-support = { path = "../test-support" }
 # test-util: paused clock in tests.
 tokio = { version = "1.0", features = ["test-util"] }
 

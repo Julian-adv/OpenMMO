@@ -681,8 +681,7 @@ async fn land_claim_rejection_leaves_abandoned_house_and_deed_unchanged() {
 #[tokio::test]
 async fn land_house_claim_persists_and_retries_after_file_error_and_owner_deletion() {
     let mut game = make_test_game_state("land_house_claim_retry");
-    let housing_dir =
-        std::env::temp_dir().join(format!("land_house_retry_{}", uuid::Uuid::new_v4()));
+    let housing_dir = crate::test_util::unique_temp_dir("land_house_retry");
     game.housing_io = Arc::new(HousingIO::new(housing_dir.clone()));
     let (auth, path) = make_test_auth_with_path("land_house_claim_retry");
     let account = auth.login_google("house-claim-retry").unwrap();

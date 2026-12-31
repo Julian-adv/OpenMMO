@@ -1774,8 +1774,9 @@ mod tests {
         use std::sync::Arc;
         use tokio::sync::mpsc;
 
-        let dir = std::env::temp_dir().to_string_lossy().into_owned();
-        let world = World::open(&dir, &dir, "http://127.0.0.1:1".into());
+        let dir = onlinerpg_test_support::unique_temp_dir("world");
+        let dir = dir.to_str().unwrap();
+        let world = World::open(dir, dir, "http://127.0.0.1:1".into());
         let (tx, rx) = mpsc::channel(16);
         let state = SharedState::new(
             Vec::new(),

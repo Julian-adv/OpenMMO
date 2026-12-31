@@ -22,6 +22,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
+COPY test-support/ test-support/
 COPY assets.lock ./
 # shared/ embeds tracked JSON from data/.
 COPY data/ data/

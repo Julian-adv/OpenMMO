@@ -1,7 +1,5 @@
+pub use onlinerpg_test_support::unique_temp_dir;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn capture_logs() -> (
     impl tracing::Subscriber + Send + Sync,
@@ -72,14 +70,6 @@ fn encode_png(image: &image::RgbaImage) -> Vec<u8> {
     )
     .expect("encode a test PNG");
     out
-}
-
-pub fn unique_temp_dir(name: &str) -> PathBuf {
-    let counter = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "_onlinerpg_{name}_{}_{counter}",
-        std::process::id()
-    ))
 }
 
 pub fn temp_auth(name: &str) -> (crate::auth::AuthService, PathBuf) {

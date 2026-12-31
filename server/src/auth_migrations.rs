@@ -551,8 +551,7 @@ mod tests {
 
     #[test]
     fn startup_rejects_legacy_case_colliding_names() {
-        let db_path =
-            std::env::temp_dir().join(format!("onlinerpg_auth_legacy_{}.db", uuid::Uuid::new_v4()));
+        let db_path = crate::test_util::unique_temp_dir("auth_legacy.db");
         {
             let conn = Connection::open(&db_path).unwrap();
             conn.execute_batch(

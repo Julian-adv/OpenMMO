@@ -10,6 +10,7 @@ FROM rust:1-bookworm AS builder
 WORKDIR /build
 
 COPY Cargo.toml Cargo.lock clippy.toml ./
+COPY test-support/ test-support/
 # shared/ embeds tracked JSON from data/.
 COPY data/ data/
 COPY shared/ shared/

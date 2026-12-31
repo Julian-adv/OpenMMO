@@ -703,11 +703,8 @@ fn make_game_state_with_zones(
     water: impl onlinerpg_terrain::water::WaterTiles + 'static,
     no_spawn_zones: Vec<onlinerpg_shared::NoSpawnZone>,
 ) -> GameState {
-    let housing_dir = std::env::temp_dir().join(format!(
-        "onlinerpg_{test_name}_housing_{}",
-        uuid::Uuid::new_v4()
-    ));
-    let housing_io = Arc::new(HousingIO::new(housing_dir));
+    let root = crate::test_util::unique_temp_dir(test_name);
+    let housing_io = Arc::new(HousingIO::new(root.join("housing")));
     let item_defs = crate::item_defs::item_defs().clone();
     let world_drop_defs = crate::world_drop_defs::world_drop_defs().clone();
     let monster_defs = crate::monster_defs::monster_defs().clone();
@@ -718,23 +715,15 @@ fn make_game_state_with_zones(
         world_drop_defs,
         GameState::default_start_datetime(),
         housing_io,
-        Arc::new(onlinerpg_terrain::io::TerrainIO::new(
-            std::env::temp_dir().join(format!(
-                "onlinerpg_{test_name}_terrain_{}",
-                uuid::Uuid::new_v4()
-            )),
-        )),
+        Arc::new(onlinerpg_terrain::io::TerrainIO::new(root.join("terrain"))),
         no_spawn_zones,
         dungeon_defs,
         Arc::new(onlinerpg_terrain::height::HeightSampler::new(height)),
         Arc::new(onlinerpg_terrain::water::WaterSampler::new(water)),
         Arc::new(onlinerpg_terrain::splat::SplatSampler::new(GrassSplat)),
         Arc::new(
-            crate::cape_texture::CapeTextureStore::new(std::env::temp_dir().join(format!(
-                "onlinerpg_{test_name}_capes_{}",
-                uuid::Uuid::new_v4()
-            )))
-            .expect("cape texture store"),
+            crate::cape_texture::CapeTextureStore::new(root.join("capes"))
+                .expect("cape texture store"),
         ),
     );
     // Fixtures hand out small item ids by hand; new ones start clear of them.
@@ -760,19 +749,7 @@ pub(crate) fn make_test_auth(test_name: &str) -> crate::auth::AuthService {
     make_test_auth_with_path(test_name).0
 }
 
-/// Variant exposing the DB path for tests that open a second connection.
-pub(crate) fn make_test_auth_with_path(
-    test_name: &str,
-) -> (crate::auth::AuthService, std::path::PathBuf) {
-    let db_path = std::env::temp_dir().join(format!(
-        "onlinerpg_{test_name}_auth_{}.db",
-        uuid::Uuid::new_v4()
-    ));
-    (
-        crate::auth::AuthService::new(db_path.clone()).unwrap(),
-        db_path,
-    )
-}
+pub(crate) use crate::test_util::temp_auth as make_test_auth_with_path;
 
 fn create_test_character(
     auth: &crate::auth::AuthService,

@@ -10,6 +10,7 @@ WORKDIR /build
 
 # Rust embeds tracked data/*.json and JSON generated from data-src/*.csv.
 COPY Cargo.toml Cargo.lock clippy.toml ./
+COPY test-support/ test-support/
 COPY data/ data/
 COPY shared/ shared/
 COPY terrain/ terrain/

@@ -290,8 +290,7 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let cache = scratch_dir();
-        let tiles = Arc::new(height_tiles(&format!("http://{address}"), cache.clone()));
+        let tiles = Arc::new(height_tiles(&format!("http://{address}")));
         let pending = tokio::spawn({
             let tiles = tiles.clone();
             async move { tiles.read_heightmap(1, 2).await.unwrap() }
@@ -303,18 +302,14 @@ mod tests {
         assert_eq!(pending.await.unwrap(), fresh);
         server.abort();
         assert_eq!(tiles.read_heightmap(1, 2).await.unwrap(), fresh);
-        tokio::fs::remove_dir_all(cache).await.unwrap();
     }
 
     /// Other tests reset the process-wide epoch concurrently.
-    fn height_tiles(base_url: &str, cache_dir: PathBuf) -> HttpHeightTiles {
+    fn height_tiles(base_url: &str) -> HttpHeightTiles {
+        let cache_dir = onlinerpg_test_support::unique_temp_dir("onlinerpg_tiles");
         let mut tiles = HttpHeightTiles::new(base_url, cache_dir);
         tiles.0.epoch = String::new;
         tiles
-    }
-
-    fn scratch_dir() -> PathBuf {
-        std::env::temp_dir().join(format!("onlinerpg_tiles_{}", rand::random::<u64>()))
     }
 
     fn height_manifest(body: &[u8]) -> onlinerpg_shared::terrain_files::TerrainFiles {
@@ -362,23 +357,19 @@ mod tests {
     async fn fetches_a_tile_then_serves_it_from_disk() {
         let expected = vec![7u8; HEIGHTMAP_SIZE];
         let (base_url, server) = serve_one_tile(expected.clone()).await;
-        let cache = scratch_dir();
-        let tiles = height_tiles(&base_url, cache.clone());
+        let tiles = height_tiles(&base_url);
 
         assert_eq!(tiles.read_heightmap(1, 2).await.unwrap(), expected);
 
         // With the server gone, only the disk cache can answer.
         server.abort();
         assert_eq!(tiles.read_heightmap(1, 2).await.unwrap(), expected);
-
-        let _ = tokio::fs::remove_dir_all(&cache).await;
     }
 
     #[tokio::test]
     async fn unbaked_tiles_fall_back_to_flat_ground() {
         let (base_url, server) = serve_one_tile(vec![0u8; HEIGHTMAP_SIZE]).await;
-        let cache = scratch_dir();
-        let tiles = height_tiles(&base_url, cache.clone());
+        let tiles = height_tiles(&base_url);
 
         assert_eq!(
             tiles.read_heightmap(9, 9).await.unwrap(),
@@ -388,7 +379,6 @@ mod tests {
         assert!(!tiles.0.cache_path(9, 9).exists());
 
         server.abort();
-        let _ = tokio::fs::remove_dir_all(&cache).await;
     }
 
     #[tokio::test]
@@ -414,8 +404,7 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let cache = scratch_dir();
-        let mut tiles = height_tiles(&format!("http://{address}"), cache.clone());
+        let mut tiles = height_tiles(&format!("http://{address}"));
         tiles.0.epoch = || {
             if CHANGED.load(Ordering::SeqCst) {
                 "b"
@@ -429,12 +418,11 @@ mod tests {
         assert_eq!(error.to_string(), "World epoch changed during tile request");
 
         server.abort();
-        let _ = tokio::fs::remove_dir_all(&cache).await;
     }
 
     #[tokio::test]
     async fn unreachable_server_is_an_error_not_flat_ground() {
-        let tiles = height_tiles("http://127.0.0.1:1", scratch_dir());
+        let tiles = height_tiles("http://127.0.0.1:1");
         assert!(tiles.read_heightmap(1, 2).await.is_err());
     }
 }

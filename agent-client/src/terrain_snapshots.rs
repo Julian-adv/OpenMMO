@@ -154,7 +154,7 @@ mod tests {
 
     #[tokio::test]
     async fn downloads_are_shared_and_verified_cache_survives_a_restart() {
-        let dir = std::env::temp_dir().join(format!("ground_files_{}", rand::random::<u64>()));
+        let dir = onlinerpg_test_support::unique_temp_dir("ground_files");
         let terrain = TerrainIO::new(dir.join("terrain"));
         let bytes = defaults::default_heightmap();
         terrain.write_heightmap(0, 0, &bytes).await.unwrap();
@@ -217,12 +217,11 @@ mod tests {
         changed[0] ^= 1;
         terrain.write_heightmap(0, 0, &changed).await.unwrap();
         assert!(local.load(&tile).await.unwrap_err().is::<TerrainChanged>());
-        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[tokio::test]
     async fn ground_uses_landscaping_and_never_downloads_visual_files() {
-        let dir = std::env::temp_dir().join(format!("ground_landscape_{}", rand::random::<u64>()));
+        let dir = onlinerpg_test_support::unique_temp_dir("ground_landscape");
         let terrain = TerrainIO::new(dir.join("terrain"));
         let mut splat = defaults::default_splatmap();
         splat[0] = 5;
@@ -264,6 +263,5 @@ mod tests {
             .unwrap();
         assert_eq!(data.splat, splat);
         assert_eq!(data.height, defaults::default_heightmap());
-        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 }

@@ -1670,14 +1670,13 @@ mod tests {
         drop(live);
         assert!(RunDir::abandoned(&gone));
         if cfg!(unix) {
-            let dir = |pid: u32| std::env::temp_dir().join(format!("agent-client-{pid}-0"));
+            let root = onlinerpg_test_support::unique_temp_dir("abandoned");
+            let dir = |pid: u32| root.join(format!("agent-client-{pid}-0"));
             let (init, dead) = (dir(1), dir(2_000_000_000));
             std::fs::create_dir_all(&init).unwrap();
             std::fs::create_dir_all(&dead).unwrap();
             assert!(!RunDir::abandoned(&init));
             assert!(RunDir::abandoned(&dead));
-            std::fs::remove_dir(init).unwrap();
-            std::fs::remove_dir(dead).unwrap();
         }
     }
 

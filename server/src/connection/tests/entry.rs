@@ -455,8 +455,7 @@ async fn a_reentry_keeps_the_character_id_as_the_player_id() {
 
 #[tokio::test]
 async fn ip_notice_follows_entry_then_waits_an_interval() {
-    let notices =
-        std::env::temp_dir().join(format!("onlinerpg_ip_notices_{}.txt", uuid::Uuid::new_v4()));
+    let notices = crate::test_util::unique_temp_dir("ip_notices.txt");
     std::fs::write(&notices, "203.0.113.7 fix your cache\n").unwrap();
     let game = Arc::new(crate::game_state::tests::make_test_game_state("ip_notice"));
     let auth = Arc::new(crate::game_state::tests::make_test_auth("ip_notice"));
@@ -499,7 +498,6 @@ async fn ip_notice_follows_entry_then_waits_an_interval() {
         matches!(decoded.as_slice(), [ServerMessage::OperatorNotice { message }] if message == "fix your cache"),
         "{decoded:?}"
     );
-    let _ = std::fs::remove_file(notices);
 }
 
 #[tokio::test]

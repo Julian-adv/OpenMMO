@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn only_newer_cached_builds_for_this_platform_count() {
-        let dir = std::env::temp_dir().join(format!("openmmo-mcp-update-{}", std::process::id()));
+        let dir = onlinerpg_test_support::unique_temp_dir("openmmo-mcp-update");
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b, c) = own_version();
         for version in [
@@ -166,6 +166,5 @@ mod tests {
             newest.file_name().unwrap(),
             asset_name(&format!("{}.0.0", a + 1)).as_str()
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

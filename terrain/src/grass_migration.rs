@@ -78,8 +78,7 @@ mod tests {
 
     #[tokio::test]
     async fn migrates_current_and_restore_files_once_without_losing_counts() {
-        let dir = std::env::temp_dir().join(format!("grass_migration_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = onlinerpg_test_support::unique_temp_dir("grass_migration");
         let terrain = TerrainIO::new(dir.clone());
         let mut legacy = GRASS_V3_MAGIC.to_le_bytes().to_vec();
         legacy.extend_from_slice(&1u32.to_le_bytes());
@@ -102,6 +101,5 @@ mod tests {
         fs::write(&invalid, b"invalid").unwrap();
         assert!(terrain.migrate_grass_files().await.is_err());
         assert_eq!(fs::read(&invalid).unwrap(), b"invalid");
-        fs::remove_dir_all(dir).unwrap();
     }
 }

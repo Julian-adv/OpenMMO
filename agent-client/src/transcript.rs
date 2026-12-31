@@ -202,9 +202,8 @@ mod tests {
 
     #[test]
     fn append_writes_daily_file() {
-        let dir = std::env::temp_dir().join(format!("transcript-test-{}", std::process::id()));
         let t = Transcript {
-            dir: dir.clone(),
+            dir: onlinerpg_test_support::unique_temp_dir("transcript-test"),
             keep: Duration::from_secs(86_400),
         };
         t.append("Rica", "npc=Rica prompt=5B reply=2B", "hello", "hi")
@@ -212,8 +211,7 @@ mod tests {
         t.append("Rica", "npc=Rica prompt=5B error", "again", "boom")
             .unwrap();
         let (date, _) = utc_stamp(SystemTime::now());
-        let text = std::fs::read_to_string(dir.join("Rica").join(format!("{date}.log"))).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let text = std::fs::read_to_string(t.dir.join("Rica").join(format!("{date}.log"))).unwrap();
         assert!(text.contains("Z npc=Rica prompt=5B reply=2B ====\n>>>\nhello\n<<<\nhi\n"));
         assert!(text.contains("Z npc=Rica prompt=5B error ====\n>>>\nagain\n<<<\nboom\n"));
     }

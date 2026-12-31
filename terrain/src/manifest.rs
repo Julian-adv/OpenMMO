@@ -330,15 +330,9 @@ fn discover_tiles(base: &Path) -> io::Result<BTreeSet<(i32, i32)>> {
 mod tests {
     use super::*;
     use onlinerpg_shared::grass_format::{empty_grass, GRASS_V3_MAGIC};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn terrain() -> TerrainIO {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        TerrainIO::new(std::env::temp_dir().join(format!(
-            "terrain_manifests_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        )))
+        TerrainIO::new(onlinerpg_test_support::unique_temp_dir("terrain_manifests"))
     }
 
     fn files(message: ServerMessage) -> TerrainFiles {
@@ -362,7 +356,6 @@ mod tests {
         assert!(!io.manifest_path(100, 100).exists());
         assert_eq!(io.manifests.lock().await.len(), 1);
         assert!(io.prepare_manifests().await.is_err());
-        tokio::fs::remove_dir_all(io.base_dir()).await.unwrap();
     }
 
     #[tokio::test]
@@ -398,7 +391,6 @@ mod tests {
                     .unwrap()
             )
         );
-        tokio::fs::remove_dir_all(io.base_dir()).await.unwrap();
     }
 
     #[tokio::test]
@@ -435,7 +427,6 @@ mod tests {
             files(restarted.tile_manifest(0, 0).await.unwrap()),
             TerrainFiles::default()
         );
-        tokio::fs::remove_dir_all(io.base_dir()).await.unwrap();
     }
 
     #[tokio::test]
@@ -455,7 +446,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(files(io.rebuild_manifest(0, 0).await.unwrap()).height, None);
-        tokio::fs::remove_dir_all(io.base_dir()).await.unwrap();
     }
 
     #[test]

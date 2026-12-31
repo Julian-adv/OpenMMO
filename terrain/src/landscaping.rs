@@ -149,7 +149,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_single_atomic_tile_preserves_paint_and_removal_across_reload() {
-        let dir = std::env::temp_dir().join(format!("landscaping_tile_{}", std::process::id()));
+        let dir = onlinerpg_test_support::unique_temp_dir("landscaping_tile");
         let terrain = TerrainIO::new(dir.clone());
         let mut tile = LandscapingTile {
             tile_x: 0,
@@ -168,7 +168,7 @@ mod tests {
             .await
             .unwrap();
         terrain.write_landscaping_tile(&tile).await.unwrap();
-        let restarted = TerrainIO::new(dir.clone());
+        let restarted = TerrainIO::new(dir);
         assert_eq!(restarted.read_splatmap(0, 0).await.unwrap()[0], 0x55);
         let grass = restarted.read_grass(0, 0).await.unwrap().unwrap();
         assert_eq!(grass[4..].iter().map(|&n| n as usize).sum::<usize>(), 3);
@@ -185,6 +185,5 @@ mod tests {
             .await
             .unwrap()
             .is_none());
-        let _ = tokio::fs::remove_dir_all(dir).await;
     }
 }

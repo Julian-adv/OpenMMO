@@ -727,7 +727,7 @@ mod tests {
     async fn terrain_http_does_not_lock_state_and_old_responses_cannot_apply() {
         use crate::terrain_snapshots::{PendingTerrain, TerrainSnapshots};
         use onlinerpg_terrain::io::TerrainIO;
-        let dir = std::env::temp_dir().join(format!("terrain_async_{}", rand::random::<u64>()));
+        let dir = onlinerpg_test_support::unique_temp_dir("terrain_async");
         let terrain = TerrainIO::new(dir.clone());
         let bytes = onlinerpg_terrain::defaults::default_heightmap();
         terrain.write_heightmap(0, 0, &bytes).await.unwrap();
@@ -795,7 +795,6 @@ mod tests {
         assert!(state.lock().await.pending_terrain.is_empty());
         assert_eq!(source.applied.lock().await.revisions.get(&(0, 0)), Some(&1));
         server.abort();
-        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[test]
@@ -919,7 +918,7 @@ mod tests {
     }
 
     fn test_world(tag: &str) -> World {
-        let dir = std::env::temp_dir().join(format!("{tag}_{}", rand::random::<u64>()));
+        let dir = onlinerpg_test_support::unique_temp_dir(tag);
         World {
             terrain_snapshots: Arc::new(crate::terrain_snapshots::TerrainSnapshots::new(
                 "http://127.0.0.1:1",

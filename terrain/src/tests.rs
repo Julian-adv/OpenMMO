@@ -1,19 +1,8 @@
+use onlinerpg_test_support::unique_temp_dir;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::coords;
 use crate::defaults;
-
-static TEST_TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn unique_temp_dir(name: &str) -> std::path::PathBuf {
-    let counter = TEST_TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "_onlinerpg_{name}_{}_{}",
-        std::process::id(),
-        counter
-    ))
-}
 
 #[test]
 fn tile_to_region_positive() {
@@ -168,8 +157,7 @@ fn default_splatmap_first_cell_is_slot0() {
 
 #[tokio::test]
 async fn read_missing_heightmap_returns_default() {
-    let io =
-        crate::io::TerrainIO::new(std::path::PathBuf::from("/tmp/_onlinerpg_test_nonexistent"));
+    let io = crate::io::TerrainIO::new(unique_temp_dir("nonexistent"));
     let data = io.read_heightmap(999, 999).await.unwrap();
     assert_eq!(data.len(), defaults::HEIGHTMAP_SIZE);
     let value = u16::from_le_bytes([data[0], data[1]]);
@@ -178,8 +166,7 @@ async fn read_missing_heightmap_returns_default() {
 
 #[tokio::test]
 async fn read_missing_splatmap_returns_default() {
-    let io =
-        crate::io::TerrainIO::new(std::path::PathBuf::from("/tmp/_onlinerpg_test_nonexistent"));
+    let io = crate::io::TerrainIO::new(unique_temp_dir("nonexistent"));
     let data = io.read_splatmap(999, 999).await.unwrap();
     assert_eq!(data.len(), defaults::SPLATMAP_SIZE);
     assert_eq!(data[0], 0);
@@ -224,8 +211,6 @@ async fn fantasy_minimap_takes_priority_per_requested_lod() {
         io.read_minimap_lod(rx, rz, 256).await.unwrap().unwrap(),
         b"fantasy-256"
     );
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
@@ -274,16 +259,11 @@ async fn missing_fantasy_minimap_lod_falls_back_without_losing_requested_size() 
         io.read_minimap_lod(rx, rz, 128).await.unwrap().unwrap(),
         b"fantasy-base"
     );
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
 async fn heightmap_write_read_roundtrip() {
-    let dir = std::env::temp_dir().join("_onlinerpg_test_roundtrip_h");
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-
-    let io = crate::io::TerrainIO::new(dir.clone());
+    let io = crate::io::TerrainIO::new(unique_temp_dir("roundtrip_h"));
     let mut data = defaults::default_heightmap();
     // Set first cell to 6000 (= -200.0m)
     let custom: u16 = 6000;
@@ -293,16 +273,11 @@ async fn heightmap_write_read_roundtrip() {
     io.write_heightmap(0, 0, &data).await.unwrap();
     let read_back = io.read_heightmap(0, 0).await.unwrap();
     assert_eq!(read_back, data);
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
 async fn heightmap_read_uses_periodic_x_tile_alias() {
-    let dir = std::env::temp_dir().join("_onlinerpg_test_periodic_height_alias");
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-
-    let io = crate::io::TerrainIO::new(dir.clone());
+    let io = crate::io::TerrainIO::new(unique_temp_dir("periodic_height_alias"));
     let mut east_data = defaults::default_heightmap();
     east_data[0..2].copy_from_slice(&12_345u16.to_le_bytes());
     io.write_heightmap(255, 3, &east_data).await.unwrap();
@@ -316,16 +291,11 @@ async fn heightmap_read_uses_periodic_x_tile_alias() {
 
     let east_render_copy = io.read_heightmap(256, 3).await.unwrap();
     assert_eq!(east_render_copy, west_data);
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
 async fn splatmap_write_read_roundtrip() {
-    let dir = std::env::temp_dir().join("_onlinerpg_test_roundtrip_s");
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-
-    let io = crate::io::TerrainIO::new(dir.clone());
+    let io = crate::io::TerrainIO::new(unique_temp_dir("roundtrip_s"));
     let mut data = defaults::default_splatmap();
     // Paint second pixel to 100% snow (A channel)
     data[4] = 0;
@@ -334,8 +304,6 @@ async fn splatmap_write_read_roundtrip() {
     io.write_splatmap(0, 0, &data).await.unwrap();
     let read_back = io.read_splatmap(0, 0).await.unwrap();
     assert_eq!(read_back, data);
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
@@ -354,7 +322,6 @@ async fn atomic_write_replaces_file_only_after_success() {
 
     assert_eq!(tokio::fs::read(&target).await.unwrap(), replacement);
     assert_no_atomic_temp_files(target.parent().unwrap(), "world.bin").await;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[cfg(unix)]
@@ -379,7 +346,6 @@ async fn atomic_write_preserves_existing_unix_mode() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o640);
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
@@ -397,7 +363,6 @@ async fn injected_partial_atomic_write_failure_keeps_existing_target_unchanged()
     assert!(result.is_err());
     assert_eq!(tokio::fs::read(&target).await.unwrap(), original);
     assert_no_atomic_temp_files(&dir, "world.bin").await;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
@@ -411,7 +376,6 @@ async fn injected_partial_atomic_write_failure_does_not_create_final_path() {
     assert!(result.is_err());
     assert!(tokio::fs::metadata(&target).await.is_err());
     assert_no_atomic_temp_files(&dir, "world.bin").await;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 async fn assert_no_atomic_temp_files(dir: &Path, file_name: &str) {
@@ -429,8 +393,7 @@ async fn assert_no_atomic_temp_files(dir: &Path, file_name: &str) {
 
 #[tokio::test]
 async fn write_invalid_size_returns_error() {
-    let io =
-        crate::io::TerrainIO::new(std::path::PathBuf::from("/tmp/_onlinerpg_test_nonexistent"));
+    let io = crate::io::TerrainIO::new(unique_temp_dir("nonexistent"));
     let bad_data = vec![0u8; 100];
     let result = io.write_heightmap(0, 0, &bad_data).await;
     assert!(result.is_err());
@@ -440,7 +403,7 @@ async fn write_invalid_size_returns_error() {
 #[tokio::test]
 async fn height_sampler_flat_terrain() {
     // Default heightmap is all sea level (0.0m)
-    let dir = std::path::PathBuf::from("/tmp/_onlinerpg_test_sampler_nonexistent");
+    let dir = unique_temp_dir("sampler_nonexistent");
     let terrain_io = crate::io::TerrainIO::new(dir);
     let sampler = crate::height::HeightSampler::new(terrain_io);
 
@@ -490,8 +453,6 @@ async fn write_minimap_drops_stale_fantasy_tiles() {
     for size in coords::MINIMAP_LOD_SIZES {
         assert!(!coords::fantasy_minimap_lod_path(&dir, rx, rz, size).exists());
     }
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
@@ -507,8 +468,6 @@ async fn delete_region_removes_fantasy_tiles() {
         assert!(!path.exists(), "{path:?} survived delete_region");
     }
     assert!(io.read_minimap(rx, rz).await.unwrap().is_none());
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[tokio::test]
@@ -530,8 +489,6 @@ async fn stat_minimap_lod_matches_read_preference() {
     let (tile, _) = io.stat_minimap_lod(rx, rz, 256).await.unwrap().unwrap();
     assert_eq!(tile.path, coords::minimap_lod_path(&dir, rx, rz, 256));
     assert_eq!(tile.family, coords::MinimapFamily::Legacy);
-
-    let _ = tokio::fs::remove_dir_all(&dir).await;
 }
 
 #[test]

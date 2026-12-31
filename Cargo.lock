@@ -21,6 +21,7 @@ dependencies = [
  "libc",
  "onlinerpg-shared",
  "onlinerpg-terrain",
+ "onlinerpg-test-support",
  "rand 0.8.5",
  "reqwest",
  "schemars",
@@ -578,6 +579,12 @@ name = "fallible-streaming-iterator"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
+
+[[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fdeflate"
@@ -1383,6 +1390,7 @@ dependencies = [
  "jsonwebtoken",
  "onlinerpg-shared",
  "onlinerpg-terrain",
+ "onlinerpg-test-support",
  "r2d2",
  "r2d2_sqlite",
  "rand 0.8.5",
@@ -1422,11 +1430,19 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "onlinerpg-shared",
+ "onlinerpg-test-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "onlinerpg-test-support"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -1436,6 +1452,7 @@ dependencies = [
  "agent-client",
  "anyhow",
  "onlinerpg-shared",
+ "onlinerpg-test-support",
  "reqwest",
  "rmcp",
  "serde",
@@ -2327,6 +2344,19 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom 0.4.2",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
