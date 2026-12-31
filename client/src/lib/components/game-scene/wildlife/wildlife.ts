@@ -2,8 +2,16 @@ import { crocodileBite, crocodileRun, crocodileStride } from './crocodileMotion'
 import { bearDeath, bearMotion, bearStride, bearSwipe } from './bearMotion'
 import * as THREE from 'three'
 import type { MonsterDefinition } from '../../../data/monsterDefs'
-import { sculptAnimal, species, type Species } from './models'
+import { isHoofed, sculptAnimal, species, type Species } from './models'
+import { doeRun, doeStride } from './doeRun'
 import { rabbitHop, rabbitStride } from './rabbitHop'
+import {
+  boarStrike,
+  boarStrides,
+  deerStrides,
+  hoofedStride,
+  hoofedFall,
+} from './hoofedMotion'
 import {
   wolfDeath,
   wolfDeathDuration,
@@ -14,6 +22,9 @@ import {
 const tau = 2 * Math.PI
 const strideLengths: Record<Species, [number, number]> = {
   rabbit: [rabbitStride, rabbitStride],
+  doe: [deerStrides[0], doeStride],
+  stag: deerStrides,
+  boar: boarStrides,
   fox: [0.48, 1.1],
   wolf: wolfStrides,
   bear: [1, bearStride],
@@ -27,7 +38,10 @@ function stride(
   running: boolean
 ) {
   const [body, head, tail] = bones
+  if (kind === 'doe' && running) return doeRun(bones, phase)
   if (kind === 'rabbit') return rabbitHop(bones, phase)
+  if (isHoofed(kind))
+    return hoofedStride(bones, phase, running, kind === 'boar')
   if (kind === 'wolf') return wolfStride(bones, phase, running)
   if (kind === 'bear') return bearMotion(bones, phase, running)
   if (kind === 'crocodile' && running) return crocodileRun(bones, phase)
@@ -129,6 +143,8 @@ function buildModel(kind: Species, def: MonsterDefinition) {
   const height = head.position.y
 
   function deathClip() {
+    if (isHoofed(kind))
+      return clip('Die', 0.9, (p) => hoofedFall(bones, p, kind === 'boar'))
     if (kind === 'bear') return clip('Die', 2, (p) => bearDeath(bones, p))
     if (kind === 'wolf')
       return clip('Die', wolfDeathDuration, (p) => wolfDeath(bones, p))
@@ -155,6 +171,7 @@ function buildModel(kind: Species, def: MonsterDefinition) {
     clip('Attack', (def.attackImpactDelay * 2) / 1000, (p) => {
       if (kind === 'crocodile') return crocodileBite(bones, p)
       if (kind === 'bear') return bearSwipe(bones, p)
+      if (kind === 'boar') return boarStrike(bones, p)
       const thrust = Math.sin(Math.PI * p) ** 5
       const windup = Math.sin(tau * p)
       body.position.z = 0.28 * thrust - 0.08 * windup

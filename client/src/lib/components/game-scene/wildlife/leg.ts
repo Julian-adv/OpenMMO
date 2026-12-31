@@ -41,7 +41,8 @@ export function placeFoot(
   targetZ: number,
   pitch: number,
   slide = 0,
-  rise = 0
+  rise = 0,
+  { support = 0, cushion = 0 } = {}
 ) {
   const body = bones[0]
   const c = Math.cos(body.rotation.x)
@@ -52,10 +53,17 @@ export function placeFoot(
   const footZ = c * dz - s * dy
   const { index, upper, lower } = rest
   const z = rest.z + slide
-  const reach = upper + lower - 0.15
-  const y = Math.min(
-    rest.y + rise,
+  const reach = upper + lower - (rest.thighAngle === 0 ? 0 : 0.15)
+  const extendedY =
     footY + Math.sqrt(Math.max(0, reach * reach - (footZ - z) ** 2))
+  const limit = rest.y + rise
+  // Round the extension limit so the knee straightens gradually.
+  const slack = Math.max(0, cushion - Math.abs(limit - extendedY))
+  const y = MathUtils.lerp(
+    Math.min(limit, extendedY) -
+      (cushion ? (slack * slack) / (4 * cushion) : 0),
+    extendedY,
+    support
   )
   bones[index].position.set(rest.x / 100, y / 100, z / 100)
   const distance = Math.hypot(footY - y, footZ - z)
@@ -68,7 +76,7 @@ export function placeFoot(
     )
   )
   const angle =
-    Math.atan2(z - footZ, y - footY) + Math.sign(rest.thighAngle) * bend
+    Math.atan2(z - footZ, y - footY) + (rest.thighAngle > 0 ? bend : -bend)
   const kneeY = y - upper * Math.cos(angle)
   const kneeZ = z - upper * Math.sin(angle)
   bones[index].rotation.x = angle - rest.thighAngle

@@ -6,6 +6,7 @@ use onlinerpg_shared::housing::HOUSE_STYLE_COUNT;
 use onlinerpg_shared::messages::{
     parse_shout, parse_whisper_command, strip_command, ANNOUNCEMENT_MAX_CHARS,
 };
+use onlinerpg_shared::monster_ai::{PASSIVE_BEHAVIOR, PREY_BEHAVIOR};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -23,8 +24,7 @@ const MUTE_MAX_MINUTES: u64 = 1440;
 /// A year of minutes: longer than that, use a permanent ban (no minutes).
 const BAN_MAX_MINUTES: i64 = 525_600;
 
-/// `/spawnmob` per-command cap; the global and ambient per-player monster
-/// limits in `spawn_monster` still apply on top.
+/// Per-command cap in addition to the normal spawn limits.
 const SPAWNMOB_MAX_COUNT: u32 = 10;
 /// Meters from the admin to each spawned monster.
 const SPAWNMOB_RING_RADIUS: f32 = 3.0;
@@ -1519,17 +1519,17 @@ impl super::GameState {
         monster_type: &str,
         raw_count: Option<&str>,
     ) -> Result<String, String> {
-        let types = self.monster_defs.ids().join(", ");
-        if monster_type.is_empty() {
-            return Err(format!(
-                "Spawnmob: /spawnmob <type> [count] — types: {types}"
-            ));
-        }
-        if self.monster_defs.get(monster_type).is_none() {
+        let Some(def) = self.monster_defs.get(monster_type) else {
+            let types = self.monster_defs.ids().join(", ");
+            if monster_type.is_empty() {
+                return Err(format!(
+                    "Spawnmob: /spawnmob <type> [count] — types: {types}"
+                ));
+            }
             return Err(format!(
                 "Spawnmob: unknown type {monster_type} — types: {types}"
             ));
-        }
+        };
         let count = match raw_count {
             None => 1,
             Some(raw) => parse_bounded(raw, 1..=SPAWNMOB_MAX_COUNT, "Spawnmob: count")?,
@@ -1539,16 +1539,14 @@ impl super::GameState {
             return Err("Spawnmob: server error, try again.".to_string());
         };
 
-        // A body would land on the admin; stand it in front, facing back.
-        let def = self.monster_defs.get(monster_type);
-        let body = def.and_then(|d| d.body);
-        // A monster that never fights keeps its own behaviour.
-        let aggressive = def.and_then(|d| d.behavior.as_deref())
-            != Some(onlinerpg_shared::monster_ai::PASSIVE_BEHAVIOR);
+        let aggressive = !matches!(
+            def.behavior.as_deref(),
+            Some(PASSIVE_BEHAVIOR | PREY_BEHAVIOR)
+        );
         let mut spawned = 0u32;
         for i in 0..count {
             let angle = i as f32 / count as f32 * std::f32::consts::TAU;
-            let (position, facing) = match body {
+            let (position, facing) = match def.body {
                 Some(body) => {
                     let ahead = body.back + 3.0;
                     let position = onlinerpg_shared::Position {

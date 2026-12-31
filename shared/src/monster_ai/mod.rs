@@ -15,6 +15,8 @@ mod aggro;
 mod behavior;
 mod brain;
 mod command;
+pub(crate) mod doe;
+mod grazing;
 mod movement;
 mod path;
 mod skill;
@@ -92,12 +94,10 @@ const ENGAGE_CLAMP_INSET: f32 = 0.01;
 /// See `engage_limit` and doc/MONSTER_SEPARATION.md 접근 거리.
 const ENGAGE_FRACTION: f32 = 0.6;
 pub const DEFAULT_BEHAVIOR: &str = "brave";
-/// Behavior tree used by proactive (선공형) monsters that acquire and attack
-/// targets on sight. Selected when `Monster::aggressive` is set, overriding the
-/// monster type's configured behavior.
+/// Overrides the configured behavior when `Monster::aggressive` is set.
 pub const AGGRESSIVE_BEHAVIOR: &str = "aggressive";
-/// Behavior tree of a monster that never fights.
 pub const PASSIVE_BEHAVIOR: &str = "passive";
+pub const PREY_BEHAVIOR: &str = "prey";
 /// Behavior tree of an estate-defense raider: marches on its banner, fights
 /// whoever stands in reach on the way.
 pub const RAIDER_BEHAVIOR: &str = "raider";

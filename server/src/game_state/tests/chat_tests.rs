@@ -1501,6 +1501,44 @@ async fn spawnmob_spawns_aggressive_monsters_beside_the_admin() {
 }
 
 #[tokio::test]
+async fn spawnmob_prey_flee_from_the_admin() {
+    let auth = make_test_auth("admin_spawnmob_prey");
+    let admin_id = pid("admin");
+    for kind in ["doe", "rabbit", "stag"] {
+        let game = make_flat_world_game_state(&format!("admin_spawnmob_{kind}"));
+        let mut admin = make_player("admin", 0.0, 0.0);
+        admin.position.y = 5.0;
+        let origin = admin.position;
+        game.add_player(admin).await;
+        let mut rx = game.register_direct_channel(&admin_id).await;
+        game.send_chat_message(&admin_id, format!("/spawnmob {kind}"), &auth)
+            .await;
+        let spawned = drain(&mut rx)
+            .into_iter()
+            .find_map(|msg| match msg {
+                ServerMessage::MonsterSpawned { monster } if monster.monster_type == kind => {
+                    Some(monster)
+                }
+                _ => None,
+            })
+            .expect("prey should spawn beside the admin");
+        assert!(!spawned.aggressive);
+        for _ in 0..15 {
+            game.tick_monster_ai_by(200.0).await;
+            assert_ne!(
+                game.monsters.read().await[&spawned.id].state,
+                MonsterState::Attack
+            );
+        }
+        let end = game.monsters.read().await[&spawned.id].position;
+        assert!(
+            end.dist_xz_sq(&origin) > spawned.position.dist_xz_sq(&origin),
+            "{kind} did not flee"
+        );
+    }
+}
+
+#[tokio::test]
 async fn spawnmob_refuses_unknown_types_and_bad_counts() {
     let game_state = make_test_game_state("admin_spawnmob_refusals");
     let auth = make_test_auth("admin_spawnmob_refusals");

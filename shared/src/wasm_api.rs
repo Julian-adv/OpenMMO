@@ -406,6 +406,12 @@ pub fn monster_body_engage_point(monster_id: &str, px: f32, pz: f32) -> Option<V
 }
 
 #[wasm_bindgen]
+pub fn doe_turn(dx: f32, dz: f32, yaw: f32, running: bool) -> Option<Vec<f32>> {
+    crate::monster_ai::doe::DoeTurn::plan(dx, dz, yaw, running)
+        .map(|turn| vec![turn.radius, turn.exit])
+}
+
+#[wasm_bindgen]
 pub fn monster_radial_point(x: f32, z: f32, radius: f32, px: f32, pz: f32) -> Vec<f32> {
     let at = Position { x, y: 0.0, z };
     let toward = Position {

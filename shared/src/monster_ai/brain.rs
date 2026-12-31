@@ -52,6 +52,8 @@ pub struct MonsterBrain {
     pub(super) move_speed: f32,
     pub(super) target_position: Option<Position>,
     pub(super) waypoints: Vec<PathWaypoint>,
+    pub(super) doe_turns: Option<Vec<Option<super::doe::DoeTurn>>>,
+    pub(super) grazing: Option<super::grazing::Grazing>,
     pub(super) current_waypoint_idx: usize,
     pub(super) path_elapsed_ms: f32,
     pub(super) return_retry_left_ms: f32,
@@ -171,6 +173,8 @@ impl MonsterBrain {
         let skills = super::skill::skills_for(monster_type);
         Self {
             monster_id,
+            grazing: (behavior == super::PREY_BEHAVIOR && matches!(monster_type, "doe" | "stag"))
+                .then(super::grazing::Grazing::default),
             behavior,
             rotation: 0.0,
             health,
@@ -194,6 +198,7 @@ impl MonsterBrain {
             move_speed: walk_speed,
             target_position: None,
             waypoints: Vec::new(),
+            doe_turns: (monster_type == "doe").then(Vec::new),
             current_waypoint_idx: 0,
             path_elapsed_ms: 0.0,
             return_retry_left_ms: 0.0,
@@ -842,12 +847,17 @@ impl MonsterBrain {
         }
 
         let was_noticing = self.noticing.is_some();
-        if matches!(self.state, AiState::Walk | AiState::Run) {
+        let patrolling = matches!(self.state, AiState::Walk | AiState::Run);
+        if patrolling && self.grazing.is_none() {
             self.tick_patrol(delta_ms, &mut commands, path_provider, rng);
         } else {
+            // Finish the step clients predicted before a deer changes gait or flees.
+            if patrolling {
+                self.follow_path(delta_ms);
+            }
             let status = self.eval_behavior_node(
                 &behavior_tree.root,
-                delta_ms,
+                if patrolling { 0.0 } else { delta_ms },
                 nearby_players,
                 &mut commands,
                 path_provider,
@@ -861,10 +871,9 @@ impl MonsterBrain {
             if !was_noticing && self.noticing.is_some() && commands.is_empty() {
                 commands.push(self.make_move_cmd());
             }
-        }
-
-        if hit_ended && commands.is_empty() && self.state == AiState::Idle {
-            self.transition_to_idle(&mut commands);
+            if (hit_ended || patrolling) && commands.is_empty() && self.state == AiState::Idle {
+                self.transition_to_idle(&mut commands);
+            }
         }
 
         commands

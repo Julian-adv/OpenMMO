@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../wasm/onlinerpg_shared', () => ({
+  doe_turn: vi.fn(),
   monster_body_engage_point: vi.fn(),
   passability_remove_monster_body: vi.fn(),
   passability_set_monster_body: vi.fn(() => false),
@@ -15,6 +16,7 @@ vi.mock('./sfxManager', () => ({
 }))
 
 const { monsterManager } = await import('./monsterManager')
+const { doe_turn } = await import('../wasm/onlinerpg_shared')
 
 function spawn(id: string, type: string, state: 'idle' | 'dead' = 'idle') {
   monsterManager.spawnWithId({
@@ -39,6 +41,53 @@ function landHit(id: string) {
   ).applyMonsterPose(monster, { state: 'hit' })
   return monster.state
 }
+
+it.each(['walk', 'run'] as const)(
+  'doe %s follows a circular turn and spends the rest of the step going straight',
+  (state) => {
+    const radius = state === 'run' ? 1.55 : 0.46
+    const speed = state === 'run' ? 5.2 : 1.1
+    const id = 'doe_turn_' + state
+    const start = spawn(id, 'doe')
+    const target = { x: radius + 5, y: 0, z: radius }
+    const turn = new Float32Array([radius, Math.PI / 2])
+    vi.mocked(doe_turn).mockReturnValue(turn)
+    monsterManager.updateMonsterFromNetwork(
+      id,
+      start.position,
+      0,
+      state,
+      target
+    )
+    expect(doe_turn).toHaveBeenLastCalledWith(
+      target.x,
+      target.z,
+      0,
+      state === 'run'
+    )
+    const time = (Math.PI * radius) / (2 * speed)
+    monsterManager.update(500 * time)
+    const halfway = monsterManager.monsters.get(id)!
+    expect(halfway.rotation).toBeCloseTo(Math.PI / 4)
+    expect(halfway.position.x).toBeCloseTo(radius * (1 - Math.SQRT1_2))
+    expect(halfway.position.z).toBeCloseTo(radius * Math.SQRT1_2)
+    monsterManager.updateMonsterFromNetwork(
+      id,
+      halfway.position,
+      halfway.rotation,
+      state,
+      target
+    )
+    monsterManager.update(500 * time + 100)
+    const out = monsterManager.monsters.get(id)!
+    expect(out.rotation).toBeCloseTo(Math.PI / 2)
+    expect(out.position.x).toBeCloseTo(radius + 0.1 * speed)
+    expect(out.position.z).toBeCloseTo(radius)
+    expect(out.doeArc).toBeUndefined()
+    monsterManager.remove(id)
+    vi.mocked(doe_turn).mockReset()
+  }
+)
 
 describe('monster re-entry', () => {
   it('replaces a moving monster awaiting removal with its corpse', () => {

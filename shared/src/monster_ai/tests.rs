@@ -2988,3 +2988,190 @@ fn head_on_hold_reports_idle_facing_player_not_running_in_place() {
         "expected Idle move facing player, got {cmds:?}"
     );
 }
+
+fn prey_tree() -> BehaviorTree {
+    load_behavior_trees(include_str!("../../../data-src/behavior_trees.json"))
+        .unwrap()
+        .remove(PREY_BEHAVIOR)
+        .unwrap()
+}
+
+fn deer_at(kind: &str, x: f32, z: f32) -> MonsterBrain {
+    MonsterBrain::new(
+        kind.into(),
+        kind,
+        PREY_BEHAVIOR.into(),
+        Position { x, y: 0.0, z },
+        8,
+        8,
+        1.1,
+        5.2,
+        1.5,
+        8.0,
+        1800.0,
+    )
+}
+
+#[test]
+fn doe_reports_its_stop_on_the_tick_it_reaches_safety() {
+    let tree = &prey_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+    let players = attacker_at(0.0, -5.0);
+    let mut brain = deer_at("doe", 0.0, 0.0);
+    let mut tick = |brain: &mut MonsterBrain| {
+        brain.tick_with_behavior_tree(200.0, &players, &[], tree, &DirectPath, &mut rng)
+    };
+    tick(&mut brain);
+    for frame in 1..=6 {
+        let commands = tick(&mut brain);
+        if let Some(AiCommand::Move {
+            position,
+            target_position,
+            state: MonsterState::Idle,
+            ..
+        }) = commands.last()
+        {
+            let predicted_z = brain.run_speed * 0.2 * frame as f32;
+            assert!(
+                (position.z - predicted_z).abs() < 0.001,
+                "stop at {}, client at {predicted_z}",
+                position.z
+            );
+            assert_eq!(position, target_position);
+            assert_eq!(frame, 5);
+            assert_eq!(brain.target_player_id(), None);
+            return;
+        }
+    }
+    panic!("missing stop");
+}
+
+#[test]
+fn doe_walks_and_flees_on_an_arc_before_rejoining_the_leg() {
+    let cache = crate::pathfinding::PassabilityCache::new();
+    let open = CachePathProvider { cache: &cache };
+    for (state, speed, radius) in [(AiState::Walk, 1.1, 0.46), (AiState::Flee, 5.2, 1.55)] {
+        let mut brain = deer_at("doe", WORLD_MAX_X - 0.2, 10.0);
+        brain.state = state;
+        brain.move_speed = speed;
+        let start = brain.position;
+        let goal = WORLD_MIN_X + 9.8;
+        brain.compute_path(goal, start.z, &open);
+        brain.face_first_waypoint();
+        assert_eq!(brain.rotation, 0.0);
+        let mut split = brain.clone();
+        assert!(!brain.follow_path(200.0));
+        let dx = shortest_world_delta_x(start.x, brain.position.x);
+        let dz = brain.position.z - start.z;
+        assert!(dx > 0.0 && dz > dx);
+        assert!(((radius - dx).hypot(dz) - radius).abs() < 0.003);
+        assert!((brain.rotation - speed * 0.2 / radius).abs() < 1e-5);
+        brain.follow_path(800.0);
+        for _ in 0..10 {
+            split.follow_path(100.0);
+        }
+        assert!(brain.position.dist_xz_sq(&split.position) < 0.0001);
+        assert!(brain.follow_path(12000.0));
+        assert_eq!(brain.position.x, goal);
+        assert_eq!(brain.position.z, start.z);
+
+        brain.position = start;
+        brain.rotation = 0.0;
+        brain.compute_path(goal, start.z, &DirectPath);
+        brain.face_first_waypoint();
+        assert!((brain.rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        brain.follow_path(200.0);
+        assert_eq!(brain.position.z, start.z);
+    }
+}
+
+#[test]
+fn deer_walk_between_rests_and_ease_in_and_out_of_a_run_on_the_same_path() {
+    let tree = &prey_tree();
+    let cache = crate::pathfinding::PassabilityCache::new();
+    let paths = CachePathProvider { cache: &cache };
+    for kind in ["doe", "stag"] {
+        let mut brain = deer_at(kind, 0.0, 0.0);
+        let mut rng = SmallRng::seed_from_u64(42);
+        let mut short_walks = 0;
+        let mut ran = false;
+        let mut stopped = false;
+        for _ in 0..320 {
+            let before = brain.state;
+            let goal = brain.target_position;
+            let elapsed = brain.state_timer_ms + 200.0;
+            let commands = brain.tick_with_behavior_tree(200.0, &[], &[], tree, &paths, &mut rng);
+            if before == brain.state {
+                assert!(commands.is_empty());
+                continue;
+            }
+            assert!(
+                matches!(commands.as_slice(), [AiCommand::Move { position, .. }] if *position == brain.position)
+            );
+            match (before, brain.state) {
+                (AiState::Idle, AiState::Walk) => assert!((3000.0..=7200.0).contains(&elapsed)),
+                (AiState::Walk, AiState::Run) => {
+                    assert!((2..=4).contains(&short_walks));
+                    assert!(elapsed >= 2000.0);
+                    assert_eq!(brain.target_position, goal);
+                    assert!(brain.position.dist_xz_sq(&goal.unwrap()) >= 64.0);
+                    ran = true;
+                }
+                (AiState::Run, AiState::Walk) => {
+                    assert_eq!(brain.target_position, goal);
+                    assert!(brain.position.dist_xz_sq(&goal.unwrap()) <= 9.0);
+                }
+                (AiState::Walk, AiState::Idle) => {
+                    assert_eq!(Some(brain.position), goal);
+                    if ran {
+                        stopped = true;
+                        break;
+                    }
+                    short_walks += 1;
+                }
+                change => panic!("unexpected gait change {change:?}"),
+            }
+        }
+        assert!(stopped, "{kind} never completed a run");
+    }
+}
+
+#[test]
+fn deer_can_flee_mid_walk_and_mid_run_without_losing_a_step() {
+    let tree = &prey_tree();
+    for gait in [AiState::Walk, AiState::Run] {
+        let mut brain = deer_at("doe", 0.0, 0.0);
+        let mut rng = SmallRng::seed_from_u64(42);
+        for _ in 0..320 {
+            brain.tick_with_behavior_tree(200.0, &[], &[], tree, &DirectPath, &mut rng);
+            if brain.state == gait {
+                break;
+            }
+        }
+        assert_eq!(brain.state, gait);
+        let start = brain.position;
+        let step = brain.move_speed * 0.2;
+        let players = attacker_at(start.x, start.z - 4.0);
+        let commands =
+            brain.tick_with_behavior_tree(200.0, &players, &[], tree, &DirectPath, &mut rng);
+        assert_eq!(brain.state, AiState::Flee);
+        assert!((brain.position.dist_xz_sq(&start).sqrt() - step).abs() < 0.001);
+        assert!(
+            matches!(commands.as_slice(), [AiCommand::Move { state: MonsterState::Run, position, .. }] if *position == brain.position)
+        );
+    }
+}
+
+#[test]
+fn blocked_grazing_walk_waits_before_trying_again() {
+    let tree = &prey_tree();
+    let mut brain = deer_at("doe", 0.0, 0.0);
+    let mut rng = SmallRng::seed_from_u64(42);
+    let commands = brain.tick_with_behavior_tree(7500.0, &[], &[], tree, &unreachable(), &mut rng);
+    assert!(commands.is_empty());
+    assert_eq!(brain.state, AiState::Idle);
+    assert_eq!(brain.target_position, None);
+    let commands = brain.tick_with_behavior_tree(2800.0, &[], &[], tree, &DirectPath, &mut rng);
+    assert!(commands.is_empty());
+    assert_eq!(brain.state, AiState::Idle);
+}

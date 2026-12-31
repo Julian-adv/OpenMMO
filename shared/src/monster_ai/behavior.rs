@@ -182,6 +182,17 @@ impl MonsterBrain {
         if self.noticing.is_some() {
             return BehaviorStatus::Failure;
         }
+        if let Some(mut grazing) = self.grazing {
+            match self.state {
+                AiState::Idle => {
+                    grazing.walk_when_ready(self, commands, path_provider, rng);
+                    self.grazing = Some(grazing);
+                }
+                AiState::Walk | AiState::Run => self.update_grazing_gait(commands),
+                _ => return BehaviorStatus::Failure,
+            }
+            return BehaviorStatus::Running;
+        }
         let check_ms = param(params, "checkMs", DEFAULT_IDLE_CHECK_MS);
         if self.state_timer_ms < check_ms {
             return BehaviorStatus::Failure;
@@ -290,8 +301,6 @@ impl MonsterBrain {
             return BehaviorStatus::Failure;
         }
 
-        // Flee until the threat is outside its sight range, not for a fixed time.
-        // maxDurationMs is only a failsafe against fleeing forever from a chaser.
         let safe_dist = param(params, "safeDist", self.chase_range + FLEE_SAFE_DIST_MARGIN);
         let max_duration_ms = param(params, "maxDurationMs", DEFAULT_FLEE_MAX_DURATION_MS);
 
@@ -299,12 +308,11 @@ impl MonsterBrain {
             self.last_known_target_pos = Some(target.position);
         }
 
-        if self.beyond_safe_dist(safe_dist) {
-            self.finish_flee(commands);
-            return BehaviorStatus::Success;
-        }
-
         if self.state != AiState::Flee {
+            if self.beyond_safe_dist(safe_dist) {
+                self.finish_flee(commands);
+                return BehaviorStatus::Success;
+            }
             self.transition_to_flee(safe_dist, commands, path_provider);
             if self.state != AiState::Flee {
                 return BehaviorStatus::Failure;
@@ -312,17 +320,17 @@ impl MonsterBrain {
             return BehaviorStatus::Running;
         }
 
-        if self.state_timer_ms >= max_duration_ms {
+        // Clients have already advanced this tick. Report the stop at the same position.
+        let reached = self.follow_path(delta_ms);
+        if self.beyond_safe_dist(safe_dist)
+            || self.state_timer_ms >= max_duration_ms
+            || (reached && self.last_known_target_pos.is_none())
+        {
             self.finish_flee(commands);
             return BehaviorStatus::Success;
         }
 
-        let reached = self.follow_path(delta_ms);
         if reached {
-            if self.last_known_target_pos.is_none() || self.beyond_safe_dist(safe_dist) {
-                self.finish_flee(commands);
-                return BehaviorStatus::Success;
-            }
             // Path ran out while the threat can still see us — start a new leg.
             self.start_flee_path(safe_dist, path_provider);
             if self.waypoints.is_empty() {

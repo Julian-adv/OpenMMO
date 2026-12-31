@@ -52,6 +52,7 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { get, readable } from 'svelte/store'
   import { wildlifeModel } from './game-scene/wildlife/wildlife'
+  import { DoeTurn } from './game-scene/wildlife/doeTurn'
   import { onDestroy, untrack } from 'svelte'
   import ChatBubble from './ChatBubble.svelte'
   import { translate } from '../i18n'
@@ -210,6 +211,7 @@
   let mixer = $state<THREE.AnimationMixer | undefined>(undefined)
   let currentAction = $state<THREE.AnimationAction | undefined>(undefined)
   let bodyTrail: BodyTrail | undefined
+  let doeTurn: DoeTurn | undefined
   let displayedYaw = untrack(() => rotation)
   function initFacing(ref: THREE.Group) {
     ref.rotation.y = displayedYaw
@@ -604,7 +606,9 @@
     }
   }
 
-  function visualYaw() {
+  function visualYaw(deltaTime: number) {
+    if (doeTurn)
+      return doeTurn.update(displayedYaw, rotation, monsterState, deltaTime)
     if (!bodyTrail) return rotation
     const now = performance.now()
     if (initialDef?.bodyTrail !== 'locomotion')
@@ -628,14 +632,11 @@
 
   export function update(deltaTime: number, camera?: THREE.Camera) {
     if (speech && (speechLeft -= deltaTime) <= 0) speech = null
-    // 0. Sync Three.js group position imperatively so the refraction render
-    //    (which runs during the game loop, before Svelte's reactive updates)
-    //    sees the monster at its current position.
-    // A sleeping boss grinds down into the ground, nameplate and all.
+    // Sync the pose before the refraction pass.
     const slept = sinkAt === undefined ? 0 : Date.now() - sinkAt
     const sink = sleepSink(slept)
     const sunk = sink * nametagHeight
-    displayedYaw = visualYaw()
+    displayedYaw = visualYaw(deltaTime)
     if (group) {
       group.position.set(position.x, position.y - sunk, position.z)
       group.rotation.y = displayedYaw
@@ -833,7 +834,7 @@
         ).then(() => {
           modelReady = true
         })
-        // Setup mixer on the cloned scene
+        if (initialModel === 'wildlife/doe') doeTurn = new DoeTurn(clonedScene)
         mixer = new THREE.AnimationMixer(clonedScene)
         if (initialDef?.bodyTrail) bodyTrail = new BodyTrail(clonedScene)
 

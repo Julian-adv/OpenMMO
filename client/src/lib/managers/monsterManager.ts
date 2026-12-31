@@ -30,6 +30,7 @@ import {
 } from './sfxManager'
 import { clearXpArrival, releaseXpArrival } from './xpArrival'
 import {
+  doe_turn,
   monster_body_engage_point,
   monster_radial_point,
   passability_remove_monster_body,
@@ -243,7 +244,7 @@ class MonsterManager {
       id,
       type,
       position: monster.position,
-      rotation: def?.footprint ? monster.rotation : 0,
+      rotation: def?.footprint || type === 'doe' ? monster.rotation : 0,
       state: spawnDead ? 'dead' : 'idle',
       moveSpeed: def?.walkSpeed ?? 1,
       attackCounter: 0,
@@ -958,6 +959,17 @@ class MonsterManager {
       const snappedTargetPosition = pinTarget
         ? snappedPosition
         : (this.snapToMonsterGround(monster, targetPosition) ?? targetPosition)
+      if (monster.type === 'doe') {
+        monster.doeArc =
+          !pinTarget && this.isMovementState(state)
+            ? doe_turn(
+                shortestWrappedDeltaX(position.x, targetPosition.x),
+                targetPosition.z - position.z,
+                rotation,
+                state === 'run'
+              )
+            : undefined
+      }
       this.applyMonsterPose(monster, {
         position: snappedPosition,
         rotation,
@@ -1052,8 +1064,7 @@ class MonsterManager {
     return true
   }
 
-  // Server rotation arrives only per sync, so the step sets the heading;
-  // a sync-correction nudge must not (`face`), it is not where it's going.
+  // Sync corrections preserve the travel heading.
   private moveTowards(
     monster: MonsterData,
     target: { x: number; y: number; z: number },
@@ -1061,10 +1072,22 @@ class MonsterManager {
     speed = this.stepSpeed(monster),
     face = true
   ): boolean {
-    // Positions are canonical, so a step toward a target across the seam has
-    // to take the periodic short path and stay canonical afterwards.
-    const dx = shortestWrappedDeltaX(monster.position.x, target.x)
-    const dz = target.z - monster.position.z
+    let { x, z } = monster.position
+    let moveStep = (speed * deltaTime) / 1000
+    if (face && monster.doeArc) {
+      const [radius, exit] = monster.doeArc
+      const yaw = monster.rotation
+      const arc = Math.abs((exit - yaw) * radius)
+      const next = moveStep < arc ? yaw + moveStep / radius : exit
+      x += radius * (Math.cos(yaw) - Math.cos(next))
+      z += radius * (Math.sin(next) - Math.sin(yaw))
+      monster.rotation = next
+      if (moveStep < arc) return this.finishMoveStep(monster, x, z, false)
+      monster.doeArc = undefined
+      moveStep -= arc
+    }
+    const dx = shortestWrappedDeltaX(x, target.x)
+    const dz = target.z - z
     const distance = Math.sqrt(dx * dx + dz * dz)
     if (distance <= MONSTER_POSITION_EPSILON) {
       return true
@@ -1073,29 +1096,26 @@ class MonsterManager {
       monster.rotation = Math.atan2(dx, dz)
     }
 
-    const moveStep = (speed * deltaTime) / 1000
-    // Dungeon floors live below Y=0, so the "stepped into water" guard
-    // only applies to surface monsters.
-    const inDungeon = (monster.floorLevel ?? 0) < 0
+    const arrived = distance <= moveStep
+    return this.finishMoveStep(
+      monster,
+      arrived ? target.x : x + (dx / distance) * moveStep,
+      arrived ? target.z : z + (dz / distance) * moveStep,
+      arrived
+    )
+  }
 
-    if (distance <= moveStep) {
-      const targetX = wrapWorldX(target.x)
-      const y = this.monsterGroundY(monster, targetX, target.z)
-      if (!inDungeon && y < 0) return true
-      this.applyMonsterPose(monster, {
-        position: { x: targetX, y, z: target.z },
-      })
-      return true
-    } else {
-      const newX = wrapWorldX(monster.position.x + (dx / distance) * moveStep)
-      const newZ = monster.position.z + (dz / distance) * moveStep
-      const y = this.monsterGroundY(monster, newX, newZ)
-      if (!inDungeon && y < 0) return true
-      this.applyMonsterPose(monster, {
-        position: { x: newX, y, z: newZ },
-      })
-      return false
-    }
+  private finishMoveStep(
+    monster: MonsterData,
+    x: number,
+    z: number,
+    arrived: boolean
+  ): boolean {
+    x = wrapWorldX(x)
+    const y = this.monsterGroundY(monster, x, z)
+    if ((monster.floorLevel ?? 0) >= 0 && y < 0) return true
+    this.applyMonsterPose(monster, { position: { x, y, z } })
+    return arrived
   }
 }
 

@@ -127,17 +127,36 @@ blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 - 2026-12-24에 [악어 물기](../../client/src/lib/components/game-scene/wildlife/crocodileMotion.ts)를 자체 제작했다. 아래턱을 머리 관절에 연결하고 윗니와 아랫니가 엇갈리게 배치했다. 입을 약 60도 벌렸다가 공격 시작 0.36초에 닫는다. 저장소 라이선스를 따른다.
 - 2026-12-24에 다섯 종을 [몬스터](../../data-src/monsters.csv)로 등록했다. 서버가 [출현 위치와 종류](../../server/src/game_state/wildlife.rs), 이동, 전투, 사망을 관리한다. 클라이언트는 종별로 [동작](../../client/src/lib/components/game-scene/wildlife/wildlife.ts)을 한 번 생성하고 서버가 보낸 상태에 맞춰 재생한다.
 
+2026-12-31에 암사슴, 수사슴, 멧돼지의 [모델과 골격](../../client/src/lib/components/game-scene/wildlife/hoofedModel.ts), [동작](../../client/src/lib/components/game-scene/wildlife/hoofedMotion.ts)을 Three.js로 자체 제작했다. 외부 모델이나 텍스처를 사용하지 않았으며 저장소 라이선스를 따른다.
+
+- 암사슴은 삼각형 4,756개, 수사슴은 5,476개다. 두 사슴 모두 꼬리 끝으로 갈수록 폭이 좁아지고 털결은 아래로 흐른다. 수사슴은 목의 털이 짙고 양쪽에 가지뿔이 있다. 쓰러질 때 고개를 돌려 뿔과 몸통이 함께 지면에 닿는다.
+- 멧돼지는 삼각형 4,312개다. 어깨가 높고 양쪽 엄니가 위로 휘었다. 공격할 때 뒷발을 딛고 머리를 낮춘 뒤 0.34초에 엄니로 들이받는다.
+- 암사슴은 본 18개, 수사슴과 멧돼지는 각각 15개를 쓴다. 서버 이동 속도에 맞춰 보폭과 발굽의 접지 시간을 조절한다.
+- 2026-12-31에 [암사슴 달리기](../../client/src/lib/components/game-scene/wildlife/doeRun.ts)를 Three.js로 자체 제작했다. [눈밭의 사슴 무리](https://www.pexels.com/video/a-herd-of-deer-running-854687/)에서 머리와 목의 움직임을, [초지의 수사슴](https://www.pexels.com/video/a-deer-running-on-grassfield-5608093/)과 [산비탈의 사슴](https://www.pexels.com/video/aerial-footage-of-deer-running-on-a-mountain-9331381/)에서 발을 딛고 뛰어오르는 동작을 참고했다. 머리와 양쪽 뒷발목에 관절을 추가했다. 한 보폭은 2.72m이며 뒷발로 지면을 밀고 나면 네 발이 모두 뜬다. 영상은 게임에 포함하지 않았으며 제작한 동작은 저장소 라이선스를 따른다.
+- 암사슴은 걸을 때 반경 0.46m, 달릴 때 반경 1.55m의 [원호](../../shared/src/monster_ai/doe.rs)를 따라 돌다가 다음 경유지를 향해 직진한다. 서버와 클라이언트가 같은 함수를 써서 원호를 계산한다. 장애물이 가깝거나 회전할 공간이 부족하면 원래 경로를 따른다. [방향을 바꿀 때](../../client/src/lib/components/game-scene/wildlife/doeTurn.ts)는 고개가 먼저 돌아가고 몸통이 뒤따른다.
+- 앞다리 단면의 중심을 어깨와 발굽을 잇는 직선에 맞췄다. 걷거나 달릴 때 앞발을 디디면 다리가 펴지고 발을 들면 접힌다. 얼굴 밖으로 돌출된 눈을 제거하고 [512×512 털 텍스처](../../client/src/lib/components/game-scene/wildlife/hoofedCoat.ts)에 눈꺼풀, 홍채와 동공을 그렸다. 암사슴과 수사슴은 텍스처를 공유한다.
+- [암사슴 전신](https://commons.wikimedia.org/wiki/File:Red_deer_(Cervus_elaphus)_hind.jpg), [암사슴 얼굴](https://commons.wikimedia.org/wiki/File:Cervus_elaphus_(female).jpg), [수사슴](https://commons.wikimedia.org/wiki/File:Red_deer_stag.jpg), [멧돼지 전신](https://commons.wikimedia.org/wiki/File:Sus_scrofa_libycus.jpg), [멧돼지 정면](https://commons.wikimedia.org/wiki/File:Wild_Boar_frontal.jpg)과 [옆얼굴](https://commons.wikimedia.org/wiki/File:Wildschwein_Sus_scrofa.jpg) 사진으로 비율을 확인했다. 사진은 게임에 포함하지 않았다.
+
 ### 주요 서식지
 
 | 동물 | 주요 서식지 | 행동 |
 | --- | --- | --- |
 | 토끼 | 풀이 짧은 초지, 숲과 고지대의 빈터 | 가까이 온 플레이어에게서 달아난다. |
+| 암사슴, 수사슴 | 초지, 숲과 고지대 | [쉬면서 짧게 걷다가 멀리 이동할 때만 잠깐 뛴다.](../../shared/src/monster_ai/grazing.rs) 이동 중에도 플레이어가 가까이 오면 달아난다. |
+| 멧돼지 | 숲과 고지대 | 가까이 온 플레이어를 엄니로 들이받는다. |
 | 여우 | 초지, 키 큰 풀밭, 숲과 고지대 | 가까이에서 공격하고 체력이 낮으면 달아날 수 있다. |
 | 늑대 | 숲과 고지대, 일부 초지 | 플레이어를 추격한다. |
 | 곰 | 나무에서 9m 이내인 숲 또는 해발 90m를 넘는 고지대 | 가까이에서 공격한다. |
 | 악어 | 따뜻한 저지대의 강변과 해안 | 가까이 온 플레이어를 추격한다. |
 
-서버는 기존 16m 격자의 좌표별 난수로 후보지를 정한다. 평지에서는 토끼 60%, 여우 30%, 늑대 10%다. 숲과 고지대에서는 곰 15%, 늑대 35%, 여우 30%, 토끼 20%다. 키 큰 풀밭에서 토끼가 선택되면 여우가 나온다. 수면과 높이 차가 1.5m 미만이고 6m 떨어진 곳에 물이 있는 저지대에서는 악어가 80% 확률로 우선한다.
+서버는 16m 격자의 좌표별 난수로 후보지를 정한다. 지형별 기본 선택 비율은 다음과 같다.
+
+| 지형 | 토끼 | 여우 | 늑대 | 곰 | 암사슴 | 수사슴 | 멧돼지 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 평지 | 40% | 30% | 10% | 0% | 12% | 8% | 0% |
+| 숲과 고지대 | 10% | 20% | 20% | 15% | 12% | 8% | 15% |
+
+키 큰 풀밭에서 토끼가 선택되면 여우가 나온다. 수면과 높이 차가 1.5m 미만이고 6m 떨어진 곳에 물이 있는 저지대에서는 악어가 80% 확률로 우선한다.
 
 플레이어가 접근하면 서버가 후보지의 지면과 주변 장애물, 마을 경계, 근처 몬스터 수를 확인한다. 같은 격자에는 동시에 한 마리만 생성한다. 주변 플레이어가 모두 떠나면 서버가 개체를 정리한다.
 

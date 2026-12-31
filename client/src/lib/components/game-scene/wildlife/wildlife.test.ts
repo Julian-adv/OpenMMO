@@ -12,6 +12,9 @@ import { wildlifeModel } from './wildlife'
 import { bearLegs } from './bearMotion'
 import { crocodileLegs } from './crocodileMotion'
 import { wolfLegs } from './wolfMotion'
+import { boarLegs, deerLegs } from './hoofedMotion'
+import { DoeTurn } from './doeTurn'
+import { angleDelta } from '../../../utils/horseMovement'
 import { foreleg, hindleg } from './rabbitHop'
 
 function instance(kind: Species, motion: string) {
@@ -370,12 +373,15 @@ it('wolf holds the recoil on planted hind paws and lands chest first', () => {
 
 it.each([
   ['bear', bearLegs],
+  ['doe', deerLegs],
+  ['stag', deerLegs],
+  ['boar', boarLegs],
   ['wolf', wolfLegs],
 ] as const)(
   '%s stays grounded without stretching its limbs during the fall',
   (kind, legs) => {
     const { bones, mesh, sample, duration } = instance(kind, 'Die')
-    const frames = Math.ceil(duration * 30)
+    const frames = Math.max(32, Math.ceil(duration * 30))
     for (let i = 0; i <= frames; i++) {
       sample(Math.min(i / frames, 0.999))
       mesh.computeBoundingBox()
@@ -394,3 +400,221 @@ it.each([
     }
   }
 )
+
+it.each(['doe', 'stag', 'boar'] as const)(
+  '%s plants its hooves at server speed and leaves the ground only at a gallop',
+  (kind) => {
+    const def = getMonsterDef(kind)!
+    const legs = kind === 'boar' ? boarLegs : deerLegs
+    for (const motion of ['Walk', 'Run']) {
+      const { bones, sample, duration } = instance(kind, motion)
+      const speed = motion === 'Walk' ? def.walkSpeed : def.runSpeed
+      const hoof = bones[legs[motion === 'Walk' ? 0 : 1].index + 2]
+      sample(0)
+      const start = hoof.getWorldPosition(new THREE.Vector3())
+      sample(0.25)
+      const planted = hoof.getWorldPosition(new THREE.Vector3())
+      planted.z += 0.25 * duration * speed
+      expect(planted.distanceTo(start)).toBeLessThan(0.001)
+      let airborne = false
+      for (let i = 0; i < 32; i++) {
+        sample(i / 32)
+        const heights = legs.map(
+          ({ index, footY }) =>
+            bones[index + 2].getWorldPosition(new THREE.Vector3()).y -
+            footY / 100
+        )
+        expect(Math.min(...heights)).toBeGreaterThan(-0.001)
+        if (Math.min(...heights) > 0.01) airborne = true
+      }
+      expect(airborne).toBe(motion === 'Run')
+    }
+  }
+)
+
+it.each(['walk', 'run'] as const)(
+  'doe leads a %s turn with its neck without changing the stride',
+  (state) => {
+    const clip = state === 'walk' ? 'Walk' : 'Run'
+    const straight = instance('doe', clip)
+    const turning = instance('doe', clip)
+    const turn = new DoeTurn(turning.mesh)
+    const target = Math.PI / 2
+    let yaw = 0
+    for (let i = 1; i <= 60; i++) {
+      const next = turn.update(yaw, target, state, 1 / 60)
+      expect(next).toBeGreaterThanOrEqual(yaw)
+      expect(next).toBeLessThanOrEqual(target)
+      expect(next - yaw).toBeLessThan(Math.PI / 8)
+      yaw = next
+      const phase = i / 60 / turning.duration
+      straight.sample(phase)
+      turning.sample(phase)
+      const neck = turning.bones[1]
+      if (i === 3) {
+        expect(neck.parent!.rotation.y).toBeGreaterThan(0)
+        expect(neck.rotation.x).toBeCloseTo(straight.bones[1].rotation.x)
+      }
+      for (const { index } of deerLegs) {
+        expect(
+          turning.bones[index + 2].matrixWorld.equals(
+            straight.bones[index + 2].matrixWorld
+          )
+        ).toBe(true)
+      }
+    }
+    expect(yaw).toBe(target)
+    expect(
+      turning.bones[1].matrixWorld.equals(straight.bones[1].matrixWorld)
+    ).toBe(true)
+  }
+)
+
+it('doe follows the short arc across ±π and finishes turning after stopping', () => {
+  const results = [30, 60, 120].map((fps) => {
+    const turn = new DoeTurn(instance('doe', 'Walk').mesh)
+    const start = Math.PI - 0.25
+    const target = -Math.PI + 0.25
+    let yaw = start
+    for (let i = 0; i < fps / 10; i++)
+      yaw = turn.update(yaw, target, 'walk', 1 / fps)
+    const progress = angleDelta(start, yaw)
+    expect(progress).toBeGreaterThan(0)
+    expect(progress).toBeLessThan(0.5)
+    for (let i = 0; i < fps; i++)
+      yaw = turn.update(yaw, target, 'idle', 1 / fps)
+    expect(yaw).toBe(target)
+    return progress
+  })
+  expect(results[0]).toBeCloseTo(results[1], 10)
+  expect(results[1]).toBeCloseTo(results[2], 10)
+})
+
+it('doe bounds once per stride and keeps its head steady', () => {
+  const { bones, sample } = instance('doe', 'Run')
+  const head = bones[1].children[0]
+  const skull: number[] = []
+  const chest: number[] = []
+  let flights = 0
+  let airborne = false
+  for (let i = 0; i < 64; i++) {
+    sample(i / 64)
+    skull.push(head.getWorldPosition(new THREE.Vector3()).y)
+    chest.push(bones[1].getWorldPosition(new THREE.Vector3()).y)
+    const feet = deerLegs.map(({ index }) =>
+      bones[index + 2].getWorldPosition(new THREE.Vector3())
+    )
+    for (const side of [0, 1]) {
+      expect(feet[side].z - feet[side + 2].z).toBeGreaterThan(0.11)
+      const knee = bones[deerLegs[side + 2].index + 1]
+      const hock = knee.children[0].getWorldPosition(new THREE.Vector3())
+      expect(hock.distanceTo(feet[side + 2])).toBeCloseTo(
+        Math.hypot(0.26, 0.05),
+        2
+      )
+    }
+    const clear = feet.every((foot) => foot.y > 0.06)
+    if (clear && !airborne) flights++
+    airborne = clear
+  }
+  const range = (values: number[]) => Math.max(...values) - Math.min(...values)
+  expect(flights).toBe(1)
+  expect(range(chest)).toBeGreaterThan(0.13)
+  expect(range(skull)).toBeLessThan(range(chest) / 2)
+})
+
+it('doe plants each hoof without slipping through the whole stance', () => {
+  const { bones, sample, duration } = instance('doe', 'Run')
+  const speed = getMonsterDef('doe')!.runSpeed
+  const touchdown = [29, 0, 6, 9]
+  for (const [i, { index, footY }] of deerLegs.entries()) {
+    const start = touchdown[i] / 32
+    sample(start)
+    const hoof = bones[index + 2]
+    const planted = hoof.getWorldPosition(new THREE.Vector3())
+    expect(planted.y).toBeCloseTo(footY / 100, 5)
+    for (let frame = 1; frame <= 16; frame++) {
+      const elapsed = frame / 64
+      sample(start + elapsed)
+      const position = hoof.getWorldPosition(new THREE.Vector3())
+      position.z += elapsed * duration * speed
+      expect(position.distanceTo(planted)).toBeLessThan(0.001)
+    }
+  }
+})
+
+it('boar drives its tusks up at impact with the hind hooves planted', () => {
+  const def = getMonsterDef('boar')!
+  const { bones, sample } = instance('boar', def.animAttack)
+  const tusk = () => bones[1].localToWorld(new THREE.Vector3(0.12, -0.09, 0.35))
+  const hoof = () =>
+    bones[boarLegs[2].index + 2].getWorldPosition(new THREE.Vector3())
+  sample(0)
+  const rest = tusk()
+  const planted = hoof()
+  sample(0.25)
+  const lowered = tusk()
+  expect(lowered.y).toBeLessThan(rest.y - 0.1)
+  sample(def.attackImpactDelay / attackMs.boar)
+  expect(tusk().y).toBeGreaterThan(lowered.y + 0.25)
+  expect(tusk().z).toBeGreaterThan(rest.z + 0.18)
+  expect(hoof().distanceTo(planted)).toBeLessThan(0.001)
+})
+
+it.each(['doe', 'stag', 'boar'] as const)(
+  '%s keeps both forelegs straight while bearing weight',
+  (kind) => {
+    const front = (kind === 'boar' ? boarLegs : deerLegs).slice(0, 2)
+    for (const motion of ['Idle', 'Walk', 'Run']) {
+      const { bones, sample } = instance(kind, motion)
+      let bent = false
+      for (let frame = 0; frame < 32; frame++) {
+        sample(frame / 32)
+        for (const { index, footY } of front) {
+          const shoulder = bones[index].getWorldPosition(new THREE.Vector3())
+          const knee = bones[index + 1].getWorldPosition(new THREE.Vector3())
+          const hoof = bones[index + 2].getWorldPosition(new THREE.Vector3())
+          if (motion === 'Idle') expect(shoulder.z).toBeCloseTo(hoof.z, 5)
+          const axis = new THREE.Line3(shoulder, hoof)
+          const offset = axis
+            .closestPointToPoint(knee, true, new THREE.Vector3())
+            .distanceTo(knee)
+          if (hoof.y <= footY / 100 + 0.0001) expect(offset).toBeLessThan(0.001)
+          else if (offset > 0.04) bent = true
+        }
+      }
+      expect(bent).toBe(motion !== 'Idle')
+    }
+  }
+)
+
+it.each(['doe', 'stag'] as const)(
+  '%s maps the coat across the width of the tail',
+  (kind) => {
+    const { mesh } = instance(kind, 'Idle')
+    const { position, skinIndex, uv } = mesh.geometry.attributes
+    let left = -1
+    let right = -1
+    for (let i = 0; i < position.count; i++) {
+      if (skinIndex.getX(i) !== 2) continue
+      if (left === -1 || position.getX(i) < position.getX(left)) left = i
+      if (right === -1 || position.getX(i) > position.getX(right)) right = i
+    }
+    expect(uv.getY(right)).toBeCloseTo(uv.getY(left))
+    expect(uv.getX(right) - uv.getX(left)).toBeGreaterThan(0.05)
+  }
+)
+
+it('shares the deer coat and maps each face to its own eye markings', () => {
+  const coat = (kind: Species) => {
+    const { mesh } = instance(kind, 'Idle')
+    const map = (mesh.material as THREE.MeshStandardMaterial).map
+    expect(map).toBeInstanceOf(THREE.DataTexture)
+    expect(mesh.geometry.attributes.uv.count).toBe(
+      mesh.geometry.attributes.position.count
+    )
+    return map
+  }
+  expect(coat('doe')).toBe(coat('stag'))
+  expect(coat('boar')).not.toBe(coat('doe'))
+})

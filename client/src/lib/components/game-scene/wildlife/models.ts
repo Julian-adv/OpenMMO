@@ -2,13 +2,28 @@ import { crocodileLegs, crocodileRig } from './crocodileMotion'
 import { bearSpine, bearLegs, bearLeg, bearUnit } from './bearMotion'
 import * as THREE from 'three'
 import { wolf, wolfCoat } from './wolfModel'
+import { blendShoulders, boar, deer } from './hoofedModel'
+import { hoofedCoat } from './hoofedCoat'
 import { foreleg, hindleg } from './rabbitHop'
 
-export const species = ['rabbit', 'fox', 'wolf', 'bear', 'crocodile'] as const
+export const species = [
+  'rabbit',
+  'doe',
+  'stag',
+  'boar',
+  'fox',
+  'wolf',
+  'bear',
+  'crocodile',
+] as const
 export type Species = (typeof species)[number]
 
+export function isHoofed(kind: Species) {
+  return kind === 'doe' || kind === 'stag' || kind === 'boar'
+}
+
 // Cross sections in cm, along +Z (or +Y for limbs and ears).
-type Ring = [
+export type Ring = [
   axis: number,
   center: number,
   width: number,
@@ -45,7 +60,7 @@ export class Sculpt {
     coat: number,
     belly = coat,
     joint: number | ((height: number) => [number, number, number]) = 0,
-    x = 0,
+    x: number | number[] = 0,
     upright = false,
     sides = 16,
     blend?: [start: number, end: number]
@@ -56,6 +71,7 @@ export class Sculpt {
     for (const [row, ring] of rings.entries()) {
       const [axis, center, width, depth, tint, lowerDepth = depth] = ring
       color.setHex(tint ?? coat)
+      const centerX = typeof x === 'number' ? x : x[row]
       const start = this.positions.length / 3
       const [primary, secondary, influence] =
         typeof joint === 'function'
@@ -63,7 +79,7 @@ export class Sculpt {
           : [joint, 0, blend ? THREE.MathUtils.smoothstep(axis, ...blend) : 1]
       for (let i = 0; i < sides; i++) {
         const a = (tau * i) / sides
-        const u = x + width * Math.cos(a)
+        const u = centerX + width * Math.cos(a)
         const v = Math.sin(a)
         const y = upright ? axis : center + v * (v < 0 ? lowerDepth : depth)
         const z = upright ? center - v * depth : axis
@@ -651,8 +667,16 @@ function crocodile(m: Sculpt) {
 export function sculptAnimal(species: Species) {
   const m = new Sculpt()
   if (species === 'rabbit') rabbit(m)
+  else if (species === 'doe' || species === 'stag') deer(m, species === 'stag')
+  else if (species === 'boar') boar(m)
   else if (species === 'wolf') wolf(m)
   else if (species === 'crocodile') crocodile(m)
   else mammal(m, species)
-  return m.finish()
+  const model = m.finish()
+  if (isHoofed(species)) {
+    const isBoar = species === 'boar'
+    blendShoulders(model.geometry, isBoar)
+    model.map = hoofedCoat(model.geometry, isBoar)
+  }
+  return model
 }

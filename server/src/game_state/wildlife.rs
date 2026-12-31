@@ -66,22 +66,30 @@ fn species(
     if cover.slot != PAL_GROUND {
         return None;
     }
-    let animal = if forest_or_hill {
+    let animal = if roll >= 0.9 {
+        if forest_or_hill {
+            "rabbit"
+        } else {
+            "wolf"
+        }
+    } else if roll >= 0.82 {
+        "stag"
+    } else if roll >= 0.7 {
+        "doe"
+    } else if forest_or_hill {
         if roll < 0.15 {
             "bear"
+        } else if roll < 0.3 {
+            "boar"
         } else if roll < 0.5 {
             "wolf"
-        } else if roll < 0.8 {
-            "fox"
         } else {
-            "rabbit"
+            "fox"
         }
-    } else if roll < 0.6 {
+    } else if roll < 0.4 {
         "rabbit"
-    } else if roll < 0.9 {
-        "fox"
     } else {
-        "wolf"
+        "fox"
     };
     Some(if cover.tall_grass && animal == "rabbit" {
         "fox"
@@ -175,6 +183,7 @@ impl GameState {
         let radius = match kind {
             "crocodile" => 2.0,
             "bear" => 1.4,
+            "doe" | "stag" | "boar" => 1.1,
             _ => 0.85,
         };
         let slope = if kind == "wolf" { 0.25 } else { 0.18 };
@@ -265,7 +274,13 @@ mod tests {
         assert_eq!(species(0.92, grass, false, false), Some("wolf"));
         assert_eq!(species(0.1, grass, true, false), Some("bear"));
         assert_eq!(species(0.45, grass, true, false), Some("wolf"));
-        assert_eq!(species(0.7, grass, true, false), Some("fox"));
+        assert_eq!(species(0.6, grass, true, false), Some("fox"));
+        assert_eq!(species(0.2, grass, true, false), Some("boar"));
+        for forest in [false, true] {
+            assert_eq!(species(0.75, grass, forest, false), Some("doe"));
+            assert_eq!(species(0.86, tall, forest, false), Some("stag"));
+            assert_eq!(species(0.75, grass, forest, true), Some("crocodile"));
+        }
         assert_eq!(species(0.7, sand, false, true), Some("crocodile"));
         assert_eq!(species(0.7, sand, false, false), None);
         let first = site(0, 0).unwrap();
@@ -299,9 +314,10 @@ mod tests {
             assert!(
                 monsters.len() <= crate::world_config::world_config().max_nearby_monsters as usize
             );
-            assert!(monsters
-                .values()
-                .all(|m| matches!(m.monster_type.as_str(), "rabbit" | "fox" | "wolf")));
+            assert!(monsters.values().all(|m| matches!(
+                m.monster_type.as_str(),
+                "rabbit" | "fox" | "wolf" | "doe" | "stag"
+            )));
             monsters.len()
         };
         game.remove_player(&alice).await;
@@ -353,7 +369,16 @@ mod tests {
 
     #[tokio::test]
     async fn server_drives_prey_and_predators() {
-        for kind in ["rabbit", "fox", "wolf", "bear", "crocodile"] {
+        for kind in [
+            "rabbit",
+            "doe",
+            "stag",
+            "boar",
+            "fox",
+            "wolf",
+            "bear",
+            "crocodile",
+        ] {
             let game = make_flat_world_game_state(kind);
             game.add_player(make_player("player", 0.0, 0.0)).await;
             let monster = game
@@ -380,7 +405,7 @@ mod tests {
                     break;
                 }
             }
-            if kind == "rabbit" {
+            if matches!(kind, "rabbit" | "doe" | "stag") {
                 assert!(!attacked);
                 assert!(game.monsters.read().await[&monster.id].position.x > 3.0);
             } else {

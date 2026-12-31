@@ -60,36 +60,35 @@ impl MonsterBrain {
         let target_x = wrap_world_x(self.position.x + angle.cos() * dist);
         let target_z = self.position.z + angle.sin() * dist;
 
-        // Walk vs run probability based on distance
         let walk_prob = (-0.075 * dist + 0.95).clamp(0.0, 1.0);
-        let is_walk = rng.gen::<f32>() < walk_prob;
+        let running = rng.gen::<f32>() >= walk_prob;
+        self.start_patrol(target_x, target_z, running, commands, path_provider);
+    }
 
-        if is_walk {
-            self.state = AiState::Walk;
-            self.move_speed = self.walk_speed;
-        } else {
-            self.state = AiState::Run;
-            self.move_speed = self.run_speed;
-        }
-
+    pub(super) fn set_patrol_gait(&mut self, running: bool) {
         self.state_timer_ms = 0.0;
-        self.target_position = Some(Position {
-            x: target_x,
-            y: self.position.y,
-            z: target_z,
-        });
+        (self.state, self.move_speed) = if running {
+            (AiState::Run, self.run_speed)
+        } else {
+            (AiState::Walk, self.walk_speed)
+        };
+    }
 
-        self.compute_path(target_x, target_z, path_provider);
-
-        if self.waypoints.is_empty() {
+    pub(super) fn start_patrol(
+        &mut self,
+        x: f32,
+        z: f32,
+        running: bool,
+        commands: &mut Vec<AiCommand>,
+        paths: &dyn PathProvider,
+    ) -> bool {
+        self.set_patrol_gait(running);
+        if !self.try_path_to(x, z, paths) {
             self.state = AiState::Idle;
-            self.target_position = None;
-            return;
+            return false;
         }
-
-        self.face_first_waypoint();
-
         commands.push(self.make_move_cmd());
+        true
     }
 
     pub(super) fn transition_to_flee(
@@ -99,6 +98,9 @@ impl MonsterBrain {
         path_provider: &dyn PathProvider,
     ) {
         self.state = AiState::Flee;
+        if let Some(grazing) = &mut self.grazing {
+            *grazing = Default::default();
+        }
         self.state_timer_ms = 0.0;
         self.move_speed = self.run_speed;
 
@@ -106,18 +108,12 @@ impl MonsterBrain {
 
         if self.waypoints.is_empty() {
             self.state = AiState::Idle;
-            self.state_timer_ms = 0.0;
-            self.target_position = None;
-            return;
+        } else {
+            commands.push(self.make_move_cmd());
         }
-
-        commands.push(self.make_move_cmd());
     }
 
-    /// Pick a flee leg pointing directly away from the last known threat
-    /// position, long enough to end up outside `safe_dist`. Falls back to the
-    /// spawn point when the threat position is unknown or the away path is
-    /// blocked. Leaves `waypoints` empty when no path is available.
+    /// Flee away from the threat, falling back to home.
     pub(super) fn start_flee_path(&mut self, safe_dist: f32, path_provider: &dyn PathProvider) {
         if let Some(threat) = self.last_known_target_pos {
             // Away from the threat, so the delta runs threat -> self.
@@ -133,23 +129,20 @@ impl MonsterBrain {
             }
         }
 
-        if !self.try_path_to(self.spawn_position.x, self.spawn_position.z, path_provider) {
-            self.target_position = None;
-        }
+        self.try_path_to(self.spawn_position.x, self.spawn_position.z, path_provider);
     }
 
-    /// Set `target_position`, path to it, and face the first waypoint.
-    /// Returns false (leaving `waypoints` empty) when no path is available.
     fn try_path_to(&mut self, x: f32, z: f32, path_provider: &dyn PathProvider) -> bool {
+        self.compute_path(x, z, path_provider);
+        if self.waypoints.is_empty() {
+            self.target_position = None;
+            return false;
+        }
         self.target_position = Some(Position {
             x,
             y: self.position.y,
             z,
         });
-        self.compute_path(x, z, path_provider);
-        if self.waypoints.is_empty() {
-            return false;
-        }
         self.face_first_waypoint();
         true
     }
@@ -162,10 +155,17 @@ impl MonsterBrain {
     /// periodic delta. `PathWaypoint` isn't a `Position`, hence not
     /// `Position::bearing_xz_to`.
     fn face_toward(&mut self, x: f32, z: f32) {
+        if self.current_turn().is_some() {
+            return;
+        }
         self.set_facing(bearing_xz(
             shortest_world_delta_x(self.position.x, x),
             z - self.position.z,
         ));
+    }
+
+    pub(super) fn current_turn(&self) -> Option<super::doe::DoeTurn> {
+        *self.doe_turns.as_ref()?.get(self.current_waypoint_idx)?
     }
 
     pub(super) fn face_first_waypoint(&mut self) {
@@ -239,6 +239,16 @@ impl MonsterBrain {
     ) {
         let waypoints = self.query_path(goal_x, goal_z, path_provider).waypoints;
         self.install_path(waypoints);
+        if let Some(turns) = &mut self.doe_turns {
+            super::doe::plan_route(
+                turns,
+                self.position,
+                self.rotation,
+                self.state != AiState::Walk,
+                &self.waypoints,
+                path_provider,
+            );
+        }
     }
 
     /// Adopt a freshly queried leg: reset progress and the repath timer, and
@@ -246,28 +256,18 @@ impl MonsterBrain {
     pub(super) fn install_path(&mut self, waypoints: Vec<PathWaypoint>) {
         let turned_mid_leg = self.current_waypoint_idx < self.waypoints.len();
         self.waypoints = waypoints;
+        if let Some(turns) = &mut self.doe_turns {
+            turns.clear();
+        }
         self.current_waypoint_idx = 0;
         self.path_elapsed_ms = 0.0;
-        // Only a repath that cuts a leg short is a bend. Replacing a finished
-        // path starts where the last report already left off — and combat
-        // repaths every tick while flapping in and out of attack range.
+        // A finished leg already reported its endpoint.
         if turned_mid_leg {
             self.mark_path_bend();
         }
     }
 
-    /// Where the path puts us `meters` further on — the goal itself when the
-    /// path is shorter, or the point where the path first comes within
-    /// `engage` (radius) of a target, since the chase turns into an attack
-    /// there and never reaches the rest. What remote clients walk toward
-    /// Where a remote view should head between syncs on a non-chase leg: the
-    /// end of the leg being walked, never the destination past the next corner
-    /// — the wire carries one point and a viewer beelines to it, so aiming it
-    /// at the destination walks the drawn monster through the walls the path
-    /// goes around. Chase needs its own ([`Self::path_lookahead`]): it syncs on
-    /// an interval, so it must aim past the leg end, and clamp to the engage
-    /// circle. This one may aim exactly at the leg end because every waypoint
-    /// arrival marks a path bend, and a bend always syncs.
+    /// Non-chasing clients aim at the next bend, then sync there.
     pub(super) fn current_leg_target(&self) -> Position {
         // Standing (idle, hold) — a leftover waypoint would walk the model on.
         if self.target_position.is_none() {
@@ -380,10 +380,21 @@ impl MonsterBrain {
 
         let wp = &self.waypoints[self.current_waypoint_idx];
         let (wp_x, wp_z) = (wp.x, wp.z);
+        let mut step = self.step_speed() * delta_ms / 1000.0;
+        if let Some(turn) = self.current_turn() {
+            let (x, z, yaw, remaining) = turn.advance(self.rotation, step);
+            self.position.x = wrap_world_x(self.position.x + x);
+            self.position.z += z;
+            self.rotation = yaw;
+            if yaw != turn.exit {
+                return (false, false);
+            }
+            self.doe_turns.as_mut().unwrap()[self.current_waypoint_idx] = None;
+            step = remaining;
+        }
         let dx = shortest_world_delta_x(self.position.x, wp_x);
         let dz = wp_z - self.position.z;
         let dist = (dx * dx + dz * dz).sqrt();
-        let step = self.step_speed() * delta_ms / 1000.0;
         let snap = dist <= step;
         let (nx, nz) = if snap {
             (wp_x, wp_z)

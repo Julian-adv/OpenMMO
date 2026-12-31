@@ -3,6 +3,10 @@
 use crate::pathfinding::{self, PathResult};
 
 pub trait PathProvider {
+    fn turn_clear(&self, _x: f32, _z: f32, _tx: f32, _tz: f32, _pad: f32) -> bool {
+        false
+    }
+
     fn find_path(
         &self,
         start_x: f32,
@@ -72,6 +76,23 @@ pub struct CachePathProvider<'a> {
 }
 
 impl<'a> PathProvider for CachePathProvider<'a> {
+    fn turn_clear(&self, x: f32, z: f32, tx: f32, tz: f32, pad: f32) -> bool {
+        let min_z = z.min(tz);
+        let max_z = z.max(tz);
+        self.cache.values().all(|obstacle| {
+            if obstacle.max_z + pad < min_z || obstacle.min_z - pad > max_z {
+                return true;
+            }
+            let near = x + crate::world::shortest_world_delta_x(x, obstacle.min_x);
+            !pathfinding::segment_touches_box(
+                (near - pad, near + (obstacle.max_x - obstacle.min_x) + pad),
+                (obstacle.min_z - pad, obstacle.max_z + pad),
+                (x, z),
+                (tx, tz),
+            )
+        })
+    }
+
     fn find_path(
         &self,
         start_x: f32,

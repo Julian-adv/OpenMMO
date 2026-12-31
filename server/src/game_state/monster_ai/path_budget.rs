@@ -155,6 +155,10 @@ impl<'a> CountingPath<'a> {
 }
 
 impl PathProvider for CountingPath<'_> {
+    fn turn_clear(&self, x: f32, z: f32, tx: f32, tz: f32, pad: f32) -> bool {
+        self.inner.turn_clear(x, z, tx, tz, pad)
+    }
+
     fn find_path(&self, sx: f32, sz: f32, sf: u8, gx: f32, gz: f32, gf: u8) -> PathResult {
         self.find_path_avoiding(
             sx,

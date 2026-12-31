@@ -7,6 +7,7 @@ export interface MonsterData {
   rotation: number
   state: 'idle' | 'walk' | 'run' | 'attack' | 'hit' | 'dead'
   targetPosition?: { x: number; y: number; z: number }
+  doeArc?: Float32Array
   syncCorrection?: { x: number; z: number } // server offset still to absorb
   targetPlayerId?: number // Who the monster is attacking
   chaseAim?: { playerId: number; stopRange: number } // engage-ring chase leg from the last Move sync
