@@ -121,6 +121,20 @@ pub(crate) struct AutoAttackStop {
     pub reason: Option<onlinerpg_shared::AttackRejectReason>,
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct BedGuest {
+    pub player_id: PlayerId,
+    pub name: String,
+    pub bed_id: u32,
+}
+
+pub(crate) struct PendingSoup {
+    pub player_id: PlayerId,
+    pub bed_id: u32,
+    pub dish: &'static str,
+    pub confirmed: tokio::sync::oneshot::Sender<()>,
+}
+
 /// Dishes for one guest on one kitchen trip.
 #[derive(Debug, Clone)]
 pub struct ServeRequest {
@@ -566,13 +580,9 @@ pub struct SharedState {
     latest_monster_moves: HashMap<String, ServerMessage>,
     /// Latest position per player -- deduplicates high-frequency PlayerMoved events
     latest_player_moves: HashMap<PlayerId, ServerMessage>,
-    /// Guests in a sick-room bed (`SickBedGuest`): (name, bed object id).
-    /// Drained by the driver's soup runs; capped so NPCs without a sick room
-    /// never grow it.
-    sickbed_guests: VecDeque<(String, u32)>,
-    /// Guests on the aid cots of the estate an official maid is posted to:
-    /// (name, cot id) (doc/MAID_HIRE.md).
-    estate_cot_guests: VecDeque<(String, u32)>,
+    sickbed_guests: VecDeque<BedGuest>,
+    pub(crate) estate_cot_guests: VecDeque<BedGuest>,
+    pub(crate) awaiting_soup: Option<PendingSoup>,
     /// The estate post of a hired official maid; replaces her schedule.
     pub maid_posting: Option<onlinerpg_shared::maid::MaidPosting>,
     /// Active assignment of a hired official mercenary; replaces office schedule.
@@ -872,6 +882,7 @@ impl SharedState {
             latest_player_moves: HashMap::new(),
             sickbed_guests: VecDeque::new(),
             estate_cot_guests: VecDeque::new(),
+            awaiting_soup: None,
             maid_posting: None,
             mercenary_posting: None,
             employer_floor_notify: Arc::new(Notify::new()),

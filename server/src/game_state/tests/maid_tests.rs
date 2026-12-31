@@ -29,6 +29,10 @@ struct Estate {
 /// Keeper owns an estate with an aid cot and a soup pot; Hana is hired for
 /// the next day shift, and the clock stands at its start.
 async fn hired(tag: &str) -> Estate {
+    hire(tag, false).await
+}
+
+async fn hire(tag: &str, official: bool) -> Estate {
     let game = make_test_game_state(&format!("maid_{tag}"));
     let (auth, path) = make_test_auth_with_path(&format!("maid_{tag}"));
     let account = auth.login_google(&format!("maid-keeper-{tag}")).unwrap();
@@ -60,6 +64,12 @@ async fn hired(tag: &str) -> Estate {
     let (cot, pot) = (find(AID_COT), find(SOUP_POT));
     let maid_account = auth.login_google(&format!("maid-hana-{tag}")).unwrap();
     estate_owner(&game, &auth, &maid_account, "Hana", POT, vec![]).await;
+    game.players
+        .write()
+        .await
+        .get_mut(&pid("Hana"))
+        .unwrap()
+        .is_official_npc = official;
     let db = rusqlite::Connection::open(path).unwrap();
     db.execute_batch("UPDATE land_estates SET treasury=1000000")
         .unwrap();
@@ -71,7 +81,7 @@ async fn hired(tag: &str) -> Estate {
             pid("Hana").character_id(),
             MaidShift::Day,
             2,
-            false,
+            official,
             &auth,
         )
         .await
@@ -134,6 +144,139 @@ fn gold_in_db(db: &rusqlite::Connection, name: &str) -> i64 {
         |row| row.get(0),
     )
     .unwrap()
+}
+
+fn guest_calls(rx: &mut DirectRx) -> usize {
+    drain(rx)
+        .iter()
+        .filter(|msg| matches!(msg, ServerMessage::SickBedGuest { .. }))
+        .count()
+}
+
+fn post_before_guest(rx: &mut DirectRx, cot_id: i64) -> onlinerpg_shared::maid::MaidPosting {
+    let mut replies = drain(rx).into_iter().filter(|msg| {
+        matches!(
+            msg,
+            ServerMessage::MaidPosting { .. } | ServerMessage::SickBedGuest { .. }
+        )
+    });
+    let Some(ServerMessage::MaidPosting {
+        posting: Some(post),
+    }) = replies.next()
+    else {
+        panic!("expected the updated post first");
+    };
+    assert!(
+        matches!(replies.next(), Some(ServerMessage::SickBedGuest { player_id, bed_id, .. })
+        if player_id == pid("Keeper") && bed_id == cot_id as u32)
+    );
+    assert!(replies.next().is_none());
+    post
+}
+
+#[tokio::test]
+async fn removing_the_pot_updates_the_post_before_the_one_time_cot_call() {
+    let estate = hire("removed_pot", true).await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    game.tick_maid_shifts(auth).await;
+    let mut rx = game.register_direct_channel(&pid("Hana")).await;
+    game.estate_chests.write().await.remove(estate.pot.id);
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    assert!(post_before_guest(&mut rx, estate.cot.id).pot.is_none());
+    assert_eq!(game.maid_waiting(estate.contract).await, 0);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 0);
+}
+
+#[tokio::test]
+async fn layout_changes_recall_a_waiting_guest_once_after_the_new_post() {
+    let estate = hire("retry_layout", true).await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    let maid = pid("Hana");
+    let keeper = pid("Keeper");
+    let mut rx = game.register_direct_channel(&maid).await;
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 1);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 0);
+
+    game.take_maid_soup(&maid, estate.pot.id).await;
+    assert_eq!(soup_held(game).await, 1);
+    let target = pos3(8.5, 5.0, 9.5);
+    for (i, rotation_deg) in [0., 180.].into_iter().enumerate() {
+        game.move_estate_furniture(
+            &keeper,
+            EstateFurnitureMove {
+                furniture_id: estate.pot.id,
+                expected_revision: estate.pot.revision + i as u64,
+                position: target,
+                rotation_deg,
+                floor_level: 0,
+            },
+            auth,
+        )
+        .await;
+    }
+    game.tick_maid_shifts(auth).await;
+    let pot = post_before_guest(&mut rx, estate.cot.id).pot.unwrap();
+    assert_eq!(
+        (pot.position.x, pot.position.z, pot.rotation_deg),
+        (target.x, target.z, 180.)
+    );
+    assert_eq!(soup_held(game).await, 1);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 0);
+
+    game.give_items(&keeper, "storage_chest", 1).await.unwrap();
+    let item = game.inventories.read().await[&keeper]
+        .bag
+        .iter()
+        .find(|i| i.item_def_id == "storage_chest")
+        .unwrap()
+        .instance_id;
+    game.place_estate_chest(&keeper, item, pos3(12.5, 5., 8.5), 0., 0, auth)
+        .await;
+    let chest = auth
+        .load_estate_chests()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.item_def_id == "storage_chest")
+        .unwrap();
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 1);
+    game.recover_estate_chest(&keeper, chest.id, auth).await;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 1);
+
+    walk(game, "Hana", COT).await;
+    game.serve_meal(&maid, estate.cot.id as u32, MAID_SOUP)
+        .await;
+    assert_eq!(game.maid_waiting(estate.contract).await, 0);
+    game.estate_chests.write().await.remove(estate.pot.id);
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 0);
+}
+
+#[tokio::test]
+async fn leaving_the_cot_cancels_a_pending_layout_retry() {
+    let estate = hire("retry_left", true).await;
+    let (game, auth) = (&estate.game, &estate.auth);
+    let mut rx = game.register_direct_channel(&pid("Hana")).await;
+    keeper_on_cot(&estate).await;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 1);
+    game.estate_chests.write().await.remove(estate.pot.id);
+    game.players
+        .write()
+        .await
+        .get_mut(&pid("Keeper"))
+        .unwrap()
+        .object_id = None;
+    game.tick_maid_shifts(auth).await;
+    assert_eq!(guest_calls(&mut rx), 0);
+    assert_eq!(game.maid_waiting(estate.contract).await, 0);
 }
 
 #[tokio::test]

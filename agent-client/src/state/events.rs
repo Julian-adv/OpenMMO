@@ -26,15 +26,16 @@ use std::time::Duration;
 const SNOW_GRUMBLE_EVERY: u32 = 6;
 
 impl SharedState {
-    /// Hand the queued sick-room respawns to the driver, emptying the queue.
-    /// Guests in a sick-room bed (`SickBedGuest`): `(name, bed id)`.
-    pub fn drain_sickbed_guests(&mut self) -> Vec<(String, u32)> {
-        self.sickbed_guests.drain(..).collect()
+    pub(crate) fn active_maid_post(&self) -> Option<&onlinerpg_shared::maid::MaidPosting> {
+        use onlinerpg_shared::maid::{shift_number, shift_of};
+        self.maid_posting.as_ref().filter(|post| {
+            self.game_hour
+                .is_none_or(|h| shift_of(shift_number(f64::from(h) * 60.0)) == post.shift)
+        })
     }
 
-    /// Hand the queued guests on the posted estate's aid cots to the driver.
-    pub fn drain_estate_cot_guests(&mut self) -> Vec<(String, u32)> {
-        self.estate_cot_guests.drain(..).collect()
+    pub(crate) fn drain_sickbed_guests(&mut self) -> Vec<BedGuest> {
+        self.sickbed_guests.drain(..).collect()
     }
 
     /// Hand the queued chair seatings to the driver, emptying the queue.
@@ -1350,23 +1351,28 @@ impl SharedState {
                 self.trade_declined_until
                     .insert(*player_id, now + TRADE_DECLINE_COOLDOWN);
             }
-            // Sent to inn staff on any floor (doc/INN_RECOVERY.md).
             ServerMessage::SickBedGuest {
+                player_id,
                 name,
                 bed_id,
-                estate_id: None,
-                ..
-            } => push_capped(
-                &mut self.sickbed_guests,
-                (name.clone(), *bed_id),
-                MAX_SICKBED_GUESTS,
-            ),
-            // A dispatched maid's own estate (doc/MAID_HIRE.md).
-            ServerMessage::SickBedGuest { name, bed_id, .. } => push_capped(
-                &mut self.estate_cot_guests,
-                (name.clone(), *bed_id),
-                MAX_SICKBED_GUESTS,
-            ),
+                estate_id,
+            } => {
+                let queue = if estate_id.is_some() {
+                    &mut self.estate_cot_guests
+                } else {
+                    &mut self.sickbed_guests
+                };
+                queue.retain(|g| g.bed_id != *bed_id && g.player_id != *player_id);
+                push_capped(
+                    queue,
+                    BedGuest {
+                        player_id: *player_id,
+                        name: name.clone(),
+                        bed_id: *bed_id,
+                    },
+                    MAX_SICKBED_GUESTS,
+                );
+            }
             ServerMessage::MaidRoster {
                 entries,
                 intro,
@@ -1558,7 +1564,11 @@ impl SharedState {
             }
             ServerMessage::MaidPosting { posting } => {
                 self.maid_replies += 1;
-                if self.maid_posting != *posting {
+                let old_contract = self.maid_posting.as_ref().map(|post| post.contract_id);
+                if old_contract != posting.as_ref().map(|post| post.contract_id) {
+                    if old_contract.is_some() {
+                        self.estate_cot_guests.clear();
+                    }
                     if let Some(post) = posting {
                         let spot_note = if post.pot.is_some() {
                             "your post is beside its soup pot. When someone wakes on one of its \
@@ -1576,7 +1586,7 @@ impl SharedState {
                                 onlinerpg_shared::maid::MaidShift::Night => "night",
                             }
                         ));
-                    } else if self.maid_posting.is_some() {
+                    } else {
                         self.push_agent_event(
                             "[Maid] Your contract on the estate is over; you are back at the \
                              hiring office."
@@ -2309,6 +2319,20 @@ impl SharedState {
                 }
             }
             ServerMessage::MealPlaced { ref meal } | ServerMessage::MealAppeared { ref meal } => {
+                if matches!(msg, ServerMessage::MealPlaced { .. }) {
+                    if let Some(pending) = self.awaiting_soup.take_if(|p| {
+                        p.player_id == meal.for_player
+                            && p.bed_id == meal.seat_object_id
+                            && p.dish == meal.item_def_id
+                    }) {
+                        let _ = pending.confirmed.send(());
+                    }
+                    if meal.item_def_id == onlinerpg_shared::maid::MAID_SOUP {
+                        self.estate_cot_guests.retain(|g| {
+                            g.player_id != meal.for_player || g.bed_id != meal.seat_object_id
+                        });
+                    }
+                }
                 self.meals.insert(meal.id, meal.clone());
             }
             ServerMessage::MealEaten { meal_id } => {
@@ -2708,6 +2732,9 @@ impl SharedState {
                 self.schedule_period = Some(onlinerpg_shared::schedule::schedule_period(datetime));
                 self.game_hour = Some(hour);
                 self.game_minute = Some(minute);
+                if !self.estate_cot_guests.is_empty() && self.active_maid_post().is_none() {
+                    self.estate_cot_guests.clear();
+                }
                 self.weather.update_time(datetime);
                 self.latest_time = Some(msg);
                 // Detect day/night transition or hour change → wake driver

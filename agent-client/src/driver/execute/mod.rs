@@ -40,7 +40,7 @@ impl TurnCtx {
     }
 }
 
-async fn send_or_log(
+pub(super) async fn send_or_log(
     s: &mut SharedState,
     cmd: onlinerpg_shared::ClientMessage,
     label: &str,
@@ -226,14 +226,18 @@ async fn walk_then_send(
     send_and_wait(state, cmd, "board or mail action", answered).await;
 }
 
-async fn wait_until(state: &Arc<Mutex<SharedState>>, ready: impl Fn(&SharedState) -> bool) {
+pub(super) async fn wait_until(
+    state: &Arc<Mutex<SharedState>>,
+    ready: impl Fn(&SharedState) -> bool,
+) -> bool {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         if ready(&*state.lock().await) {
-            return;
+            return true;
         }
     }
+    false
 }
 
 pub(in crate::driver) async fn wait_for_answer(

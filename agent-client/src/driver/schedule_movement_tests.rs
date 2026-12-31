@@ -298,7 +298,7 @@ async fn next_door_toggle(rx: &mut mpsc::Receiver<ClientMessage>) {
 fn spawn_move(
     state: &Arc<Mutex<SharedState>>,
     entry: ScheduleEntry,
-) -> tokio::task::JoinHandle<()> {
+) -> tokio::task::JoinHandle<bool> {
     let state = Arc::clone(state);
     tokio::spawn(async move { execute_schedule_move(&state, &entry).await })
 }

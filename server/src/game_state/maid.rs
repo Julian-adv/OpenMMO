@@ -65,6 +65,23 @@ impl MaidContract {
         }
     }
 
+    fn guest_calls(&mut self, now_ms: u64, layout_changed: bool) -> Vec<ServerMessage> {
+        let mut calls = Vec::new();
+        for guest in &mut self.waiting {
+            if guest.called_ms != 0 && !layout_changed && now_ms < guest.called_ms + 60_000 {
+                continue;
+            }
+            guest.called_ms = now_ms;
+            calls.push(ServerMessage::SickBedGuest {
+                player_id: guest.player_id,
+                name: guest.name.clone(),
+                bed_id: guest.cot_id as u32,
+                estate_id: Some(self.row.estate_id),
+            });
+        }
+        calls
+    }
+
     fn covers(&self, shift: i64) -> bool {
         shift >= self.row.first_shift
             && shift <= self.row.last_shift()
@@ -281,6 +298,7 @@ impl GameState {
             .copied()
             .collect();
         if ids.is_empty() {
+            self.estate_chests.write().await.take_layout_changes();
             return;
         }
         let now_shift = shift_number(self.game_minutes_now());
@@ -289,10 +307,13 @@ impl GameState {
             self.advance_maid_contract(id, now_shift, auth).await;
         }
         self.save_dirty_maid_shifts(auth).await;
-        self.follow_cot_guests(now_shift, now_ms, auth).await;
+        let no_pot_calls = self.follow_cot_guests(now_shift, now_ms, auth).await;
         self.tidy_maid_soup(now_shift).await;
         self.send_maid_duties(now_shift, now_ms).await;
-        self.post_official_maids(now_ms).await;
+        self.post_official_maids(now_shift, now_ms).await;
+        for (maid, call) in no_pot_calls {
+            self.send_direct_message(&maid, call).await;
+        }
     }
 
     async fn maid_posting(&self, contract: &MaidContract) -> MaidPosting {
@@ -311,7 +332,7 @@ impl GameState {
             rotation_deg: chest.rotation_deg,
             floor_level: chest.floor_level,
         };
-        let mut pot = None;
+        let mut pot: Option<MaidSpot> = None;
         let mut cots = Vec::new();
         let mut rug_refs = Vec::new();
         for chest in chests
@@ -319,12 +340,13 @@ impl GameState {
             .filter(|chest| chest.estate_id == contract.row.estate_id)
         {
             match chest.item_def_id.as_str() {
-                SOUP_POT if pot.is_none() => pot = Some(spot(chest)),
+                SOUP_POT if pot.as_ref().is_none_or(|p| chest.id < p.id) => pot = Some(spot(chest)),
                 AID_COT => cots.push(spot(chest)),
                 crate::auth::ESTATE_RETURN_RUG if collect_rugs => rug_refs.push(chest),
                 _ => {}
             }
         }
+        cots.sort_unstable_by_key(|cot| cot.id);
         rug_refs.sort_unstable_by_key(|chest| chest.id);
         let rugs = rug_refs
             .into_iter()
@@ -342,9 +364,8 @@ impl GameState {
         )
     }
 
-    /// Official maids keep to their estate: their agent learns the post, and
-    /// one found off the estate is carried back to it.
-    async fn post_official_maids(&self, now_ms: u64) {
+    async fn post_official_maids(&self, now_shift: i64, now_ms: u64) {
+        let changed_layouts = self.estate_chests.write().await.take_layout_changes();
         let contracts: Vec<MaidContract> = {
             let office = self.maid_office.lock().await;
             office
@@ -361,46 +382,77 @@ impl GameState {
                 None => continue,
             };
             let carry = away && now_ms >= contract.dispatched_ms + 30_000;
-            let (posting, rugs) = self.maid_posting_with_rugs(&contract, carry).await;
-            if contract.posted.as_ref() != Some(&posting) {
-                self.send_direct_message(
-                    &maid,
-                    ServerMessage::MaidPosting {
-                        posting: Some(posting.clone()),
-                    },
-                )
-                .await;
+            let layout_changed = changed_layouts.contains(&contract.row.estate_id);
+            if carry || layout_changed || contract.posted.is_none() {
+                self.refresh_maid_post(&contract, maid, carry, now_ms).await;
             }
-            let anchor_plot = carry
-                .then(|| {
-                    posting
-                        .pot
-                        .as_ref()
-                        .or_else(|| posting.cots.iter().min_by_key(|spot| spot.id))
-                        .map(|spot| plot_key(plot_addr(spot.position.x, spot.position.z)))
-                })
-                .flatten();
-            {
-                let mut office = self.maid_office.lock().await;
-                if let Some(live) = office.contracts.get_mut(&contract.row.id) {
-                    live.posted = Some(posting);
-                    if carry {
-                        live.dispatched_ms = now_ms;
-                    }
-                }
-            }
-            if !carry {
+            if contract.waiting.is_empty() {
                 continue;
             }
-            let mut plots: Vec<_> = contract.plots.iter().copied().collect();
-            plots.sort_unstable_by_key(|&plot| (Some(plot) != anchor_plot, plot));
-            if let Some((arrival, rotation, floor_level)) =
-                self.estate_arrival_destination(&plots, &rugs).await
-            {
-                info!(maid = %contract.row.maid_name, estate = contract.row.estate_id, "official maid sent to her estate");
-                self.teleport_player_with_effects(&maid, arrival, rotation, floor_level)
-                    .await;
+            let calls = {
+                let mut office = self.maid_office.lock().await;
+                let Some(live) = office
+                    .contracts
+                    .get_mut(&contract.row.id)
+                    .filter(|c| c.on_shift(now_shift))
+                else {
+                    continue;
+                };
+                live.guest_calls(now_ms, layout_changed)
+            };
+            for call in calls {
+                self.send_direct_message(&maid, call).await;
             }
+        }
+    }
+
+    async fn refresh_maid_post(
+        &self,
+        contract: &MaidContract,
+        maid: PlayerId,
+        carry: bool,
+        now_ms: u64,
+    ) {
+        let (posting, rugs) = self.maid_posting_with_rugs(contract, carry).await;
+        if contract.posted.as_ref() != Some(&posting) {
+            self.send_direct_message(
+                &maid,
+                ServerMessage::MaidPosting {
+                    posting: Some(posting.clone()),
+                },
+            )
+            .await;
+        }
+        let anchor_plot = carry
+            .then(|| {
+                posting
+                    .pot
+                    .as_ref()
+                    .or_else(|| posting.cots.first())
+                    .map(|spot| plot_key(plot_addr(spot.position.x, spot.position.z)))
+            })
+            .flatten();
+        {
+            let mut office = self.maid_office.lock().await;
+            let Some(live) = office.contracts.get_mut(&contract.row.id) else {
+                return;
+            };
+            live.posted = Some(posting);
+            if carry {
+                live.dispatched_ms = now_ms;
+            }
+        }
+        if !carry {
+            return;
+        }
+        let mut plots: Vec<_> = contract.plots.iter().copied().collect();
+        plots.sort_unstable_by_key(|&plot| (Some(plot) != anchor_plot, plot));
+        if let Some((arrival, rotation, floor_level)) =
+            self.estate_arrival_destination(&plots, &rugs).await
+        {
+            info!(maid = %contract.row.maid_name, estate = contract.row.estate_id, "official maid sent to her estate");
+            self.teleport_player_with_effects(&maid, arrival, rotation, floor_level)
+                .await;
         }
     }
 
@@ -871,10 +923,15 @@ impl GameState {
             .flatten()
     }
 
-    /// Note new guests on the cots of estates with a maid on shift, call her,
-    /// and judge those who left or ran out of time.
-    async fn follow_cot_guests(&self, now_shift: i64, now_ms: u64, auth: &AuthService) {
+    /// Register eligible guests and remove those who left or ran out of time.
+    async fn follow_cot_guests(
+        &self,
+        now_shift: i64,
+        now_ms: u64,
+        auth: &AuthService,
+    ) -> Vec<(PlayerId, ServerMessage)> {
         let guests = self.cot_guests().await;
+        let mut no_pot_calls = Vec::new();
         // New guests: whoever may have the soup joins the shift's list.
         {
             let mut office = self.maid_office.lock().await;
@@ -951,16 +1008,15 @@ impl GameState {
                     };
                     self.send_system_message(&guest.player_id, message).await;
                     if let Some(maid) = official_maid {
-                        self.send_direct_message(
-                            &maid,
+                        no_pot_calls.push((
+                            maid,
                             ServerMessage::SickBedGuest {
                                 player_id: guest.player_id,
                                 name: guest.name.clone(),
                                 bed_id: guest.cot_id as u32,
                                 estate_id: Some(guest.estate_id),
                             },
-                        )
-                        .await;
+                        ));
                     }
                 }
                 continue;
@@ -1013,7 +1069,6 @@ impl GameState {
             let at_work = self.maid_at_work(&contract).await;
             let mut missed = Vec::new();
             let mut gone = Vec::new();
-            let mut call = Vec::new();
             for guest in &contract.waiting {
                 let still_there = guests.iter().any(|g| {
                     g.player_id == guest.player_id
@@ -1024,11 +1079,9 @@ impl GameState {
                     missed.push(guest.player_id);
                 } else if !still_there {
                     gone.push(guest.player_id);
-                } else if contract.row.official && now_ms >= guest.called_ms + 60_000 {
-                    call.push(guest.clone());
                 }
             }
-            if missed.is_empty() && gone.is_empty() && call.is_empty() {
+            if missed.is_empty() && gone.is_empty() {
                 continue;
             }
             let row = {
@@ -1036,11 +1089,6 @@ impl GameState {
                 office.contracts.get_mut(&id).map(|live| {
                     live.waiting
                         .retain(|g| !missed.contains(&g.player_id) && !gone.contains(&g.player_id));
-                    for g in live.waiting.iter_mut() {
-                        if call.iter().any(|c| c.player_id == g.player_id) {
-                            g.called_ms = now_ms;
-                        }
-                    }
                     live.row.guests += missed.len() as u32;
                     live.row.clone()
                 })
@@ -1052,22 +1100,10 @@ impl GameState {
                 info!(contract = id, maid = %row.maid_name, guest = %guest, "maid guest missed");
             }
             if !missed.is_empty() {
-                self.save_maid_shift(row.clone(), auth).await;
-            }
-            let maid = PlayerId::of_character(row.maid_character_id);
-            for guest in call {
-                self.send_direct_message(
-                    &maid,
-                    ServerMessage::SickBedGuest {
-                        player_id: guest.player_id,
-                        name: guest.name.clone(),
-                        bed_id: guest.cot_id as u32,
-                        estate_id: Some(row.estate_id),
-                    },
-                )
-                .await;
+                self.save_maid_shift(row, auth).await;
             }
         }
+        no_pot_calls
     }
 
     /// Soup a maid may hold: one per guest still waiting for hers, and none
@@ -2803,5 +2839,34 @@ impl GameState {
             .contracts
             .get(&id)
             .map_or(0, |c| c.waiting.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_changes_restart_the_guest_reminder_timer() {
+        let mut contract = MaidContract::new(
+            MaidContractRow {
+                estate_id: 4,
+                ..Default::default()
+            },
+            HashSet::new(),
+        );
+        contract.waiting.push(WaitingGuest {
+            player_id: PlayerId::from(1),
+            name: "Guest".into(),
+            cot_id: 12,
+            deadline_ms: 300_000,
+            eat_by_ms: 600_000,
+            called_ms: 0,
+        });
+        assert_eq!(contract.guest_calls(8_000, false).len(), 1);
+        assert!(contract.guest_calls(16_000, false).is_empty());
+        assert_eq!(contract.guest_calls(24_000, true).len(), 1);
+        assert!(contract.guest_calls(83_999, false).is_empty());
+        assert_eq!(contract.guest_calls(84_000, false).len(), 1);
     }
 }

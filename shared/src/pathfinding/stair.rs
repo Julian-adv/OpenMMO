@@ -52,12 +52,7 @@ pub(super) fn stair_dims(stair: &StairwellInfo) -> (i32, i32) {
     }
 }
 
-/// Step index of a stairwell-local cell measured from the entry (lower-floor)
-/// end, plus the step count. `None` off the footprint. Inverse of the
-/// `step_pos` closure below, and shares its convention: `reversed` flips the
-/// physical position so index 0 is always the entry end. Kept here so the
-/// endpoint lookup in `query::start_floor_at` and the A* expansion cannot
-/// disagree about which end of a shaft is which.
+/// Step index from the lower landing and step count. Inverse of `step_pos`.
 pub(super) fn stair_step(stair: &StairwellInfo, local_x: i32, local_z: i32) -> Option<(i32, i32)> {
     let (n, width) = stair_dims(stair);
     let (run, lateral) = if stair.along_z {
@@ -69,6 +64,27 @@ pub(super) fn stair_step(stair: &StairwellInfo, local_x: i32, local_z: i32) -> O
         return None;
     }
     Some((if stair.reversed { n - 1 - run } else { run }, n))
+}
+
+impl StairwellInfo {
+    fn step_pos(&self, i: i32, w: i32) -> (i32, i32) {
+        let run = if self.reversed {
+            stair_dims(self).0 - 1 - i
+        } else {
+            i
+        };
+        let (x, z) = if self.along_z { (w, run) } else { (run, w) };
+        (self.local_min_x + x, self.local_min_z + z)
+    }
+
+    /// Local cells on the landing of the requested floor.
+    pub fn landing_cells(&self, floor: u8) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let (n, width) = stair_dims(self);
+        let step = if floor == self.upper_floor { n - 1 } else { 0 };
+        (0..width)
+            .filter(move |_| floor == self.lower_floor || floor == self.upper_floor)
+            .map(move |w| self.step_pos(step, w))
+    }
 }
 
 /// Precomputed stairwell cell neighbor info for the A* expansion.
@@ -97,10 +113,7 @@ pub(super) fn build_stair_cells(cache: &PassabilityCache) -> HashMap<AStarKey, S
             let upper_key = floor_to_key(stair.upper_floor);
             let (n, width) = stair_dims(stair);
 
-            // Compute the floor key for step i.
-            // step_pos already flips physical positions for reversed stairs,
-            // so i=0 is always the entry (lower floor) end and i=n-1 is the
-            // exit (upper floor) end regardless of reversed.
+            // Only the landings use regular floor keys.
             let step_key = |i: i32| -> u16 {
                 if i == 0 {
                     lower_key
@@ -111,23 +124,9 @@ pub(super) fn build_stair_cells(cache: &PassabilityCache) -> HashMap<AStarKey, S
                 }
             };
 
-            // Compute world (x, z) for step i and lateral offset w
-            let step_pos = |i: i32, w: i32| -> (i32, i32) {
-                if stair.along_z {
-                    let z = if stair.reversed {
-                        stair.local_max_z - 1 - i
-                    } else {
-                        stair.local_min_z + i
-                    };
-                    (ox + stair.local_min_x + w, oz + z)
-                } else {
-                    let x = if stair.reversed {
-                        stair.local_max_x - 1 - i
-                    } else {
-                        stair.local_min_x + i
-                    };
-                    (ox + x, oz + stair.local_min_z + w)
-                }
+            let step_pos = |i, w| {
+                let (x, z) = stair.step_pos(i, w);
+                (ox + x, oz + z)
             };
 
             for i in 0..n {

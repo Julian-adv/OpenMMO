@@ -8,14 +8,11 @@ fn cache_key(id: i64) -> String {
 
 impl WorldCache {
     fn store_estate_chest(&mut self, chest: &EstateChest) {
-        let unchanged = self.estate_chests.get(&chest.id).is_some_and(|old| {
-            old.item_def_id == chest.item_def_id
-                && old.position == chest.position
-                && old.rotation_deg == chest.rotation_deg
-                && old.floor_level == chest.floor_level
-        });
-        self.estate_chests.insert(chest.id, chest.clone());
-        if unchanged {
+        if self
+            .estate_chests
+            .insert(chest.id, chest.clone())
+            .is_some_and(|old| old.same_placement(chest))
+        {
             return;
         }
         let runtime = estate_storage_def(&chest.item_def_id).and_then(|definition| {

@@ -628,7 +628,10 @@ pub(super) async fn take_free_seat(
     false
 }
 
-pub(super) async fn execute_schedule_move(state: &Arc<Mutex<SharedState>>, entry: &ScheduleEntry) {
+pub(super) async fn execute_schedule_move(
+    state: &Arc<Mutex<SharedState>>,
+    entry: &ScheduleEntry,
+) -> bool {
     // Already inside: `take_free_seat` goes straight to a chair.
     if entry.seeks_seat()
         && state
@@ -636,7 +639,7 @@ pub(super) async fn execute_schedule_move(state: &Arc<Mutex<SharedState>>, entry
             .await
             .shares_building(entry.pos[0], entry.pos[2], entry.floor_level)
     {
-        return;
+        return true;
     }
     let waypoints: &[[f32; 3]] = if entry.patrol.is_some() || entry.roam {
         &[]
@@ -666,7 +669,7 @@ pub(super) async fn execute_schedule_move(state: &Arc<Mutex<SharedState>>, entry
             MoveResult::Blocked(_) => {
                 warn!("Patrol waypoint {i} blocked — skipping ({wx:.1}, {wz:.1})");
             }
-            MoveResult::Died => return,
+            MoveResult::Died => return false,
             MoveResult::Error => {
                 error!("Patrol waypoint {i} error");
             }
@@ -691,12 +694,12 @@ pub(super) async fn execute_schedule_move(state: &Arc<Mutex<SharedState>>, entry
                 let freed = break_out(state, false).await;
                 info!("Break-out after a blocked schedule walk: freed={freed}");
             }
-            return;
+            return false;
         }
-        MoveResult::Died => return,
+        MoveResult::Died => return false,
         MoveResult::Error => {
             error!("Schedule move error");
-            return;
+            return false;
         }
     }
 
@@ -712,10 +715,10 @@ pub(super) async fn execute_schedule_move(state: &Arc<Mutex<SharedState>>, entry
     let seen = s.self_pose_echoes;
     send_interact_if_needed(&mut s, entry).await;
     let (Some(dish), Some(chair)) = (&entry.home_meal, entry.object_id) else {
-        return;
+        return true;
     };
     if entry.action.as_deref() != Some(crate::state::SIT_OBJECT_TYPE) || entry.seat_only {
-        return;
+        return true;
     }
     drop(s);
     super::execute::wait_for_answer(state, seen, |s| s.self_pose_echoes).await;
@@ -729,6 +732,7 @@ pub(super) async fn execute_schedule_move(state: &Arc<Mutex<SharedState>>, entry
             error!("Failed to serve scheduled meal: {e}");
         }
     }
+    true
 }
 
 async fn perform_waypoint_activity(

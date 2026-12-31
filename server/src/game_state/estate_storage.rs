@@ -35,6 +35,7 @@ pub(super) struct EstateChestIndex {
     by_id: HashMap<i64, EstateChest>,
     buckets: HashMap<(i32, i32), Vec<i64>>,
     aid_cots: HashSet<i64>,
+    changed_layouts: HashSet<i64>,
 }
 
 impl EstateChestIndex {
@@ -45,12 +46,22 @@ impl EstateChestIndex {
         )
     }
 
+    pub(super) fn take_layout_changes(&mut self) -> HashSet<i64> {
+        std::mem::take(&mut self.changed_layouts)
+    }
+
     fn insert(&mut self, chest: EstateChest) {
         if chest.item_def_id == AID_COT {
             self.aid_cots.insert(chest.id);
         }
         if let Some(old) = self.by_id.insert(chest.id, chest.clone()) {
             self.remove_bucket(old.id, Self::bucket(&old.position));
+            if old.estate_id != chest.estate_id || !old.same_placement(&chest) {
+                self.changed_layouts
+                    .extend([old.estate_id, chest.estate_id]);
+            }
+        } else {
+            self.changed_layouts.insert(chest.estate_id);
         }
         self.buckets
             .entry(Self::bucket(&chest.position))
@@ -70,6 +81,7 @@ impl EstateChestIndex {
     pub(super) fn remove(&mut self, id: i64) -> Option<EstateChest> {
         self.aid_cots.remove(&id);
         let chest = self.by_id.remove(&id)?;
+        self.changed_layouts.insert(chest.estate_id);
         self.remove_bucket(id, Self::bucket(&chest.position));
         Some(chest)
     }
@@ -1381,6 +1393,27 @@ mod index_tests {
             item_id: None,
             shelter: None,
         }
+    }
+
+    #[test]
+    fn layout_changes_track_both_estates_and_ignore_metadata() {
+        let mut index = EstateChestIndex::default();
+        let mut item = chest(1, 1.5, 2.5, 0);
+        index.insert(item.clone());
+        assert_eq!(index.take_layout_changes(), HashSet::from([1]));
+        item.revision += 1;
+        item.text = Some("new label".into());
+        index.insert(item.clone());
+        assert!(index.take_layout_changes().is_empty());
+        item.rotation_deg = 90.;
+        index.insert(item.clone());
+        assert_eq!(index.take_layout_changes(), HashSet::from([1]));
+        item.estate_id = 2;
+        item.position.x = 34.5;
+        index.insert(item);
+        assert_eq!(index.take_layout_changes(), HashSet::from([1, 2]));
+        index.remove(1);
+        assert_eq!(index.take_layout_changes(), HashSet::from([2]));
     }
 
     #[test]

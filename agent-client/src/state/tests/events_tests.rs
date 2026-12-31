@@ -544,7 +544,14 @@ fn a_sickbed_notice_records_the_bed_for_the_sickroom_visit() {
         bed_id: 53,
         estate_id: None,
     });
-    assert_eq!(s.drain_sickbed_guests(), vec![("Hero".to_string(), 53)]);
+    assert_eq!(
+        s.drain_sickbed_guests(),
+        vec![BedGuest {
+            player_id: woken.id,
+            name: "Hero".into(),
+            bed_id: 53
+        }]
+    );
     assert!(s.drain_sickbed_guests().is_empty(), "drain must consume");
 
     // A dispatched maid's estate cots queue apart from the inn's beds.
@@ -555,7 +562,14 @@ fn a_sickbed_notice_records_the_bed_for_the_sickroom_visit() {
         estate_id: Some(4),
     });
     assert!(s.drain_sickbed_guests().is_empty());
-    assert_eq!(s.drain_estate_cot_guests(), vec![("Hero".to_string(), 9)]);
+    assert_eq!(
+        s.estate_cot_guests.pop_front(),
+        Some(BedGuest {
+            player_id: woken.id,
+            name: "Hero".into(),
+            bed_id: 9
+        })
+    );
 }
 
 #[test]

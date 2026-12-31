@@ -622,13 +622,25 @@ async fn walk_inner(
             let mut goal = (target.x, target.z);
             let mut final_goal = true;
             let mut cross_floor_blocked = false;
-            let step_dest = dungeon_step_dest(&s, target_floor);
+            let mut step_dest = dungeon_step_dest(&s, target_floor);
             if !schedule_failed {
                 if !on_target_floor {
                     let plan_dest = step_dest.unwrap_or((target.x, target.z, target_floor));
-                    if let Some(cross_goal) =
-                        cross_floor_goal(&s, &me.position, current_floor, server_floor, plan_dest)
+                    let cross = |dest| {
+                        cross_floor_goal(&s, &me.position, current_floor, server_floor, dest)
+                    };
+                    let mut next = cross(plan_dest);
+                    if next.is_none()
+                        && schedule
+                        && s.maid_posting.is_some()
+                        && current_floor == server_floor
+                        && s.self_floor_level >= 0
+                        && delta.dist <= MAX_LEG
                     {
+                        step_dest = house_landing(&s, &me.position, current_floor, plan_dest);
+                        next = step_dest.and_then(cross);
+                    }
+                    if let Some(cross_goal) = next {
                         goal = cross_goal;
                         final_goal = false;
                     } else {
@@ -948,6 +960,42 @@ fn dungeon_step_dest(s: &SharedState, target_floor: u8) -> Option<(f32, f32, u8)
     let (dungeon, here, target) = dungeon_leg(s, target_floor)?;
     let (_, pos, floor) = dungeon.step_towards(here, target)?;
     Some((pos.x, pos.z, floor))
+}
+
+// A closed door upstairs can hide the whole route from the floor below.
+fn house_landing(
+    s: &SharedState,
+    pos: &Position,
+    floor: u8,
+    (x, z, target_floor): (f32, f32, u8),
+) -> Option<(f32, f32, u8)> {
+    let world = s.world_cache.read().unwrap();
+    let (house, next) = if target_floor > floor {
+        (world.house_at(x, z, target_floor as i8)?, floor + 1)
+    } else {
+        (
+            world.house_at(pos.x, pos.z, floor as i8)?,
+            floor.checked_sub(1)?,
+        )
+    };
+    let grid = world.passability_cache().get(house)?;
+    grid.stairwells
+        .iter()
+        .filter(|stair| {
+            stair.lower_floor == floor.min(next) && stair.upper_floor == floor.max(next)
+        })
+        .flat_map(|stair| stair.landing_cells(next))
+        .map(|(cx, cz)| {
+            (
+                grid.house_origin_x.floor() + cx as f32 + 0.5,
+                grid.house_origin_z.floor() + cz as f32 + 0.5,
+                next,
+            )
+        })
+        .min_by(|a, b| {
+            let dist = |p: &(f32, f32, u8)| PlanarDelta::to_xz(pos, p.0, p.1).dist;
+            dist(a).total_cmp(&dist(b))
+        })
 }
 
 fn cross_floor_goal(
@@ -2275,6 +2323,36 @@ mod tests {
             Walked::Arrived
         );
         task.await.unwrap();
+    }
+
+    #[test]
+    fn estate_landing_uses_the_destination_house_up_and_current_house_down() {
+        let (s, _rx) = test_state();
+        let stairs = RoomData {
+            stair_reversed: true,
+            size_z: 1,
+            ..room(0, 0, RoomType::Stairwell)
+        };
+        let h = house(
+            "home",
+            p(-10.0, 1.0, 3.0),
+            vec![stairs, room(4, 1, RoomType::default())],
+        );
+        s.world_cache.write().unwrap().add_house(h);
+        let outside = p(-1.5, 1.0, 5.5);
+        let inside = p(-3.5, 4.1, 5.5);
+        assert_eq!(
+            house_landing(&s, &outside, 0, (inside.x, inside.z, 1)),
+            Some((-9.5, 3.5, 1))
+        );
+        assert_eq!(
+            house_landing(&s, &inside, 1, (outside.x, outside.z, 0)),
+            Some((-6.5, 3.5, 0))
+        );
+        assert_eq!(
+            house_landing(&s, &outside, 0, (outside.x, outside.z, 1)),
+            None
+        );
     }
 
     #[tokio::test(start_paused = true)]

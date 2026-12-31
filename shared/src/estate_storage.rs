@@ -137,6 +137,15 @@ pub struct EstateChest {
     pub shelter: Option<crate::respawn::ShelterAccess>,
 }
 
+impl EstateChest {
+    pub fn same_placement(&self, other: &Self) -> bool {
+        self.item_def_id == other.item_def_id
+            && self.position == other.position
+            && self.rotation_deg == other.rotation_deg
+            && self.floor_level == other.floor_level
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EstateChestState {
     pub chest_id: i64,
