@@ -1,5 +1,4 @@
-//! Tip hats: the hat a performer sets down with the `tip_hat` item so
-//! listeners can drop coins in it. Keyed by owner, one each, never persisted.
+//! Tip hats are temporary, one per performer.
 
 use onlinerpg_shared::tip_hat::TipHat;
 use onlinerpg_shared::{PlayerId, ServerMessage};
@@ -10,13 +9,11 @@ use super::GameState;
 /// Keep the hat close to the performer, clear of nearby windows.
 const TIP_HAT_PLACEMENT_M: f32 = 1.0;
 
-/// How close a tipper must stand to the hat. Roomier than the client's reach
-/// so a step taken while the dialog is open doesn't void the tip.
+/// Allow a step while the tipping dialog is open.
 const MAX_TIP_DISTANCE_M: f32 = 5.0;
 
 impl GameState {
-    /// Using the `tip_hat` item: set it down, or pick it back up when one is
-    /// already out. The item itself is never consumed.
+    /// Place or retrieve the hat without consuming the item.
     pub(super) async fn toggle_tip_hat(&self, player_id: &PlayerId) {
         if self.remove_player_tip_hat(player_id).await {
             self.send_system_message(player_id, "You pick your tip hat back up.")
@@ -94,13 +91,31 @@ impl GameState {
         true
     }
 
-    /// A hat its owner walked away from packs itself up. The mover's fanout
-    /// decides `strayed` under the read lock it already holds.
     pub(super) async fn pack_up_strayed_tip_hat(&self, player_id: &PlayerId) {
         if self.remove_player_tip_hat(player_id).await {
             self.send_system_message(player_id, "You leave your tip hat behind and pick it up.")
                 .await;
         }
+    }
+
+    async fn transfer_tip(
+        &self,
+        tipper: &PlayerId,
+        owner: &PlayerId,
+        amount: i64,
+    ) -> Result<(i64, i64), &'static str> {
+        let mut gold = self.player_gold.write().await;
+        let [Some(from), Some(to)] = gold.get_disjoint_mut([tipper, owner]) else {
+            return Err("Could not transfer this tip.");
+        };
+        if *from < amount {
+            return Err("Not enough gold");
+        }
+        *to = to
+            .checked_add(amount)
+            .ok_or("Could not transfer this tip.")?;
+        *from -= amount;
+        Ok((*from, *to))
     }
 
     /// Drop `amount` copper into someone else's hat.
@@ -127,12 +142,8 @@ impl GameState {
                 .await;
             return;
         }
-        let Some((tipper_name, position, floor_level)) = ({
-            let players = self.players.read().await;
-            players
-                .get(player_id)
-                .map(|p| (p.name.clone(), p.position, p.floor_level))
-        }) else {
+        let Some((position, _, floor_level, tipper_name)) = self.player_pose(player_id).await
+        else {
             return;
         };
         if floor_level != hat.floor_level
@@ -161,11 +172,23 @@ impl GameState {
             None
         };
 
-        if !self.spend_copper(player_id, amount).await {
-            self.send_system_message(player_id, "Not enough gold").await;
-            return;
-        }
-        self.award_copper(&hat.owner, amount).await;
+        let (tipper_balance, owner_balance) =
+            match self.transfer_tip(player_id, &hat.owner, amount).await {
+                Ok(balances) => balances,
+                Err(reason) => return self.send_system_message(player_id, reason).await,
+            };
+        tracing::info!(target: "gold_audit", action = "tip", tipper = tipper_name,
+            owner = hat.owner_name, copper = amount, tipper_id = %player_id,
+            owner_id = %hat.owner, hat_id, tipper_balance, owner_balance,
+            song_request = track.is_some(), "tip hat transfer");
+        self.dirty_players
+            .write()
+            .await
+            .extend([*player_id, hat.owner]);
+        self.send_gold_update(player_id).await;
+        self.send_gold_update(&hat.owner).await;
+        self.send_direct_message(&hat.owner, ServerMessage::GoldGained { amount })
+            .await;
 
         if let Some(track) = track {
             self.send_direct_message(

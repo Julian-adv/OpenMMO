@@ -17,6 +17,7 @@ COIN = re.compile(r"Player (\S+) picked up a coin pile: \+(\d+) copper")
 POUCH = re.compile(r"Player (\S+) opened a coin pouch: \+(\d+) copper")
 SALARY = re.compile(r"salary: (\S+) paid (\d+) on day")
 TRADE = re.compile(r"Trade: (\S+) gave .*?\+ (\d+) copper to (\S+), who gave .*?\+ (\d+) copper")
+TIP = re.compile(r'gold_audit: tip hat transfer action="tip" tipper="([^"]+)" owner="([^"]+)" copper=(\d+)')
 
 inflow = collections.Counter()
 outflow = collections.Counter()
@@ -27,6 +28,7 @@ player_net = collections.Counter()
 events = collections.Counter()
 buyback = [0, 0]
 big_trades = []
+p2p = 0
 
 for raw in sys.stdin:
     line = ANSI.sub("", raw).rstrip()
@@ -75,22 +77,28 @@ for raw in sys.stdin:
             by_day[day][0] += int(m[2])
             events["salary"] += 1
             continue
-        m = TRADE.search(line)
-        if m:
-            a, b = int(m[2]), int(m[4])
-            events["p2p"] += 1
-            player_net[m[1]] += b - a
-            player_net[m[3]] += a - b
-            inflow["_p2p"] += a + b
-            if max(a, b) >= 200_000:
-                big_trades.append(f"{line[:16]} {m[1]} -> {m[3]}: {a / 1e4:.1f}g / back {b / 1e4:.1f}g")
+        if m := TRADE.search(line):
+            sender, receiver, sent, returned = m[1], m[3], int(m[2]), int(m[4])
+            kind = "p2p"
+        elif m := TIP.search(line):
+            sender, receiver, sent, returned = m[1], m[2], int(m[3]), 0
+            kind = "tip"
+        else:
+            continue
+        events[kind] += 1
+        net = sent - returned
+        player_net[sender] -= net
+        player_net[receiver] += net
+        p2p += sent + returned
+        if max(sent, returned) >= 200_000:
+            detail = "(tip)" if kind == "tip" else f"/ back {returned / 1e4:.1f}g"
+            big_trades.append(f"{line[:16]} {sender} -> {receiver}: {sent / 1e4:.1f}g {detail}")
 
 
 def g(c):
     return f"{c / 10000:,.2f}g"
 
 
-p2p = inflow.pop("_p2p", 0)
 ti, to = sum(inflow.values()), sum(outflow.values())
 print("events:", dict(events), f"buybacks excluded: {buyback[0]} / {g(buyback[1])}")
 print("INFLOW ", {k: g(v) for k, v in inflow.items()}, "total", g(ti))

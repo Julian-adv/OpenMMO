@@ -2927,8 +2927,7 @@ impl super::GameState {
             .await;
     }
 
-    /// `award_copper`'s debit twin: take `copper` if the wallet covers it and
-    /// push the new balance. False (and nothing spent) when it doesn't.
+    #[cfg(test)]
     pub(super) async fn spend_copper(&self, player_id: &PlayerId, copper: i64) -> bool {
         let remaining = {
             let mut gold_map = self.player_gold.write().await;

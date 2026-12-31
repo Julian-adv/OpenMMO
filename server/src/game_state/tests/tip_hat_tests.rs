@@ -90,6 +90,18 @@ async fn straying_past_the_leash_or_logging_out_packs_the_hat_up() {
     );
 }
 
+fn assert_single_tip(bytes: &[u8], expected: &str) {
+    let logs = std::str::from_utf8(bytes).unwrap();
+    let mut tips = logs
+        .lines()
+        .filter(|line| line.contains("gold_audit: tip hat transfer"));
+    assert!(
+        tips.next().is_some_and(|line| line.contains(expected)),
+        "{logs}"
+    );
+    assert!(tips.next().is_none(), "{logs}");
+}
+
 #[tokio::test]
 async fn tipping_moves_copper_from_the_tipper_to_the_owner() {
     let game_state = make_test_game_state("tip_hat_pay");
@@ -97,12 +109,33 @@ async fn tipping_moves_copper_from_the_tipper_to_the_owner() {
     let fan_id = make_tipper(&game_state, "fan", 100.0, 51.0, 500).await;
     game_state.toggle_tip_hat(&bard_id).await;
     let hat_id = game_state.tip_hats.read().await[&bard_id].id;
+    let mut fan_rx = game_state.register_direct_channel(&fan_id).await;
+    let mut bard_rx = game_state.register_direct_channel(&bard_id).await;
+    game_state.dirty_players.write().await.clear();
+    let (subscriber, buffer) = crate::test_util::capture_logs();
+    let _guard = tracing::subscriber::set_default(subscriber);
 
     game_state.tip_hat_tip(&fan_id, hat_id, 120, None).await;
 
     assert_eq!(game_state.get_player_gold(&fan_id).await, 380);
     assert_eq!(game_state.get_player_gold(&bard_id).await, 120);
     assert!(game_state.pending_gold_sources.read().await.is_empty());
+    assert_eq!(
+        *game_state.dirty_players.read().await,
+        std::collections::HashSet::from([fan_id, bard_id])
+    );
+    assert!(matches!(
+        drain(&mut fan_rx).as_slice(),
+        [ServerMessage::GoldUpdate { gold: 380 }, ..]
+    ));
+    assert!(matches!(
+        drain(&mut bard_rx).as_slice(),
+        [
+            ServerMessage::GoldUpdate { gold: 120 },
+            ServerMessage::GoldGained { amount: 120 },
+            ..
+        ]
+    ));
 
     game_state.tip_hat_tip(&fan_id, hat_id, 10_000, None).await;
     assert_eq!(
@@ -117,6 +150,31 @@ async fn tipping_moves_copper_from_the_tipper_to_the_owner() {
         120,
         "tipping your own hat pays nothing"
     );
+
+    assert_single_tip(
+        &buffer.lock().unwrap(),
+        &format!(
+            "action=\"tip\" tipper=\"fan\" owner=\"bard\" copper=120 \
+             tipper_id={fan_id} owner_id={bard_id} hat_id={hat_id} \
+             tipper_balance=380 owner_balance=120 song_request=false"
+        ),
+    );
+}
+
+#[tokio::test]
+async fn a_tip_that_cannot_be_credited_is_neither_charged_nor_logged() {
+    let game = make_test_game_state("tip_hat_overflow");
+    let owner = make_tipper(&game, "bard", 100.0, 50.0, i64::MAX).await;
+    let fan = make_tipper(&game, "fan", 100.0, 51.0, 500).await;
+    game.toggle_tip_hat(&owner).await;
+    let hat_id = game.tip_hats.read().await[&owner].id;
+    let (subscriber, buffer) = crate::test_util::capture_logs();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    game.tip_hat_tip(&fan, hat_id, 100, None).await;
+    assert_eq!(game.get_player_gold(&fan).await, 500);
+    assert_eq!(game.get_player_gold(&owner).await, i64::MAX);
+    assert!(!String::from_utf8_lossy(&buffer.lock().unwrap()).contains("gold_audit"));
 }
 
 #[tokio::test]
@@ -149,6 +207,8 @@ async fn a_paid_song_request_reaches_only_the_bard() {
     assert!(hat.accepts_song_requests);
     let mut bard_rx = game_state.register_direct_channel(&bard_id).await;
     let mut fan_rx = game_state.register_direct_channel(&fan_id).await;
+    let (subscriber, buffer) = crate::test_util::capture_logs();
+    let _guard = tracing::subscriber::set_default(subscriber);
 
     for (amount, song) in [
         (0, "Beyond the Horizon"),
@@ -180,6 +240,7 @@ async fn a_paid_song_request_reaches_only_the_bard() {
     assert!(replies.iter().any(|msg| matches!(msg,
         ServerMessage::SystemMessage { message, .. } if message.contains("Beyond the Horizon")
     )));
+    assert_single_tip(&buffer.lock().unwrap(), "song_request=true");
 
     game_state.tip_hat_tip(&fan_id, hat.id, 10, None).await;
     assert_eq!(game_state.get_player_gold(&fan_id).await, 390);

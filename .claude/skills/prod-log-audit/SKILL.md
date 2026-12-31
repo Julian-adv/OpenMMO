@@ -57,6 +57,7 @@ description: Investigate OpenMMO production warnings, errors, suspicious behavio
 
 - 아이템 복제·비정상 자산 증가가 의심되면 해당 거래·캐릭터·기간으로 좁혀 로그와 운영 `game_data.db`의 백업 사본을 대조한다. 스냅샷 시각과 로그 창의 차이, 영지 창고·좌판·금고·세금·삭제를 고려한다.
 - [gold_flow.py](gold_flow.py)는 선택적 보조 도구다. 당시 배포본의 상인 종류와 로그를 대조하고 좌판 원금·세금 등 미지원 흐름을 보정하기 전에는 순수지를 확정하지 않는다. Rica·Wick 거래는 생성/소멸, Karl·Signe는 이전이며 되사기는 별도 확인한다. 1g = 10,000c.
+- 팁 모자 지급은 `gold_audit`의 `tip hat transfer`에서 지급자와 수령자의 ID, 이름, 금액(`copper`), 지급 직후 잔액을 확인한다. `gold_flow.py`는 이를 캐릭터 간 이전으로 집계한다. 팁은 `player_trades`에 남지 않으며 감사 로그 도입 전에는 모자 습득 기록만으로 지급을 확정할 수 없다.
 - 강화 이상은 당시 `data-src/items.csv`·`world_drop.csv`와 시도/성공/파괴 로그로 확인한다. `destroyed ... enchanting at +N`은 시도 전 단계이며 보너스 드롭 한 줄에 여러 장이 있을 수 있다.
 - 영웅담은 별도 요청 시에만 [tales.py](tales.py)와 `doc/HEROIC_TALES.md`를 사용한다. 후보는 사실 확인 전 원장에 넣지 않는다. 운영 `agent-client/data/tales/ledger.txt` 쓰기는 해당 쓰기 요청/승인이 있을 때만 하며, 자연어 `DATE | HERO | 기록` 형식과 기존 내용을 보존한다.
 
