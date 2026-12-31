@@ -2550,9 +2550,12 @@ impl super::GameState {
                 .await;
                 if let Err(error) = saved {
                     warn!(%error, "Failed to save dropped items");
-                    if let Some(inv) = self.inventories.write().await.get_mut(player_id) {
-                        hold.restore(&mut inv.bag);
-                        inv.equipped.extend(gear);
+                    {
+                        let mut inventories = self.inventories.write().await;
+                        if let Some(inv) = inventories.get_mut(player_id) {
+                            hold.restore(&mut inv.bag);
+                            inv.equipped.extend(gear);
+                        }
                     }
                     self.push_inventory_update(player_id).await;
                     self.send_system_message(
