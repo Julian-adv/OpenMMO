@@ -27,6 +27,12 @@ pub(super) struct Cast {
 /// Fraction of a stone-breaking skill's range the monster closes to.
 const STONE_BREAK_REACH: f32 = 0.6;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BlockedChase {
+    pub target: PlayerId,
+    pub goal: Position,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonsterBrain {
     pub monster_id: String,
@@ -51,6 +57,7 @@ pub struct MonsterBrain {
     pub(super) return_retry_left_ms: f32,
     pub(super) chase_retry_left_ms: f32,
     pub(super) chase_failures: u8,
+    pub(super) blocked_chase: Option<BlockedChase>,
     pub(super) last_known_target_pos: Option<Position>,
     pub(super) spawn_position: Position,
     /// Passability floor for path queries. 0 = overworld/house ground;
@@ -192,6 +199,7 @@ impl MonsterBrain {
             return_retry_left_ms: 0.0,
             chase_retry_left_ms: 0.0,
             chase_failures: 0,
+            blocked_chase: None,
             last_known_target_pos: None,
             spawn_position: position,
             position,
@@ -329,8 +337,13 @@ impl MonsterBrain {
         )
     }
 
+    pub fn waiting_on_wall(&self) -> bool {
+        self.blocked_chase.is_some()
+    }
+
     pub fn retry_chase(&mut self) {
         self.clear_chase_backoff();
+        self.blocked_chase = None;
         self.last_known_target_pos = None;
     }
 
@@ -785,6 +798,9 @@ impl MonsterBrain {
             }
         }
         if !self.state.is_engaged() {
+            if self.state != AiState::Hit {
+                self.blocked_chase = None;
+            }
             self.reslotting = false;
             self.detour_goal = None;
         }

@@ -10,13 +10,94 @@ use super::{
     EDGE_W,
 };
 use crate::housing::{FLOOR_OVERHANG_PER_LEVEL, MAX_FLOOR_LEVEL};
+use std::collections::HashMap;
 
-/// Check if a cardinal (1-cell) move is blocked on a specific floor level.
-/// Matches by `floor_level` only — no Y-range check, no proximity buffer.
-///
-/// `#[inline]` because this is hit per-neighbour by both A* expansion
-/// (`astar::find_path`) and Bresenham line-of-sight (`smooth::is_line_passable`),
-/// and lives in a different module than both callers.
+/// A search borrows one immutable cache and indexes only the tiles it visits.
+pub(super) struct EdgeIndex<'a> {
+    cache: &'a PassabilityCache,
+    tiles: HashMap<(i32, i32), Vec<&'a RuntimePassability>>,
+}
+
+impl<'a> EdgeIndex<'a> {
+    pub(super) fn new(cache: &'a PassabilityCache) -> Self {
+        Self {
+            cache,
+            tiles: HashMap::new(),
+        }
+    }
+
+    pub(super) fn blocked(&mut self, x: i32, z: i32, dx: i32, dz: i32, floor: u8) -> bool {
+        const SIZE: i32 = GROUND_TILE_SIZE;
+        if self.cache.len() <= 8 {
+            return is_cardinal_move_blocked(self.cache, x, z, dx, dz, floor);
+        }
+        let tile = (x.div_euclid(SIZE) * SIZE, z.div_euclid(SIZE) * SIZE);
+        let entries = self
+            .tiles
+            .entry(tile)
+            .or_insert_with(|| tile_entries(self.cache, tile.0, tile.1).collect());
+        edge_marked(entries.iter().copied(), x, z, dx, dz, floor, 0)
+    }
+}
+
+pub const GROUND_TILE_SIZE: i32 = 16;
+
+/// Include the destination of a step across the tile boundary.
+fn tile_entries(
+    cache: &PassabilityCache,
+    x: i32,
+    z: i32,
+) -> impl Iterator<Item = &RuntimePassability> {
+    let (x, z, size) = (x as f32, z as f32, GROUND_TILE_SIZE as f32);
+    cache.values().filter(move |rp| {
+        rp.max_x >= x - 1.0 && rp.min_x <= x + size && rp.max_z >= z - 1.0 && rp.min_z <= z + size
+    })
+}
+
+/// Outgoing blocked edges, one bit per DIRS index. Include the far side of each boundary.
+pub fn ground_tile_edges(cache: &PassabilityCache, x: i32, z: i32) -> [u8; 256] {
+    const N: i32 = GROUND_TILE_SIZE;
+    const STRIDE: usize = GROUND_TILE_SIZE as usize + 2;
+    let mut cells = [0u8; STRIDE * STRIDE];
+    let mut occupied = false;
+    for rp in tile_entries(cache, x, z) {
+        for floor in rp.floors.iter().filter(|f| f.floor_level == 0) {
+            let ox = rp.house_origin_x.floor() as i32 + floor.origin_x;
+            let oz = rp.house_origin_z.floor() as i32 + floor.origin_z;
+            let width = i32::from(floor.width);
+            for cz in (z - 1).max(oz)..(z + N + 1).min(oz + i32::from(floor.depth)) {
+                for cx in (x - 1).max(ox)..(x + N + 1).min(ox + width) {
+                    let mask = floor.cells[((cz - oz) * width + cx - ox) as usize] & 15;
+                    cells[(cz - z + 1) as usize * STRIDE + (cx - x + 1) as usize] |= mask;
+                    occupied |= mask != 0;
+                }
+            }
+        }
+    }
+    if !occupied {
+        return [0; 256];
+    }
+    std::array::from_fn(|i| {
+        let p = (i / N as usize + 1) * STRIDE + i % N as usize + 1;
+        let mut mask = 0;
+        for (dir, (next, leave, enter)) in [
+            (p + 1, EDGE_E, EDGE_W),
+            (p - 1, EDGE_W, EDGE_E),
+            (p + STRIDE, EDGE_S, EDGE_N),
+            (p - STRIDE, EDGE_N, EDGE_S),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if cells[p] & leave != 0 || cells[next] & enter != 0 {
+                mask |= 1 << dir;
+            }
+        }
+        mask
+    })
+}
+
+/// Test a cardinal step on the given floor.
 #[inline]
 pub fn is_cardinal_move_blocked(
     cache: &PassabilityCache,
@@ -26,7 +107,7 @@ pub fn is_cardinal_move_blocked(
     dz: i32,
     floor_level: u8,
 ) -> bool {
-    edge_marked(cache, cell_x, cell_z, dx, dz, floor_level, 0)
+    edge_marked(cache.values(), cell_x, cell_z, dx, dz, floor_level, 0)
 }
 
 /// Whether the edge a cardinal step crosses is a doorway, open or shut.
@@ -38,13 +119,21 @@ pub fn is_doorway(
     dz: i32,
     floor_level: u8,
 ) -> bool {
-    edge_marked(cache, cell_x, cell_z, dx, dz, floor_level, DOORWAY_SHIFT)
+    edge_marked(
+        cache.values(),
+        cell_x,
+        cell_z,
+        dx,
+        dz,
+        floor_level,
+        DOORWAY_SHIFT,
+    )
 }
 
 /// Whether either cell of a cardinal step carries the step's edge bit, `shift` up.
 #[inline]
-fn edge_marked(
-    cache: &PassabilityCache,
+fn edge_marked<'a>(
+    entries: impl Iterator<Item = &'a RuntimePassability>,
     cell_x: i32,
     cell_z: i32,
     dx: i32,
@@ -67,7 +156,7 @@ fn edge_marked(
     let nxf = nx as f32;
     let cz_f = cell_z as f32;
     let nzf = nz as f32;
-    for rp in cache.values() {
+    for rp in entries {
         if cx_f < rp.min_x && nxf < rp.min_x {
             continue;
         }

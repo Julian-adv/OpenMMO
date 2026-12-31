@@ -28,7 +28,6 @@ pub use cache::{
     dungeon_floor_cells, dungeon_passability_with_doorways, update_door_edge, FurniturePiece,
 };
 pub(crate) use query::ramp_fraction;
-pub use query::segment_touches_box;
 pub use query::{
     attack_line_blocked, attack_line_blocked_in, blocking_entry_for_mover, circle_block_on_floor,
     get_floor_at_position, get_floor_y_base, goal_floor_at, in_stairwell_span,
@@ -38,9 +37,10 @@ pub use query::{
     leg_touches_stairwell, ranged_attack_line_blocked, snap_goal_into_floor, stairwell_exit_along,
     start_floor_at, storey_ground_y, supporting_floor_y, BlockInfo, CircleBlock,
 };
+pub use query::{ground_tile_edges, segment_touches_box, GROUND_TILE_SIZE};
 pub use smooth::{
     find_and_smooth_path, find_and_smooth_path_avoiding, find_and_smooth_path_avoiding_with_budget,
-    find_and_smooth_path_avoiding_with_extent,
+    find_and_smooth_path_avoiding_with_extent, smooth_ground_route,
 };
 
 use std::collections::HashMap;
@@ -123,13 +123,7 @@ pub enum PathTermination {
     NodeLimit,
 }
 
-/// Type alias for the passability cache used throughout the API.
-///
-/// Deliberately unindexed: every query walks all entries and AABB-rejects.
-/// The entry count is content-authored (houses, furniture regions, dungeons),
-/// not player-driven, and sits in the single digits — see
-/// `doc/RUNTIME_PERFORMANCE.md` for the measurements and for the conditions
-/// under which a spatial index becomes worth building.
+/// A* builds a local edge index over these entries for each search.
 pub type PassabilityCache = HashMap<String, RuntimePassability>;
 
 #[cfg(test)]
@@ -183,6 +177,38 @@ mod tests {
 
     fn make_simple_house() -> (String, RuntimePassability) {
         make_rect_room(3, 3)
+    }
+
+    #[test]
+    fn indexed_steps_match_direct_checks_across_tile_and_floor_boundaries() {
+        let mut cache = PassabilityCache::new();
+        for x in [-17, -16, -1, 0, 15, 16] {
+            for z in [-16, 0, 16] {
+                let (_, mut room) = make_rect_room(1, 1);
+                room.house_origin_x = x as f32;
+                room.house_origin_z = z as f32;
+                room.min_x = x as f32;
+                room.max_x = x as f32;
+                room.min_z = z as f32;
+                room.max_z = z as f32;
+                room.floors[0].floor_level = (x & 1) as u8;
+                cache.insert(format!("{x},{z}"), room);
+            }
+        }
+        let mut index = query::EdgeIndex::new(&cache);
+        for x in -18..=17 {
+            for z in -17..=17 {
+                for floor in [0, 1] {
+                    for (dx, dz) in DIRS {
+                        assert_eq!(
+                            index.blocked(x, z, dx, dz, floor),
+                            is_cardinal_move_blocked(&cache, x, z, dx, dz, floor),
+                            "{x},{z} + {dx},{dz} floor {floor}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

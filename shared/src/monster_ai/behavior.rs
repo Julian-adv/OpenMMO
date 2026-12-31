@@ -1,6 +1,7 @@
 //! Behavior tree execution for [`MonsterBrain`]: node traversal plus the
 //! condition and action handlers (`bt_*`) that drive the brain's state.
 
+use super::brain::BlockedChase;
 use super::tree::BehaviorStatus;
 use super::{
     cell_center, cell_of, leg_crosses_occupied, param, path_len, AiCommand, AiState, BehaviorNode,
@@ -21,6 +22,7 @@ use std::collections::HashMap;
 /// longer wait after finding no free slot to step to.
 const OVERLAP_CHECK_MS: f32 = 1000.0;
 const OVERLAP_RETRY_MS: f32 = 4000.0;
+const BLOCKED_TARGET_MOVE_METERS: f32 = 10.0;
 const HEAD_ON_CLOSING_MIN_MPS: f32 = 0.1;
 
 fn engage_limit(range: f32) -> f32 {
@@ -385,6 +387,7 @@ impl MonsterBrain {
         let target_position = target.position;
         self.set_facing(self.position.bearing_xz_to(&target.position));
         if self.state != AiState::Attack {
+            self.blocked_chase = None;
             self.state = AiState::Attack;
             self.state_timer_ms = 0.0;
             self.target_position = None;
@@ -527,8 +530,19 @@ impl MonsterBrain {
             self.state = AiState::Chase;
         }
 
-        // Failed routes back off until the target or door state changes.
         let exhausted = self.current_waypoint_idx >= self.waypoints.len();
+        if let Some(wall) = self.blocked_chase {
+            if wall.target != target.id
+                || self.path_floor != 0
+                || wall.goal.dist_xz_sq(&target_pos) >= BLOCKED_TARGET_MOVE_METERS.powi(2)
+                || !self.attack_line_blocked_to(&target_pos, path_provider)
+            {
+                self.retry_chase();
+            } else if exhausted {
+                self.enter_hold(commands);
+                return BehaviorStatus::Running;
+            }
+        }
         let target_moved = self.target_moved_significantly_by(&target_pos, target_move_threshold);
         let close_reach = self.attack_range + self.step_speed() * 0.25;
         let slot_behind_target = !self.reslotting
@@ -548,7 +562,8 @@ impl MonsterBrain {
         if target_moved || slot_behind_target {
             self.clear_chase_backoff();
         }
-        let needs_repath = self.chase_retry_left_ms <= 0.0
+        let needs_repath = self.blocked_chase.is_none()
+            && self.chase_retry_left_ms <= 0.0
             && ((exhausted && self.state != AiState::Hold)
                 || self.path_elapsed_ms > path_recalc_ms
                 || target_moved
@@ -565,8 +580,16 @@ impl MonsterBrain {
             if !self.continue_detour(path_provider)
                 && !self.path_to_chase_slot(&target_pos, nearby_players, path_provider)
             {
-                // Follow a partial route only while it still makes progress.
                 let result = self.query_path(target_pos.x, target_pos.z, path_provider);
+                if self.path_floor == 0
+                    && result.termination == crate::pathfinding::PathTermination::NodeLimit
+                    && self.attack_line_blocked_to(&target_pos, path_provider)
+                {
+                    self.blocked_chase = Some(BlockedChase {
+                        target: target.id,
+                        goal: target_pos,
+                    });
+                }
                 let keep = result.found
                     || path_len(self.position.x, self.position.z, &result.waypoints)
                         > MIN_PARTIAL_PROGRESS_METERS;
@@ -574,7 +597,9 @@ impl MonsterBrain {
             }
             if self.waypoints.is_empty() {
                 // Wait without wandering; overlapping standers may spread.
-                if !(self.cell_yield && self.try_sidestep(&target_pos, path_provider, false)) {
+                if self.blocked_chase.is_some()
+                    || !(self.cell_yield && self.try_sidestep(&target_pos, path_provider, false))
+                {
                     self.defer_chase(path_recalc_ms);
                     self.enter_hold(commands);
                     return BehaviorStatus::Running;
@@ -604,7 +629,8 @@ impl MonsterBrain {
         if held {
             // Flow around the blocker, or back out and round the queue, when
             // possible; retry at repath cadence, not every tick.
-            if (self.state != AiState::Hold || needs_repath)
+            if self.blocked_chase.is_none()
+                && (self.state != AiState::Hold || needs_repath)
                 && (self.try_sidestep(&target_pos, path_provider, true)
                     || self.try_detour(&target_pos, path_provider))
             {

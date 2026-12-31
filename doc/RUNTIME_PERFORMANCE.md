@@ -28,7 +28,8 @@ monster ai: brains N active N ticks N ticked/tick N pathfinds/s N commands/s N o
 - `brains`: 살아있는 뇌 수 (AOI 밖 몬스터 포함) / `active`: 이번 틱에 누군가 보고 있던 몬스터
 - `over_budget`: 40 ms 예산을 넘겨 다음 틱으로 넘긴 횟수 (30 s 창, 최대 150) — 0이 정상
 - `worst`: 창 안 최장 틱 시간
-- `pathfinds/s`: A\* 호출률 — 병목 지표. 코어를 위협하면 SERVER_SIDE_MONSTER_AI §6.1(표적별 경로 공유)로.
+- `pathfinds/s`는 양 끝을 다시 연결한 공유 경로를 포함한 초당 경로 요청 수다. 개별 실패 캐시에서 바로 반환한 건은 제외한다.
+- `ground_route_hits`는 30초간 지상 몬스터가 공유 경로를 재사용한 횟수다. `expanded_nodes`는 클러스터와 개별 칸의 탐색 횟수를 합산하며 타일 생성 비용은 포함하지 않는다.
 
 A(별도 머신) 판단 기준: 5,000 동접 외삽에서 `over_budget`이 상시 0이 아니거나 `worst`가 100 ms를 넘으면.
 
@@ -42,7 +43,15 @@ A(별도 머신) 판단 기준: 5,000 동접 외삽에서 `over_budget`이 상�
 - 트리거: 좌판 수 × 이동 패킷률이 `handle_player_moved`의 프로파일에서 유의하게 잡히면. 위 Passability 절과 같은 판단 기준을 쓴다.
 - 인덱스 없이 이미 낸 절약: 목줄 검사는 **이 패스가 이미 잡은 `stalls` 읽기 락**에 얹었고(`tip_hats`와 같은 방식), 봉투 내용(`StallState`)은 AOI 브로드캐스트에 태우지 않고 패널을 연 사람에게만 보낸다.
 
-## Passability cache: spatial index investigated, not built (2026-07-21)
+## A* 통행 검사 (2026-12-31)
+
+지상 몬스터는 벽에 가로막히면 [클러스터 간 경로](SERVER_SIDE_MONSTER_AI.md)를 공유한다. 서버는 타일 최대 2,048개와 경로 최대 512개를 저장한다. 통행 정보가 바뀌면 타일을 비우고 경로별로 탐색 영역의 변경 여부를 확인한다.
+
+개별 A*는 통행 항목이 8개를 넘으면 방문한 16×16m 구역에 겹치는 항목을 모아 인접 칸을 검사한다. 구역 경계를 넘는 한 걸음도 검사하도록 사방에 한 칸을 포함한다. 탐색이 끝나면 이 인덱스를 버린다.
+
+아래 7월 측정은 몬스터 AI가 클라이언트에서 실행되던 시점의 기록이다.
+
+## Historical passability measurements (2026-07-21)
 
 ### Question
 

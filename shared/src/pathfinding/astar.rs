@@ -8,9 +8,7 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use super::query::{
-    is_cardinal_move_blocked, is_doorway, is_movement_blocked_for_mover, snap_goal_into_floor,
-};
+use super::query::{is_doorway, is_movement_blocked_for_mover, snap_goal_into_floor, EdgeIndex};
 use super::stair::{
     build_stair_cells, floor_to_key, is_regular_key, key_to_floor, AStarKey, StairCellExpansion,
 };
@@ -233,6 +231,7 @@ impl Side {
 /// The moves of one search, read in either direction.
 struct Moves<'a> {
     cache: &'a PassabilityCache,
+    edges: EdgeIndex<'a>,
     stair_cells: HashMap<AStarKey, StairCellExpansion>,
     stair_positions: HashSet<(i32, i32, u8)>,
     blocked: &'a [(i32, i32)],
@@ -254,6 +253,7 @@ impl<'a> Moves<'a> {
             .collect();
         let mut moves = Self {
             cache,
+            edges: EdgeIndex::new(cache),
             stair_cells,
             stair_positions,
             blocked,
@@ -283,9 +283,9 @@ impl<'a> Moves<'a> {
 
     /// A mover parked on furniture steps out of its sealed start cell the way
     /// the movement validator lets it; walls never yield.
-    fn step_open(&self, from: AStarKey, dx: i32, dz: i32) -> bool {
+    fn step_open(&mut self, from: AStarKey, dx: i32, dz: i32) -> bool {
         let floor = key_to_floor(from.2);
-        !is_cardinal_move_blocked(self.cache, from.0, from.1, dx, dz, floor)
+        !self.edges.blocked(from.0, from.1, dx, dz, floor)
             || (from == self.start_key && self.steps_out(from.0, from.1, dx, dz, floor))
     }
 
@@ -296,7 +296,7 @@ impl<'a> Moves<'a> {
     }
 
     /// Keys one move after `cur`, or with `back` the keys one move before it.
-    fn neighbors(&self, cur: AStarKey, back: bool, out: &mut Vec<AStarKey>) {
+    fn neighbors(&mut self, cur: AStarKey, back: bool, out: &mut Vec<AStarKey>) {
         out.clear();
         if !self.enterable(cur.0, cur.1) {
             return;
@@ -408,7 +408,7 @@ pub(super) fn find_path_avoiding_counted(
         };
     }
 
-    let moves = Moves::new(cache, start_key, goal_key, blocked);
+    let mut moves = Moves::new(cache, start_key, goal_key, blocked);
     let distance = |a: AStarKey, b: AStarKey| -> u32 {
         (a.0 - b.0).unsigned_abs()
             + (a.1 - b.1).unsigned_abs()
@@ -807,7 +807,7 @@ mod tests {
         if start == goal {
             return Some(1);
         }
-        let moves = Moves::new(cache, start_key, goal_key, standers);
+        let mut moves = Moves::new(cache, start_key, goal_key, standers);
         let mut steps: HashMap<AStarKey, usize> = HashMap::from([(start_key, 0)]);
         if !moves.confine_to_floor {
             for &key in moves.stair_cells.keys() {

@@ -1788,7 +1788,75 @@ fn unreachable_target_holds_in_place_instead_of_wandering() {
 }
 
 #[test]
-fn failed_chases_back_off_and_retry_when_the_target_moves() {
+fn blocked_chase_waits_through_small_movements_and_reacts_to_changes() {
+    struct Wall {
+        calls: std::cell::Cell<usize>,
+        closed: std::cell::Cell<bool>,
+    }
+    impl PathProvider for Wall {
+        fn find_path(&self, x: f32, z: f32, f: u8, gx: f32, gz: f32, gf: u8) -> PathResult {
+            self.calls.set(self.calls.get() + 1);
+            if !self.closed.get() {
+                return DirectPath.find_path(x, z, f, gx, gz, gf);
+            }
+            PathResult {
+                waypoints: vec![PathWaypoint {
+                    x,
+                    z: z + (gz - z).clamp(1.0, 4.0),
+                    floor: f,
+                }],
+                found: false,
+                termination: crate::pathfinding::PathTermination::NodeLimit,
+            }
+        }
+        fn attack_line_blocked(&self, _: f32, _: f32, _: f32, _: f32, _: u8) -> bool {
+            self.closed.get()
+        }
+    }
+    let wall = Wall {
+        calls: 0.into(),
+        closed: true.into(),
+    };
+    let mut brain = brain_at("m1", 12.5, 10.5);
+    let mut players = attacker_at(10.5, 10.5);
+    let mut rng = SmallRng::seed_from_u64(42);
+    let tree = chase_tree();
+    let mut tick = |brain: &mut MonsterBrain, players: &[NearbyPlayer]| {
+        brain.tick_with_behavior_tree(200.0, players, &[], &tree, &wall, &mut rng);
+    };
+    for i in 0..350 {
+        players[0].position.z = 10.5 + (i % 100) as f32 * 0.1;
+        tick(&mut brain, &players);
+    }
+    assert_eq!(wall.calls.get(), 1);
+    assert_eq!(brain.position.z, 11.5);
+    assert_eq!(brain.state(), AiState::Hold);
+
+    players[0].position.z = 20.5;
+    tick(&mut brain, &players);
+    assert_eq!(wall.calls.get(), 2);
+    for _ in 0..30 {
+        tick(&mut brain, &players);
+    }
+    assert_eq!(brain.position.z, 15.5);
+    assert_eq!(brain.state(), AiState::Hold);
+    assert_eq!(wall.calls.get(), 2);
+    brain.retry_chase();
+    tick(&mut brain, &players);
+    assert_eq!(wall.calls.get(), 3);
+    players[0].id = 2.into();
+    brain.resume_chase(players[0].id);
+    tick(&mut brain, &players);
+    assert_eq!(wall.calls.get(), 4);
+    wall.closed.set(false);
+    tick(&mut brain, &players);
+    assert!(!brain.waiting_on_wall());
+    assert!(wall.calls.get() > 4);
+    assert_eq!(brain.state(), AiState::Chase);
+}
+
+#[test]
+fn failed_dungeon_chases_back_off_and_retry_when_the_target_moves() {
     struct FailedPath(std::cell::Cell<usize>);
     impl PathProvider for FailedPath {
         fn find_path(&self, _: f32, _: f32, _: u8, _: f32, _: f32, _: u8) -> PathResult {
@@ -1806,6 +1874,7 @@ fn failed_chases_back_off_and_retry_when_the_target_moves() {
     }
 
     let mut brain = brain_at("m1", 14.0, 10.5);
+    brain.path_floor = crate::dungeon::DUNGEON_FLOOR_INDEX_BASE;
     let tree = chase_attack_tree();
     let mut rng = SmallRng::seed_from_u64(42);
     let mut players = attacker_at(10.0, 10.5);

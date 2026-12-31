@@ -10,10 +10,8 @@ const REPORT_INTERVAL: Duration = Duration::from_secs(60);
 /// Margin past the searched cells that edge and mover-radius checks read.
 const REGION_PAD: i32 = 2;
 
-/// Hash of the geometry a search over `extent` could have read, so an edit
-/// elsewhere (a dungeon door, another estate) leaves the failure valid. Only
-/// the overlapping cells are hashed: region and shell grids are large.
-pub(super) fn fingerprint(cache: &PassabilityCache, extent: &SearchExtent) -> u64 {
+/// Hash only overlapping cells so unrelated edits preserve cached results.
+fn fingerprint(cache: &PassabilityCache, extent: &SearchExtent) -> u64 {
     let (x0, z0) = (extent.min.0 - REGION_PAD, extent.min.1 - REGION_PAD);
     let (x1, z1) = (extent.max.0 + REGION_PAD, extent.max.1 + REGION_PAD);
     cache

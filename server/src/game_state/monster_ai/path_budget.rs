@@ -1,5 +1,5 @@
-use super::{PathDiagnostics, PathSample, BRAIN_PATH_NODE_BUDGET};
-use crate::game_state::passability_snapshot::fingerprint;
+use super::{GroundRoutes, PathDiagnostics, PathSample, BRAIN_PATH_NODE_BUDGET};
+use crate::game_state::passability_snapshot::GeometryRead;
 use onlinerpg_shared::monster_ai::{CachePathProvider, PathProvider};
 use onlinerpg_shared::pathfinding::{
     find_and_smooth_path_avoiding_with_budget, PassabilityCache, PathResult, PathTermination,
@@ -26,8 +26,7 @@ struct Query {
 struct FailedPath {
     query: Query,
     result: PathResult,
-    extent: SearchExtent,
-    fingerprint: u64,
+    area: GeometryRead,
     expires: Instant,
 }
 
@@ -55,13 +54,13 @@ pub(super) struct FailedPaths {
 }
 
 impl FailedPaths {
-    /// Drops expired failures and those an edit could have changed; true when
-    /// an edit dropped any.
+    /// A waiting chase still watches the search area after its result expires.
     pub(super) fn synchronize(
         &mut self,
         geometry: &Weak<PassabilityCache>,
         cache: &PassabilityCache,
         now: Instant,
+        waiting_on_wall: bool,
     ) -> bool {
         if Weak::ptr_eq(&self.geometry, geometry) {
             return false;
@@ -69,10 +68,13 @@ impl FailedPaths {
         self.geometry = geometry.clone();
         let mut changed = false;
         self.entries.retain(|entry| {
-            let live = entry.expires > now;
-            let keep = live && fingerprint(cache, &entry.extent) == entry.fingerprint;
-            changed |= live && !keep;
-            keep
+            let watched = waiting_on_wall && entry.result.termination == PathTermination::NodeLimit;
+            if !watched && entry.expires <= now {
+                return false;
+            }
+            let unchanged = entry.area.unchanged_in(cache);
+            changed |= !unchanged;
+            unchanged
         });
         changed
     }
@@ -105,14 +107,14 @@ impl FailedPaths {
         self.entries.push_back(FailedPath {
             query,
             result,
-            extent,
-            fingerprint: fingerprint(cache, &extent),
+            area: GeometryRead::new(cache, extent),
             expires: now + FAILURE_TTL,
         });
     }
 }
 
 pub(super) struct CountingPath<'a> {
+    pub(super) ground_routes: Option<&'a RefCell<GroundRoutes>>,
     inner: CachePathProvider<'a>,
     tick_remaining: &'a Cell<usize>,
     failures: &'a RefCell<FailedPaths>,
@@ -129,6 +131,7 @@ impl<'a> CountingPath<'a> {
         now: Instant,
     ) -> Self {
         Self {
+            ground_routes: None,
             inner: CachePathProvider { cache },
             tick_remaining,
             failures,
@@ -211,19 +214,54 @@ impl PathProvider for CountingPath<'_> {
         let tick = self.tick_remaining.get();
         let started = Instant::now();
         let mut extent = SearchExtent::default();
-        let result = find_and_smooth_path_avoiding_with_budget(
-            sx,
-            sz,
-            sf,
-            gx,
-            gz,
-            gf,
-            self.inner.cache,
-            max_nodes.min(tick),
-            blocked,
-            &self.remaining,
-            &mut extent,
-        );
+        let limit = max_nodes.min(tick).min(remaining);
+        let mut left = limit;
+        let shared = self
+            .ground_routes
+            .filter(|_| {
+                sf == 0
+                    && gf == 0
+                    && blocked.is_empty()
+                    && max_nodes == onlinerpg_shared::pathfinding::DEFAULT_MAX_NODES
+                    && self.attack_line_blocked(sx, sz, gx, gz, 0)
+            })
+            .and_then(|routes| {
+                routes.borrow_mut().find(
+                    self.inner.cache,
+                    (sx, sz),
+                    (gx, gz),
+                    &mut left,
+                    &mut extent,
+                )
+            });
+        self.remaining.set(remaining - (limit - left));
+        let result = if let Some((result, hit)) = shared {
+            self.diagnostics.update(|mut d| {
+                d.ground_route_hits += u64::from(hit);
+                d
+            });
+            result
+        } else {
+            let area = extent;
+            let result = find_and_smooth_path_avoiding_with_budget(
+                sx,
+                sz,
+                sf,
+                gx,
+                gz,
+                gf,
+                self.inner.cache,
+                left,
+                blocked,
+                &self.remaining,
+                &mut extent,
+            );
+            if area.has_floor(0) {
+                extent.cover(area.min.0 as f32, area.min.1 as f32, 0);
+                extent.cover(area.max.0 as f32, area.max.1 as f32, 0);
+            }
+            result
+        };
         let expanded_nodes = remaining - self.remaining.get();
         self.tick_remaining.set(tick.saturating_sub(expanded_nodes));
         self.diagnostics.update(|mut d| {
@@ -384,9 +422,12 @@ mod tests {
         let budget = Cell::new(100);
         {
             let cache = store.read();
-            assert!(!failures
-                .borrow_mut()
-                .synchronize(&cache.token(), &cache, Instant::now()));
+            assert!(!failures.borrow_mut().synchronize(
+                &cache.token(),
+                &cache,
+                Instant::now(),
+                false
+            ));
             let path = CountingPath::new(&cache, &budget, &failures, Instant::now());
             assert!(!query(&path, 20).found);
         }
@@ -394,10 +435,45 @@ mod tests {
         let cache = store.read();
         assert!(failures
             .borrow_mut()
-            .synchronize(&cache.token(), &cache, Instant::now()));
+            .synchronize(&cache.token(), &cache, Instant::now(), false));
         let path = CountingPath::new(&cache, &budget, &failures, Instant::now());
         assert!(query(&path, 20).found);
         assert_eq!(path.diagnostics.get().cache_hits, 0);
+    }
+
+    #[test]
+    fn a_waiting_chase_keeps_watching_geometry_after_cache_expiry() {
+        let store = PassabilityStore::default();
+        *store.write() = walled_off();
+        store.write().remove("obstacle");
+        let failures = RefCell::new(FailedPaths::default());
+        let budget = Cell::new(BRAIN_PATH_NODE_BUDGET);
+        let now = Instant::now();
+        let later = now + FAILURE_TTL + Duration::from_secs(5);
+        {
+            let cache = store.read();
+            failures
+                .borrow_mut()
+                .synchronize(&cache.token(), &cache, now, false);
+            let path = CountingPath::new(&cache, &budget, &failures, now);
+            assert_eq!(query(&path, 2000).termination, PathTermination::NodeLimit);
+        }
+        store
+            .write()
+            .insert("far".into(), furniture_piece(500, 0, 0));
+        {
+            let cache = store.read();
+            let mut failures = failures.borrow_mut();
+            assert!(!failures.synchronize(&cache.token(), &cache, later, true));
+            assert!(failures.get(&failures.entries[0].query, later).is_none());
+        }
+        store.write().remove("wall");
+        let cache = store.read();
+        assert!(failures
+            .borrow_mut()
+            .synchronize(&cache.token(), &cache, later, true));
+        let path = CountingPath::new(&cache, &budget, &failures, later);
+        assert!(query(&path, 2000).found);
     }
 
     #[test]
@@ -411,7 +487,7 @@ mod tests {
             let cache = store.read();
             failures
                 .borrow_mut()
-                .synchronize(&cache.token(), &cache, Instant::now());
+                .synchronize(&cache.token(), &cache, Instant::now(), false);
             let path = CountingPath::new(&cache, &budget, &failures, now);
             assert!(!query(&path, 20).found);
         }
@@ -424,9 +500,12 @@ mod tests {
         ] {
             store.write().insert(key.into(), entry);
             let cache = store.read();
-            assert!(!failures
-                .borrow_mut()
-                .synchronize(&cache.token(), &cache, Instant::now()));
+            assert!(!failures.borrow_mut().synchronize(
+                &cache.token(),
+                &cache,
+                Instant::now(),
+                false
+            ));
             let path = CountingPath::new(&cache, &budget, &failures, now);
             query(&path, 20);
             assert_eq!(path.diagnostics.get().cache_hits, 1);
@@ -437,7 +516,7 @@ mod tests {
         let cache = store.read();
         assert!(failures
             .borrow_mut()
-            .synchronize(&cache.token(), &cache, Instant::now()));
+            .synchronize(&cache.token(), &cache, Instant::now(), false));
         let path = CountingPath::new(&cache, &budget, &failures, now);
         query(&path, 20);
         assert_eq!(path.diagnostics.get().cache_hits, 0);

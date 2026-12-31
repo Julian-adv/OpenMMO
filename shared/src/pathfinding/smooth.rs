@@ -225,6 +225,45 @@ fn direct_line_ok(
     }
 }
 
+/// Search cells only when a direct ground segment is blocked.
+pub fn smooth_ground_route(
+    cache: &PassabilityCache,
+    start: (f32, f32),
+    goal: (f32, f32),
+    search: impl FnOnce() -> Option<Vec<(i32, i32)>>,
+) -> Option<Vec<PathWaypoint>> {
+    let point = |(x, z)| PathWaypoint { x, z, floor: 0 };
+    if start == goal {
+        return Some(vec![]);
+    }
+    if direct_line_ok(start.0, start.1, goal.0, goal.1, 0, cache, &[]) {
+        return Some(vec![point(goal)]);
+    }
+    let cells = search()?;
+    let mut path = vec![point(start)];
+    for (i, &(x, z)) in cells.iter().enumerate() {
+        if i > 0 && i + 1 < cells.len() {
+            let (px, pz) = cells[i - 1];
+            let (nx, nz) = cells[i + 1];
+            if (x - px, z - pz) == (nx - x, nz - z) {
+                continue;
+            }
+        }
+        path.push(point((x as f32 + 0.5, z as f32 + 0.5)));
+    }
+    path.push(point(goal));
+    path.dedup();
+    let mut waypoints = smooth_path(&path, cache, &[]);
+    for leg in waypoints.windows(2) {
+        let (a, b) = (&leg[0], &leg[1]);
+        if !direct_line_ok(a.x, a.z, b.x, b.z, 0, cache, &[]) {
+            return None;
+        }
+    }
+    waypoints.remove(0);
+    Some(waypoints)
+}
+
 /// Convenience: find path and smooth it in one call. Endpoint floors follow
 /// [`find_path`]'s rule — resolve them with [`super::start_floor_at`].
 #[allow(clippy::too_many_arguments)]

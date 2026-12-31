@@ -57,6 +57,58 @@ async fn server_brain_chases_and_attacks_the_player() {
 }
 
 #[tokio::test]
+async fn a_ground_chase_waits_for_a_gap_in_a_long_fence() {
+    use onlinerpg_shared::fence::{sync_passability, Fence, FenceAxis, FenceEdge};
+
+    let game = make_flat_world_game_state("ai_fence_gap");
+    let mut fence: Vec<_> = (-256..=256)
+        .map(|z| Fence {
+            edge: FenceEdge {
+                x: 0,
+                z,
+                axis: FenceAxis::Z,
+            },
+            y: 0.0,
+            owner_id: 1,
+        })
+        .collect();
+    sync_passability(&mut game.passability_write(), "wall", &fence);
+    game.add_player(make_player("prey", 1.5, 0.5)).await;
+    let goblin = spawn_goblin(&game, -1.5).await;
+    game.insert_brain(&goblin, false).await;
+    game.brain_hit(&goblin, &pid("prey"), false, 0).await;
+    for i in 0..60 {
+        game.players
+            .write()
+            .await
+            .get_mut(&pid("prey"))
+            .unwrap()
+            .position
+            .z = 0.5 + (i % 10) as f32 * 0.3;
+        game.tick_monster_ai_by(200.0).await;
+    }
+    assert_eq!(game.brain_pathfind_count().await, 1);
+    assert_eq!(
+        game.monsters.read().await[&goblin].state,
+        MonsterState::Idle
+    );
+
+    // The gap is outside the direct line of sight.
+    let prey = game.players.read().await[&pid("prey")].position;
+    let start = game.monsters.read().await[&goblin].position;
+    fence.retain(|f| f.edge.z != 20);
+    sync_passability(&mut game.passability_write(), "wall", &fence);
+    game.tick_monster_ai_by(200.0).await;
+    assert_eq!(game.brain_pathfind_count().await, 2);
+    assert_eq!(game.monsters.read().await[&goblin].state, MonsterState::Run);
+    for _ in 0..15 {
+        game.tick_monster_ai_by(200.0).await;
+    }
+    let detour = game.monsters.read().await[&goblin].position;
+    assert!(detour.z > start.z && detour.dist_xz_sq(&prey) > start.dist_xz_sq(&prey));
+}
+
+#[tokio::test]
 async fn a_closed_dungeon_door_hides_the_target_and_reopening_resumes_chase() {
     dungeon_door_chase_cycle(true).await;
     dungeon_door_chase_cycle(false).await;

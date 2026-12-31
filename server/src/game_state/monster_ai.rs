@@ -16,7 +16,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
+mod ground_routes;
 mod path_budget;
+use ground_routes::GroundRoutes;
 use path_budget::{CountingPath, FailedPaths};
 
 /// Budget checked before each brain.
@@ -100,6 +102,7 @@ struct Stats {
     pathfinds: u64,
     expanded_nodes: usize,
     cache_hits: u64,
+    ground_route_hits: u64,
     deferred_brains: u64,
     node_budget_ticks: u32,
     commands: u64,
@@ -135,6 +138,7 @@ impl BrainSample {
             node_limit = self.paths.node_limit, partial = self.paths.partial,
             expanded_nodes = self.paths.expanded_nodes,
             cached_paths = self.paths.cache_hits,
+            ground_route_hits = self.paths.ground_route_hits,
             deferred = self.paths.deferred,
             path_ms = path.map(|p| p.elapsed_ms),
             path_start_x = path.map(|p| p.start.0), path_start_z = path.map(|p| p.start.1),
@@ -162,6 +166,7 @@ struct PathSample {
 #[derive(Default, Clone, Copy)]
 struct PathDiagnostics {
     cache_hits: u64,
+    ground_route_hits: u64,
     deferred: bool,
     reached: u64,
     unreachable: u64,
@@ -195,6 +200,7 @@ impl PathDiagnostics {
 }
 
 pub(crate) struct ServerBrains {
+    ground_routes: RefCell<GroundRoutes>,
     entries: HashMap<String, Entry>,
     trees: HashMap<String, BehaviorTree>,
     /// Round-robin start so budget starvation rotates instead of always
@@ -216,6 +222,7 @@ impl ServerBrains {
             monster_ai::load_behavior_trees(include_str!("../../../data-src/behavior_trees.json"))
                 .expect("behavior_trees.json is malformed");
         Self {
+            ground_routes: RefCell::default(),
             entries: HashMap::new(),
             trees,
             cursor: 0,
@@ -650,6 +657,7 @@ impl super::GameState {
         let completed_all = {
             let cache = self.passability_read();
             let geometry = cache.token();
+            brains.ground_routes.get_mut().synchronize(&geometry);
             let tick_remaining = Cell::new(TICK_PATH_NODE_BUDGET);
             let mut rng = rand::thread_rng();
             let mut ticked = 0usize;
@@ -668,6 +676,7 @@ impl super::GameState {
                 }
                 let a = &active[(start + i) % n];
                 let ServerBrains {
+                    ground_routes,
                     entries,
                     trees,
                     stats,
@@ -679,11 +688,12 @@ impl super::GameState {
                 let Some(tree) = monster_ai::behavior_tree_for(trees, &entry.brain.behavior) else {
                     continue;
                 };
-                if entry
-                    .failed_paths
-                    .borrow_mut()
-                    .synchronize(&geometry, &cache, brain_started)
-                {
+                if entry.failed_paths.borrow_mut().synchronize(
+                    &geometry,
+                    &cache,
+                    brain_started,
+                    entry.brain.waiting_on_wall(),
+                ) {
                     entry.brain.retry_chase();
                 }
                 // Only a brain that starts below the full budget can be deferred.
@@ -698,8 +708,11 @@ impl super::GameState {
                         .filter(|m| m.id != a.id)
                         .cloned()
                         .collect();
-                let path =
+                let mut path =
                     CountingPath::new(&cache, &tick_remaining, &entry.failed_paths, brain_started);
+                if a.floor_level == 0 {
+                    path.ground_routes = Some(ground_routes);
+                }
                 let position = entry.brain.position;
                 let result = entry.brain.tick_with_behavior_tree(
                     delta_ms, &a.players, &monsters, tree, &path, &mut rng,
@@ -709,6 +722,7 @@ impl super::GameState {
                 stats.pathfinds += paths.count();
                 stats.expanded_nodes += paths.expanded_nodes;
                 stats.cache_hits += paths.cache_hits;
+                stats.ground_route_hits += paths.ground_route_hits;
                 if stats
                     .slowest
                     .as_ref()
@@ -806,7 +820,7 @@ impl super::GameState {
         if brains.stats_since.elapsed() >= STATS_LOG_PERIOD {
             let s = std::mem::take(&mut brains.stats);
             info!(
-                "monster ai: brains {} active {} ticks {} ticked/tick {:.0} pathfinds/s {:.1} commands/s {:.1} over_budget {} worst {:.1}ms expanded_nodes {} cached_paths {} deferred_brains {} node_budget_ticks {}",
+                "monster ai: brains {} active {} ticks {} ticked/tick {:.0} pathfinds/s {:.1} commands/s {:.1} over_budget {} worst {:.1}ms expanded_nodes {} cached_paths {} deferred_brains {} node_budget_ticks {} ground_route_hits {}",
                 brains.entries.len(),
                 active.len(),
                 s.ticks,
@@ -818,7 +832,7 @@ impl super::GameState {
                 s.expanded_nodes,
                 s.cache_hits,
                 s.deferred_brains,
-                s.node_budget_ticks
+                s.node_budget_ticks, s.ground_route_hits
             );
             if let Some(slowest) = &s.slowest {
                 slowest.log();

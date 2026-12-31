@@ -190,6 +190,38 @@ fn fence_line(game: &GameState, half_length: i32) {
 }
 
 #[tokio::test]
+async fn two_ground_monsters_share_the_same_fence_detour() {
+    let game = make_flat_world_game_state("shared_fence_detour");
+    let prey = make_player("prey", -1.5, 1.5);
+    let target = prey.id;
+    game.add_player(prey).await;
+    fence_line(&game, 64);
+    for z in [1.5, 4.5] {
+        let monster = game
+            .spawn_monster(
+                "goblin".into(),
+                Position { x: 1.5, y: 5., z },
+                0.,
+                0,
+                crate::types::MonsterLifecycle::Ambient,
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        game.insert_brain(&monster.id, true).await;
+        game.brain_hit(&monster.id, &target, false, 0).await;
+    }
+    game.tick_monster_ai_by(200.).await;
+    let brains = game.monster_brains.lock().await;
+    assert_eq!(brains.stats.ground_route_hits, 1);
+    assert!(brains
+        .entries
+        .values()
+        .all(|entry| !entry.brain.waiting_on_wall()));
+}
+
+#[tokio::test]
 async fn wildlife_chases_around_a_fence_without_searching_each_attack_slot() {
     use onlinerpg_shared::pathfinding::{attack_line_blocked, DEFAULT_MAX_NODES};
 
@@ -225,7 +257,8 @@ async fn wildlife_chases_around_a_fence_without_searching_each_attack_slot() {
             let brains = game.monster_brains.lock().await;
             if z.is_none() {
                 assert_eq!(brains.stats.pathfinds, 1, "{kind}");
-                assert_eq!(brains.stats.expanded_nodes, DEFAULT_MAX_NODES);
+                assert!((1..DEFAULT_MAX_NODES).contains(&brains.stats.expanded_nodes));
+                assert!(!brains.entries[&monster.id].brain.waiting_on_wall());
             } else {
                 assert!(brains.stats.pathfinds - searches <= 1, "{kind}");
             }
