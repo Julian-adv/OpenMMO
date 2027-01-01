@@ -3,7 +3,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { normalWorld, positionWorld } from 'three/tsl'
 import { CrowFlight } from './crowFlight'
 import { loadGLB, retainGLB } from './gltfCache'
-import { PetModel, PET_MODELS } from './petModel'
+import { PetModel, PET_MODELS, preparePetSurface } from './petModel'
 import type { PetKind } from '../network/networkTypes'
 
 export const SHELTER_PERCH_Z = 2.45
@@ -113,19 +113,22 @@ export class PetCompanion {
     if (kind === 'crow') this.crow = new CrowFlight(this.root)
     else this.root.rotation.order = 'YXZ'
     this.root.name = `Pet:${kind}`
-    const { height, scale, path } = PET_MODELS[kind]
+    const { height, scale } = PET_MODELS[kind]
     this.root.scale.setScalar(scale)
     this.height = height * scale
-    this.ready = this.buildModel(path)
+    this.ready = this.buildModel(kind)
   }
 
-  private async buildModel(path: string) {
+  private async buildModel(kind: PetKind) {
+    const { path } = PET_MODELS[kind]
     this.glbRelease = retainGLB(path)
     const gltf = await new Promise<GLTF | undefined>((resolve) => {
       this.cancelLoad = waitForPetModel(path, resolve)
     })
     this.cancelLoad = undefined
     if (!gltf || !this.glbRelease) return
+    await preparePetSurface(gltf.scene, kind)
+    if (!this.glbRelease) return
     try {
       this.model = new PetModel(gltf)
     } catch (error) {

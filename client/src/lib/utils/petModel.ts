@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
+import type { PetKind } from '../network/networkTypes'
 import { disposeObjectTree } from './disposeObjectTree'
 
 const RUN_RATE = 0.68
@@ -9,6 +10,43 @@ export const PET_MODELS = {
   puppy: { path: '/models/pets/puppy.glb', height: 0.62, scale: 1 },
   kitten: { path: '/models/pets/kitten.glb', height: 0.55, scale: 1 },
   crow: { path: '/models/pets/crow.glb', height: 0.41, scale: 0.85 },
+}
+
+const surfaces = new WeakMap<THREE.Object3D, Promise<void>>()
+
+export function preparePetSurface(scene: THREE.Object3D, kind: PetKind) {
+  const pending = surfaces.get(scene)
+  if (pending) return pending
+
+  const coat = scene
+    .getObjectsByProperty('isMesh', true)
+    .filter((obj) => obj instanceof THREE.Mesh)
+    .flatMap((mesh) => mesh.material)
+    .find(
+      (mat): mat is THREE.MeshStandardMaterial =>
+        mat instanceof THREE.MeshStandardMaterial && mat.map !== null
+    )
+  if (!coat) return
+
+  const loader = new THREE.TextureLoader()
+  const base = `/textures/pets/${kind}`
+  const ready = Promise.all([
+    loader.loadAsync(`${base}-normal.webp`),
+    loader.loadAsync(`${base}-ao-roughness.webp`),
+  ])
+    .then(([normal, response]) => {
+      normal.flipY = response.flipY = false
+      coat.normalMap = normal
+      coat.aoMap = coat.roughnessMap = response
+      coat.roughness = 1
+      coat.needsUpdate = true
+    })
+    .catch((error) => {
+      surfaces.delete(scene)
+      console.warn(`Failed to load ${kind} surface maps`, error)
+    })
+  surfaces.set(scene, ready)
+  return ready
 }
 
 export class PetModel {

@@ -109,6 +109,7 @@ function legs(m: Sculpt, fur: number, boar: boolean) {
       x,
       true
     )
+    const toes = m.vertexCount
     for (const side of [-1, 1]) {
       m.loft(
         [
@@ -126,10 +127,12 @@ function legs(m: Sculpt, fur: number, boar: boolean) {
         10
       )
     }
+    if (!boar) m.bare(toes, 'horn')
   }
 }
 
 function antler(m: Sculpt, head: number, side: number) {
+  const start = m.vertexCount
   const base = 0x674431
   const bone = 0xc39560
   function branch(points: [x: number, y: number, z: number, radius: number][]) {
@@ -182,6 +185,7 @@ function antler(m: Sculpt, head: number, side: number) {
     [36, 189, 31, 1.5],
     [40, 195, 28, 0],
   ])
+  m.bare(start, 'horn')
 }
 
 export function deer(m: Sculpt, stag: boolean) {
@@ -254,8 +258,10 @@ export function deer(m: Sculpt, stag: boolean) {
     false,
     24
   )
+  const nose = m.vertexCount
   m.oval(head, ink, 0, 129.8, 90, 5, 3.7, 3.3, 16)
   m.oval(head, 0x4e2d21, 0, 126.2, 86, 4.95, 0.48, 4.9)
+  m.bare(nose, 'wet')
   m.loft(
     [
       [77, -62.5, 0, 0, 0xedcca1],
@@ -293,8 +299,6 @@ export function deer(m: Sculpt, stag: boolean) {
   }
 }
 
-export const boarSides = 32
-
 export function boar(m: Sculpt) {
   const hide = 0x716355
   const mane = 0x51463d
@@ -327,7 +331,7 @@ export function boar(m: Sculpt) {
     head,
     0,
     false,
-    boarSides,
+    32,
     [35, 58]
   )
   m.coatEnd = m.vertexCount

@@ -1,0 +1,127 @@
+import { MathUtils, type BufferGeometry } from 'three'
+import { createNoise2D } from '../../../utils/simplex-noise'
+import type { Sculpt } from './models'
+import { bearUnit } from './bearMotion'
+import { coatSize, furStrands, surfaceMaps } from './surfaceMaps'
+
+const { smoothstep, lerp } = MathUtils
+const height = 256
+const profiles = {
+  rabbit: { seed: 183, length: 8, relief: 0.19, contrast: 23 },
+  fox: { seed: 1528, length: 14, relief: 0.27, contrast: 27 },
+  wolf: { seed: 8947, length: 16, relief: 0.27, contrast: 30 },
+  bear: { seed: 534, length: 18, relief: 0.32, contrast: 27 },
+}
+
+export function mammalCoat(
+  geometry: BufferGeometry,
+  kind: keyof typeof profiles,
+  m: Sculpt
+) {
+  const { position, skinIndex, uv } = geometry.attributes
+  const unit = kind === 'bear' ? bearUnit : kind === 'fox' ? 0.61 : 1
+  const rabbit = kind === 'rabbit'
+  for (let i = 0; i < position.count; i++) {
+    const y = (position.getY(i) * 100) / unit
+    const z = (position.getZ(i) * 100) / unit
+    let u = rabbit ? 2.65 * z : z
+    let v = rabbit ? 2.14 * y : y
+    if (i < m.coatEnd) {
+      let body = rabbit ? 6 + 60 * m.flank[i] : 22 + 66 * m.flank[i]
+      const face = rabbit ? smoothstep(z, 4, 17) : smoothstep(z, 28, 60)
+      if (kind === 'wolf') {
+        const x = Math.abs(position.getX(i)) * 100
+        u -= 0.55 * x * face * (1 - smoothstep(z, 49, 64))
+        v -= 0.45 * x
+        const breadth = lerp(34, 66, smoothstep(z, -74, -38))
+        body = 55 + (m.flank[i] - 0.5) * breadth
+      }
+      v = lerp(body, v, face)
+    } else if (kind === 'fox' && skinIndex.getX(i) === 2) {
+      v = 35 + (m.flank[i] - 0.5) * 34
+    } else if (kind === 'wolf' && y >= 83) {
+      // Map the ears away from the dark facial markings.
+      u = z - 76
+      v = y - 72
+    }
+    uv.setXY(i, (u + 128) / 256, (v + 8) / 128)
+  }
+  const { seed, length, relief, contrast } = profiles[kind]
+  const noise = createNoise2D(seed)
+  const hair = furStrands(height, seed, rabbit ? 9100 : 5100, (u, v) => {
+    const z = u / 2 - 128
+    const y = v / 2 - 8
+    const leg = (1 - smoothstep(y, 29, 50)) * smoothstep(z, -56, -40)
+    const ruff = smoothstep(z, 15, 35) * (1 - smoothstep(z, 40, 58))
+    const tail = 1 - smoothstep(z, -51, -38)
+    const face = smoothstep(z, 42, 65)
+    const ear = smoothstep(y, 77, 97) * face
+    const wave = noise(u / 32, v / 34)
+    const slope = lerp(0.8, 0.12, smoothstep(y, 36, 80))
+    const angle =
+      lerp(lerp(slope, 1.5, Math.max(leg, ruff, ear)), 0.04, tail) +
+      (kind === 'bear' ? 0.46 : 0.32) * wave
+    const span =
+      length * (1 + 0.36 * tail + 0.29 * ruff - 0.44 * face - 0.35 * leg)
+    return [angle, span, rabbit ? 0.12 : 0.32]
+  })
+  const albedo = new Uint8ClampedArray(hair.length * 4)
+  const roughness = new Uint8ClampedArray(hair.length * 2)
+  for (let i = 0; i < hair.length; i++) {
+    const u = i % coatSize
+    const v = Math.floor(i / coatSize)
+    const z = u / 2 - 128
+    const y = v / 2 - 8
+    const patch = noise(u / 42, v / 27)
+    const strand = hair[i] * (1 - 0.48 * smoothstep(z, 42, 74))
+    const ridge = y + strand * 4 + patch * 4
+    const mantle = 56 + 13 * smoothstep(z, 18, 46) + 12 * smoothstep(z, 48, 72)
+    const back = smoothstep(ridge - mantle, -19, 16)
+    const grain = contrast * strand + 12 * patch
+    let tone = 185 + grain
+    let warmth = 0
+    if (kind === 'wolf') {
+      let shade = back
+      if (z < -42) {
+        shade = lerp(
+          shade,
+          0.26 +
+            0.58 * smoothstep(ridge - 55, -10, 11) +
+            0.6 * (1 - smoothstep(z, -105, -86)),
+          1 - smoothstep(z, -74, -42)
+        )
+      }
+      shade -= 0.18 * smoothstep(z, 25, 42) * (1 - smoothstep(ridge, 60, 72))
+      if (z > 48) {
+        const mask = Math.hypot((z - 69) / 9, (y - 76 - 0.12 * (z - 69)) / 3.5)
+        shade += 0.62 * (1 - smoothstep(mask, 0.28, 1.2))
+        shade += 0.31 * smoothstep(z, 71, 81) * smoothstep(ridge, 71, 78)
+        shade -= 0.22 * (1 - smoothstep(Math.hypot(z - 68, y - 80), 0, 4.2))
+      }
+      warmth = 1 - Math.min(shade, 1)
+      tone = 47 + 144 * warmth + grain
+    } else if (rabbit) {
+      tone += 9 - 27 * back + 8 * noise(u / 9, v / 9)
+    } else if (kind === 'fox') {
+      tone += 5 - 22 * back + 11 * (1 - smoothstep(z, -86, -56))
+    } else {
+      tone += 14 - 35 * back + 20 * noise(u / 14, v / 19)
+    }
+    albedo[4 * i] = Math.max(16, tone + 12 * warmth)
+    albedo[4 * i + 1] = Math.max(16, tone + 4 * warmth)
+    albedo[4 * i + 2] = Math.max(
+      16,
+      tone + (kind === 'wolf' ? 5 - 17 * warmth : 0)
+    )
+    albedo[4 * i + 3] = 255
+    hair[i] = strand
+    roughness[2 * i + 1] = 221 - 21 * strand - 9 * patch
+  }
+  return surfaceMaps(
+    albedo,
+    hair,
+    roughness,
+    relief,
+    kind === 'wolf' ? 255 : 188
+  )
+}

@@ -11,6 +11,7 @@ from mathutils import Vector as V
 
 sys.path.insert(0, str(Path(__file__).parent))
 from icon_render import add_light, principled, save_icon
+from pet_surface import feather_grain
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.preferences.filepaths.save_version = 0
@@ -431,28 +432,7 @@ tint.layer_name = "Plumage"
 
 def grain():
     size = 512
-    y, x = np.mgrid[:size, :size].astype("f") / size
-    rng = np.random.default_rng(18)
-    noise = rng.normal(0, 1, x.shape)
-    shaft = (x - 0.735) / 0.205
-    barbs = y - 0.27 * abs(shaft) + 0.018 * np.sin(15 * y + shaft * 3)
-    vane = (
-        0.78
-        + 0.08 * np.sin(384 * barbs)
-        + 0.06 * np.sin(526 * barbs)
-        + 0.17 * np.exp(-1200 * shaft**2)
-    )
-    u = x / 0.47
-    curls = u * 2 * pi * 19 + 0.8 * np.sin(24 * y + 12 * pi * u)
-    layer = 2 * pi * y * 17 + 0.94 * np.cos(curls)
-    down = (
-        0.77
-        + 0.11 * np.cos(layer)
-        + 0.08 * np.sin(curls * 10 + np.sin(23 * y))
-        + 0.06 * np.cos(curls)
-    )
-    val = np.where(x < 0.5, down, vane) + noise * 0.054
-    val = np.where(x > 0.96, 1, np.clip(val, 0.25, 1))
+    val, _, _ = feather_grain(size)
     img = bpy.data.images.new("Feather grain", size, size, alpha=False)
     img.pixels.foreach_set(
         np.stack((val, val, val, np.ones_like(val)), axis=2).astype("f").ravel()

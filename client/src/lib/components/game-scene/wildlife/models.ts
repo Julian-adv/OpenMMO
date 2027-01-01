@@ -2,7 +2,9 @@ import { isDeer, isHoofed } from '../../../types/Monster'
 import { crocodileLegs, crocodileRig } from './crocodileMotion'
 import { bearSpine, bearLegs, bearLeg, bearUnit } from './bearMotion'
 import * as THREE from 'three'
-import { wolf, wolfCoat } from './wolfModel'
+import { wolf } from './wolfModel'
+import { mammalCoat } from './mammalCoat'
+import { crocodileSkin } from './crocodileSkin'
 import { blendShoulders, boar, deer } from './hoofedModel'
 import { deerCoat } from './hoofedCoat'
 import { boarCoat } from './boarCoat'
@@ -36,6 +38,25 @@ const tau = Math.PI * 2
 
 export class Sculpt {
   coatEnd = 0
+  readonly flank: number[] = []
+  private readonly details: [start: number, end: number, v: number][] = []
+  private readonly colorScale: number
+
+  constructor(kind: Species) {
+    // Mid-gray maps multiply the linear vertex color by half.
+    this.colorScale = kind === 'wolf' || kind === 'boar' ? 1 : 2
+  }
+
+  bare(start: number, type: 'wet' | 'horn') {
+    this.details.push([start, this.vertexCount, type === 'wet' ? 0.25 : 0.75])
+  }
+
+  mapDetails(geometry: THREE.BufferGeometry) {
+    for (const [start, end, v] of this.details)
+      for (let i = start; i < end; i++)
+        geometry.attributes.uv.setXY(i, 0.018, v)
+  }
+
   get vertexCount() {
     return this.positions.length / 3
   }
@@ -76,6 +97,8 @@ export class Sculpt {
           ? joint(axis)
           : [joint, 0, blend ? THREE.MathUtils.smoothstep(axis, ...blend) : 1]
       for (let i = 0; i < sides; i++) {
+        // Mirrored distance around a cross section, from belly to spine.
+        this.flank.push(1 - Math.abs(((i / sides + 0.25) % 1) * 2 - 1))
         const a = (tau * i) / sides
         const u = centerX + width * Math.cos(a)
         const v = Math.sin(a)
@@ -85,7 +108,9 @@ export class Sculpt {
         vertex.copy(color)
         if (belly !== coat)
           vertex.lerp(underside, THREE.MathUtils.smoothstep(-v, 0.28, 0.85))
-        vertex.multiplyScalar(0.94 + 0.09 * Math.sin(u * 9 + y * 7 + z * 5))
+        vertex.multiplyScalar(
+          this.colorScale * (0.94 + 0.09 * Math.sin(u * 9 + y * 7 + z * 5))
+        )
         this.colors.push(vertex.r, vertex.g, vertex.b)
         this.joints.push(primary, secondary, 0, 0)
         this.weights.push(influence, 1 - influence, 0, 0)
@@ -130,6 +155,7 @@ export class Sculpt {
     r: number,
     iris: number
   ) {
+    const start = this.vertexCount
     for (const side of [-1, 1]) {
       this.oval(joint, ink, side * x, y, z, r, r, r)
       this.oval(
@@ -164,6 +190,7 @@ export class Sculpt {
         6
       )
     }
+    this.bare(start, 'wet')
   }
 
   finish() {
@@ -183,6 +210,10 @@ export class Sculpt {
     geometry.setAttribute(
       'skinWeight',
       new THREE.Float32BufferAttribute(this.weights, 4)
+    )
+    geometry.setAttribute(
+      'uv',
+      new THREE.Float32BufferAttribute(this.vertexCount * 2, 2)
     )
     geometry.setIndex(this.indices)
     geometry.computeVertexNormals()
@@ -228,6 +259,7 @@ function rabbit(m: Sculpt) {
     24,
     [8, 16]
   )
+  m.coatEnd = m.vertexCount
   m.oval(2, cream, 0, 17, -23, 4, 4.5, 4)
   for (const s of [-1, 1]) {
     m.loft(
@@ -245,9 +277,11 @@ function rabbit(m: Sculpt) {
       true
     )
     m.oval(1, cream, s * 2, 23.8, 26, 2.8, 2.6, 3)
+    const eye = m.vertexCount
     m.oval(1, 0x512f1c, s * 4.7, 27.6, 22.1, 2.25, 2.35, 2.25, 16, 12)
     m.oval(1, ink, s * 5.35, 27.8, 22.6, 1.55, 1.6, 1.55, 16, 12)
     m.oval(1, cream, s * 6.4, 28.62, 23.45, 0.2, 0.2, 0.2, 6)
+    m.bare(eye, 'wet')
     m.loft(
       [
         [7, 3, 0, 0],
@@ -312,10 +346,13 @@ function rabbit(m: Sculpt) {
     )
     m.oval(hindleg.index + 2, cream, s * 7.5, 2.4, -6, 3.6, 2.4, 9)
   }
+  const nose = m.vertexCount
   m.oval(1, 0x643737, 0, 25.4, 29, 1.45, 1, 0.9)
+  m.bare(nose, 'wet')
 }
 
 function bearClaws(m: Sculpt, limb: (typeof bearLegs)[number]) {
+  const start = m.vertexCount
   const horn = 0xbba286
   for (let i = -2; i <= 2; i++) {
     const z = limb.footZ + 21 - i * i * 1.1
@@ -334,6 +371,7 @@ function bearClaws(m: Sculpt, limb: (typeof bearLegs)[number]) {
       6
     )
   }
+  m.bare(start, 'horn')
 }
 
 function mammal(m: Sculpt, species: 'fox' | 'bear') {
@@ -391,6 +429,7 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
     24,
     [33 * unit, 53 * unit]
   )
+  m.coatEnd = m.vertexCount
   m.oval(
     neck,
     ink,
@@ -399,6 +438,7 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
     3.5 * unit,
     3.3 * unit
   )
+  m.bare(m.coatEnd, 'wet')
   for (const s of [-1, 1]) {
     if (bear) {
       m.oval(neck, darkFur, ...at(s * 12, headY + 12, headZ - 2), 8, 9, 5)
@@ -525,6 +565,7 @@ function crocodileMouth(m: Sculpt, jaw: number) {
     0xc3b673,
     jaw
   )
+  const mouth = m.vertexCount
   for (const upper of [true, false]) {
     const joint = upper ? 1 : jaw
     const y = upper ? 19.9 : 20.7
@@ -565,6 +606,7 @@ function crocodileMouth(m: Sculpt, jaw: number) {
       }
     }
   }
+  m.bare(mouth, 'wet')
 }
 
 function crocodile(m: Sculpt) {
@@ -608,15 +650,18 @@ function crocodile(m: Sculpt) {
     false,
     24
   )
+  m.coatEnd = m.vertexCount
   crocodileMouth(m, jaw)
   for (const s of [-1, 1]) {
     m.oval(1, hide, s * 11, 34, 88, 6.2, 5.6, 10, 12, 10)
+    const eyes = m.vertexCount
     m.oval(1, ink, s * 14, 35.6, 92, 2.85, 2.35, 3.5, 10, 8)
     m.oval(1, 0xe6a332, s * 14.76, 35.96, 92.87, 2.05, 1.8, 2.35, 10, 8)
     m.oval(1, ink, s * 15.66, 36.2, 93.94, 1.1, 1.58, 0.84, 8, 6)
     m.oval(1, cream, s * 16.58, 36.99, 93.84, 0.21, 0.21, 0.21, 6, 4)
     m.oval(1, ridge, s * 5, 28, 137, 2.5, 2, 4)
     m.oval(1, ink, s * 5, 29.5, 137, 1.4, 1, 2.4)
+    m.bare(eyes, 'wet')
     for (let i = 0; i < 19; i++) {
       const z = 47 - i * 11
       const taper = Math.max(0, -z - 30)
@@ -662,7 +707,7 @@ function crocodile(m: Sculpt) {
 }
 
 export function sculptAnimal(species: Species) {
-  const m = new Sculpt()
+  const m = new Sculpt(species)
   if (species === 'rabbit') rabbit(m)
   else if (isDeer(species)) deer(m, species === 'stag')
   else if (species === 'boar') boar(m)
@@ -672,9 +717,11 @@ export function sculptAnimal(species: Species) {
   const model = m.finish()
   const { geometry } = model
   if (isHoofed(species)) blendShoulders(geometry, species)
-  let coat: THREE.MeshStandardMaterialParameters = {}
-  if (species === 'boar') coat = boarCoat(geometry, m.coatEnd)
-  else if (isDeer(species)) coat.map = deerCoat(geometry)
-  else if (species === 'wolf') coat.map = wolfCoat(geometry, m.coatEnd)
+  let coat: THREE.MeshStandardMaterialParameters
+  if (species === 'boar') coat = boarCoat(geometry, m)
+  else if (isDeer(species)) coat = deerCoat(geometry, m.flank)
+  else if (species === 'crocodile') coat = crocodileSkin(geometry, m)
+  else coat = mammalCoat(geometry, species, m)
+  m.mapDetails(geometry)
   return { ...model, coat }
 }

@@ -113,14 +113,24 @@ blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 - 첫 모델에서 바깥 날개깃이 벌어져 폭과 겹침을 조정했다. 게임 로더에서 접힌 자세, 양쪽 날개와 꼬리의 펼침, 지상 줍기와 급강하를 확인했다. 보호소에서는 횃대에, 주인이 대기하면 왼쪽 어깨에 앉는다.
 - 저장소 루트에서 `blender -b --python-exit-code 1 -P tools/blender-scripts/crow.py`로 원본과 GLB, 보호소 아이콘을 다시 만든다.
 
+## 펫의 PBR 텍스처
+
+2027-01-01에 [펫 텍스처 생성기](../../tools/blender-scripts/pet_surface.py)로 [노멀 맵과 음영·거칠기 맵](../../client/public/textures/pets/)을 자체 제작했다. 외부 텍스처를 쓰지 않았으며 저장소 라이선스를 따른다. 기본색과 무늬는 기존 GLB에서 읽는다.
+
+- 고양이와 강아지는 768×768 맵을 쓴다. 원본 메시 좌표를 기준으로 등과 다리, 꼬리의 털 방향을 정했다. 강아지 귀는 곱슬거리는 털을 따라 결을 넣었다. 눈과 코, 목줄과 장식은 기존 재질을 유지한다.
+- 까마귀는 512×512 맵을 쓴다. 몸의 솜털보다 날개와 꼬리의 깃대에 빛이 잘 비치게 했다. 부리와 발, 발목 장식에는 깃결이 없는 영역을 쓴다.
+- [클라이언트](../../client/src/lib/utils/petModel.ts)는 같은 종의 펫끼리 두 맵을 공유한다. 두 번째 맵의 빨강 채널은 주변광 차폐에, 초록 채널은 거칠기에 쓴다.
+- 메시의 UV나 깃털 무늬를 바꾸면 저장소 루트에서 `.venv/bin/python tools/blender-scripts/pet_surface.py`로 다시 생성한다. NumPy, SciPy, Pillow와 두 종의 `coat.npz`가 필요하다.
+
 ## 필드 야생동물
 
 2026-12-23에 토끼, 여우, 늑대, 곰, 악어의 메시와 골격, 동작을 Three.js로 자체 제작했다. 외부 모델이나 텍스처를 사용하지 않았으며 저장소 라이선스를 따른다.
 
-- [모델](../../client/src/lib/components/game-scene/wildlife/models.ts)은 단면을 연결하고 정점 색상으로 털과 비늘을 표현한다. 전방은 +Z, 지면은 Y=0이다. 치수는 cm로 입력하고 메시와 본을 만들 때 m로 변환한다.
-- 토끼는 5,000개, 여우는 4,020개, 늑대는 6,776개, 곰은 4,632개, 악어는 7,200개의 삼각형으로 구성된다. 종별로 메시 데이터를 공유한다.
+- [모델](../../client/src/lib/components/game-scene/wildlife/models.ts)은 단면을 연결하고 정점 색상과 PBR 텍스처로 털과 비늘을 표현한다. 전방은 +Z, 지면은 Y=0이다. 치수는 cm로 입력하고 메시와 본을 만들 때 m로 변환한다.
+- 토끼는 5,000개, 여우는 4,020개, 늑대는 7,032개, 곰은 4,632개, 악어는 7,200개의 삼각형으로 구성된다. 종별로 메시 데이터를 공유한다.
 - 2026-12-24에 토끼의 앞다리와 뒷다리에 각각 세 관절을 추가했다. [점프 동작](../../client/src/lib/components/game-scene/wildlife/rabbitHop.ts)은 뒷발로 밀고 앞발부터 착지한다. 좌우 다리는 한 쌍씩 함께 움직인다. 토끼 눈은 얼굴 곡면에 맞춰 홍채와 동공을 안쪽으로 옮겼다.
 - 2026-12-24에 [늑대](../../client/src/lib/components/game-scene/wildlife/wolfModel.ts)의 골격과 눈을 수정하고 512×256 털 텍스처를 코드로 자체 제작했다. 늑대끼리 텍스처를 공유한다. [걷기와 달리기](../../client/src/lib/components/game-scene/wildlife/wolfMotion.ts)는 이동 거리에 맞춰 네 다리를 움직인다. 모델과 텍스처, 동작 모두 저장소 라이선스를 따른다.
+- 2027-01-01에 늑대의 몸통과 꼬리를 하나의 표면으로 연결했다. 꼬리 뿌리에는 골반과 꼬리 관절의 영향을 나눠 주고 등의 털결을 꼬리까지 이어 그렸다. Three.js로 자체 제작했으며 저장소 라이선스를 따른다.
 - 2026-12-24에 [곰의 달리기](../../client/src/lib/components/game-scene/wildlife/bearMotion.ts)를 자체 제작했다. 골반, 등, 어깨에 관절을 추가하고 네 다리를 각각 세 부분으로 나눴다. 달릴 때는 발을 모으며 등을 굽히고 뒷발로 밀면서 등을 편다. 저장소 라이선스를 따른다.
 - 2026-12-24에 곰의 앞발톱과 [앞발 공격](../../client/src/lib/components/game-scene/wildlife/bearMotion.ts)을 자체 제작했다. 두 뒷발로 버티며 상체를 약 53도 세운 뒤 몸을 앞으로 숙이면서 오른쪽 앞발로 후려친다. 공격 시작 0.46초에 발끝이 정면을 지난다. 저장소 라이선스를 따른다.
 - 2026-12-24에 [악어의 달리기](../../client/src/lib/components/game-scene/wildlife/crocodileMotion.ts)를 자체 제작했다. 어깨와 골반을 반대로 돌리고 꼬리 여섯 구간을 차례로 굽힌다. 대각선 방향의 두 발을 함께 디딘다. 눈두덩을 낮추고 홍채와 세로 동공을 안쪽으로 옮겼다. 저장소 라이선스를 따른다.
@@ -135,6 +145,7 @@ blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 - 수사슴이 [반격할 때](../../data-src/behavior_trees.json)는 뒷발로 버티며 목을 낮춘 뒤 0.3초에 뿔을 앞으로 민다. 상대가 8m 밖으로 벗어나거나 4초 안에 공격할 수 없으면 추격을 포기한다.
 - 멧돼지는 삼각형 4,312개다. 어깨가 높고 양쪽 엄니가 위로 휘었다. 공격할 때 뒷발을 딛고 머리를 낮춘 뒤 0.34초에 엄니로 들이받는다.
 - 2027-01-01에 [멧돼지 털의 PBR 텍스처](../../client/src/lib/components/game-scene/wildlife/boarCoat.ts)를 Three.js로 자체 제작했다. 등과 옆구리, 얼굴, 다리의 털 방향과 길이를 달리하고 같은 털결로 512×512 기본색·노멀·거칠기 맵을 생성한다. 모든 멧돼지가 세 맵을 공유한다. 외부 텍스처를 사용하지 않았으며 저장소 라이선스를 따른다.
+- 2027-01-01에 [PBR 맵 생성 코드](../../client/src/lib/components/game-scene/wildlife/surfaceMaps.ts)를 공유하도록 바꿨다. [토끼·여우·늑대·곰](../../client/src/lib/components/game-scene/wildlife/mammalCoat.ts)은 털의 길이와 방향을 부위별로 달리했다. [악어](../../client/src/lib/components/game-scene/wildlife/crocodileSkin.ts)는 등 비늘 중앙을 높이고 배 쪽은 평평하게 만들었다. 이 다섯 종은 각각 512×256 기본색·노멀·거칠기 맵을 공유하고, [암사슴과 수사슴](../../client/src/lib/components/game-scene/wildlife/hoofedCoat.ts)은 512×512 한 세트를 함께 쓴다. 눈과 코, 뿔과 발굽에는 털결을 넣지 않았다. Three.js로 자체 제작했으며 외부 텍스처 없이 저장소 라이선스를 따른다.
 - 2027-01-01에 [멧돼지 동작](../../client/src/lib/components/game-scene/wildlife/boarMotion.ts)을 Three.js로 자체 제작했다. [숲에서 먹이를 찾는 모습](https://elements.envato.com/close-up-of-a-wild-boar-walking-in-the-forest-PUSQ6XR), [걸음걸이](https://elements.envato.com/wild-pig-teen-walking-in-slow-motion-R5ELW4X), [초지에서 달리는 모습](https://elements.envato.com/wild-boar-running-through-grass-in-slow-motion-wil-Z3C7LL9)을 참고했다. 멈추면 코로 땅을 훑고, 달릴 때는 꼬리를 들고 앞뒤 발을 엇갈려 디딘다. 피격 시 고개를 움츠린다. 치명타를 받으면 뒷발로 버티며 앞발을 들었다가 무릎부터 떨어진다. 몸통이 옆으로 넘어가며 한 번 튀고 뒷발이 뻗는다. 어깨가 땅에 닿을 때만 기존 먼지 셰이더로 옅은 [흙먼지](../../client/src/lib/components/game-scene/wildlife/boarFallDust.ts)를 일으킨다. 참고 영상은 게임에 포함하지 않았으며 제작한 동작은 저장소 라이선스를 따른다.
 - 암사슴과 수사슴은 각각 본 18개, 멧돼지는 15개를 쓴다. 서버 이동 속도에 맞춰 보폭과 발굽의 접지 시간을 조절한다.
 - 2026-12-31에 [암사슴과 수사슴의 달리기](../../client/src/lib/components/game-scene/wildlife/deerRun.ts)를 Three.js로 자체 제작했다. [눈밭의 사슴 무리](https://www.pexels.com/video/a-herd-of-deer-running-854687/)에서 머리와 목의 움직임을, [초지의 수사슴](https://www.pexels.com/video/a-deer-running-on-grassfield-5608093/)과 [산비탈의 사슴](https://www.pexels.com/video/aerial-footage-of-deer-running-on-a-mountain-9331381/)에서 발을 딛고 뛰어오르는 동작을 참고했다. 두 사슴 모두 머리와 양쪽 뒷발목에 관절을 추가했다. 수사슴은 목이 숙여질 때 머리를 반대로 기울여 뿔의 흔들림을 줄인다. 한 보폭은 2.72m이며 뒷발로 지면을 밀고 나면 네 발이 모두 뜬다. 영상은 게임에 포함하지 않았으며 제작한 동작은 저장소 라이선스를 따른다.

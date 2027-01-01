@@ -143,6 +143,29 @@ it('bear keeps its paws planted as the server moves it forward', () => {
   expect(walk.bones[4].position.y).toBeCloseTo(0.88)
 })
 
+it('wolf blends the tail into the hips across a continuous coat', () => {
+  const { geometry } = instance('wolf', 'Run').mesh
+  const { skinIndex, skinWeight, uv } = geometry.attributes
+  const indices = geometry.index!.array
+  const hipWeight = (i: number) =>
+    skinIndex.getX(i) === 4 && skinIndex.getY(i) === 2
+      ? skinWeight.getX(i)
+      : undefined
+  let crossings = 0
+  for (let i = 0; i < indices.length; i += 3) {
+    const triangle = [indices[i], indices[i + 1], indices[i + 2]]
+    const weights = triangle.map(hipWeight)
+    if (!weights.some((w) => w !== undefined && w < 0.5)) continue
+    if (!weights.some((w) => w !== undefined && w >= 0.5)) continue
+    crossings++
+    for (const axis of ['getX', 'getY'] as const) {
+      const values = triangle.map((j) => uv[axis](j))
+      expect(Math.max(...values) - Math.min(...values)).toBeLessThan(0.1)
+    }
+  }
+  expect(crossings).toBeGreaterThan(0)
+})
+
 it.each(['Walk', 'Run'])(
   'wolf %s preserves leg lengths and gallops only when running',
   (motion) => {
@@ -896,40 +919,75 @@ it.each(['doe', 'stag'] as const)(
   }
 )
 
-it('shares boar fur maps and keeps the tusks free of bristles', () => {
-  const { mesh } = instance('boar', 'Idle')
-  const other = instance('boar', 'Run').mesh
-    .material as THREE.MeshStandardMaterial
+function coatSampler(mesh: THREE.SkinnedMesh) {
   const material = mesh.material as THREE.MeshStandardMaterial
-  expect(material.map!.colorSpace).toBe(THREE.SRGBColorSpace)
-  for (const key of ['map', 'normalMap', 'roughnessMap'] as const) {
-    const map = material[key]!
-    expect(map).toBeInstanceOf(THREE.DataTexture)
-    expect(map).toBe(other[key])
-    expect(map.generateMipmaps).toBe(true)
+  const normal = (material.normalMap as THREE.DataTexture).image
+  const roughness = (material.roughnessMap as THREE.DataTexture).image
+  const { uv } = mesh.geometry.attributes
+  return (i: number) => {
+    const x = Math.floor(uv.getX(i) * normal.width)
+    const y = Math.floor(uv.getY(i) * normal.height)
+    const pixel = y * normal.width + x
+    const tilt = Math.abs(normal.data![4 * pixel] - 128)
+    const relief = tilt + Math.abs(normal.data![4 * pixel + 1] - 128)
+    return { x, tilt, relief, matte: roughness.data![2 * pixel + 1] }
   }
-  const normal = material.normalMap as THREE.DataTexture
-  const roughness = material.roughnessMap as THREE.DataTexture
-  expect(normal.colorSpace).toBe(THREE.NoColorSpace)
-  expect(roughness.colorSpace).toBe(THREE.NoColorSpace)
+}
+
+it.each(species)(
+  '%s shares its PBR maps and keeps bare details smooth',
+  (kind) => {
+    const { mesh } = instance(kind, 'Idle')
+    const material = mesh.material as THREE.MeshStandardMaterial
+    const other = instance(kind, 'Run').mesh
+      .material as THREE.MeshStandardMaterial
+    const { uv, position } = mesh.geometry.attributes
+    expect(uv.count).toBe(position.count)
+    expect(uv.array.every((value) => value >= 0 && value < 1)).toBe(true)
+    for (const key of ['map', 'normalMap', 'roughnessMap'] as const) {
+      const map = material[key]!
+      expect(map).toBeInstanceOf(THREE.DataTexture)
+      expect(map).toBe(other[key])
+      expect(map.generateMipmaps).toBe(true)
+      expect(map.colorSpace).toBe(
+        key === 'map' ? THREE.SRGBColorSpace : THREE.NoColorSpace
+      )
+    }
+    const sample = coatSampler(mesh)
+    let textured = 0
+    let smooth = 0
+    let hard = 0
+    for (let i = 0; i < uv.count; i++) {
+      const { x, relief, matte } = sample(i)
+      if (relief > 10 && matte > 130) textured++
+      if (kind !== 'boar' && x < 20) {
+        expect(relief).toBe(0)
+        if (matte < 100) smooth++
+        else hard++
+      }
+    }
+    expect(textured).toBeGreaterThan(30)
+    if (kind !== 'boar') expect(smooth).toBeGreaterThan(0)
+    if (kind === 'stag' || kind === 'bear' || kind === 'doe')
+      expect(hard).toBeGreaterThan(0)
+  }
+)
+
+it('keeps boar tusks free of bristles', () => {
+  const { mesh } = instance('boar', 'Idle')
+  const sample = coatSampler(mesh)
   const { uv, position, skinIndex } = mesh.geometry.attributes
-  const { width, height } = normal.image
   let varied = 0
   let smooth = 0
   for (let i = 0; i < uv.count; i++) {
-    const x = Math.floor(uv.getX(i) * width)
-    const y = Math.floor(uv.getY(i) * height)
-    expect(x >= 0 && x < width && y >= 0 && y < height).toBe(true)
-    const pixel = y * width + x
-    const tilt = Math.abs(normal.image.data![4 * pixel] - 128)
-    const matte = roughness.image.data![2 * pixel + 1]
+    const { tilt, relief, matte } = sample(i)
     if (position.getY(i) > 0.65 && tilt > 10 && matte > 160) varied++
     if (
       skinIndex.getX(i) === 1 &&
       position.getZ(i) > 0.74 &&
       Math.abs(position.getX(i)) > 0.11
     ) {
-      expect(tilt).toBe(0)
+      expect(relief).toBe(0)
       expect(matte).toBeLessThan(160)
       smooth++
     }
@@ -938,18 +996,13 @@ it('shares boar fur maps and keeps the tusks free of bristles', () => {
   expect(smooth).toBeGreaterThan(0)
 })
 
-it('shares the deer coat and maps each face to its own eye markings', () => {
-  const coat = (kind: Species) => {
-    const { mesh } = instance(kind, 'Idle')
-    const map = (mesh.material as THREE.MeshStandardMaterial).map
-    expect(map).toBeInstanceOf(THREE.DataTexture)
-    expect(mesh.geometry.attributes.uv.count).toBe(
-      mesh.geometry.attributes.position.count
-    )
-    return map
-  }
-  expect(coat('doe')).toBe(coat('stag'))
-  expect(coat('boar')).not.toBe(coat('doe'))
+it('shares all coat maps between does and stags', () => {
+  const doe = instance('doe', 'Idle').mesh
+    .material as THREE.MeshStandardMaterial
+  const stag = instance('stag', 'Idle').mesh
+    .material as THREE.MeshStandardMaterial
+  for (const key of ['map', 'normalMap', 'roughnessMap'] as const)
+    expect(doe[key]).toBe(stag[key])
 })
 
 it.each(['Walk', 'Run'])(

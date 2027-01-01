@@ -6,8 +6,8 @@ from pathlib import Path
 import fast_simplification
 import numpy as np
 import xatlas
+from pet_surface import coat_atlas, ear_curl
 from PIL import Image
-from scipy.ndimage import distance_transform_edt
 from skimage.measure import marching_cubes
 
 parser = argparse.ArgumentParser()
@@ -244,12 +244,7 @@ def paint(points, tag):
         + 0.01 * sin(4 * streak + u)
         + 0.03 * sin(0.53 * y + 0.8 * x + 0.6 * z)
     )
-    curl = (
-        y
-        + 1.18 * sin(0.62 * z + 0.26 * y)
-        + 0.58 * sin(0.84 * z + 0.19 * x)
-        + 0.05 * (z - 44) ** 2
-    )
+    curl = ear_curl(x, y, z)
     lock = (
         sin(1.7 * curl)
         + 0.68 * sin(3 * curl + 0.41 * x)
@@ -273,27 +268,7 @@ def paint(points, tag):
 
 size = 1024
 image = np.zeros((size, size, 3), np.uint8)
-mask = np.zeros((size, size), bool)
-world = np.zeros((size, size, 4), "f")
-for tri in faces:
-    p, q, r = uv[tri] * size - 0.5
-    l, b = np.ceil(np.minimum(np.minimum(p, q), r)).astype(int)
-    h, t = np.floor(np.maximum(np.maximum(p, q), r)).astype(int)
-    j, i = np.mgrid[b : t + 1, l : h + 1]
-    a, c = q - p, r - p
-    det = a[0] * c[1] - c[0] * a[1]
-    if abs(det) < 1e-6:
-        continue
-    U = ((i - p[0]) * c[1] - (j - p[1]) * c[0]) / det
-    V = ((j - p[1]) * a[0] - (i - p[0]) * a[1]) / det
-    keep = (U >= 0) & (V >= 0) & (U + V <= 1)
-    xyz = verts[tri]
-    mask[j[keep], i[keep]] = True
-    world[j[keep], i[keep], :3] = (
-        xyz[0] + U[keep, None] * (xyz[1] - xyz[0]) + V[keep, None] * (xyz[2] - xyz[0])
-    )
-    world[j[keep], i[keep], 3] = tags[tri[0]]
+world, mask, nearest = coat_atlas(verts, faces, uv, tags, size)
 image[mask] = paint(world[mask, :3], world[mask, 3])
-nearest = distance_transform_edt(~mask, return_distances=False, return_indices=True)
-image = image[tuple(nearest)]
+image = image[nearest]
 Image.fromarray(image[::-1]).save(OUT / "coat.png")

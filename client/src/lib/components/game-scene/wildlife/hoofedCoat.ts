@@ -1,10 +1,9 @@
 import * as THREE from 'three'
-import { createRng } from '../../../utils/simplex-noise'
+import { createNoise2D } from '../../../utils/simplex-noise'
+import { coatSize as size, furStrands, surfaceMaps } from './surfaceMaps'
 
 const { smoothstep, lerp } = THREE.MathUtils
-const size = 512
-export { size as coatSize }
-let cachedDeerCoat: THREE.DataTexture | undefined
+let cachedDeerCoat: ReturnType<typeof surfaceMaps> | undefined
 
 // Reserve the middle of each axis for the face.
 function projection(lo: number, start: number, end: number, hi: number) {
@@ -48,50 +47,43 @@ export function eye(x: number, y: number, grain: number, boar: boolean) {
   )
 }
 
-export function coatTexture(
-  data: Uint8ClampedArray,
-  format: THREE.PixelFormat = THREE.RGBAFormat
-) {
-  const map = new THREE.DataTexture(
-    new Uint8Array(data.buffer),
-    size,
-    size,
-    format
-  )
-  map.generateMipmaps = true
-  map.minFilter = THREE.LinearMipmapLinearFilter
-  map.magFilter = THREE.LinearFilter
-  map.needsUpdate = true
-  return map
-}
-
-export function deerCoat(geometry: THREE.BufferGeometry) {
+export function deerCoat(geometry: THREE.BufferGeometry, flank: number[]) {
   const along = projection(-70, 54, 86, 100)
   const up = projection(-3, 121, 152, 205)
-  // Mid-gray preserves the coat color and leaves room for the eye highlight.
-  const colors = geometry.getAttribute('color')
-  const pos = geometry.getAttribute('position')
-  const joints = geometry.getAttribute('skinIndex')
-  const uv = new Float32Array(pos.count * 2)
-  for (let i = 0; i < pos.count; i++) {
-    colors.setXYZ(i, colors.getX(i) * 2, colors.getY(i) * 2, colors.getZ(i) * 2)
-    let z = pos.getZ(i) * 100
+  const { position, skinIndex, uv } = geometry.attributes
+  for (let i = 0; i < position.count; i++) {
+    const joint = skinIndex.getX(i)
+    const x = position.getX(i) * 100
+    let y = position.getY(i) * 100
+    let z = position.getZ(i) * 100
+    if (joint === 0) y = 53 + 59 * flank[i]
     if (z < -28) {
-      const joint = joints.getX(i)
-      const x = pos.getX(i) * 100
       // Wrap around the rump and project the tail from behind.
       if (joint === 0) z += Math.abs(x) * 0.55 * smoothstep(-z, 28, 60)
-      if (joint === 2) z = -57 + x * 1.8
+      if (joint === 2) z = -51.5 + x * 1.8
     }
-    uv[2 * i] = along.project(z) / size
-    uv[2 * i + 1] = up.project(pos.getY(i) * 100) / size
+    uv.setXY(i, along.project(z) / size, up.project(y) / size)
   }
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   if (cachedDeerCoat) return cachedDeerCoat
   const pixels = new Uint8ClampedArray(size * size * 4)
-  const rng = createRng(4253)
-  const noise = new Float32Array(size * size)
-  for (let i = 0; i < noise.length; i++) noise[i] = rng() - 0.5
+  const noise = createNoise2D(4253)
+  const roughness = new Uint8ClampedArray(size * size * 2)
+  const hair = furStrands(size, 4253, 14200, (u, v) => {
+    const z = along.unproject(u)
+    const y = up.unproject(v)
+    const neck = smoothstep(z, 26, 40) * (1 - smoothstep(z, 52, 63))
+    const rump = 1 - smoothstep(z, -48, -31)
+    const leg = 1 - smoothstep(y, 58, 79)
+    const face = smoothstep(z, 46, 66)
+    const angle =
+      lerp(0.45, 1.48, Math.max(leg, neck, rump)) + noise(u / 28, v / 28) * 0.24
+    return [angle, 10 + neck * 5 - leg * 4 - face * 3, 0.17]
+  })
+  const linear = new THREE.Color()
+  const srgb = Uint8ClampedArray.from(
+    { length: 256 },
+    (_, i) => 255 * linear.setRGB(i / 255, 0, 0).convertLinearToSRGB().r
+  )
   const depths = Array.from({ length: size }, (_, col) =>
     along.unproject(col + 0.5)
   )
@@ -101,23 +93,21 @@ export function deerCoat(geometry: THREE.BufferGeometry) {
     for (let col = 0; col < size; col++) {
       const z = depths[col]
       const i = row * size + col
-      const vertical = y < 65 || (z > 30 && z < 57) || z < -40
-      const step = vertical ? size : 1
-      const cross = vertical ? 1 : size
-      let hair = 0
-      for (let k = 0; k < 6; k++)
-        hair += noise[(i + k * step + Math.floor(k / 2) * cross) % noise.length]
-      const grain = (hair + noise[i]) * 0.044
       const x = (z - 71.5) / 2.16
-      let tone = 0.95 + grain
-      if (Math.abs(x) < 4 && Math.abs(h) < 4) tone = eye(x, h, grain, false)
-      const light = tone * tone * 127.5
+      const socket = smoothstep(x * x + h * h, 1, 5)
+      const strand = hair[i] * socket * (1 - 0.45 * smoothstep(z, 50, 68))
+      const grain = strand * 0.12 + noise(col / 28, row / 20) * 0.05
+      const eyeArea = Math.abs(x) < 4 && Math.abs(h) < 4
+      const tone = eyeArea ? eye(x, h, grain, false) : 0.95 + grain
+      const light = srgb[Math.min(255, Math.round(tone * tone * 127.5))]
+      hair[i] = strand
+      roughness[2 * i + 1] = lerp(75, 221 - strand * 24, socket)
       pixels[i * 4] = light
       pixels[i * 4 + 1] = light
       pixels[i * 4 + 2] = light
       pixels[i * 4 + 3] = 255
     }
   }
-  cachedDeerCoat = coatTexture(pixels)
+  cachedDeerCoat = surfaceMaps(pixels, hair, roughness, 0.26)
   return cachedDeerCoat
 }
