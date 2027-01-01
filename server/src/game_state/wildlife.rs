@@ -349,8 +349,9 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game_state::tests::{make_flat_world_game_state, make_player, pid};
-    use crate::types::MonsterState;
+    use crate::game_state::tests::RegisterDirectChannel;
+    use crate::game_state::tests::{drain, make_flat_world_game_state, make_player, pid};
+    use crate::types::{MonsterState, ServerMessage};
     use onlinerpg_shared::monster_ai::AiState;
 
     fn group_site(kind: &'static str, size: usize) -> Site {
@@ -449,6 +450,54 @@ mod tests {
         }
         game.remove_player(&pid("watcher")).await;
         assert!(game.monsters.read().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pack_howls_once_per_hunt_only_for_nearby_listeners() {
+        let game = make_flat_world_game_state("wolf_hunt_howl");
+        game.debug_set_time(12, 0);
+        let mut hunter = make_player("hunter", 8.0, 0.0);
+        hunter.invulnerable = true;
+        game.add_player(hunter).await;
+        game.add_player(make_player("distant", 80.0, 0.0)).await;
+        let mut near = game.register_direct_channel(&pid("hunter")).await;
+        let mut far = game.register_direct_channel(&pid("distant")).await;
+        let wolves = spawn_group(&game, "wolf", 5).await;
+        let leader = game.monsters.read().await[&wolves[0]].position;
+        let howls = |messages: Vec<ServerMessage>| {
+            messages
+                .into_iter()
+                .filter_map(|msg| match msg {
+                    ServerMessage::WolfHowled {
+                        monster_id,
+                        position,
+                    } => Some((monster_id, position)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        game.tick_monster_ai_by(200.0).await;
+        assert_eq!(howls(drain(&mut near)), [(wolves[0].clone(), leader)]);
+        for _ in 0..12 {
+            game.tick_monster_ai_by(200.0).await;
+        }
+        assert!(howls(drain(&mut near)).is_empty());
+        game.players
+            .write()
+            .await
+            .get_mut(&pid("hunter"))
+            .unwrap()
+            .invisible = true;
+        game.tick_monster_ai_by(200.0).await;
+        game.players
+            .write()
+            .await
+            .get_mut(&pid("hunter"))
+            .unwrap()
+            .invisible = false;
+        game.tick_monster_ai_by(200.0).await;
+        assert_eq!(howls(drain(&mut near)).len(), 1);
+        assert!(howls(drain(&mut far)).is_empty());
     }
 
     #[tokio::test]

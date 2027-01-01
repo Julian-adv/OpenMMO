@@ -149,6 +149,7 @@
     dormant={monster.dormant}
     scale={monster.scale}
     wokeAt={monster.wokeAt}
+    howledAt={monster.howledAt}
     health={monster.health}
     maxHealth={monster.maxHealth}
     {showHealth}

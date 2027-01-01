@@ -317,6 +317,17 @@ export function playMonsterDeathSound(url: string) {
   playAudioFromPool(url, MONSTER_DEATH_VOLUME, MONSTER_DEATH_POOL_SIZE)
 }
 
+let wolfHowl: SoundVoice | undefined
+
+export function playWolfHowl(gain: number) {
+  if (!canUseAudio() || wolfHowl?.playing || globalThis.document?.hidden) return
+  wolfHowl = playAudioFromPool(
+    '/sounds/wolf-howl.ogg',
+    MONSTER_SOUND_VOLUME * gain,
+    1
+  )
+}
+
 export function preloadPlayerHurtSounds() {
   preloadSounds(PLAYER_HURT_SOUNDS)
 }

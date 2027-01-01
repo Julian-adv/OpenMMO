@@ -50,6 +50,7 @@ import {
   playPropSound,
   playSwordHitSound,
   playSwordMissSound,
+  playWolfHowl,
 } from '../../managers/sfxManager'
 import { monsterManager } from '../../managers/monsterManager'
 import { getItemDef } from '../../data/itemDefs'
@@ -496,6 +497,10 @@ export const combatHandlers: HandlerMap = {
   },
   MonsterDormant(data) {
     monsterManager.handleMonsterDormant(data.monster_id, data.dormant)
+  },
+  WolfHowled(data) {
+    monsterManager.handleWolfHowled(data.monster_id)
+    playWolfHowl(listenerGain(data.position, 0))
   },
   MonsterStared(data) {
     const state = getGameState()

@@ -1,9 +1,40 @@
 use super::{Active, Entry, ServerBrains};
 use crate::types::PlayerId;
-use onlinerpg_shared::monster_ai::GroupOrder;
+use onlinerpg_shared::monster_ai::{AiState, GroupOrder};
+use rand::Rng;
 use std::time::Instant;
 
 pub(super) type GroupSlots = [Option<usize>; super::super::wildlife::MAX_GROUP_SIZE];
+
+impl Entry {
+    pub(super) fn should_howl(
+        &mut self,
+        previous: Option<GroupOrder>,
+        night: bool,
+        delta_ms: f32,
+        rng: &mut impl Rng,
+    ) -> bool {
+        // A leader outside the target's view waits while the pack hunts.
+        let hunting = |order| matches!(order, Some(GroupOrder::Hunt { .. } | GroupOrder::Wait));
+        if hunting(self.brain.group_order) {
+            self.night_howl_ms = None;
+            return !hunting(previous);
+        }
+        if !night || self.brain.in_combat() {
+            self.night_howl_ms = None;
+            return false;
+        }
+        let remaining = self
+            .night_howl_ms
+            .get_or_insert_with(|| rng.gen_range(45_000.0..90_000.0));
+        *remaining -= delta_ms;
+        if *remaining > 0.0 || self.brain.state() != AiState::Idle {
+            return false;
+        }
+        self.night_howl_ms = None;
+        true
+    }
+}
 
 impl ServerBrains {
     pub(super) fn coordinate_group(&self, slots: &GroupSlots, active: &mut [Active]) {
@@ -27,6 +58,7 @@ impl ServerBrains {
         };
         for (slot, index) in members.enumerate() {
             let member = &mut active[index];
+            member.wolf_caller &= slot == 0;
             member.tick_alone = true;
             member.order = Some(match hunt {
                 Some((target, angle)) if member.players.iter().any(|p| p.id == target) => {
@@ -101,6 +133,57 @@ impl super::super::GameState {
             } else if m.monster_type == "doe" || struck.monster_type == "doe" {
                 entry.brain.alert_herd(attacker);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game_state::tests::RegisterDirectChannel;
+    use crate::game_state::tests::{
+        drain, make_flat_world_game_state, make_monster, make_player, pid,
+    };
+    use crate::types::{Position, ServerMessage};
+
+    #[tokio::test]
+    async fn an_idle_wolf_howls_only_at_night_and_waits_between_calls() {
+        let game = make_flat_world_game_state("wolf_night_howl");
+        game.add_player(make_player("listener", 22.0, 0.0)).await;
+        let mut rx = game.register_direct_channel(&pid("listener")).await;
+        let mut wolf = make_monster(
+            "wolf",
+            Position {
+                x: 0.0,
+                y: 5.0,
+                z: 0.0,
+            },
+            0,
+        );
+        wolf.monster_type = "wolf".into();
+        game.monsters.write().await.insert(wolf.id.clone(), wolf);
+        game.insert_brain("wolf", true).await;
+        for (hour, expected) in [(12, 0), (0, 1)] {
+            game.debug_set_time(hour, 0);
+            game.monster_brains
+                .lock()
+                .await
+                .entries
+                .get_mut("wolf")
+                .unwrap()
+                .night_howl_ms = Some(150.0);
+            game.tick_monster_ai_by(100.0).await;
+            assert!(!drain(&mut rx)
+                .iter()
+                .any(|m| matches!(m, ServerMessage::WolfHowled { .. })));
+            game.tick_monster_ai_by(100.0).await;
+            game.tick_monster_ai_by(100.0).await;
+            assert_eq!(
+                drain(&mut rx)
+                    .iter()
+                    .filter(|m| matches!(m, ServerMessage::WolfHowled { .. }))
+                    .count(),
+                expected
+            );
         }
     }
 }

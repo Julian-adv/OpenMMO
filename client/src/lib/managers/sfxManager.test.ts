@@ -21,6 +21,7 @@ import {
   preloadDungeonSounds,
   preloadMonsterSound,
   playMonsterSound,
+  playWolfHowl,
   sfxMuted,
   sfxVolume,
   stopDungeonDripSounds,
@@ -33,6 +34,7 @@ const loadedUrls: string[] = []
 
 class FakeAudio {
   preload = ''
+  onended?: () => void
   volume = 1
   currentTime = 0
   playbackRate = 1
@@ -260,6 +262,27 @@ describe('muted SFX deferral', () => {
     sfxVolume.set(0.5)
     sfxMuted.set(false)
     vi.unstubAllGlobals()
+  })
+
+  it('attenuates wolf howls and lets a call finish before playing another', () => {
+    playWolfHowl(1)
+    sfxMuted.set(false)
+    playWolfHowl(0)
+    vi.stubGlobal('document', { hidden: true })
+    playWolfHowl(1)
+    expect(playbacks).toHaveLength(0)
+
+    vi.stubGlobal('document', { hidden: false })
+    playWolfHowl(0.4)
+    playWolfHowl(1)
+    expect(playbacks).toHaveLength(1)
+    expect(playbacks[0].audio.url).toContain('/sounds/wolf-howl.ogg')
+    expect(playbacks[0].volume).toBeCloseTo(0.55 * 0.5 * 0.4)
+    playbacks[0].audio.onended?.()
+    playWolfHowl(1)
+    expect(playbacks).toHaveLength(2)
+    sfxMuted.set(true)
+    expect(playbacks[1].audio.paused).toBe(true)
   })
 
   it('skips loading audio pools while muted and flushes on unmute', () => {

@@ -44,6 +44,21 @@ function landHit(id: string) {
   return monster.state
 }
 
+it('only the calling wolf howls and combat interrupts it', () => {
+  const caller = spawn('howler', 'wolf')
+  const other = spawn('packmate', 'wolf')
+  monsterManager.handleWolfHowled(caller.id)
+  expect(monsterManager.monsters.get(caller.id)?.howledAt).toBeDefined()
+  expect(monsterManager.monsters.get(other.id)?.howledAt).toBeUndefined()
+  monsterManager.handleMonsterAttackStarted(caller.id)
+  expect(monsterManager.monsters.get(caller.id)?.howledAt).toBeUndefined()
+  monsterManager.handleWolfHowled(other.id)
+  landHit(other.id)
+  expect(monsterManager.monsters.get(other.id)?.howledAt).toBeUndefined()
+  monsterManager.remove(caller.id)
+  monsterManager.remove(other.id)
+})
+
 it.each([
   ['doe', 'walk'],
   ['doe', 'run'],

@@ -40,10 +40,10 @@ export function wolf(m: Sculpt) {
       [60, 79, 13, 14],
       [66, 78, 12, 13],
       [70, 77, 10.5, 11],
-      [73, 76, 8.5, 9],
-      [76, 75, 7, 7],
-      [82, 74, 6, 6],
-      [87, 74, 5, 5],
+      [73, 76, 8.5, 9, fur, 6.5],
+      [76, 75, 7, 7, fur, 4],
+      [82, 74, 6, 6, fur, 2.5],
+      [87, 74, 5, 5, fur, 2.5],
       [89, 74, 0, 0],
     ],
     fur,
@@ -98,9 +98,25 @@ export function wolf(m: Sculpt) {
   }
   const eyes = m.joint(0, 12.3, 29, neck)
   m.eyes('wolf', eyes)
+  const jaw = m.joint(0, 3, 26, neck)
+  m.loft(
+    [
+      [65, 70, 0, 0],
+      [70, 69, 6, 3.5],
+      [75, 69, 6.1, 2.5, fur, 3],
+      [81, 69.5, 5.5, 2],
+      [85, 69.8, 4.3, 1.8],
+      [87, 70, 0, 0],
+    ],
+    fur,
+    fur,
+    jaw
+  )
   const muzzle = m.vertexCount
   m.oval(neck, 0x201e21, 0, 76, 87, 5.2, 3.7, 3.3, 16)
-  m.oval(neck, dark, 0, 71.5, 80, 6.4, 0.65, 7.5, 16)
+  m.oval(neck, dark, 0, 71.5, 80, 6.4, 0.9, 7.5, 16)
+  m.oval(jaw, dark, 0, 71, 79, 5.9, 1, 7.8, 16)
+  m.oval(jaw, 0x914d50, 0, 71.8, 79, 3.5, 0.8, 6)
   m.bare(muzzle, 'wet')
   for (const side of [-1, 1]) {
     m.loft(

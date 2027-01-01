@@ -192,6 +192,19 @@ changes and are attenuated indoors.
   **[미사용]** earlier takes, removed 2026-08-19.
 - sword-flesh3.ogg — **[미사용]** replaced by sword-flesh4.ogg on 2026-08-22.
 
+## 늑대 하울링
+
+`wolf-howl.ogg`는 늑대 한 마리가 길게 우는 4.1초짜리 효과음이다.
+2027-01-01에 [ElevenLabs Sound Effects API](https://elevenlabs.io/sound-effects)의
+Starter 유료 플랜으로 생성했다. [유료 플랜 상업 이용 라이선스](https://help.elevenlabs.io/hc/en-us/articles/13313564601361-Can-I-publish-the-content-I-generate-on-the-platform)를 따른다.
+`eleven_text_to_sound_v2`로 후보 8개를 생성해 총 395크레딧을 사용했다.
+
+`wolf-howl-5.mp3`의 첫 0.72초는 그대로 두고 이후 구간은 음높이를 유지한 채 1.18배속으로 줄였다.
+1.3kHz 부근을 2.5dB 높이고 마지막 0.68초에 페이드아웃을 적용했다.
+컴프레서와 페이드를 적용해 −18.5 LUFS, 44.1kHz 모노 Ogg Vorbis q5로 저장했다.
+**[미사용]** 첫 버전은 `wolf-howl-4.mp3`의 도입부와 `wolf-howl-2.mp3`의 뒷부분을 이었다.
+원본과 가공 기록은 `assets/sfx/wolf-howl-2027-01-01/`의 MP3와 `generation.json`에 보관했다.
+
 ## 야생동물 사망음
 
 2027-01-01에 [ElevenLabs Sound Effects API](https://elevenlabs.io/sound-effects)의

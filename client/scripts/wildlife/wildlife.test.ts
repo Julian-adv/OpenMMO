@@ -4,6 +4,7 @@ import {
 } from '../../src/lib/components/game-scene/wildlife/motion'
 import { BoarFallDust } from '../../src/lib/components/game-scene/wildlife/boarFallDust'
 import { HoofedTurn } from '../../src/lib/components/game-scene/wildlife/hoofedTurn'
+import { WolfHowl } from '../../src/lib/components/game-scene/wildlife/wolfHowl'
 import { assert, beforeAll, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
@@ -235,6 +236,35 @@ it('bear keeps its paws planted as the server moves it forward', () => {
   walk.sample(0.44)
   expect(walk.bones[4].position.y).toBeCloseTo(0.88)
 })
+
+it.each(['Idle', 'Run'])(
+  'wolf howls over %s without moving its paws',
+  (motion) => {
+    const { mesh, bones, sample } = instance('wolf', motion)
+    sample(0.21)
+    const neck = bones[1]
+    const jaw = bones[19]
+    const original = bones.map((bone) => bone.matrixWorld.clone())
+    const howl = new WolfHowl(mesh, 500, 0, {
+      hour: 0,
+      date: { year: 217, month: 6, day: 11 },
+    })
+    expect(howl.pose(1500)).toBe(true)
+    mesh.updateMatrixWorld(true)
+    const direction = new THREE.Vector3(0, 0, 1).applyQuaternion(
+      neck.quaternion
+    )
+    expect(direction.y).toBeGreaterThan(0.85)
+    expect(direction.x).toBeLessThan(-0.1)
+    expect(jaw.rotation.x).toBeGreaterThan(0.25)
+    for (const { index } of wolfLegs)
+      expect(bones[index + 2].matrixWorld).toEqual(original[index + 2])
+    howl.restore()
+    expect(howl.pose(4600)).toBe(false)
+    mesh.updateMatrixWorld(true)
+    expect(bones.map((bone) => bone.matrixWorld)).toEqual(original)
+  }
+)
 
 it('wolf blends the tail into the hips across a continuous coat', () => {
   const { geometry } = instance('wolf', 'Run').mesh

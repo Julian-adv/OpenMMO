@@ -2370,6 +2370,10 @@ pub enum ServerMessage {
         monster_id: String,
         dormant: bool,
     },
+    WolfHowled {
+        monster_id: String,
+        position: Position,
+    },
     /// A floating eye blinks at whoever struck it, about to hold them.
     MonsterStared {
         monster_id: String,
@@ -3661,6 +3665,7 @@ impl ServerMessage {
             | Self::PlayerLeveledUp { .. }
             | Self::MergerCelebrated { .. }
             | Self::WarHornBlown { .. }
+            | Self::WolfHowled { .. }
             | Self::MonsterSkillStarted { .. }
             | Self::MonsterSkillStruck { .. }
             | Self::MonsterSkillReflected { .. }

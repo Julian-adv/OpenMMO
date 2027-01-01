@@ -153,6 +153,7 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::MonsterStared { .. } => "MonsterStared",
         ServerMessage::MonsterSwung { .. } => "MonsterSwung",
         ServerMessage::MonsterDormant { .. } => "MonsterDormant",
+        ServerMessage::WolfHowled { .. } => "WolfHowled",
         ServerMessage::MonsterGroundStrike { .. } => "MonsterGroundStrike",
         ServerMessage::MonsterAttackedPlayer { .. } => "MonsterAttackedPlayer",
         ServerMessage::PlayerDead { .. } => "PlayerDead",

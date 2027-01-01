@@ -667,6 +667,12 @@ class MonsterManager {
     clearXpArrival()
   }
 
+  handleWolfHowled(id: string) {
+    const monster = this.monsters.get(id)
+    if (monster?.type !== 'wolf' || !this.canHowl(monster.state)) return
+    this.monsters.set(id, { ...monster, howledAt: performance.now() })
+  }
+
   /** A waking statue comes to life or settles back into stone. */
   handleMonsterDormant(id: string, dormant: boolean) {
     const monster = this.monsters.get(id)
@@ -867,6 +873,10 @@ class MonsterManager {
     return state === 'walk' || state === 'run'
   }
 
+  private canHowl(state: MonsterState) {
+    return state === 'idle' || this.isMovementState(state)
+  }
+
   private applyMonsterPose(
     monster: MonsterData,
     update: {
@@ -887,6 +897,8 @@ class MonsterManager {
       // The frame the kill starts falling: XP held for it can ride the clip.
       const falling = update.state === 'dead' && monster.state !== 'dead'
       monster.state = update.state
+      if (monster.howledAt !== undefined && !this.canHowl(update.state))
+        monster.howledAt = undefined
       this.updateMoveSpeedFromState(monster)
       if (update.state === 'hit' || update.state === 'dead') {
         this.playPendingSwordHitSound(monster)

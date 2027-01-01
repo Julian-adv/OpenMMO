@@ -374,7 +374,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v214: keep bundle expiry times on the server.
 /// v215: consignment pawnshop (`*Pawn*` messages, doc/PAWNSHOP.md).
 /// v216: PawnTerms includes the prepaid listing fee.
-pub const PROTOCOL_VERSION: u32 = 216;
+/// v217: WolfHowled plays a nearby pack or nighttime call.
+pub const PROTOCOL_VERSION: u32 = 217;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

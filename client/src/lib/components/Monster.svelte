@@ -46,6 +46,8 @@
   import { boarRunRate } from './game-scene/wildlife/motion'
   import { BoarFallDust } from './game-scene/wildlife/boarFallDust'
   import { HoofedTurn } from './game-scene/wildlife/hoofedTurn'
+  import { WolfHowl } from './game-scene/wildlife/wolfHowl'
+  import { gameTimeState } from './GameTimeWidget.svelte'
   import { onDestroy, untrack } from 'svelte'
   import ChatBubble from './ChatBubble.svelte'
   import { translate } from '../i18n'
@@ -107,6 +109,7 @@
     sinkAt?: number
     dormant?: boolean
     wokeAt?: number
+    howledAt?: number
     health: number
     maxHealth: number
     showHealth?: boolean
@@ -134,6 +137,7 @@
     sinkAt,
     dormant = false,
     wokeAt,
+    howledAt,
     health,
     maxHealth,
     showHealth = false,
@@ -192,6 +196,7 @@
   let currentAction = $state<THREE.AnimationAction | undefined>(undefined)
   let bodyTrail: BodyTrail | undefined
   let hoofedTurn: HoofedTurn | undefined
+  let wolfHowl: WolfHowl | undefined
   let lastRunPosition: Props['position'] | undefined
   let fallDust: BoarFallDust | undefined
   let displayedYaw = untrack(() => rotation)
@@ -613,7 +618,22 @@
     )
   }
 
+  $effect(() => {
+    const start = howledAt
+    if (start === undefined) return
+    const scene = model
+    if (!scene) return
+    wolfHowl = untrack(
+      () => new WolfHowl(scene, start, displayedYaw, gameTimeState)
+    )
+    return () => {
+      wolfHowl?.restore()
+      wolfHowl = undefined
+    }
+  })
+
   export function update(deltaTime: number, camera?: THREE.Camera) {
+    wolfHowl?.restore()
     if (speech && (speechLeft -= deltaTime) <= 0) speech = null
     // Sync the pose before the refraction pass.
     const slept = sinkAt === undefined ? 0 : Date.now() - sinkAt
@@ -762,6 +782,8 @@
     }
 
     stunned = (stunnedUntil ?? 0) > performance.now()
+    if (wolfHowl && (stunned || !wolfHowl.pose(performance.now())))
+      wolfHowl = undefined
     if (stunned && stunGroup && camera) {
       stunGroup.position.set(
         position.x,

@@ -65,6 +65,7 @@ export interface MonsterData {
   scale?: number
   /** `Date.now()` of its last waking; it shakes off the stone from here. */
   wokeAt?: number
+  howledAt?: number
   /** A raid boss going back to sleep sinks from this `Date.now()`; the server
    *  has already removed it, so it stays only until the sink ends. */
   sinkAt?: number

@@ -44,6 +44,7 @@ struct Entry {
     target_seen: Option<(PlayerId, Instant)>,
     closed_doors: Vec<[f32; 4]>,
     door_hidden_target: Option<PlayerId>,
+    night_howl_ms: Option<f32>,
 }
 
 impl Entry {
@@ -56,6 +57,7 @@ impl Entry {
             target_seen: None,
             closed_doors: Vec::new(),
             door_hidden_target: None,
+            night_howl_ms: None,
         }
     }
 
@@ -262,6 +264,7 @@ struct Active {
     position: Position,
     players: Vec<NearbyPlayer>,
     order: Option<monster_ai::GroupOrder>,
+    wolf_caller: bool,
     /// Nearby invisible player, watched group, or marching raider.
     tick_alone: bool,
 }
@@ -561,6 +564,7 @@ impl super::GameState {
                 }
                 active.push(Active {
                     order: None,
+                    wolf_caller: m.monster_type == "wolf" && m.floor_level == 0,
                     id: m.id.clone(),
                     floor_level: m.floor_level,
                     position: m.position,
@@ -666,6 +670,8 @@ impl super::GameState {
 
         let mut live_chases: Vec<(&str, super::LiveMonsterPose)> = Vec::new();
         let mut stopped_chases: Vec<&str> = Vec::new();
+        let mut howls = Vec::new();
+        let night = Self::is_night(&self.current_game_datetime());
         let completed_all = {
             let cache = self.passability_read();
             let geometry = cache.token();
@@ -726,6 +732,7 @@ impl super::GameState {
                     path.ground_routes = Some(ground_routes);
                 }
                 let position = entry.brain.position;
+                let previous_order = entry.brain.group_order;
                 entry.brain.set_group_order(a.order);
                 let result = entry.brain.tick_with_behavior_tree(
                     delta_ms, &a.players, &monsters, tree, &path, &mut rng,
@@ -761,6 +768,9 @@ impl super::GameState {
                     node_budget_exhausted = true;
                     brains.cursor = (start + i) % n;
                     break;
+                }
+                if a.wolf_caller && entry.should_howl(previous_order, night, delta_ms, &mut rng) {
+                    howls.push((a.id.clone(), position));
                 }
                 if entry.brain.state() == AiState::Chase {
                     let dt = delta_ms / 1000.0;
@@ -854,6 +864,18 @@ impl super::GameState {
         }
         drop(brains);
 
+        for (monster_id, position) in howls {
+            self.publish_nearby(
+                &position,
+                0,
+                ServerMessage::WolfHowled {
+                    monster_id,
+                    position,
+                },
+                None,
+            )
+            .await;
+        }
         for (monster_id, floor_level, command) in commands {
             self.apply_ai_command(&monster_id, floor_level, command)
                 .await;
