@@ -2,8 +2,6 @@ import { MathUtils, type Object3D } from 'three'
 import { shortestWrappedDeltaX } from '../../../terrain/world-wrap'
 import type { Position } from '../../../utils/movementUtils'
 
-export const boarSideImpact = 0.9
-
 export function boarRunRate(
   previous: Position | undefined,
   current: Position,

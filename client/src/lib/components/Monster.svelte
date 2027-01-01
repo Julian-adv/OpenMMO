@@ -44,7 +44,6 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { get } from 'svelte/store'
   import { boarRunRate } from './game-scene/wildlife/motion'
-  import { BoarFallDust } from './game-scene/wildlife/boarFallDust'
   import { HoofedTurn } from './game-scene/wildlife/hoofedTurn'
   import { WolfHowl } from './game-scene/wildlife/wolfHowl'
   import { gameTimeState } from './GameTimeWidget.svelte'
@@ -198,7 +197,6 @@
   let hoofedTurn: HoofedTurn | undefined
   let wolfHowl: WolfHowl | undefined
   let lastRunPosition: Props['position'] | undefined
-  let fallDust: BoarFallDust | undefined
   let displayedYaw = untrack(() => rotation)
   function initFacing(ref: THREE.Group) {
     ref.rotation.y = displayedYaw
@@ -284,7 +282,6 @@
   const damageText = new DamageTextEmitter()
   onDestroy(() => damageText.dispose())
   onDestroy(() => {
-    fallDust?.dispose()
     if (weaponObject) disposeMeshMaterials(weaponObject)
     if (!model) return
     if (materialsCloned) disposeMeshMaterials(model)
@@ -748,21 +745,6 @@
         } else lastRunPosition = undefined
       }
       mixer.update(deltaTime)
-      if (
-        initialDef?.id === 'boar' &&
-        monsterState === 'dead' &&
-        currentAction &&
-        BoarFallDust.active(currentAction.time) &&
-        group &&
-        model &&
-        camera
-      ) {
-        fallDust ??= new BoarFallDust(group)
-        fallDust.update(currentAction.time, model.position, camera)
-      } else if (fallDust) {
-        fallDust.dispose()
-        fallDust = undefined
-      }
       posedAction =
         holdPose && currentAction && currentAction.getEffectiveWeight() >= 1
           ? currentAction

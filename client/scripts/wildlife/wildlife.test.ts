@@ -1,8 +1,4 @@
-import {
-  boarSideImpact,
-  boarRunRate,
-} from '../../src/lib/components/game-scene/wildlife/motion'
-import { BoarFallDust } from '../../src/lib/components/game-scene/wildlife/boarFallDust'
+import { boarRunRate } from '../../src/lib/components/game-scene/wildlife/motion'
 import { HoofedTurn } from '../../src/lib/components/game-scene/wildlife/hoofedTurn'
 import { WolfHowl } from '../../src/lib/components/game-scene/wildlife/wolfHowl'
 import { assert, beforeAll, expect, it, vi } from 'vitest'
@@ -22,7 +18,7 @@ import { prepareWildlife } from '../../src/lib/components/game-scene/wildlife/mo
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import sharp from 'sharp'
-import { boarKneeImpact } from './boarMotion'
+import { boarKneeImpact, boarSideImpact } from './boarMotion'
 import { bearLegs } from './bearMotion'
 import { crocodileLegs } from './crocodileMotion'
 import { foxLegs } from './foxMotion'
@@ -994,30 +990,6 @@ it('boar rebounds on its shoulder, kicks once and settles on its side', () => {
   sample(0.999)
   expect(position(hind.index + 2).distanceTo(rest)).toBeLessThan(0.001)
   expect(bones[0].rotation.z).toBeGreaterThan(1.5)
-})
-
-it('raises a brief, light puff only when the boar lands on its side', () => {
-  const group = new THREE.Group()
-  group.rotation.y = 1.8
-  const camera = new THREE.Camera()
-  camera.rotation.x = -0.7
-  const dust = new BoarFallDust(group)
-  const mesh = group.children[0] as THREE.InstancedMesh
-  expect(BoarFallDust.active(boarKneeImpact + 0.08)).toBe(false)
-  expect(BoarFallDust.active(boarSideImpact - 0.01)).toBe(false)
-  expect(BoarFallDust.active(boarSideImpact + 0.08)).toBe(true)
-  dust.update(boarSideImpact + 0.08, new THREE.Vector3(), camera)
-  const matrix = new THREE.Matrix4()
-  for (let i = 0; i < mesh.count; i++) {
-    mesh.getMatrixAt(i, matrix)
-    expect(matrix.determinant()).toBeGreaterThan(0)
-    const alpha = mesh.instanceColor!.getX(i)
-    expect(alpha).toBeGreaterThan(0)
-    expect(alpha).toBeLessThan(0.65)
-  }
-  expect(BoarFallDust.active(boarSideImpact + 0.42)).toBe(false)
-  dust.dispose()
-  expect(group.children).toHaveLength(0)
 })
 
 it('boar drives its tusks up at impact with the hind hooves planted', () => {

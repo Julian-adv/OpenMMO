@@ -2,7 +2,6 @@ import {
   flinchNeck,
   hoofedHitDuration,
   pulse,
-  boarSideImpact,
 } from '../../src/lib/components/game-scene/wildlife/motion'
 import { MathUtils, type Bone } from 'three'
 import { boarLegs, boarStrides } from './hoofedMotion'
@@ -135,6 +134,7 @@ export function boarHit(bones: Bone[], phase: number) {
 
 export const boarFallDuration = 1.6
 export const boarKneeImpact = 0.5
+export const boarSideImpact = 0.9
 
 export function boarFall(bones: Bone[], phase: number) {
   const [body, head, tail] = bones
