@@ -23,6 +23,7 @@ impl Interest {
                     vec![ServerMessage::GroundItemRemoved {
                         instance_id: item.instance_id,
                         picked_up_by: None,
+                        pet_name: None,
                     }],
                     vec![msg.clone()],
                 );

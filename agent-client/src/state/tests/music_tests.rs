@@ -453,6 +453,7 @@ fn a_tip_taken_before_the_song_ends_is_forgotten() {
     s.push_event(ServerMessage::GroundItemRemoved {
         instance_id: 1,
         picked_up_by: Some(PlayerId::from(3)),
+        pet_name: None,
     });
     assert_eq!(s.take_wake_urgency(), EventUrgency::Noise, "not mid-song");
     set_pose(&mut s, None);
@@ -474,6 +475,7 @@ fn a_tip_taken_before_the_song_ends_is_forgotten() {
     s.push_event(ServerMessage::GroundItemRemoved {
         instance_id: 2,
         picked_up_by: Some(PlayerId::from(3)),
+        pet_name: None,
     });
     assert_eq!(s.take_wake_urgency(), EventUrgency::Routine);
     assert!(s

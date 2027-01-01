@@ -787,6 +787,8 @@
   "pet.fed": "它吃得干干净净，开心地回到你身边。",
   "pet.low": "它盯着你的背包，该吃饭了吧。",
   "pet.hungry": "它饿得没力气捡东西了。快把食物放在脚边吧。",
+  "pet.goldPickedUp": "{{name}}拾取了{{amount, copper}}。",
+  "pet.partialPickup": "{{name}}拾取了{{item, item}} x{{taken}}。已达负重上限，地上还剩{{remaining}}个。",
   "pet.tooHeavy": "背包负重不足，宠物无法拾取剩下的战利品。请先减轻背包重量。",
   "pet.tooHeavyWet": "背包负重不足，宠物无法拾取战利品。湿透的防具比平时更重。",
   "pet.urgent": "它不停地望向远方。再不喂它，恐怕就要永远离开了。",

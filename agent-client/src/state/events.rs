@@ -1884,6 +1884,7 @@ impl SharedState {
             ServerMessage::GroundItemRemoved {
                 instance_id,
                 picked_up_by,
+                ..
             } => {
                 if self
                     .open_bundle
@@ -1911,6 +1912,7 @@ impl SharedState {
                 instance_id,
                 quantity,
                 picked_up_by,
+                ..
             } => {
                 let taken = if let Some(item) = self.ground_items.get_mut(instance_id) {
                     let taken = item.quantity.saturating_sub(*quantity);

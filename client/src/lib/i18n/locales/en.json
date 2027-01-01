@@ -787,6 +787,8 @@
   "pet.fed": "Your companion finishes the last bite and returns to your side.",
   "pet.low": "Your companion is looking at your bag. It might be time for a meal.",
   "pet.hungry": "Your companion is too hungry to fetch anything. Put some food down nearby.",
+  "pet.goldPickedUp": "{{name}} picked up {{amount, copper}}.",
+  "pet.partialPickup": "{{name}} picked up {{item, item}} x{{taken}}. Carry limit reached. {{remaining}} left on the ground.",
   "pet.tooHeavy": "Your pet can't fetch the remaining loot. Lighten your bag first.",
   "pet.tooHeavyWet": "Your pet can't fetch more loot at your carry limit. Wet armor weighs more.",
   "pet.urgent": "Your companion keeps looking down the road. Feed them now or they may leave for good.",

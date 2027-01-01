@@ -7,9 +7,13 @@ import {
 import { translate } from '../../i18n'
 import { get } from 'svelte/store'
 import { watchMode } from '../../stores/watchStore'
-import { gameStore, updatePlayer } from '../../stores/gameStore'
+import { updatePlayer } from '../../stores/gameStore'
 import { playPropSound } from '../../managers/sfxManager'
-import { groundItemManager, nowMs } from '../../managers/groundItemManager'
+import {
+  type GroundItemData,
+  groundItemManager,
+  nowMs,
+} from '../../managers/groundItemManager'
 import { setInventory, playerGold } from '../../stores/inventoryStore'
 import { queueEnchantSuccess } from '../../stores/enchantSuccessStore'
 import { stallManager } from '../../managers/stallManager'
@@ -72,38 +76,45 @@ function mapBuyback(
 
 let petFetchSeq = 0
 
-/** Sends a pet owner's pet dashing to where the loot lay. */
-function sendPetAfter(
-  pickerId: number | null | undefined,
-  at: { x: number; z: number }
-) {
-  if (pickerId == null) return
-  const state = get(gameStore)
-  const picker =
-    state.currentPlayer?.id === pickerId
-      ? state.currentPlayer
-      : state.otherPlayers.get(pickerId)
-  if (!picker?.pet?.satiety) return
-  updatePlayer(pickerId, {
-    petFetch: { x: at.x, z: at.z, seq: ++petFetchSeq },
-  })
+function sendPetAfter(ownerId: number, item: GroundItemData, treat?: number) {
+  const { x, z } = item.position
+  updatePlayer(ownerId, { petFetch: { x, z, seq: ++petFetchSeq, treat } })
 }
 
 function announceGroundItem(
-  actorId: number | null | undefined,
-  itemDefId: string | undefined,
   action: 'droppedItem' | 'pickedUpItem',
-  quantity = 1
+  name: string,
+  itemDefId: string,
+  quantity: number
 ) {
-  if (actorId == null || !itemDefId) return
-  const name = itemDisplayName(itemDefId)
-  const amount = quantity > 1 ? ` x${quantity}` : ''
   addSystemMessage(
     translate(`system.${action}`, {
-      name: actorName(actorId),
-      item: name,
-      amount,
+      name,
+      item: itemDisplayName(itemDefId),
+      amount: quantity > 1 ? ` x${quantity}` : '',
     })
+  )
+}
+
+function reportPickup(
+  item: GroundItemData | undefined,
+  pickerId: number | null | undefined,
+  petName?: string | null,
+  remaining = 0
+) {
+  if (!item || pickerId == null) return
+  if (petName != null) sendPetAfter(pickerId, item)
+  // The server reports partial pickups and payouts to the owner.
+  if (
+    isSelfPlayer(pickerId) &&
+    (remaining > 0 || getItemDef(item.itemDefId)?.category === 'currency')
+  )
+    return
+  announceGroundItem(
+    'pickedUpItem',
+    petName ?? actorName(pickerId),
+    item.itemDefId,
+    item.quantity - remaining
   )
 }
 
@@ -143,14 +154,7 @@ export const economyHandlers: HandlerMap = {
     if (!food) return
     food.feedingUntil = nowMs() + 7000
     if (data.owner != null) {
-      updatePlayer(data.owner, {
-        petFetch: {
-          x: food.position.x,
-          z: food.position.z,
-          seq: ++petFetchSeq,
-          treat: data.instance_id,
-        },
-      })
+      sendPetAfter(data.owner, food, data.instance_id)
     } else groundItemManager.shelterMeals.set(data.kind, data.instance_id)
   },
   BundleContents(data) {
@@ -174,19 +178,16 @@ export const economyHandlers: HandlerMap = {
   GroundItemSpawned(data) {
     const item = data.item as ServerGroundItem
     groundItemManager.spawn(item, { animateSpawn: true })
-    if (
-      item.dropped_by == null &&
-      getItemDef(item.item_def_id)?.category === 'dungeon_key'
-    ) {
+    if (item.dropped_by != null) {
+      announceGroundItem(
+        'droppedItem',
+        actorName(item.dropped_by),
+        item.item_def_id,
+        item.quantity
+      )
+    } else if (getItemDef(item.item_def_id)?.category === 'dungeon_key') {
       playPropSound('keyDrop')
     }
-    // Only what a hand put down: loot announces itself by landing.
-    announceGroundItem(
-      item.dropped_by,
-      item.item_def_id,
-      'droppedItem',
-      item.quantity
-    )
   },
   GroundItemAppeared(data) {
     groundItemManager.spawn(data.item as ServerGroundItem)
@@ -198,34 +199,12 @@ export const economyHandlers: HandlerMap = {
         : undefined
     clearBundle(data.instance_id)
     groundItemManager.remove(data.instance_id)
-    if (taken) sendPetAfter(data.picked_up_by, taken.position)
-    // Self currency pickups: the server's system line reports the payout.
-    const selfCurrency =
-      taken != null &&
-      getItemDef(taken.itemDefId)?.category === 'currency' &&
-      isSelfPlayer(data.picked_up_by)
-    if (!selfCurrency) {
-      announceGroundItem(
-        data.picked_up_by,
-        taken?.itemDefId,
-        'pickedUpItem',
-        taken?.quantity
-      )
-    }
+    reportPickup(taken, data.picked_up_by, data.pet_name)
   },
   GroundItemQuantityChanged(data) {
     const pile = groundItemManager.items.get(data.instance_id)
     groundItemManager.setQuantity(data.instance_id, data.quantity)
-    if (pile) sendPetAfter(data.picked_up_by, pile.position)
-    // The picker already got the server's took-X-left-Y system line.
-    if (pile && !isSelfPlayer(data.picked_up_by)) {
-      announceGroundItem(
-        data.picked_up_by,
-        pile.itemDefId,
-        'pickedUpItem',
-        pile.quantity - data.quantity
-      )
-    }
+    reportPickup(pile, data.picked_up_by, data.pet_name, data.quantity)
   },
   GroundItemClaimEnded(data) {
     groundItemManager.endClaim(data.instance_id)

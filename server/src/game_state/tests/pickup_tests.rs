@@ -322,7 +322,7 @@ async fn pickup_broadcasts_the_pickup_animation() {
     // Who took it, so a bard knows its tip walked off.
     assert!(
         after_pickup.iter().any(|msg| {
-            matches!(msg, ServerMessage::GroundItemRemoved { instance_id, picked_up_by }
+            matches!(msg, ServerMessage::GroundItemRemoved { instance_id, picked_up_by, pet_name: None }
                 if *instance_id == 42 && picked_up_by.as_ref() == Some(&pid("picker")))
         }),
         "the removal must say who picked it up"
@@ -721,6 +721,7 @@ async fn worthless_junk_despawns_in_two_minutes_while_other_items_keep_thirty() 
             ServerMessage::GroundItemRemoved {
                 instance_id,
                 picked_up_by: None,
+                pet_name: None,
             } => Some(instance_id),
             _ => None,
         })

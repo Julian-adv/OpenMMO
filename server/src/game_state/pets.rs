@@ -1,4 +1,4 @@
-use super::inventory::{pickup_quantity, LOOT_CLAIM};
+use super::inventory::{pickup_quantity, PickupSource, LOOT_CLAIM};
 use super::localization::localized;
 use super::trading::MAX_TRADE_DISTANCE;
 use super::{auth_db, GameState};
@@ -274,6 +274,7 @@ impl GameState {
                     ServerMessage::GroundItemRemoved {
                         instance_id: id,
                         picked_up_by: None,
+                        pet_name: None,
                     }
                 } else {
                     entry.item.quantity -= 1;
@@ -281,6 +282,7 @@ impl GameState {
                         instance_id: id,
                         quantity: entry.item.quantity,
                         picked_up_by: None,
+                        pet_name: None,
                     }
                 };
                 (food, update)
@@ -556,7 +558,7 @@ impl GameState {
             };
             if let Some((_, key)) = target {
                 if self
-                    .pickup_item_with_range(&id, key, PET_FETCH_RADIUS, &party)
+                    .collect_ground_item(&id, key, PickupSource::Pet, &party)
                     .await
                 {
                     self.change_satiety(&id, None).await;

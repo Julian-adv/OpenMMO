@@ -375,7 +375,8 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v215: consignment pawnshop (`*Pawn*` messages, doc/PAWNSHOP.md).
 /// v216: PawnTerms includes the prepaid listing fee.
 /// v217: WolfHowled plays a nearby pack or nighttime call.
-pub const PROTOCOL_VERSION: u32 = 217;
+/// v218: Ground item pickups include the fetching pet’s name.
+pub const PROTOCOL_VERSION: u32 = 218;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from

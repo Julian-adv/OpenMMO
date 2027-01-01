@@ -9,6 +9,9 @@ const pickup = (amount: string) => ({
 describe('isCoinPileJackpot', () => {
   it('flags only jackpot-sized coin pile payouts', () => {
     expect(isCoinPileJackpot(pickup('5000'))).toBe(true)
+    expect(
+      isCoinPileJackpot({ ...pickup('5000'), code: 'pet.goldPickedUp' })
+    ).toBe(true)
     expect(isCoinPileJackpot(pickup('15000'))).toBe(true)
     expect(isCoinPileJackpot(pickup('10'))).toBe(false)
     expect(

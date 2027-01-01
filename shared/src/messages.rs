@@ -2955,18 +2955,17 @@ pub enum ServerMessage {
     /// A ground item was picked up, despawned, or left the client's view.
     GroundItemRemoved {
         instance_id: u64,
-        /// Who picked it up, when someone did — `None` for a despawn or an
-        /// item that merely dropped out of range.
+        /// Player receiving the item, including pet fetches.
         picked_up_by: Option<PlayerId>,
+        pet_name: Option<String>,
     },
     /// A pile shrank without emptying: someone took part of it, having been
     /// able to carry only some of the units.
     GroundItemQuantityChanged {
         instance_id: u64,
         quantity: u32,
-        /// Who took the units, for the loot line in chat; clients derive the
-        /// taken count from the quantity they had cached.
         picked_up_by: Option<PlayerId>,
+        pet_name: Option<String>,
     },
     /// A claimed item's 30 seconds ran out: anyone may pick it up now.
     GroundItemClaimEnded {

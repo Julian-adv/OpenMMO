@@ -731,6 +731,7 @@ async fn pickup_waits_for_server_result_and_reports_actual_outcome() {
         s.push_event(ServerMessage::GroundItemRemoved {
             instance_id: 999,
             picked_up_by: Some(1.into()),
+            pet_name: None,
         });
         s.push_event(ServerMessage::InventoryUpdated {
             inventory: PlayerInventory {
@@ -749,6 +750,7 @@ async fn pickup_waits_for_server_result_and_reports_actual_outcome() {
         .push_event(ServerMessage::GroundItemRemoved {
             instance_id: 501,
             picked_up_by: Some(1.into()),
+            pet_name: None,
         });
     assert!(runner.await.unwrap().is_none());
     {
@@ -800,6 +802,7 @@ async fn pickup_waits_for_server_result_and_reports_actual_outcome() {
             instance_id: 502,
             quantity: 3,
             picked_up_by: Some(1.into()),
+            pet_name: None,
         });
     assert!(runner.await.unwrap().is_none());
     {
@@ -850,6 +853,7 @@ async fn pickup_waits_for_server_result_and_reports_actual_outcome() {
         .push_event(ServerMessage::GroundItemRemoved {
             instance_id: 504,
             picked_up_by: Some(1.into()),
+            pet_name: None,
         });
     assert!(runner.await.unwrap().is_none());
     {

@@ -202,6 +202,7 @@ impl GameState {
                 ServerMessage::GroundItemRemoved {
                     instance_id: *id,
                     picked_up_by: None,
+                    pet_name: None,
                 },
                 None,
             )

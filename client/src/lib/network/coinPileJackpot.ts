@@ -5,7 +5,8 @@ const COIN_PILE_JACKPOT_MIN_COPPER = 5000
 
 export function isCoinPileJackpot(localization?: LocalizedMessage | null) {
   return (
-    localization?.code === 'server.goldPickedUp' &&
+    (localization?.code === 'server.goldPickedUp' ||
+      localization?.code === 'pet.goldPickedUp') &&
     Number(localization.params.amount) >= COIN_PILE_JACKPOT_MIN_COPPER
   )
 }

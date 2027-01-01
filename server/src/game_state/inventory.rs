@@ -8,6 +8,7 @@ use onlinerpg_shared::inventory::{
     COIN_PILE_ITEM_ID, TORCH_ITEM_IDS,
 };
 use onlinerpg_shared::messages::BagLineItem;
+use onlinerpg_shared::pet::PET_FETCH_RADIUS;
 use rand::Rng;
 use std::ops::RangeInclusive;
 use tracing::{info, warn};
@@ -22,6 +23,12 @@ const WORTHLESS_JUNK_GROUND_LIFETIME_MS: u64 = 2 * 60 * 1000;
 
 const MAX_PICKUP_DISTANCE: f32 = 2.5;
 const NEARBY_PICKUP_DISTANCE: f32 = 2.0;
+
+pub(super) enum PickupSource {
+    Player(f32),
+    Pet,
+}
+
 /// How long kill, chest and prop loot stays its earner's alone.
 pub(super) const LOOT_CLAIM: std::time::Duration = std::time::Duration::from_secs(30);
 const COIN_PILE_COPPER: RangeInclusive<i64> = 1..=10;
@@ -2668,8 +2675,13 @@ impl super::GameState {
     pub async fn pickup_item(&self, player_id: &PlayerId, instance_id: u64) {
         self.bump_action_version(player_id).await;
         let party = self.loot_sharing_mate_ids(player_id).await;
-        self.pickup_item_with_range(player_id, instance_id, MAX_PICKUP_DISTANCE, &party)
-            .await;
+        self.collect_ground_item(
+            player_id,
+            instance_id,
+            PickupSource::Player(MAX_PICKUP_DISTANCE),
+            &party,
+        )
+        .await;
     }
 
     pub async fn pickup_nearby_items(&self, player_id: &PlayerId) {
@@ -2696,24 +2708,38 @@ impl super::GameState {
         };
         candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         for (_, instance_id) in candidates {
-            self.pickup_item_with_range(player_id, instance_id, NEARBY_PICKUP_DISTANCE, &party)
-                .await;
+            self.collect_ground_item(
+                player_id,
+                instance_id,
+                PickupSource::Player(NEARBY_PICKUP_DISTANCE),
+                &party,
+            )
+            .await;
         }
     }
 
-    pub(super) async fn pickup_item_with_range(
+    pub(super) async fn collect_ground_item(
         &self,
         player_id: &PlayerId,
         instance_id: u64,
-        max_distance: f32,
+        source: PickupSource,
         party: &[PlayerId],
     ) -> bool {
-        let (player_pos, player_floor) = {
+        let (player_pos, player_floor, max_distance, pet_name) = {
             let players = self.players.read().await;
-            match players.get(player_id) {
-                Some(p) if p.health > 0 => (p.position, p.floor_level),
-                _ => return false,
-            }
+            let Some(player) = players.get(player_id).filter(|p| p.health > 0) else {
+                return false;
+            };
+            let (range, name) = match source {
+                PickupSource::Player(range) => (range, None),
+                PickupSource::Pet => {
+                    let Some(pet) = player.pet.as_ref().filter(|pet| pet.satiety > 0) else {
+                        return false;
+                    };
+                    (PET_FETCH_RADIUS, Some(pet.name.clone()))
+                }
+            };
+            (player.position, player.floor_level, range, name)
         };
 
         let ground_item = {
@@ -2753,11 +2779,9 @@ impl super::GameState {
             return false;
         }
 
-        // The dungeon coin pile is currency, not a bag item: picking it up
-        // credits a few copper to the wallet instead of taking inventory space.
         if ground_item.item_def_id == COIN_PILE_ITEM_ID {
             return self
-                .pickup_coin_pile(player_id, instance_id, &ground_item, player_floor, party)
+                .pickup_coin_pile(player_id, &ground_item, party, pet_name)
                 .await;
         }
 
@@ -2833,23 +2857,35 @@ impl super::GameState {
             received_id,
             None,
         );
-        if remaining > 0 {
-            self.send_system_message(
-                player_id,
-                &format!("Too heavy to carry it all — took {take}, left {remaining}."),
-            )
-            .await;
-        }
         let update = if remaining == 0 {
             ServerMessage::GroundItemRemoved {
                 instance_id,
                 picked_up_by: Some(*player_id),
+                pet_name,
             }
         } else {
+            let message = match &pet_name {
+                Some(name) => localized(
+                    "pet.partialPickup",
+                    format!(
+                        "{name} picked up {} x{take}. Carry limit reached. {remaining} left.",
+                        self.item_name(&ground_item.item_def_id)
+                    ),
+                )
+                .with_param("name", name.clone())
+                .with_param("item", ground_item.item_def_id)
+                .with_param("taken", take.to_string())
+                .with_param("remaining", remaining.to_string()),
+                None => {
+                    format!("Too heavy to carry it all — took {take}, left {remaining}.").into()
+                }
+            };
+            self.send_system_message(player_id, message).await;
             ServerMessage::GroundItemQuantityChanged {
                 instance_id,
                 quantity: remaining,
                 picked_up_by: Some(*player_id),
+                pet_name,
             }
         };
         self.publish_nearby(&item_position, player_floor, update, None)
@@ -2944,29 +2980,39 @@ impl super::GameState {
         true
     }
 
-    async fn report_coin_pickup(&self, player_id: &PlayerId, count: u32, copper: i64) {
+    async fn report_coin_pickup(
+        &self,
+        player_id: &PlayerId,
+        count: u32,
+        copper: i64,
+        pet_name: Option<&str>,
+    ) {
         self.record_gold_source(crate::metrics::GoldSource::CoinPile, count, copper)
             .await;
-        self.send_system_message(
-            player_id,
-            localized(
+        let message = match pet_name {
+            Some(name) => localized(
+                "pet.goldPickedUp",
+                format!("{name} picked up {}.", format_copper(copper)),
+            )
+            .with_param("name", name.to_owned()),
+            None => localized(
                 "server.goldPickedUp",
                 format!("You picked up {}.", format_copper(copper)),
-            )
-            .with_param("amount", copper.to_string()),
-        )
-        .await;
+            ),
+        };
+        self.send_system_message(player_id, message.with_param("amount", copper.to_string()))
+            .await;
     }
+
     async fn pickup_coin_pile(
         &self,
         player_id: &PlayerId,
-        instance_id: u64,
         ground_item: &GroundItem,
-        player_floor: i8,
         party: &[PlayerId],
+        pet_name: Option<String>,
     ) -> bool {
-        // Claim the pile under the ground-items lock so two players racing for
-        // the same pile can't both be paid.
+        let instance_id = ground_item.instance_id;
+        // Remove the pile before paying to prevent duplicate payouts.
         {
             let mut ground_items = self.ground_items.write().await;
             if let Some(claim) = ground_items
@@ -2989,7 +3035,8 @@ impl super::GameState {
 
         let copper = roll_coin_pile_copper(&mut rand::thread_rng());
         self.award_copper(player_id, copper).await;
-        self.report_coin_pickup(player_id, 1, copper).await;
+        self.report_coin_pickup(player_id, 1, copper, pet_name.as_deref())
+            .await;
         info!(
             "Player {} picked up a coin pile: +{} copper",
             self.player_name_of(player_id).await,
@@ -2998,10 +3045,11 @@ impl super::GameState {
 
         self.publish_nearby(
             &ground_item.position,
-            player_floor,
+            ground_item.floor_level,
             ServerMessage::GroundItemRemoved {
                 instance_id,
                 picked_up_by: Some(*player_id),
+                pet_name,
             },
             None,
         )
@@ -3058,6 +3106,7 @@ impl super::GameState {
                 ServerMessage::GroundItemRemoved {
                     instance_id: id,
                     picked_up_by: None,
+                    pet_name: None,
                 },
                 None,
             )

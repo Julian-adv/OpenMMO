@@ -329,6 +329,7 @@ impl GroundStore {
         game.publish_subject_change(ServerMessage::GroundItemRemoved {
             instance_id: id,
             picked_up_by: None,
+            pet_name: None,
         });
     }
 
@@ -379,6 +380,7 @@ impl GroundStore {
                         game.publish_subject_change(ServerMessage::GroundItemRemoved {
                             instance_id: id,
                             picked_up_by: None,
+                            pet_name: None,
                         });
                     }
                 }
@@ -665,7 +667,8 @@ impl GameState {
         }
         if let Some(gold) = balance {
             self.notify_copper_gain(id, gold, coin_total).await;
-            self.report_coin_pickup(id, coin_count, coin_total).await;
+            self.report_coin_pickup(id, coin_count, coin_total, None)
+                .await;
         }
         self.notify_bundle(notice).await;
         self.send_direct_message(
@@ -720,6 +723,7 @@ impl GameState {
             self.publish_subject_change(ServerMessage::GroundItemRemoved {
                 instance_id: id,
                 picked_up_by: None,
+                pet_name: None,
             });
             g.place(self, plan, vec![entry], new_id)
         };

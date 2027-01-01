@@ -1,3 +1,4 @@
+use super::inventory::PickupSource;
 use super::*;
 use onlinerpg_shared::pet::{PetKind, PET_FETCH_RADIUS};
 
@@ -81,6 +82,52 @@ async fn all_pets_wait_one_second_per_drop() {
         game.tick_pets_at(start + 2_000).await;
         assert_eq!(bag_count(&game, &id, "apple").await, i as u32 + 1);
     }
+}
+
+#[tokio::test]
+async fn only_pet_fetches_include_the_pet_name() {
+    let game = make_test_game_state("pet_pickup_name");
+    let id = owner(&game, "keeper", vec![]).await;
+    game.players.write().await.get_mut(&id).unwrap().pet = Some(puppy());
+    let mut rx = game.register_direct_channel(&id).await;
+    for key in 41..=43 {
+        game.spawn_ground_item(loot(key, "scroll_of_enchant_armor", 1, 1.0))
+            .await;
+    }
+    game.pickup_item(&id, 41).await;
+    tick_after_delay(&game).await;
+    game.pickup_nearby_items(&id).await;
+    let pickups = drain(&mut rx)
+        .into_iter()
+        .filter_map(|msg| match msg {
+            ServerMessage::GroundItemRemoved {
+                instance_id,
+                picked_up_by: Some(player),
+                pet_name,
+            } if player == id => Some((instance_id, pet_name)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(pickups, [(41, None), (42, Some("보리".into())), (43, None)]);
+}
+
+#[tokio::test]
+async fn pet_coin_payout_names_the_pet() {
+    let game = make_test_game_state("pet_coin_name");
+    let id = owner(&game, "keeper", vec![]).await;
+    game.players.write().await.get_mut(&id).unwrap().pet = Some(puppy());
+    let mut rx = game.register_direct_channel(&id).await;
+    game.spawn_ground_item(loot(41, COIN_PILE_ITEM_ID, 1, 1.0))
+        .await;
+    tick_after_delay(&game).await;
+    let messages = drain(&mut rx);
+    assert!(messages.iter().any(|msg| matches!(msg,
+        ServerMessage::SystemMessage { localization: Some(l), .. }
+            if l.code == "pet.goldPickedUp" && l.params["name"] == "보리"
+    )));
+    assert!(messages.iter().any(|msg| matches!(msg,
+        ServerMessage::GroundItemRemoved { instance_id: 41, pet_name: Some(name), .. } if name == "보리"
+    )));
 }
 
 #[tokio::test]
@@ -278,7 +325,15 @@ async fn pet_skips_overweight_unclaimed_loot_without_a_message() {
 
     tick_after_delay(&game).await;
     assert_eq!(game.ground_items.read().await[&41].item.quantity, 3);
-    drain(&mut rx);
+    let messages = drain(&mut rx);
+    assert!(messages.iter().any(|msg| matches!(msg,
+        ServerMessage::GroundItemQuantityChanged { pet_name: Some(name), quantity: 3, .. } if name == "보리"
+    )));
+    assert!(messages.iter().any(|msg| matches!(msg,
+        ServerMessage::SystemMessage { localization: Some(l), .. }
+            if l.code == "pet.partialPickup" && l.params["name"] == "보리"
+                && l.params["taken"] == fits.to_string() && l.params["remaining"] == "3"
+    )));
     tick_after_delay(&game).await;
     assert_eq!(game.ground_items.read().await[&41].item.quantity, 3);
     assert!(drain(&mut rx).is_empty());
@@ -588,7 +643,8 @@ async fn shelter_eats_one_treat_at_a_time_until_reclaimed() {
         .unwrap()
         .item
         .instance_id;
-    game.pickup_item_with_range(&id, crow, 4.0, &[]).await;
+    game.collect_ground_item(&id, crow, PickupSource::Player(4.0), &[])
+        .await;
     let now = GameState::now_ms() + 6000;
     game.finish_shelter_meals(&auth, now).await;
     game.finish_shelter_meals(&auth, now + 1999).await;
@@ -607,7 +663,8 @@ async fn shelter_eats_one_treat_at_a_time_until_reclaimed() {
     let second = score();
     assert!((10..=40).contains(&(second - kitten)));
     assert_eq!(game.ground_items.read().await[&treat].item.quantity, 1);
-    game.pickup_item_with_range(&id, treat, 4.0, &[]).await;
+    game.collect_ground_item(&id, treat, PickupSource::Player(4.0), &[])
+        .await;
     game.finish_shelter_meals(&auth, now + 4000).await;
     assert_eq!(score(), second);
     assert_eq!(bag_count(&game, &id, "kitten_treat").await, 1);
