@@ -105,6 +105,21 @@ impl Dungeon {
         Self::with_variant(&self.def, variant)
     }
 
+    /// What kills pay here where it differs from other dungeons.
+    pub fn reward_note(&self) -> String {
+        let mut note = String::new();
+        if self.def.xp_percent != 100 {
+            note.push_str(&format!(
+                ", {}x kill XP",
+                f64::from(self.def.xp_percent) / 100.0
+            ));
+        }
+        if self.def.no_loot {
+            note.push_str(", no loot");
+        }
+        note
+    }
+
     pub fn key_item_id(&self, depth: u8) -> String {
         self.def.key_item_id(depth)
     }
@@ -443,7 +458,9 @@ pub(crate) mod tests {
             .into_iter()
             .find(|d| {
                 let last = d.layouts().last().unwrap();
-                let cell = last.chest.unwrap();
+                let Some(cell) = last.chest else {
+                    return false;
+                };
                 let room = last.room_at(cell.0, cell.1).unwrap();
                 let kinds: Vec<PropKind> = last
                     .props

@@ -356,6 +356,20 @@
           <span class="dungeon-name">
             {placeName(dungeon.id, dungeon.name, $locale)}
           </span>
+          {#if dungeon.xpPercent || dungeon.noLoot}
+            <span class="dungeon-reward">
+              {#if dungeon.xpPercent}
+                <span
+                  >{$t('dungeon.xpMultiplier', {
+                    multiplier: dungeon.xpPercent / 100,
+                  })}</span
+                >
+              {/if}
+              {#if dungeon.noLoot}
+                <span>{$t('dungeon.noLoot')}</span>
+              {/if}
+            </span>
+          {/if}
         {/if}
       </span>
     {:else}
@@ -541,6 +555,17 @@
     overflow: hidden;
     font-size: 13px;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dungeon-reward {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    margin-left: auto;
+    font-size: 10px;
+    line-height: 1.2;
+    text-align: right;
     white-space: nowrap;
   }
 

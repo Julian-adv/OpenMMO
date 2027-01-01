@@ -243,11 +243,12 @@ impl SharedState {
                 Some((
                     dist,
                     format!(
-                        "Dungeon: {} entrance at ({:.0}, {:.0}), {dist:.0}m away, {} floors deep",
+                        "Dungeon: {} entrance at ({:.0}, {:.0}), {dist:.0}m away, {} floors deep{}",
                         d.name,
                         d.entrance.x,
                         d.entrance.z,
-                        d.max_depth()
+                        d.max_depth(),
+                        d.reward_note()
                     ),
                 ))
             })

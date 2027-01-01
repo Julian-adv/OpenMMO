@@ -550,7 +550,7 @@ fn only_nearby_dungeons_appear_unless_requested() {
     let lines: Vec<_> = info.lines().collect();
 
     // Include distant entrances, ordered nearest first.
-    assert_eq!(lines.len(), 10, "{lines:?}");
+    assert_eq!(lines.len(), 11, "{lines:?}");
     assert!(lines[0].contains("Old Crypt"), "{lines:?}");
     assert!(lines[1].contains("Orc Warrens"), "{lines:?}");
     assert!(lines[2].contains("Ogre Stronghold"), "{lines:?}");
@@ -558,9 +558,14 @@ fn only_nearby_dungeons_appear_unless_requested() {
     assert!(lines[4].contains("Bone Ossuary"), "{lines:?}");
     assert!(lines[5].contains("Sundered Bastion"), "{lines:?}");
     assert!(lines[6].contains("Thieves' Den"), "{lines:?}");
-    assert!(lines[7].contains("Shadow Guild"), "{lines:?}");
-    assert!(lines[8].contains("Blackvein Mine"), "{lines:?}");
-    assert!(lines[9].contains("Garden of Stone"), "{lines:?}");
+    assert!(
+        lines[7].contains("Hall of Echoes")
+            && lines[7].ends_with("3 floors deep, 2.5x kill XP, no loot"),
+        "{lines:?}"
+    );
+    assert!(lines[8].contains("Shadow Guild"), "{lines:?}");
+    assert!(lines[9].contains("Blackvein Mine"), "{lines:?}");
+    assert!(lines[10].contains("Garden of Stone"), "{lines:?}");
 }
 
 /// The prompt names the storey only while we stand inside a room's

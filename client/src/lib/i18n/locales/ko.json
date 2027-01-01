@@ -1176,6 +1176,8 @@
   "calendar.month.mistveil": "안개달",
   "calendar.month.frostrest": "서리쉼달",
   "calendar.month.afterglow": "잔빛달",
+  "dungeon.xpMultiplier": "경험치 {{multiplier}}배",
+  "dungeon.noLoot": "전리품 없음",
   "calendar.sun": "해",
   "calendar.moon.elder": "맏달 엘도르",
   "calendar.moon.swift": "샛달 세린",

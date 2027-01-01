@@ -387,6 +387,10 @@ impl PropKind {
         matches!(self, PropKind::MineOreHeap | PropKind::MineCrystalCluster)
     }
 
+    fn yields_loot(self) -> bool {
+        matches!(self, PropKind::Barrel | PropKind::Crate | PropKind::Chest) || self.is_minable()
+    }
+
     /// Cells covered along X and Z at yaw 0.
     fn footprint(self) -> (i32, i32) {
         match self {
@@ -558,6 +562,13 @@ impl FloorLayout {
             return cell;
         }
         self.approach_cells(cell).next().unwrap_or(cell)
+    }
+
+    /// Clear everything that yields items, and the guardian with its chest.
+    fn strip_loot(&mut self) {
+        self.chest = None;
+        self.spawns.retain(|s| !s.is_boss);
+        self.props.retain(|p| !p.kind.yields_loot());
     }
 
     pub fn in_shaft(&self, x: i32, z: i32) -> bool {
@@ -1015,7 +1026,12 @@ pub fn generate_dungeon_variant(entrance_id: &str, variant: u32) -> Vec<FloorLay
         0 => seed,
         v => crate::fnv::fnv1a64(seed, v.to_le_bytes()),
     };
-    gen::generate_dungeon_with(seed, layout_seed, floors, boss, dir, group, style)
+    let mut layouts =
+        gen::generate_dungeon_with(seed, layout_seed, floors, boss, dir, group, style);
+    if def.is_some_and(|d| d.no_loot) {
+        layouts.iter_mut().for_each(FloorLayout::strip_loot);
+    }
+    layouts
 }
 
 /// `dungeon_passability` with every interior door open: doors ship shut but
@@ -1031,8 +1047,8 @@ fn passability_with_doors_open(entrance: &Position, floors: &[FloorLayout]) -> R
     rp
 }
 
-/// Whether the descent from the surface to the chest is walkable with every
-/// interior door open.
+/// Whether the descent from the surface to the chest, or to the last room of a
+/// chestless dungeon, is walkable with every interior door open.
 pub fn layout_is_traversable(entrance: &Position, floors: &[FloorLayout]) -> bool {
     let Some(first) = floors.first() else {
         return false;
@@ -1064,7 +1080,10 @@ pub fn layout_is_traversable(entrance: &Position, floors: &[FloorLayout]) -> boo
         let goal = match (&f.down_shaft, f.chest) {
             (Some(down), _) => down.entry_cell(),
             (None, Some(chest)) => f.stand_cell(chest),
-            (None, None) => return false,
+            (None, None) => match f.rooms.last() {
+                Some(room) => room.center(),
+                None => return false,
+            },
         };
         let floor = passability_floor_for_depth(f.depth);
         reachable(

@@ -1176,6 +1176,8 @@
   "calendar.month.mistveil": "雾幕月",
   "calendar.month.frostrest": "霜憩月",
   "calendar.month.afterglow": "余辉月",
+  "dungeon.xpMultiplier": "经验值 {{multiplier}} 倍",
+  "dungeon.noLoot": "无战利品",
   "calendar.sun": "太阳",
   "calendar.moon.elder": "大月埃尔多",
   "calendar.moon.swift": "小月瑟林",

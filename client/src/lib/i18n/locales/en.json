@@ -1176,6 +1176,8 @@
   "calendar.month.mistveil": "Mistveil",
   "calendar.month.frostrest": "Frostrest",
   "calendar.month.afterglow": "Afterglow",
+  "dungeon.xpMultiplier": "XP ×{{multiplier}}",
+  "dungeon.noLoot": "No loot",
   "calendar.sun": "Sun",
   "calendar.moon.elder": "Eldor Moon",
   "calendar.moon.swift": "Serin Moon",

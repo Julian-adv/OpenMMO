@@ -66,6 +66,10 @@ pub struct DungeonEntranceDef {
     pub place_bonus: Option<PlaceBonus>,
     /// Floor under the shared per-floor to-hit where it lends anything.
     pub min_place_bonus: i32,
+    /// Kill XP in percent of the shared formula.
+    pub xp_percent: u32,
+    /// Nothing here drops loot: no chest, guardian, breakables or ore either.
+    pub no_loot: bool,
     pub entrance_shaft: StairShaft,
     pub cache_key: String,
 }
@@ -252,6 +256,19 @@ fn parse_entrances(csv: &str) -> Vec<DungeonEntranceDef> {
                 },
                 min_place_bonus: opt_u8("minPlaceBonus").map_or(0, i32::from),
                 depth_offset: opt_u8("depthOffset").unwrap_or(0),
+                xp_percent: match optional("xpPercent") {
+                    "" => 100,
+                    v => v
+                        .parse()
+                        .ok()
+                        .filter(|percent| *percent > 0)
+                        .unwrap_or_else(|| panic!("dungeon '{id}' has an invalid xpPercent '{v}'")),
+                },
+                no_loot: match optional("noLoot") {
+                    "" | "false" => false,
+                    "true" => true,
+                    v => panic!("dungeon '{id}' has an invalid noLoot '{v}'"),
+                },
                 level_cap: opt_u8("levelCap").unwrap_or(super::DEPTH_LEVEL_CAP),
                 place_bonus: match optional("placeBonus") {
                     "" => None,

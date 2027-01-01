@@ -1518,9 +1518,11 @@ impl super::GameState {
             self.release_body(monster_id, monster_type);
             self.brain_death(monster_id).await;
             let def = self.monster_defs.get(monster_type);
+            let dungeon = crate::dungeon_defs::dungeon_at(&monster_position, monster_floor_level);
+            let no_loot = dungeon.is_some_and(|d| d.no_loot);
             // Depth-scaled dungeon monsters count as their effective level.
             let effective_level = monster_level_override.or(def.map(|d| d.level));
-            let drops_loot = !matches!(lifecycle, MonsterLifecycle::Wildlife { .. });
+            let drops_loot = !no_loot && !matches!(lifecycle, MonsterLifecycle::Wildlife { .. });
             let dropped_weapon_item_def_id = def
                 .filter(|_| drops_loot)
                 .filter(|def| {
@@ -1605,11 +1607,18 @@ impl super::GameState {
                     loot_delay,
                     lifecycle != MonsterLifecycle::EstateDefense,
                 );
+            } else if no_loot {
+                // Still frees the slot for its respawn.
+                self.on_dungeon_monster_dead(monster_id, &loot_owner, monster_position, auth)
+                    .await;
             }
 
             self.drain_hunger_for_kill(player_id).await;
             if let (Some(def), Some(effective_level)) = (def, effective_level) {
-                let base_xp = xp::monster_xp(effective_level, def.guard);
+                let base_xp = xp::scaled_xp(
+                    xp::monster_xp(effective_level, def.guard),
+                    dungeon.map_or(100, |d| d.xp_percent),
+                );
                 let grants = self
                     .kill_xp_grants(base_xp, &damage_by, monster_position, monster_floor_level)
                     .await;

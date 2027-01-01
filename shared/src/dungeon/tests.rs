@@ -246,6 +246,35 @@ fn blackvein_mine_has_twenty_five_floors_and_its_own_monsters() {
     assert_eq!(layout_hash(&floors), GOLDEN_BLACKVEIN_MINE_HASH);
 }
 
+#[test]
+fn hall_of_echoes_keeps_three_connected_lootless_floors_every_night() {
+    let def = entrance("echo_hall").unwrap();
+    assert!(def.no_loot);
+    assert_eq!(def.xp_percent, 250);
+    for night in 0..200 {
+        let floors = generate_dungeon_variant(&def.id, night);
+        assert_eq!(floors.len(), 3, "night {night}");
+        assert_eq!(locked_depths(floors.len() as u8).count(), 0);
+        for (floor, next) in floors.iter().zip(&floors[1..]) {
+            assert_eq!(floor.down_shaft, Some(next.up_shaft), "night {night}");
+        }
+        for floor in &floors {
+            assert!(floor.chest.is_none(), "night {night}");
+            let kind = ["echo_orc", "echo_ogre", "echo_golem"][usize::from(floor.depth) - 1];
+            assert!(floor.spawns.len() >= 3, "night {night}");
+            assert!(floor
+                .spawns
+                .iter()
+                .all(|s| !s.is_boss && s.aggressive && s.monster_type == kind));
+            assert!(floor.props.iter().all(|p| !p.kind.is_interactive()));
+        }
+        assert!(
+            layout_is_traversable(&def.position(), &floors),
+            "night {night}"
+        );
+    }
+}
+
 // Updated for chest flank and front clearance.
 const GOLDEN_OLD_CRYPT_HASH: u64 = 0x216b_8cee_51ff_2b67;
 const GOLDEN_THIEVES_DEN_HASH: u64 = 0x1d9e_c735_df9d_e607;
@@ -779,7 +808,9 @@ fn full_descent_path_through_passability() {
             let floor = passability_floor_for_depth(f.depth);
             let goal_cell = match f.down_shaft {
                 Some(ref d) => d.entry_cell(),
-                None => f.stand_cell(f.chest.unwrap()),
+                None => f
+                    .chest
+                    .map_or_else(|| f.rooms.last().unwrap().center(), |c| f.stand_cell(c)),
             };
             let goal = cell_center(&entrance, f.depth, goal_cell);
             let res = find_and_smooth_path(

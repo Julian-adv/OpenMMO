@@ -782,6 +782,9 @@ impl ItemDefs {
         &self,
         entrance: &crate::dungeon_defs::DungeonEntranceDef,
     ) -> Vec<(String, f32)> {
+        if entrance.no_loot {
+            return Vec::new();
+        }
         let signatures = entrance.chest_drops.iter().map(|id| (id.clone(), 1.0));
         let own_rolls = entrance.chest_rolls.iter().cloned();
         let tier_rolls = self

@@ -1176,6 +1176,8 @@
   "calendar.month.mistveil": "霧隠れの月",
   "calendar.month.frostrest": "霜休みの月",
   "calendar.month.afterglow": "残光の月",
+  "dungeon.xpMultiplier": "経験値{{multiplier}}倍",
+  "dungeon.noLoot": "戦利品なし",
   "calendar.sun": "太陽",
   "calendar.moon.elder": "大きな月エルドール",
   "calendar.moon.swift": "小さな月セリン",
