@@ -1,10 +1,10 @@
 import { MathUtils, Object3D } from 'three'
 import type { MonsterData } from '../../../types/Monster'
 import { angleDelta } from '../../../utils/horseMovement'
-import { deerHitDuration, flinchNeck } from './deerReactions'
+import { hoofedHitDuration, flinchNeck } from './hoofedMotion'
 
-export class DeerTurn {
-  private hitTime = deerHitDuration
+export class HoofedTurn {
+  private hitTime = hoofedHitDuration
   private speed = 0
   private readonly look = new Object3D()
 
@@ -27,11 +27,11 @@ export class DeerTurn {
     state: MonsterData['state'],
     dt: number
   ) {
-    if (this.hitTime < deerHitDuration) {
+    if (this.hitTime < hoofedHitDuration) {
       this.hitTime =
         state === 'run' || state === 'walk'
-          ? Math.min(this.hitTime + dt, deerHitDuration)
-          : deerHitDuration
+          ? Math.min(this.hitTime + dt, hoofedHitDuration)
+          : hoofedHitDuration
       flinchNeck(this.look, this.hitTime)
     }
     if (state === 'dead' || state === 'attack') {

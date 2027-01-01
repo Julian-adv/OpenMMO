@@ -2,23 +2,25 @@ import { crocodileBite, crocodileRun, crocodileStride } from './crocodileMotion'
 import { bearDeath, bearMotion, bearStride, bearSwipe } from './bearMotion'
 import * as THREE from 'three'
 import type { MonsterDefinition } from '../../../data/monsterDefs'
-import { isHoofed, sculptAnimal, species, type Species } from './models'
-import { isDeer } from '../../../types/Monster'
-import {
-  deerFall,
-  deerFallDuration,
-  deerHit,
-  deerHitDuration,
-} from './deerReactions'
+import { sculptAnimal, species, type Species } from './models'
+import { isDeer, isHoofed } from '../../../types/Monster'
+import { deerFall, deerFallDuration, deerHit } from './deerReactions'
 import { deerRun } from './deerRun'
 import { rabbitHop, rabbitStride } from './rabbitHop'
 import {
   boarStrike,
+  boarFall,
+  boarFallDuration,
+  boarHit,
+  boarIdle,
+  boarStride,
+} from './boarMotion'
+import {
   stagStrike,
   boarStrides,
   deerStrides,
-  hoofedStride,
-  boarFall,
+  deerWalk,
+  hoofedHitDuration,
 } from './hoofedMotion'
 import {
   wolfDeath,
@@ -47,11 +49,11 @@ function stride(
 ) {
   const [body, head, tail] = bones
   if (kind === 'rabbit') return rabbitHop(bones, phase)
-  if (isHoofed(kind)) {
-    if (running && kind !== 'boar')
-      return deerRun(bones, phase, kind === 'stag')
-    return hoofedStride(bones, phase, running, kind)
-  }
+  if (kind === 'boar') return boarStride(bones, phase, running)
+  if (isDeer(kind))
+    return running
+      ? deerRun(bones, phase, kind === 'stag')
+      : deerWalk(bones, phase, kind === 'stag')
   if (kind === 'wolf') return wolfStride(bones, phase, running)
   if (kind === 'bear') return bearMotion(bones, phase, running)
   if (kind === 'crocodile' && running) return crocodileRun(bones, phase)
@@ -77,11 +79,11 @@ function stride(
 }
 
 function buildModel(kind: Species, def: MonsterDefinition) {
-  const { geometry, pivots, parents, map } = sculptAnimal(kind)
+  const { geometry, pivots, parents, coat } = sculptAnimal(kind)
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 1,
-    map,
+    ...coat,
   })
   const mesh = new THREE.SkinnedMesh(geometry, material)
   const bones = pivots.map((_, i) => {
@@ -154,7 +156,8 @@ function buildModel(kind: Species, def: MonsterDefinition) {
   const height = head.position.y
 
   function deathClip() {
-    if (kind === 'boar') return clip('Die', 0.9, (p) => boarFall(bones, p))
+    if (kind === 'boar')
+      return clip('Die', boarFallDuration, (p) => boarFall(bones, p))
     if (deer)
       return clip('Die', deerFallDuration, (p) =>
         deerFall(bones, p, kind === 'stag')
@@ -173,6 +176,7 @@ function buildModel(kind: Species, def: MonsterDefinition) {
 
   const animations = [
     clip('Idle', 6, (p) => {
+      if (kind === 'boar') return boarIdle(bones, p)
       const t = p * tau
       head.rotation.x =
         (low ? -0.05 : 0.36) * Math.max(0, Math.sin(t)) ** 3 +
@@ -200,7 +204,8 @@ function buildModel(kind: Species, def: MonsterDefinition) {
       head.rotation.x = 0.28 * thrust - 0.19 * windup
       tail.rotation.y = 0.32 * windup
     }),
-    clip('Hit', deer ? deerHitDuration : 0.28, (p) => {
+    clip('Hit', isHoofed(kind) ? hoofedHitDuration : 0.28, (p) => {
+      if (kind === 'boar') return boarHit(bones, p)
       if (deer) return deerHit(bones, p)
       const recoil = Math.sin(Math.PI * p)
       body.position.z = -0.1 * recoil

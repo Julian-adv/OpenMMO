@@ -1,7 +1,12 @@
 import type { PlayerDamageInfo } from '../stores/gameStore'
+import type { Position } from '../utils/movementUtils'
 
 export function isDeer(kind: string): kind is 'doe' | 'stag' {
   return kind === 'doe' || kind === 'stag'
+}
+
+export function isHoofed(kind: string) {
+  return isDeer(kind) || kind === 'boar'
 }
 
 export interface MonsterData {
@@ -14,7 +19,12 @@ export interface MonsterData {
   deerArc?: Float32Array
   syncCorrection?: { x: number; z: number } // server offset still to absorb
   targetPlayerId?: number // Who the monster is attacking
-  chaseAim?: { playerId: number; stopRange: number } // engage-ring chase leg from the last Move sync
+  chaseAim?: {
+    playerId: number
+    stopRange: number
+    aimAtSync?: Position
+    pace?: { meters: number; rate: number }
+  }
   standingStill?: boolean // Movement state already reached its local aim
   combatIdleUntil?: number // Epoch ms to keep combat-ready idle after chasing/fighting
   moveSpeed: number

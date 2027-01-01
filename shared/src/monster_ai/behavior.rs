@@ -629,8 +629,10 @@ impl MonsterBrain {
             }
             self.last_known_target_pos = Some(target_pos);
             if !self.continue_detour(path_provider)
-                && !self.path_to_chase_slot(&target_pos, nearby_players, path_provider)
+                && (self.can_charge(target, nearby_players)
+                    || !self.path_to_chase_slot(&target_pos, nearby_players, path_provider))
             {
+                self.chase_goal_cell = None;
                 let result = self.query_path(target_pos.x, target_pos.z, path_provider);
                 if self.path_floor == 0
                     && result.termination == crate::pathfinding::PathTermination::NodeLimit
@@ -716,6 +718,22 @@ impl MonsterBrain {
             self.sync_chase(target_pos, stop_range, commands);
         }
         BehaviorStatus::Running
+    }
+
+    // A clear charge needs no grid slot.
+    fn can_charge(&self, target: &NearbyPlayer, players: &[NearbyPlayer]) -> bool {
+        if !self.charges || self.reslotting || self.cell_yield {
+            return false;
+        }
+        let goal = &target.position;
+        let room_sq = (self.attack_range + self.player_clearance() + 1.0).powi(2);
+        !players
+            .iter()
+            .any(|p| p.id != target.id && p.health > 0 && p.position.dist_xz_sq(goal) <= room_sq)
+            && !self.occupancy.standers().iter().any(|&cell| {
+                let (x, z) = cell_center(cell);
+                goal.dist_xz_sq(&crate::Position { x, y: 0.0, z }) <= room_sq
+            })
     }
 
     pub(super) fn chase_stop_range(&self) -> Option<f32> {

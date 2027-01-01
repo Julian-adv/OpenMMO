@@ -48,7 +48,7 @@ floating_eye,Floating Eye,monsters/floating_eye.glb,60,10,10,,0.5,0.5,2.0,20.0,1
 rabbit,Rabbit,wildlife/rabbit,,1,7,,1.1,1.4,1,5,1800,250,250,,prey,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,,,,,,,,,,,,,,,,,,,,,,,,,,0.2,,,,
 doe,Doe,wildlife/doe,,2,8,,1.1,5.2,1.5,8,1800,300,300,,prey,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,,,,,,,,,,,,,,,,,,,,,,,,,,0.39,,,,
 stag,Stag,wildlife/stag,,3,9,,1.1,5.2,1.5,8,1800,300,300,,prey,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,,,,,,,,,,,,,,,,,,,,,,,,,,0.43,,,,
-boar,Wild Boar,wildlife/boar,,4,11,,0.85,4,1.6,9,1900,340,340,,brave,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,,,,,,,,,,,,,,,,,,,,,,,,,,0.46,,,,
+boar,Wild Boar,wildlife/boar,,4,11,,0.85,4,1.6,9,1900,340,340,,brave,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,0.07,,,,,,,,,,,,,,,,,,,,,,,,,0.46,,,,
 fox,Fox,wildlife/fox,,2,8,,0.9,3.8,1.4,10,1750,300,300,,timid,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,,,,,,,,,,,,,,,,,,,,,,,,,,0.32,,,,
 wolf,Wolf,wildlife/wolf,,3,10,,0.9,3.6,1.7,16,1700,320,320,,aggressive,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,,,,,,,,,,,,,,,,,,,,,,,,,,0.43,,,,
 bear,Bear,wildlife/bear,,5,12,,0.8,3.4,2.1,13,2400,460,460,,brave,Idle,Walk,Run,Attack,Idle,Hit,Die,Die,,,,false,flesh,,0.09,,,,,,,,,,,,,,,,,,,,,,,,,0.62,,,,

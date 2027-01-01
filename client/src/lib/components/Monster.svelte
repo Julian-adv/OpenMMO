@@ -52,14 +52,16 @@
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { get, readable } from 'svelte/store'
   import { wildlifeModel } from './game-scene/wildlife/wildlife'
-  import { DeerTurn } from './game-scene/wildlife/deerTurn'
+  import { boarRunRate } from './game-scene/wildlife/boarMotion'
+  import { BoarFallDust } from './game-scene/wildlife/boarFallDust'
+  import { HoofedTurn } from './game-scene/wildlife/hoofedTurn'
   import { onDestroy, untrack } from 'svelte'
   import ChatBubble from './ChatBubble.svelte'
   import { translate } from '../i18n'
   import { timeScale } from '../stores/timeStore'
   import { DamageTextEmitter } from '../effects/damage-text-pool'
 
-  import { isDeer, type MonsterData } from '../types/Monster'
+  import { isHoofed, type MonsterData } from '../types/Monster'
   import { withBarkanRuneGrip } from '../utils/barkanRuneGrip'
   import { seatMonsterWeapon } from '../utils/monsterWeapon'
   import {
@@ -211,7 +213,9 @@
   let mixer = $state<THREE.AnimationMixer | undefined>(undefined)
   let currentAction = $state<THREE.AnimationAction | undefined>(undefined)
   let bodyTrail: BodyTrail | undefined
-  let deerTurn: DeerTurn | undefined
+  let hoofedTurn: HoofedTurn | undefined
+  let lastRunPosition: Props['position'] | undefined
+  let fallDust: BoarFallDust | undefined
   let displayedYaw = untrack(() => rotation)
   function initFacing(ref: THREE.Group) {
     ref.rotation.y = displayedYaw
@@ -297,6 +301,7 @@
   const damageText = new DamageTextEmitter()
   onDestroy(() => damageText.dispose())
   onDestroy(() => {
+    fallDust?.dispose()
     if (weaponObject) disposeMeshMaterials(weaponObject)
     if (!model) return
     if (materialsCloned) disposeMeshMaterials(model)
@@ -607,8 +612,8 @@
   }
 
   function visualYaw(deltaTime: number) {
-    if (deerTurn)
-      return deerTurn.update(displayedYaw, rotation, monsterState, deltaTime)
+    if (hoofedTurn)
+      return hoofedTurn.update(displayedYaw, rotation, monsterState, deltaTime)
     if (!bodyTrail) return rotation
     const now = performance.now()
     if (initialDef?.bodyTrail !== 'locomotion')
@@ -637,7 +642,7 @@
     const sink = sleepSink(slept)
     const sunk = sink * nametagHeight
     const hitCounterChanged = lastHitCounter !== hitCounter
-    if (hitCounterChanged && lastHitCounter !== undefined) deerTurn?.flinch()
+    if (hitCounterChanged && lastHitCounter !== undefined) hoofedTurn?.flinch()
     displayedYaw = visualYaw(deltaTime)
     if (group) {
       group.position.set(position.x, position.y - sunk, position.z)
@@ -734,7 +739,32 @@
     const posed = holdPose && !!currentAction && currentAction === posedAction
     if (mixer && !posed) {
       if (holdPose && currentAction) currentAction.time = 0
+      if (initialDef?.id === 'boar') {
+        if (monsterState === 'run' && currentAction) {
+          currentAction.timeScale = boarRunRate(
+            lastRunPosition,
+            position,
+            initialDef.runSpeed * deltaTime
+          )
+          lastRunPosition = position
+        } else lastRunPosition = undefined
+      }
       mixer.update(deltaTime)
+      if (
+        initialDef?.id === 'boar' &&
+        monsterState === 'dead' &&
+        currentAction &&
+        BoarFallDust.active(currentAction.time) &&
+        group &&
+        model &&
+        camera
+      ) {
+        fallDust ??= new BoarFallDust(group)
+        fallDust.update(currentAction.time, model.position, camera)
+      } else if (fallDust) {
+        fallDust.dispose()
+        fallDust = undefined
+      }
       posedAction =
         holdPose && currentAction && currentAction.getEffectiveWeight() >= 1
           ? currentAction
@@ -833,8 +863,8 @@
         ).then(() => {
           modelReady = true
         })
-        if (initialDef && isDeer(initialDef.id))
-          deerTurn = new DeerTurn(clonedScene)
+        if (initialDef && isHoofed(initialDef.id))
+          hoofedTurn = new HoofedTurn(clonedScene)
         mixer = new THREE.AnimationMixer(clonedScene)
         if (initialDef?.bodyTrail) bodyTrail = new BodyTrail(clonedScene)
 

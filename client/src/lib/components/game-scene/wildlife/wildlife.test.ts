@@ -9,11 +9,13 @@ import {
 import attackMs from '../../../../../../data/monster_attack_clips.json'
 import { species, type Species } from './models'
 import { wildlifeModel } from './wildlife'
+import { boarKneeImpact, boarRunRate, boarSideImpact } from './boarMotion'
+import { BoarFallDust } from './boarFallDust'
 import { bearLegs } from './bearMotion'
 import { crocodileLegs } from './crocodileMotion'
 import { wolfLegs } from './wolfMotion'
 import { boarLegs, deerLegs } from './hoofedMotion'
-import { DeerTurn } from './deerTurn'
+import { HoofedTurn } from './hoofedTurn'
 import { angleDelta } from '../../../utils/horseMovement'
 import { foreleg, hindleg } from './rabbitHop'
 
@@ -371,12 +373,12 @@ it('wolf holds the recoil on planted hind paws and lands chest first', () => {
   expect(head.children[0].scale.y).toBeLessThan(0.1)
 })
 
-it.each(['doe', 'stag'] as const)(
+it.each(['doe', 'stag', 'boar'] as const)(
   '%s braces on three hooves and recovers after a hit',
   (kind) => {
     const { bones, sample } = instance(kind, 'Hit')
     const hooves = () =>
-      deerLegs.map(({ index }) =>
+      (kind === 'boar' ? boarLegs : deerLegs).map(({ index }) =>
         bones[index + 2].getWorldPosition(new THREE.Vector3())
       )
     sample(0)
@@ -385,7 +387,9 @@ it.each(['doe', 'stag'] as const)(
     expect(bones[1].rotation.x).toBeLessThan(-0.25)
     sample(0.3)
     const feet = hooves()
-    expect(feet[0].y).toBeGreaterThan(start[0].y + 0.08)
+    expect(feet[0].y).toBeGreaterThan(
+      start[0].y + (kind === 'boar' ? 0.06 : 0.08)
+    )
     for (let i = 1; i < feet.length; i++)
       expect(feet[i].distanceTo(start[i])).toBeLessThan(0.001)
     sample(0.5)
@@ -396,32 +400,35 @@ it.each(['doe', 'stag'] as const)(
   }
 )
 
-it('a running deer flinches without interrupting its stride or turn', () => {
-  const normal = instance('doe', 'Run')
-  const hit = instance('doe', 'Run')
-  const a = new DeerTurn(normal.mesh)
-  const b = new DeerTurn(hit.mesh)
-  b.flinch()
-  let yaw = 0
-  for (let i = 1; i <= 30; i++) {
-    const expected = a.update(yaw, 1.3, 'run', 1 / 60)
-    yaw = b.update(yaw, 1.3, 'run', 1 / 60)
-    expect(yaw).toBe(expected)
-    normal.sample(i / 60 / normal.duration)
-    hit.sample(i / 60 / hit.duration)
-    for (const { index } of deerLegs) {
-      expect(
-        hit.bones[index + 2].matrixWorld.equals(
-          normal.bones[index + 2].matrixWorld
-        )
-      ).toBe(true)
+it.each(['doe', 'boar'] as const)(
+  'a running %s flinches without interrupting its stride or turn',
+  (kind) => {
+    const normal = instance(kind, 'Run')
+    const hit = instance(kind, 'Run')
+    const a = new HoofedTurn(normal.mesh)
+    const b = new HoofedTurn(hit.mesh)
+    b.flinch()
+    let yaw = 0
+    for (let i = 1; i <= 30; i++) {
+      const expected = a.update(yaw, 1.3, 'run', 1 / 60)
+      yaw = b.update(yaw, 1.3, 'run', 1 / 60)
+      expect(yaw).toBe(expected)
+      normal.sample(i / 60 / normal.duration)
+      hit.sample(i / 60 / hit.duration)
+      for (const { index } of kind === 'boar' ? boarLegs : deerLegs) {
+        expect(
+          hit.bones[index + 2].matrixWorld.equals(
+            normal.bones[index + 2].matrixWorld
+          )
+        ).toBe(true)
+      }
+      if (i === 5) expect(hit.bones[1].parent!.rotation.x).toBeLessThan(-0.25)
     }
-    if (i === 5) expect(hit.bones[1].parent!.rotation.x).toBeLessThan(-0.25)
+    expect(hit.bones[1].matrixWorld.equals(normal.bones[1].matrixWorld)).toBe(
+      true
+    )
   }
-  expect(hit.bones[1].matrixWorld.equals(normal.bones[1].matrixWorld)).toBe(
-    true
-  )
-})
+)
 
 it.each(['doe', 'stag'] as const)(
   '%s buckles at the front before the hips fall and the head settles',
@@ -553,13 +560,15 @@ it.each([
   ['doe', 'run'],
   ['stag', 'walk'],
   ['stag', 'run'],
+  ['boar', 'walk'],
+  ['boar', 'run'],
 ] as const)(
   '%s leads a %s turn with its neck without changing the stride',
   (kind, state) => {
     const clip = state === 'walk' ? 'Walk' : 'Run'
     const straight = instance(kind, clip)
     const turning = instance(kind, clip)
-    const turn = new DeerTurn(turning.mesh)
+    const turn = new HoofedTurn(turning.mesh)
     const target = Math.PI / 2
     let yaw = 0
     for (let i = 1; i <= 60; i++) {
@@ -576,7 +585,7 @@ it.each([
         expect(neck.parent!.rotation.y).toBeGreaterThan(0)
         expect(neck.rotation.x).toBeCloseTo(straight.bones[1].rotation.x)
       }
-      for (const { index } of deerLegs) {
+      for (const { index } of kind === 'boar' ? boarLegs : deerLegs) {
         expect(
           turning.bones[index + 2].matrixWorld.equals(
             straight.bones[index + 2].matrixWorld
@@ -595,7 +604,7 @@ it.each(['doe', 'stag'] as const)(
   '%s follows the short arc across ±π and finishes turning after stopping',
   (kind) => {
     const results = [30, 60, 120].map((fps) => {
-      const turn = new DeerTurn(instance(kind, 'Walk').mesh)
+      const turn = new HoofedTurn(instance(kind, 'Walk').mesh)
       const start = Math.PI - 0.25
       const target = -Math.PI + 0.25
       let yaw = start
@@ -700,6 +709,131 @@ it('stag lowers its rack and drives forward at impact with its hind hooves plant
   }
 })
 
+it('boar sweeps its snout near the ground without shuffling its feet', () => {
+  const { bones, sample } = instance('boar', 'Idle')
+  const snout = () => bones[1].localToWorld(new THREE.Vector3(0, -0.255, 0.54))
+  const feet = boarLegs.map(({ index }) => bones[index + 2])
+  sample(0)
+  const planted = feet.map((foot) => foot.getWorldPosition(new THREE.Vector3()))
+  let left = 0
+  let right = 0
+  for (let i = 0; i < 60; i++) {
+    sample(i / 60)
+    const nose = snout()
+    expect(nose.y).toBeGreaterThan(0)
+    if (nose.y < 0.06) {
+      left = Math.min(left, nose.x)
+      right = Math.max(right, nose.x)
+    }
+    feet.forEach((foot, index) => {
+      expect(
+        foot.getWorldPosition(new THREE.Vector3()).distanceTo(planted[index])
+      ).toBeLessThan(0.001)
+    })
+  }
+  expect(right - left).toBeGreaterThan(0.14)
+})
+
+it.each([0.9, 1.1])(
+  'keeps the boar hoof planted at %sx correction speed',
+  (rate) => {
+    const { bones, sample, duration } = instance('boar', 'Run')
+    const hoof = bones[boarLegs[1].index + 2]
+    const start = new THREE.Vector3()
+    const step = getMonsterDef('boar')!.runSpeed * duration * 0.2
+    const end = new THREE.Vector3(0, 0, step * rate)
+    sample(0)
+    const planted = hoof.getWorldPosition(new THREE.Vector3())
+    sample(0.2 * boarRunRate(start, end, step))
+    const moved = hoof.getWorldPosition(new THREE.Vector3()).add(end)
+    expect(moved.distanceTo(planted)).toBeLessThan(0.001)
+  }
+)
+
+it('boar keeps the rear hooves clear of the front pair as it gathers to gallop', () => {
+  const { bones, sample } = instance('boar', 'Run')
+  for (let i = 0; i < 64; i++) {
+    sample(i / 64)
+    const feet = boarLegs.map(({ index }) =>
+      bones[index + 2].getWorldPosition(new THREE.Vector3())
+    )
+    expect(feet[0].z - feet[2].z).toBeGreaterThan(0.12)
+    expect(feet[1].z - feet[3].z).toBeGreaterThan(0.12)
+  }
+})
+
+it('boar rears on planted hind hooves then crashes onto its forelegs', () => {
+  const { bones, sample, duration } = instance('boar', 'Die')
+  const [front, , hind] = boarLegs.map(({ index }) => bones[index])
+  const snout = () => bones[1].localToWorld(new THREE.Vector3(0, -0.19, 0.54))
+  const hooves = () =>
+    boarLegs.map(({ index }) =>
+      bones[index + 2].getWorldPosition(new THREE.Vector3())
+    )
+  sample(0)
+  const start = snout()
+  const planted = hooves()
+  sample(0.23 / duration)
+  const raised = hooves()
+  expect(snout().y).toBeGreaterThan(start.y + 0.75)
+  for (const i of [0, 1]) {
+    expect(raised[i].y).toBeGreaterThan(0.35)
+    expect(raised[i + 2].distanceTo(planted[i + 2])).toBeLessThan(0.001)
+  }
+  sample(boarKneeImpact / duration)
+  expect(snout().z).toBeGreaterThan(start.z + 0.1)
+  expect(snout().y).toBeLessThan(0.1)
+  expect(front.getWorldPosition(new THREE.Vector3()).y).toBeLessThan(
+    hind.getWorldPosition(new THREE.Vector3()).y - 0.15
+  )
+  expect(bones[0].rotation.z).toBeLessThan(0.2)
+})
+
+it('boar rebounds on its shoulder, kicks once and settles on its side', () => {
+  const { bones, sample, duration } = instance('boar', 'Die')
+  const [, front, , hind] = boarLegs
+  const position = (i: number) => bones[i].getWorldPosition(new THREE.Vector3())
+  sample(boarSideImpact / duration)
+  expect(bones[0].rotation.z).toBeGreaterThan(1.5)
+  const shoulder = position(front.index)
+  const forefoot = position(front.index + 2)
+  sample(1.01 / duration)
+  expect(position(front.index).y).toBeGreaterThan(shoulder.y + 0.09)
+  expect(position(front.index + 2).z).toBeLessThan(forefoot.z - 0.05)
+  const kick = position(hind.index + 2)
+  sample(1.4 / duration)
+  const rest = position(hind.index + 2)
+  expect(rest.y).toBeLessThan(kick.y - 0.15)
+  expect(rest.z).toBeGreaterThan(kick.z + 0.2)
+  sample(0.999)
+  expect(position(hind.index + 2).distanceTo(rest)).toBeLessThan(0.001)
+  expect(bones[0].rotation.z).toBeGreaterThan(1.5)
+})
+
+it('raises a brief, light puff only when the boar lands on its side', () => {
+  const group = new THREE.Group()
+  group.rotation.y = 1.8
+  const camera = new THREE.Camera()
+  camera.rotation.x = -0.7
+  const dust = new BoarFallDust(group)
+  const mesh = group.children[0] as THREE.InstancedMesh
+  expect(BoarFallDust.active(boarKneeImpact + 0.08)).toBe(false)
+  expect(BoarFallDust.active(boarSideImpact - 0.01)).toBe(false)
+  expect(BoarFallDust.active(boarSideImpact + 0.08)).toBe(true)
+  dust.update(boarSideImpact + 0.08, new THREE.Vector3(), camera)
+  const matrix = new THREE.Matrix4()
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, matrix)
+    expect(matrix.determinant()).toBeGreaterThan(0)
+    const alpha = mesh.instanceColor!.getX(i)
+    expect(alpha).toBeGreaterThan(0)
+    expect(alpha).toBeLessThan(0.65)
+  }
+  expect(BoarFallDust.active(boarSideImpact + 0.42)).toBe(false)
+  dust.dispose()
+  expect(group.children).toHaveLength(0)
+})
+
 it('boar drives its tusks up at impact with the hind hooves planted', () => {
   const def = getMonsterDef('boar')!
   const { bones, sample } = instance('boar', def.animAttack)
@@ -761,6 +895,48 @@ it.each(['doe', 'stag'] as const)(
     expect(uv.getX(right) - uv.getX(left)).toBeGreaterThan(0.05)
   }
 )
+
+it('shares boar fur maps and keeps the tusks free of bristles', () => {
+  const { mesh } = instance('boar', 'Idle')
+  const other = instance('boar', 'Run').mesh
+    .material as THREE.MeshStandardMaterial
+  const material = mesh.material as THREE.MeshStandardMaterial
+  expect(material.map!.colorSpace).toBe(THREE.SRGBColorSpace)
+  for (const key of ['map', 'normalMap', 'roughnessMap'] as const) {
+    const map = material[key]!
+    expect(map).toBeInstanceOf(THREE.DataTexture)
+    expect(map).toBe(other[key])
+    expect(map.generateMipmaps).toBe(true)
+  }
+  const normal = material.normalMap as THREE.DataTexture
+  const roughness = material.roughnessMap as THREE.DataTexture
+  expect(normal.colorSpace).toBe(THREE.NoColorSpace)
+  expect(roughness.colorSpace).toBe(THREE.NoColorSpace)
+  const { uv, position, skinIndex } = mesh.geometry.attributes
+  const { width, height } = normal.image
+  let varied = 0
+  let smooth = 0
+  for (let i = 0; i < uv.count; i++) {
+    const x = Math.floor(uv.getX(i) * width)
+    const y = Math.floor(uv.getY(i) * height)
+    expect(x >= 0 && x < width && y >= 0 && y < height).toBe(true)
+    const pixel = y * width + x
+    const tilt = Math.abs(normal.image.data![4 * pixel] - 128)
+    const matte = roughness.image.data![2 * pixel + 1]
+    if (position.getY(i) > 0.65 && tilt > 10 && matte > 160) varied++
+    if (
+      skinIndex.getX(i) === 1 &&
+      position.getZ(i) > 0.74 &&
+      Math.abs(position.getX(i)) > 0.11
+    ) {
+      expect(tilt).toBe(0)
+      expect(matte).toBeLessThan(160)
+      smooth++
+    }
+  }
+  expect(varied).toBeGreaterThan(30)
+  expect(smooth).toBeGreaterThan(0)
+})
 
 it('shares the deer coat and maps each face to its own eye markings', () => {
   const coat = (kind: Species) => {

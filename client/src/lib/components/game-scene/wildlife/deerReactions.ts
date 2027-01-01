@@ -1,27 +1,12 @@
-import { MathUtils, type Bone, type Object3D } from 'three'
-import { deerLegs } from './hoofedMotion'
+import { MathUtils, type Bone } from 'three'
+import { deerLegs, flinchNeck, hoofedHitDuration, pulse } from './hoofedMotion'
 import { placeFoot, tiltLeg } from './leg'
-
-export const deerHitDuration = 0.4
-
-function pulse(t: number, start: number, peak: number, end: number) {
-  return (
-    MathUtils.smoothstep(t, start, peak) - MathUtils.smoothstep(t, peak, end)
-  )
-}
-
-export function flinchNeck(neck: Object3D, t: number) {
-  const jolt = pulse(t, 0, 0.075, 0.22)
-  const recover = pulse(t, 0.09, 0.2, deerHitDuration)
-  neck.rotation.x = -0.31 * jolt + 0.19 * recover
-  neck.rotation.z = 0.23 * jolt - 0.055 * recover
-}
 
 export function deerHit(bones: Bone[], phase: number) {
   const [body, neck, tail] = bones
-  const t = phase * deerHitDuration
+  const t = phase * hoofedHitDuration
   const recoil = pulse(t, 0, 0.075, 0.29)
-  const brace = pulse(t, 0.015, 0.13, deerHitDuration)
+  const brace = pulse(t, 0.015, 0.13, hoofedHitDuration)
   const pitch = 0.085 * brace - 0.05 * recoil
   body.rotation.x = pitch
   body.position.z = -0.81 * Math.sin(pitch) - 0.09 * recoil

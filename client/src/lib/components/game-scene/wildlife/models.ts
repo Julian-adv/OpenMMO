@@ -1,10 +1,11 @@
-import { isDeer } from '../../../types/Monster'
+import { isDeer, isHoofed } from '../../../types/Monster'
 import { crocodileLegs, crocodileRig } from './crocodileMotion'
 import { bearSpine, bearLegs, bearLeg, bearUnit } from './bearMotion'
 import * as THREE from 'three'
 import { wolf, wolfCoat } from './wolfModel'
 import { blendShoulders, boar, deer } from './hoofedModel'
-import { hoofedCoat } from './hoofedCoat'
+import { deerCoat } from './hoofedCoat'
+import { boarCoat } from './boarCoat'
 import { foreleg, hindleg } from './rabbitHop'
 
 export const species = [
@@ -18,10 +19,6 @@ export const species = [
   'crocodile',
 ] as const
 export type Species = (typeof species)[number]
-
-export function isHoofed(kind: Species) {
-  return isDeer(kind) || kind === 'boar'
-}
 
 // Cross sections in cm, along +Z (or +Y for limbs and ears).
 export type Ring = [
@@ -194,7 +191,6 @@ export class Sculpt {
       geometry,
       pivots: this.pivots,
       parents: this.parents,
-      map: this.coatEnd ? wolfCoat(geometry, this.coatEnd) : null,
     }
   }
 }
@@ -674,9 +670,11 @@ export function sculptAnimal(species: Species) {
   else if (species === 'crocodile') crocodile(m)
   else mammal(m, species)
   const model = m.finish()
-  if (isHoofed(species)) {
-    blendShoulders(model.geometry, species)
-    model.map = hoofedCoat(model.geometry, species === 'boar')
-  }
-  return model
+  const { geometry } = model
+  if (isHoofed(species)) blendShoulders(geometry, species)
+  let coat: THREE.MeshStandardMaterialParameters = {}
+  if (species === 'boar') coat = boarCoat(geometry, m.coatEnd)
+  else if (isDeer(species)) coat.map = deerCoat(geometry)
+  else if (species === 'wolf') coat.map = wolfCoat(geometry, m.coatEnd)
+  return { ...model, coat }
 }

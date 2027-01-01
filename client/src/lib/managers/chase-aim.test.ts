@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { computeChaseAim } from './chase-aim'
+import { WORLD_MIN_X, WORLD_MAX_X } from '../terrain/world-wrap'
+import { chargeDistanceCorrection, computeChaseAim } from './chase-aim'
 
 const at = (x: number, z: number, y = 0) => ({ x, y, z })
 
@@ -21,5 +22,27 @@ describe('computeChaseAim', () => {
   it('keeps the leg target on an implausible shift (teleported target)', () => {
     const aim = computeChaseAim(at(0, 0), at(0, 2), at(0, 60), 1.15)
     expect(aim).toBeUndefined()
+  })
+})
+
+describe('chargeDistanceCorrection', () => {
+  it('retains large corrections and offsets while already at the target', () => {
+    const offset = { x: 1.2, z: 0.2 }
+    expect(
+      chargeDistanceCorrection(offset, at(0, 0), at(0, 4), 0.91)
+    ).toBeUndefined()
+    expect(
+      chargeDistanceCorrection(offset, at(0, 0), at(0, 0), 0.91)
+    ).toBeUndefined()
+  })
+
+  it('limits catch-up to the end of the charge across the world seam', () => {
+    const correction = chargeDistanceCorrection(
+      { x: 1, z: 0.3 },
+      at(WORLD_MAX_X - 0.25, 0),
+      at(WORLD_MIN_X + 0.25, 0),
+      0.91
+    )
+    expect(correction).toBeCloseTo(0.5)
   })
 })

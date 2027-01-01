@@ -3,7 +3,8 @@ import { createRng } from '../../../utils/simplex-noise'
 
 const { smoothstep, lerp } = THREE.MathUtils
 const size = 512
-const coats = new Map<boolean, THREE.DataTexture>()
+export { size as coatSize }
+let cachedDeerCoat: THREE.DataTexture | undefined
 
 // Reserve the middle of each axis for the face.
 function projection(lo: number, start: number, end: number, hi: number) {
@@ -22,7 +23,7 @@ function projection(lo: number, start: number, end: number, hi: number) {
   return { project, unproject }
 }
 
-function eye(x: number, y: number, grain: number, boar: boolean) {
+export function eye(x: number, y: number, grain: number, boar: boolean) {
   const h = y + x * 0.19
   const lid =
     Math.hypot(x * 0.56, h * (h > 0 ? 1.48 : 1.24)) + 0.24 * Math.abs(x)
@@ -47,11 +48,26 @@ function eye(x: number, y: number, grain: number, boar: boolean) {
   )
 }
 
-export function hoofedCoat(geometry: THREE.BufferGeometry, boar: boolean) {
-  const along = boar
-    ? projection(-68, 48, 87, 100)
-    : projection(-70, 54, 86, 100)
-  const up = boar ? projection(-3, 28, 76, 102) : projection(-3, 121, 152, 205)
+export function coatTexture(
+  data: Uint8ClampedArray,
+  format: THREE.PixelFormat = THREE.RGBAFormat
+) {
+  const map = new THREE.DataTexture(
+    new Uint8Array(data.buffer),
+    size,
+    size,
+    format
+  )
+  map.generateMipmaps = true
+  map.minFilter = THREE.LinearMipmapLinearFilter
+  map.magFilter = THREE.LinearFilter
+  map.needsUpdate = true
+  return map
+}
+
+export function deerCoat(geometry: THREE.BufferGeometry) {
+  const along = projection(-70, 54, 86, 100)
+  const up = projection(-3, 121, 152, 205)
   // Mid-gray preserves the coat color and leaves room for the eye highlight.
   const colors = geometry.getAttribute('color')
   const pos = geometry.getAttribute('position')
@@ -60,7 +76,7 @@ export function hoofedCoat(geometry: THREE.BufferGeometry, boar: boolean) {
   for (let i = 0; i < pos.count; i++) {
     colors.setXYZ(i, colors.getX(i) * 2, colors.getY(i) * 2, colors.getZ(i) * 2)
     let z = pos.getZ(i) * 100
-    if (!boar && z < -28) {
+    if (z < -28) {
       const joint = joints.getX(i)
       const x = pos.getX(i) * 100
       // Wrap around the rump and project the tail from behind.
@@ -71,8 +87,7 @@ export function hoofedCoat(geometry: THREE.BufferGeometry, boar: boolean) {
     uv[2 * i + 1] = up.project(pos.getY(i) * 100) / size
   }
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  const cached = coats.get(boar)
-  if (cached) return cached
+  if (cachedDeerCoat) return cachedDeerCoat
   const pixels = new Uint8ClampedArray(size * size * 4)
   const rng = createRng(4253)
   const noise = new Float32Array(size * size)
@@ -82,22 +97,20 @@ export function hoofedCoat(geometry: THREE.BufferGeometry, boar: boolean) {
   )
   for (let row = 0; row < size; row++) {
     const y = up.unproject(row + 0.5)
-    const h = (y - (boar ? 56 : 138.7)) / (boar ? 1.55 : 1.98)
+    const h = (y - 138.7) / 1.98
     for (let col = 0; col < size; col++) {
       const z = depths[col]
       const i = row * size + col
-      const vertical =
-        y < (boar ? 34 : 65) || (z > 30 && z < 57) || (!boar && z < -40)
+      const vertical = y < 65 || (z > 30 && z < 57) || z < -40
       const step = vertical ? size : 1
       const cross = vertical ? 1 : size
       let hair = 0
       for (let k = 0; k < 6; k++)
         hair += noise[(i + k * step + Math.floor(k / 2) * cross) % noise.length]
-      const grain = (hair + noise[i]) * (boar ? 0.074 : 0.044)
-      const x = (z - (boar ? 64 : 71.5)) / (boar ? 1.78 : 2.16)
+      const grain = (hair + noise[i]) * 0.044
+      const x = (z - 71.5) / 2.16
       let tone = 0.95 + grain
-      if (boar) tone -= 0.22 * smoothstep(y + 18 * grain, 71, 90)
-      if (Math.abs(x) < 4 && Math.abs(h) < 4) tone = eye(x, h, grain, boar)
+      if (Math.abs(x) < 4 && Math.abs(h) < 4) tone = eye(x, h, grain, false)
       const light = tone * tone * 127.5
       pixels[i * 4] = light
       pixels[i * 4 + 1] = light
@@ -105,11 +118,6 @@ export function hoofedCoat(geometry: THREE.BufferGeometry, boar: boolean) {
       pixels[i * 4 + 3] = 255
     }
   }
-  const map = new THREE.DataTexture(new Uint8Array(pixels.buffer), size, size)
-  map.generateMipmaps = true
-  map.minFilter = THREE.LinearMipmapLinearFilter
-  map.magFilter = THREE.LinearFilter
-  map.needsUpdate = true
-  coats.set(boar, map)
-  return map
+  cachedDeerCoat = coatTexture(pixels)
+  return cachedDeerCoat
 }

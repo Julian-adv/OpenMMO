@@ -1,4 +1,4 @@
-import { MathUtils, type Bone } from 'three'
+import { MathUtils, type Bone, type Object3D } from 'three'
 import { footSwing, leg, placeFoot } from './leg'
 
 export const deerStrides: [number, number] = [1.2, 2.72]
@@ -17,42 +17,41 @@ export const boarLegs = [
   leg(12, 50, -34, 34, -28, 5, -35, 13),
 ]
 
-const walk = [0, 0.5, 0.75, 0.25]
-const gallop = [0.08, 0, 0.55, 0.47]
+export const hoofedHitDuration = 0.4
 
-export function hoofedStride(
-  bones: Bone[],
-  phase: number,
-  running: boolean,
-  kind: 'doe' | 'stag' | 'boar'
-) {
-  const boar = kind === 'boar'
-  const [body, head, tail] = bones
+export function pulse(t: number, start: number, peak: number, end: number) {
+  return (
+    MathUtils.smoothstep(t, start, peak) - MathUtils.smoothstep(t, peak, end)
+  )
+}
+
+export function flinchNeck(neck: Object3D, t: number) {
+  const jolt = pulse(t, 0, 0.075, 0.22)
+  const recover = pulse(t, 0.09, 0.2, hoofedHitDuration)
+  neck.rotation.x = -0.31 * jolt + 0.19 * recover
+  neck.rotation.z = 0.23 * jolt - 0.055 * recover
+}
+
+const walk = [0, 0.5, 0.75, 0.25]
+
+export function deerWalk(bones: Bone[], phase: number, stag: boolean) {
+  const [, head, tail] = bones
   const t = 2 * Math.PI * phase
-  const length = (boar ? boarStrides : deerStrides)[running ? 1 : 0]
-  const legs = boar ? boarLegs : deerLegs
-  const pitch = running ? 0.06 * Math.cos(t) : 0
-  body.rotation.x = pitch
-  body.position.z = (-legs[0].y * Math.sin(pitch)) / 100
-  body.position.y = running
-    ? 0.025 * Math.cos(2 * t + 1.6) - 0.02
-    : 0.01 * Math.sin(2 * t)
-  head.rotation.x = 0.05 * Math.sin(2 * t) - pitch
-  if (kind === 'stag') {
+  bones[0].position.y = 0.01 * Math.sin(2 * t)
+  head.rotation.x = 0.05 * Math.sin(2 * t)
+  if (stag) {
     head.children[0].rotation.x =
       0.014 * Math.sin(2 * t - 0.3) - head.rotation.x
   }
-  tail.rotation.x = running ? 0.85 : 0
   tail.rotation.y = 0.24 * Math.sin(t)
-  for (const [i, limb] of legs.entries()) {
-    const offset = (running ? gallop : walk)[i]
+  for (const [i, limb] of deerLegs.entries()) {
     const { reach, lift } = footSwing(
-      (phase + offset) % 1,
-      running ? 0.29 : 0.56,
-      100 * length
+      (phase + walk[i]) % 1,
+      0.56,
+      100 * deerStrides[0]
     )
     const front = limb.z > 0
-    const rise = lift * (running ? 18 : 10) * (front ? 0.76 : 1)
+    const rise = lift * (front ? 7.6 : 10)
     placeFoot(
       bones,
       limb,
@@ -94,50 +93,4 @@ export function stagStrike(bones: Bone[], phase: number) {
       { support: front ? 0.93 * (1 - lift) : 0 }
     )
   }
-}
-
-export function boarStrike(bones: Bone[], phase: number) {
-  const [body, head] = bones
-  const windup = Math.sin(phase * 2 * Math.PI)
-  const thrust = Math.sin(phase * Math.PI) ** 8
-  body.position.z = 0.22 * thrust - 0.07 * windup
-  body.position.y = -0.04 * windup ** 2
-  head.rotation.x = 0.36 * windup - 0.42 * thrust
-  for (const limb of boarLegs) {
-    const step = limb.z > 0 ? thrust : 0
-    placeFoot(
-      bones,
-      limb,
-      limb.footY + 8 * step,
-      limb.footZ + 25 * step,
-      0.2 * step
-    )
-  }
-}
-
-export function boarFall(bones: Bone[], phase: number) {
-  const [body, head, tail] = bones
-  const fall = MathUtils.smoothstep(phase, 0.12, 0.9)
-  const settle = MathUtils.smoothstep(fall, 0.84, 1)
-  const roll = (Math.PI * fall) / 2
-  body.rotation.z = roll
-  body.position.x = 0.44 * Math.sin(roll)
-  const drop = MathUtils.smoothstep(phase, 0.03, 0.8)
-  head.rotation.set(0.18 * drop, -0.19 * drop, 0)
-  tail.rotation.x = -0.24 * drop
-  for (const limb of boarLegs) {
-    const fold = limb.x < 0 ? 0.15 : 0.4
-    const spread = limb.z > 0 ? 1 : -1
-    placeFoot(
-      bones,
-      limb,
-      limb.footY + limb.y * fold * settle,
-      limb.footZ + 12 * spread * settle,
-      0.45 * settle
-    )
-  }
-  body.position.y =
-    0.18 * Math.sin(roll) +
-    0.08 * settle -
-    0.015 * Math.sin(Math.PI * settle ** 1.8)
 }

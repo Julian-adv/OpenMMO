@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../wasm/onlinerpg_shared', () => ({
   deer_turn: vi.fn(),
+  passability_is_movement_blocked: vi.fn(() => false),
   monster_body_engage_point: vi.fn(),
   passability_remove_monster_body: vi.fn(),
   passability_set_monster_body: vi.fn(() => false),
@@ -16,7 +17,8 @@ vi.mock('./sfxManager', () => ({
 }))
 
 const { monsterManager } = await import('./monsterManager')
-const { deer_turn } = await import('../wasm/onlinerpg_shared')
+const { deer_turn, passability_is_movement_blocked } =
+  await import('../wasm/onlinerpg_shared')
 
 function spawn(id: string, type: string, state: 'idle' | 'dead' = 'idle') {
   monsterManager.spawnWithId({
@@ -200,41 +202,47 @@ describe('hit flinch', () => {
     monsterManager.remove(id)
   })
 
-  it('lands an arrow after flight without stopping a fleeing doe', async () => {
-    const items = await import('../data/itemDefs')
-    const { remotePlayerManager } = await import('./remotePlayerManager')
-    const { PLAYER_RANGED_IMPACT_DELAY_MS } =
-      await import('../data/combatTiming')
-    const ranged = vi.spyOn(items, 'isRangedWeapon').mockReturnValueOnce(true)
-    const shooter = vi
-      .spyOn(remotePlayerManager.players, 'get')
-      .mockReturnValueOnce({
-        position: { x: 0, y: 0, z: -6 },
-      } as NonNullable<ReturnType<typeof remotePlayerManager.players.get>>)
-    vi.stubGlobal('window', { setTimeout: vi.fn() })
-    const id = 'doe_arrow'
-    try {
-      const doe = spawn(id, 'doe')
-      monsterManager.handleMonsterAttacked(id, 77, true, 2)
-      monsterManager.update(PLAYER_RANGED_IMPACT_DELAY_MS)
-      monsterManager.updateMonsterFromNetwork(id, doe.position, 0, 'run', {
-        x: 0,
-        y: 0,
-        z: 10,
-      })
-      monsterManager.update(199)
-      expect(monsterManager.monsters.get(id)!.hitCounter).toBe(0)
-      monsterManager.update(1)
-      const hit = monsterManager.monsters.get(id)!
-      expect(hit).toMatchObject({ state: 'run', hitCounter: 1 })
-      expect(hit.position.z).toBeCloseTo(5.2 * 0.2)
-    } finally {
-      monsterManager.remove(id)
-      shooter.mockRestore()
-      ranged.mockRestore()
-      vi.unstubAllGlobals()
+  it.each([
+    ['doe', 5.2],
+    ['boar', 4],
+  ] as const)(
+    'lands an arrow after flight without stopping a running %s',
+    async (kind, speed) => {
+      const items = await import('../data/itemDefs')
+      const { remotePlayerManager } = await import('./remotePlayerManager')
+      const { PLAYER_RANGED_IMPACT_DELAY_MS } =
+        await import('../data/combatTiming')
+      const ranged = vi.spyOn(items, 'isRangedWeapon').mockReturnValueOnce(true)
+      const shooter = vi
+        .spyOn(remotePlayerManager.players, 'get')
+        .mockReturnValueOnce({
+          position: { x: 0, y: 0, z: -6 },
+        } as NonNullable<ReturnType<typeof remotePlayerManager.players.get>>)
+      vi.stubGlobal('window', { setTimeout: vi.fn() })
+      const id = `${kind}_arrow`
+      try {
+        const animal = spawn(id, kind)
+        monsterManager.handleMonsterAttacked(id, 77, true, 2)
+        monsterManager.update(PLAYER_RANGED_IMPACT_DELAY_MS)
+        monsterManager.updateMonsterFromNetwork(id, animal.position, 0, 'run', {
+          x: 0,
+          y: 0,
+          z: 10,
+        })
+        monsterManager.update(199)
+        expect(monsterManager.monsters.get(id)!.hitCounter).toBe(0)
+        monsterManager.update(1)
+        const hit = monsterManager.monsters.get(id)!
+        expect(hit).toMatchObject({ state: 'run', hitCounter: 1 })
+        expect(hit.position.z).toBeCloseTo(speed * 0.2)
+      } finally {
+        monsterManager.remove(id)
+        shooter.mockRestore()
+        ranged.mockRestore()
+        vi.unstubAllGlobals()
+      }
     }
-  })
+  )
 
   it('flinches an ordinary monster but not a raid boss', () => {
     spawn('kobold_1', 'kobold')
@@ -318,15 +326,20 @@ describe('party melee sounds', () => {
 })
 
 describe('chase arrival visuals', () => {
-  async function withCurrentPlayer(x: number, z: number, fn: () => void) {
+  async function withCurrentPlayer(
+    x: number,
+    z: number,
+    fn: (position: { x: number; z: number }) => void
+  ) {
     const { gameStore } = await import('../stores/gameStore')
     const THREE = await import('three')
+    const position = new THREE.Vector3(x, 0, z)
     gameStore.update((s) => ({
       ...s,
       currentPlayer: {
         id: 42,
         name: 'Hero',
-        position: new THREE.Vector3(x, 0, z),
+        position,
         rotation: 0,
         level: 1,
         health: 100,
@@ -336,11 +349,109 @@ describe('chase arrival visuals', () => {
       },
     }))
     try {
-      fn()
+      fn(position)
     } finally {
       gameStore.update((s) => ({ ...s, currentPlayer: null }))
     }
   }
+
+  it.each([
+    { runnerX: 3.8, waypoint: { x: 0.65, y: 0, z: 0.25 } },
+    { runnerX: 3, waypoint: { x: 1, y: 0, z: 0 } },
+  ])(
+    'keeps charging past $waypoint without doubling back on a late sync',
+    async ({ runnerX, waypoint }) => {
+      await withCurrentPlayer(runnerX, 0, (player) => {
+        const { id, position } = spawn('boar_pursuit', 'boar')
+        try {
+          monsterManager.updateMonsterFromNetwork(
+            id,
+            position,
+            Math.PI / 2,
+            'run',
+            waypoint,
+            { player_id: 42, stop_range: 0.91 }
+          )
+          let last = 0
+          for (let frame = 1; frame <= 60; frame++) {
+            player.x += 5 / 60
+            monsterManager.update(1000 / 60)
+            const boar = monsterManager.monsters.get(id)!
+            expect(boar.rotation).toBeCloseTo(Math.PI / 2)
+            expect(boar.position.z).toBeCloseTo(0)
+            if (frame <= 30)
+              expect(boar.position.x).toBeCloseTo((frame * 4) / 60)
+            expect(boar.position.x).toBeGreaterThanOrEqual(last)
+            last = boar.position.x
+          }
+        } finally {
+          monsterManager.remove(id)
+        }
+      })
+    }
+  )
+
+  it('absorbs alternating slot offsets along the charge without sliding sideways', async () => {
+    await withCurrentPlayer(4.8, 6.4, () => {
+      const { id } = spawn('boar_slots', 'boar')
+      try {
+        for (const side of [0.45, -0.45]) {
+          const along = side > 0 ? 0.2 : -0.2
+          const p = monsterManager.monsters.get(id)!.position
+          monsterManager.updateMonsterFromNetwork(
+            id,
+            {
+              x: p.x + along * 0.6 + side * 0.8,
+              y: 0,
+              z: p.z + along * 0.8 - side * 0.6,
+            },
+            0,
+            'run',
+            { x: p.x + 2.4, y: 0, z: p.z + 3.2 },
+            { player_id: 42, stop_range: 0.91 }
+          )
+          for (let i = 0; i < 30; i++) {
+            monsterManager.update(1000 / 60)
+            const boar = monsterManager.monsters.get(id)!
+            const travel = ((2 + along) * (i + 1)) / 30
+            expect(boar.position.x).toBeCloseTo(p.x + travel * 0.6, 5)
+            expect(boar.position.x * 0.8 - boar.position.z * 0.6).toBeCloseTo(
+              0,
+              5
+            )
+            expect(boar.rotation).toBeCloseTo(Math.atan2(0.6, 0.8), 5)
+          }
+        }
+      } finally {
+        monsterManager.remove(id)
+      }
+    })
+  })
+
+  it('keeps the server route and correction when a wall blocks the boar', async () => {
+    await withCurrentPlayer(4, 0, () => {
+      const { id } = spawn('boar_wall', 'boar')
+      vi.mocked(passability_is_movement_blocked).mockReturnValue(true)
+      try {
+        monsterManager.updateMonsterFromNetwork(
+          id,
+          { x: 0, y: 0, z: 0.25 },
+          0,
+          'run',
+          { x: 0, y: 0, z: 1.5 },
+          { player_id: 42, stop_range: 0.91 }
+        )
+        monsterManager.update(125)
+        expect(monsterManager.monsters.get(id)!.position).toMatchObject({
+          x: 0,
+          z: 0.75,
+        })
+      } finally {
+        vi.mocked(passability_is_movement_blocked).mockReturnValue(false)
+        monsterManager.remove(id)
+      }
+    })
+  })
 
   it('stands still facing the live player instead of running in place when reaching stopRange', async () => {
     await withCurrentPlayer(0, 0, () => {

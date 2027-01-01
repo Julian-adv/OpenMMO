@@ -6,7 +6,7 @@ import { gameStore, isFocalPlayer, type GameState } from '../stores/gameStore'
 import { inventoryStore } from '../stores/inventoryStore'
 import { partyRoster } from '../stores/partyStore'
 import { remotePlayerManager } from './remotePlayerManager'
-import { isDeer, type MonsterData } from '../types/Monster'
+import { isDeer, isHoofed, type MonsterData } from '../types/Monster'
 import type { ServerMonster } from '../network/networkTypes'
 import { getMonsterDef } from '../data/monsterDefs'
 import { getItemDef, isRangedWeapon } from '../data/itemDefs'
@@ -18,7 +18,7 @@ import {
 import { dungeonManager } from './dungeonManager'
 import { SLEEP_SINK_MS } from '../effects/dormant-sleep'
 import { housingManager } from './housingManager'
-import { computeChaseAim } from './chase-aim'
+import { chargeDistanceCorrection, computeChaseAim } from './chase-aim'
 import type { Position } from '../utils/movementUtils'
 import type { TerrainHeightManager } from './terrainHeightManager'
 import {
@@ -55,6 +55,7 @@ type MonsterState = MonsterData['state']
 const MONSTER_POSITION_EPSILON = 0.001
 // Server corrections under this size are absorbed by speed, not snapped.
 const SYNC_BLEND_MAX_METERS = 2.5
+const CHARGE_SYNC_MS = 500
 const SYNC_CATCHUP_FRACTION = 0.5 // of move speed, while moving
 const SYNC_IDLE_ABSORB_MPS = 2.0
 const COMBAT_IDLE_HOLD_MS = 2500
@@ -366,9 +367,9 @@ class MonsterManager {
   }
 
   private landHit(monster: MonsterData) {
-    // The server can resume a deer's flight before the arrow arrives.
+    // Keep the stride playing when an arrow catches a moving animal.
     if (
-      isDeer(monster.type) &&
+      isHoofed(monster.type) &&
       this.isMovementState(monster.state) &&
       !monster.standingStill
     ) {
@@ -994,9 +995,10 @@ class MonsterManager {
         const liveTarget = monster.chaseAim
           ? this.liveChaseTarget(monster, get(gameStore))
           : undefined
-        const aim =
-          (liveTarget && this.liveChaseAim(monster, liveTarget)) ??
-          snappedTargetPosition
+        const liveAim = this.liveChaseAim(monster, liveTarget)
+        if (liveAim && monster.type === 'boar' && state === 'run')
+          this.syncCharge(monster, liveAim)
+        const aim = liveAim ?? snappedTargetPosition
         const aimFacing = bearingTo(snappedPosition, aim)
         if (aimFacing === undefined) {
           monster.standingStill = true
@@ -1012,10 +1014,28 @@ class MonsterManager {
     }
   }
 
+  private syncCharge(monster: MonsterData, aim: Position) {
+    const { chaseAim, syncCorrection } = monster
+    if (!chaseAim) return
+    chaseAim.aimAtSync = aim
+    if (!syncCorrection) return
+
+    const meters = chargeDistanceCorrection(
+      syncCorrection,
+      monster.position,
+      aim,
+      chaseAim.stopRange
+    )
+    if (meters === undefined) return
+    monster.syncCorrection = undefined
+    if (Math.abs(meters) > MONSTER_POSITION_EPSILON)
+      chaseAim.pace = { meters, rate: Math.abs(meters) / CHARGE_SYNC_MS }
+  }
+
   private liveChaseTarget(
     monster: MonsterData,
     gameState: GameState
-  ): { x: number; y: number; z: number } | undefined {
+  ): Position | undefined {
     const chase = monster.chaseAim
     if (!chase) return undefined
     return gameState.currentPlayer?.id === chase.playerId
@@ -1025,8 +1045,8 @@ class MonsterManager {
 
   private liveChaseAim(
     monster: MonsterData,
-    live: { x: number; y: number; z: number } | undefined
-  ): { x: number; y: number; z: number } | undefined {
+    live: Position | undefined
+  ): Position | undefined {
     const chase = monster.chaseAim
     const legTarget = monster.targetPosition
     if (!chase || !legTarget || !live) return undefined
@@ -1034,7 +1054,8 @@ class MonsterManager {
       monster.position,
       legTarget,
       live,
-      chase.stopRange
+      chase.stopRange,
+      chase.aimAtSync
     )
     if (!aim || aim === monster.position) return aim
     return housingManager.isMovementBlocked(
@@ -1087,6 +1108,20 @@ class MonsterManager {
   ): boolean {
     let { x, z } = monster.position
     let moveStep = (speed * deltaTime) / 1000
+    // Spread charge corrections along the current heading over one sync.
+    const chase = monster.chaseAim
+    if (face && chase?.pace) {
+      const pace = chase.pace
+      const limit = Math.min(
+        moveStep * SYNC_CATCHUP_FRACTION,
+        pace.rate * deltaTime
+      )
+      const correction = THREE.MathUtils.clamp(pace.meters, -limit, limit)
+      moveStep += correction
+      pace.meters -= correction
+      if (Math.abs(pace.meters) < MONSTER_POSITION_EPSILON)
+        chase.pace = undefined
+    }
     if (face && monster.deerArc) {
       const [radius, exit] = monster.deerArc
       const yaw = monster.rotation

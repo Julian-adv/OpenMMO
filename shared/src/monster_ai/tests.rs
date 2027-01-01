@@ -1412,6 +1412,80 @@ fn chase_until_attack(players: &[NearbyPlayer], monsters: &[NearbyMonster]) -> M
     brain
 }
 
+fn charging_boar(x: f32, z: f32) -> MonsterBrain {
+    let mut brain = MonsterBrain::new(
+        "boar_1".into(),
+        "boar",
+        DEFAULT_BEHAVIOR.into(),
+        Position { x, y: 0.0, z },
+        10,
+        10,
+        0.85,
+        4.0,
+        1.6,
+        9.0,
+        1900.0,
+    );
+    brain.radius = 0.46;
+    brain
+}
+
+#[test]
+fn boar_tracks_a_straight_runner_across_repaths_then_stops_to_strike() {
+    let mut brain = charging_boar(10.1, 10.1);
+    let tree = chase_attack_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+    let mut error = 0.0f32;
+    for tick in 0..35 {
+        let mut players = attacker_at(13.3 + 0.9 * tick.min(20) as f32, 10.1);
+        players[0].vx = if tick < 20 { 4.5 } else { 0.0 };
+        let commands =
+            brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        error = error.max((brain.position.z - 10.1).abs());
+        for cmd in commands {
+            if let AiCommand::Move {
+                target_position,
+                chasing: Some(_),
+                ..
+            } = cmd
+            {
+                error = error.max((target_position.z - 10.1).abs());
+            }
+        }
+        if brain.state() == AiState::Attack {
+            assert!(tick >= 20);
+            assert!((0.77..=1.6).contains(&(players[0].position.x - brain.position.x)));
+            break;
+        }
+    }
+    assert!(error < 0.001, "maximum lateral error: {error}m");
+    assert_eq!(brain.state(), AiState::Attack);
+}
+
+#[test]
+fn boar_keeps_clear_of_other_bodies_while_charging() {
+    let tree = chase_attack_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+    let players = attacker_at(10.0, 10.5);
+    let standers = [stander_at("blocker", 11.5, 10.5)];
+    let mut brain = charging_boar(14.0, 10.5);
+    brain.tick_with_behavior_tree(100.0, &players, &standers, &tree, &DirectPath, &mut rng);
+    let slot = brain
+        .chase_goal_cell
+        .expect("crowded approach needs a slot");
+    assert_ne!(slot, (11, 10));
+
+    let mut crowded = charging_boar(10.2, 10.5);
+    crowded.state = AiState::Chase;
+    crowded.target_player_id = Some(1.into());
+    let commands =
+        crowded.tick_with_behavior_tree(100.0, &players, &[], &tree, &DirectPath, &mut rng);
+    assert!(commands
+        .iter()
+        .any(|cmd| matches!(cmd, AiCommand::Move { chasing: None, .. })));
+    assert!(crowded.chase_goal_cell.is_some());
+}
+
 #[test]
 fn chase_goal_avoids_a_cell_occupied_by_a_stander() {
     let stander = vec![stander_at("m2", 11.5, 10.5)];

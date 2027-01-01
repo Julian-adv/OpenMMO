@@ -293,6 +293,8 @@ export function deer(m: Sculpt, stag: boolean) {
   }
 }
 
+export const boarSides = 32
+
 export function boar(m: Sculpt) {
   const hide = 0x716355
   const mane = 0x51463d
@@ -325,9 +327,10 @@ export function boar(m: Sculpt) {
     head,
     0,
     false,
-    32,
+    boarSides,
     [35, 58]
   )
+  m.coatEnd = m.vertexCount
   m.loft(
     [
       [34, -63, 0, 0, ink],
