@@ -36,6 +36,7 @@ pub(super) struct BlockedChase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonsterBrain {
     pub monster_id: String,
+    pub group_order: Option<super::GroupOrder>,
     pub behavior: String,
     pub position: Position,
     pub rotation: f32,
@@ -176,6 +177,7 @@ impl MonsterBrain {
         let deer = matches!(monster_type, "doe" | "stag");
         Self {
             monster_id,
+            group_order: None,
             stag: (monster_type == "stag" && behavior == super::PREY_BEHAVIOR).then(Box::default),
             grazing: (deer && behavior == super::PREY_BEHAVIOR)
                 .then(super::grazing::Grazing::default),
@@ -854,9 +856,16 @@ impl MonsterBrain {
             return commands;
         }
 
+        if self.follow_group(delta_ms, nearby_players, &mut commands, path_provider) {
+            return commands;
+        }
+
         let was_noticing = self.noticing.is_some();
         let patrolling = matches!(self.state, AiState::Walk | AiState::Run);
-        if patrolling && self.grazing.is_none() {
+        if patrolling
+            && self.grazing.is_none()
+            && !matches!(self.group_order, Some(super::GroupOrder::Hunt { .. }))
+        {
             self.tick_patrol(delta_ms, &mut commands, path_provider, rng);
         } else {
             // Finish the step clients predicted before a deer changes gait or flees.

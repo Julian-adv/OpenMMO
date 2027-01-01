@@ -21,6 +21,7 @@ pub(super) enum StagDefense {
         grace_ms: f32,
     },
     Counter(f32),
+    Protect(f32),
 }
 
 impl StagDefense {
@@ -28,7 +29,7 @@ impl StagDefense {
         let left = match self {
             Self::Calm => return,
             Self::Pursued { grace_ms, .. } => grace_ms,
-            Self::Counter(left) => left,
+            Self::Counter(left) | Self::Protect(left) => left,
         };
         *left -= delta_ms;
         if *left <= 0.0 {
@@ -40,8 +41,16 @@ impl StagDefense {
         *self = Self::Counter(COUNTER_MS);
     }
 
+    pub(super) fn protect(&mut self) {
+        *self = Self::Protect(7000.0);
+    }
+
+    pub(super) fn protecting(&self) -> bool {
+        matches!(self, Self::Protect(_))
+    }
+
     pub(super) fn countering(&self) -> bool {
-        matches!(self, Self::Counter(_))
+        matches!(self, Self::Counter(_) | Self::Protect(_))
     }
 
     pub(super) fn turning(&self) -> bool {

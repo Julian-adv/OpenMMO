@@ -7,17 +7,23 @@ const DESPAWN_SCAN_CHUNK: usize = 4_000;
 
 #[derive(Default)]
 pub(crate) struct MonsterRegistry {
+    next_monster_number: u64,
     monsters: std::collections::HashMap<String, crate::types::Monster>,
     /// Canonical X positions keep queries correct across the world seam.
     cells: super::SpatialIndex<String>,
     /// Damage per player, in first-hit order, for the kill XP split. Kept off
     /// `Monster` so its frequent clones don't copy it.
     damage: std::collections::HashMap<String, Vec<(PlayerId, u32)>>,
-    pub(super) wildlife_cells: std::collections::HashSet<(i32, i32)>,
+    pub(super) wildlife_cells: std::collections::HashMap<(i32, i32), Vec<String>>,
     died_at: std::collections::HashMap<String, u64>,
 }
 
 impl MonsterRegistry {
+    pub(super) fn next_id(&mut self) -> String {
+        self.next_monster_number += 1;
+        format!("m{}", self.next_monster_number)
+    }
+
     /// Nearby candidates; callers check exact distance.
     pub(crate) fn near<'a>(
         &'a self,
@@ -45,7 +51,10 @@ impl MonsterRegistry {
         // Remove the old index entry before replacing the monster.
         let replaced = self.remove(&id);
         if let MonsterLifecycle::Wildlife { cell } = monster.lifecycle {
-            self.wildlife_cells.insert(cell);
+            self.wildlife_cells
+                .entry(cell)
+                .or_default()
+                .push(id.clone());
         }
         let position = monster.position;
         self.monsters.insert(id.clone(), monster);
@@ -59,11 +68,29 @@ impl MonsterRegistry {
         self.died_at.remove(id);
         if let Some(monster) = &removed {
             if let MonsterLifecycle::Wildlife { cell } = monster.lifecycle {
-                self.wildlife_cells.remove(&cell);
+                if let Some(members) = self.wildlife_cells.get_mut(&cell) {
+                    members.retain(|other| other != id);
+                    if members.is_empty() {
+                        self.wildlife_cells.remove(&cell);
+                    }
+                }
             }
             self.cells.remove(id, &monster.position);
         }
         removed
+    }
+
+    pub(super) fn wildlife_group(
+        &self,
+        lifecycle: MonsterLifecycle,
+    ) -> Option<((i32, i32), &[String])> {
+        let MonsterLifecycle::Wildlife { cell } = lifecycle else {
+            return None;
+        };
+        self.wildlife_cells
+            .get(&cell)
+            .filter(|members| members.len() > 1)
+            .map(|members| (cell, members.as_slice()))
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&crate::types::Monster> {
@@ -91,11 +118,16 @@ impl MonsterRegistry {
     }
 
     pub(super) fn at_spawn_cap(&self, position: &Position, floor: i8) -> bool {
+        !self.can_spawn(position, floor, 1)
+    }
+
+    pub(super) fn can_spawn(&self, position: &Position, floor: i8, count: usize) -> bool {
         let cap = crate::world_config::world_config().max_nearby_monsters as usize;
-        self.alive_within(position, floor, super::EVENT_DELIVERY_RADIUS)
-            .take(cap)
-            .count()
-            == cap
+        count <= cap
+            && self
+                .alive_within(position, floor, super::EVENT_DELIVERY_RADIUS)
+                .nth(cap - count)
+                .is_none()
     }
 
     #[cfg(test)]
@@ -232,42 +264,10 @@ impl super::GameState {
         siege: Option<onlinerpg_shared::Siege>,
         scale: Option<f32>,
     ) -> Option<crate::types::Monster> {
-        let def = self.monster_defs.get(&monster_type);
-        let base_health = def.map(|d| d.max_health()).unwrap_or(10);
-        // Depth scaling preserves any higher authored health, including bosses.
-        let health = match level_override {
-            Some(level) => {
-                base_health.max(crate::game::combat::monster_max_health_for_level(level))
-            }
-            None => base_health,
-        };
-        let id = {
-            let mut ids = self.id_state.write().await;
-            ids.next_monster_number += 1;
-            format!("m{}", ids.next_monster_number)
-        };
-        let monster = crate::types::Monster {
-            id,
-            monster_type: monster_type.clone(),
-            position,
-            rotation,
-            state: MonsterState::Idle,
-            health,
-            max_health: health,
-            floor_level,
-            level_override,
-            aggressive,
-            dormant: def.is_some_and(|d| d.ambush_range > 0.0),
-            scale,
-            lifecycle,
-            last_attack_at: 0,
-            siege,
-        };
-
         let mut monsters = self.monsters.write().await;
         let capped = match lifecycle {
             MonsterLifecycle::Wildlife { cell } => {
-                if monsters.wildlife_cells.contains(&cell) {
+                if monsters.wildlife_cells.contains_key(&cell) {
                     return None;
                 }
                 true
@@ -278,25 +278,88 @@ impl super::GameState {
         if capped && monsters.at_spawn_cap(&position, floor_level) {
             return None;
         }
-        let id = monster.id.clone();
-        monsters.insert(id.clone(), monster.clone());
+        let mut monster = self.new_monster(
+            monsters.next_id(),
+            monster_type,
+            position,
+            rotation,
+            lifecycle,
+            level_override,
+        );
+        monster.floor_level = floor_level;
+        monster.aggressive = aggressive;
+        monster.siege = siege;
+        monster.scale = scale;
+        monsters.insert(monster.id.clone(), monster.clone());
         let total = monsters.len();
         drop(monsters);
-        if let Some(body) = def.and_then(|d| d.body).filter(|_| floor_level == 0) {
+        self.publish_spawn(monster.clone(), total);
+        Some(monster)
+    }
+
+    pub(super) fn new_monster(
+        &self,
+        id: String,
+        monster_type: String,
+        position: Position,
+        rotation: f32,
+        lifecycle: MonsterLifecycle,
+        level_override: Option<u8>,
+    ) -> crate::types::Monster {
+        let def = self.monster_defs.get(&monster_type);
+        let base_health = def.map(|d| d.max_health()).unwrap_or(10);
+        // Depth scaling preserves any higher authored health, including bosses.
+        let health = match level_override {
+            Some(level) => {
+                base_health.max(crate::game::combat::monster_max_health_for_level(level))
+            }
+            None => base_health,
+        };
+        crate::types::Monster {
+            id,
+            monster_type,
+            position,
+            rotation,
+            state: MonsterState::Idle,
+            health,
+            max_health: health,
+            floor_level: 0,
+            level_override,
+            aggressive: false,
+            dormant: def.is_some_and(|d| d.ambush_range > 0.0),
+            scale: None,
+            lifecycle,
+            last_attack_at: 0,
+            siege: None,
+        }
+    }
+
+    pub(super) fn publish_spawn(&self, monster: crate::types::Monster, total: usize) {
+        let crate::types::Monster {
+            position,
+            rotation,
+            floor_level,
+            ..
+        } = monster;
+        if let Some(body) = self
+            .monster_defs
+            .get(&monster.monster_type)
+            .and_then(|d| d.body)
+            .filter(|_| floor_level == 0)
+        {
             if let Some(entry) = body.passability(position.x, position.y, position.z, rotation) {
-                self.passability_write()
-                    .insert(onlinerpg_shared::monster_body::cache_key(&id), entry);
+                self.passability_write().insert(
+                    onlinerpg_shared::monster_body::cache_key(&monster.id),
+                    entry,
+                );
             }
         }
         info!(
             "Spawned {} {} at ({:.1},{:.1}) (total: {})",
-            monster_type, id, position.x, position.z, total
+            monster.monster_type, monster.id, position.x, position.z, total
         );
 
-        self.publish_subject_change(ServerMessage::MonsterSpawned {
-            monster: monster.clone(),
-        });
-        Some(monster)
+        self.publish_subject_change(ServerMessage::MonsterSpawned { monster });
     }
 
     /// Apply the terrain delta while preserving any spawn height offset.
@@ -375,19 +438,39 @@ impl super::GameState {
             let players = self.players.read().await;
             let spatial = self.player_spatial_cells.read().await;
             let mut monsters = self.monsters.write().await;
-            let expired = candidates
-                .iter()
-                .filter(|id| {
-                    monsters.get(id).is_some_and(|monster| {
-                        monster.lifecycle.despawns_when_unattended()
-                            && !spatial
-                                .keys_near(&monster.position, super::EVENT_DELIVERY_RADIUS)
-                                .filter_map(|id| players.get(id))
-                                .any(|player| Self::watches(player, monster))
-                    })
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+            let watched = |monster: &crate::types::Monster| {
+                spatial
+                    .keys_near(&monster.position, super::EVENT_DELIVERY_RADIUS)
+                    .filter_map(|id| players.get(id))
+                    .any(|player| Self::watches(player, monster))
+            };
+            let mut expired = Vec::new();
+            let mut checked_groups = std::collections::HashSet::new();
+            for id in candidates {
+                let Some(monster) = monsters.get(id) else {
+                    continue;
+                };
+                if !monster.lifecycle.despawns_when_unattended() || watched(monster) {
+                    continue;
+                }
+                if let Some((cell, group)) = monsters
+                    .wildlife_group(monster.lifecycle)
+                    .filter(|_| !monster.is_dead())
+                {
+                    if !checked_groups.insert(cell) {
+                        continue;
+                    }
+                    let living = group
+                        .iter()
+                        .filter_map(|id| monsters.get(id))
+                        .filter(|m| !m.is_dead());
+                    if !living.clone().any(watched) {
+                        expired.extend(living.map(|m| m.id.clone()));
+                    }
+                } else {
+                    expired.push(id.clone());
+                }
+            }
             expired
                 .into_iter()
                 .filter_map(|id| {

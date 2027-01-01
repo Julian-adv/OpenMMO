@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
 mod ground_routes;
+mod groups;
 mod path_budget;
 use ground_routes::GroundRoutes;
 use path_budget::{CountingPath, FailedPaths};
@@ -260,9 +261,8 @@ struct Active {
     floor_level: i8,
     position: Position,
     players: Vec<NearbyPlayer>,
-    /// Tick even with no one to target: an invisible player is near, so a
-    /// chase they broke ends on their screen instead of freezing mid-run, or
-    /// it is a raider marching on its banner.
+    order: Option<monster_ai::GroupOrder>,
+    /// Nearby invisible player, watched group, or marching raider.
     tick_alone: bool,
 }
 
@@ -513,6 +513,7 @@ impl super::GameState {
                     .is_some_and(|m| m.state != MonsterState::Dead)
             });
             let mut active = Vec::new();
+            let mut groups = HashMap::<_, groups::GroupSlots>::new();
             let mut standing: HashMap<super::SpatialCell, Vec<NearbyMonster>> = HashMap::new();
             for m in monsters.values() {
                 if m.state == MonsterState::Dead || m.health == 0 {
@@ -527,7 +528,8 @@ impl super::GameState {
                 }
                 let tick_alone = players.is_empty()
                     && (m.siege.is_some() || ghost_near(&m.position, m.floor_level));
-                if players.is_empty() && !tick_alone {
+                let group = monsters.wildlife_group(m.lifecycle);
+                if players.is_empty() && !tick_alone && group.is_none() {
                     continue;
                 }
                 if m.state.is_stationary() {
@@ -552,13 +554,23 @@ impl super::GameState {
                 {
                     continue;
                 }
+                if let Some((cell, ids)) = group {
+                    if let Some(rank) = ids.iter().position(|id| id == &m.id) {
+                        groups.entry(cell).or_default()[rank] = Some(active.len());
+                    }
+                }
                 active.push(Active {
+                    order: None,
                     id: m.id.clone(),
                     floor_level: m.floor_level,
                     position: m.position,
                     players,
                     tick_alone,
                 });
+            }
+            drop(monsters);
+            for members in groups.values() {
+                brains.coordinate_group(members, &mut active);
             }
             (active, standing)
         };
@@ -714,6 +726,7 @@ impl super::GameState {
                     path.ground_routes = Some(ground_routes);
                 }
                 let position = entry.brain.position;
+                entry.brain.set_group_order(a.order);
                 let result = entry.brain.tick_with_behavior_tree(
                     delta_ms, &a.players, &monsters, tree, &path, &mut rng,
                 );

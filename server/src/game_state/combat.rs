@@ -1441,8 +1441,8 @@ impl super::GameState {
         // landing at the same instant sees Dead and stops.
         let mut dealt = 0;
         let mut health_update = None;
-        let mut field_raid_boss = false;
-        let mut raider = false;
+        let mut lifecycle = MonsterLifecycle::default();
+        let linked;
         let mut damage_by = Vec::new();
         let is_dead = {
             let mut monsters = self.monsters.write().await;
@@ -1454,8 +1454,7 @@ impl super::GameState {
                 }
 
                 dealt = damage.min(monster.health);
-                field_raid_boss = monster.lifecycle == MonsterLifecycle::FieldRaid;
-                raider = monster.lifecycle == MonsterLifecycle::EstateDefense;
+                lifecycle = monster.lifecycle;
                 monster.health = monster.health.saturating_sub(damage);
                 if dealt > 0 && monster.health > 0 {
                     health_update = Some(ServerMessage::MonsterHealthUpdate {
@@ -1472,6 +1471,7 @@ impl super::GameState {
 
                 died = monster.health == 0;
             }
+            linked = dealt > 0 && monsters.wildlife_group(lifecycle).is_some();
             if dealt > 0 {
                 monsters.record_damage(monster_id, *player_id, dealt);
             }
@@ -1484,13 +1484,13 @@ impl super::GameState {
             }
             died
         };
-        if raider {
+        if lifecycle == MonsterLifecycle::EstateDefense {
             self.record_estate_defense_hit(monster_id, player_id, dealt)
                 .await;
         }
         if monster_floor_level < 0 {
             self.record_boss_damage(monster_id, player_id, dealt).await;
-        } else if field_raid_boss && is_dead {
+        } else if lifecycle == MonsterLifecycle::FieldRaid && is_dead {
             // Off the kill path, like a dungeon boss's titles.
             let game_state = self.clone();
             let player_id = *player_id;
@@ -1500,7 +1500,7 @@ impl super::GameState {
                     .settle_field_raid_kill(&player_id, dealt, auth.as_ref())
                     .await;
             });
-        } else if field_raid_boss {
+        } else if lifecycle == MonsterLifecycle::FieldRaid {
             self.record_field_raid_hit(player_id, dealt).await;
         }
         if !is_dead {
@@ -1509,7 +1509,11 @@ impl super::GameState {
                     .await;
             }
             self.brain_hit(monster_id, player_id, true, damage).await;
-        } else {
+        }
+        if linked {
+            self.alert_wildlife(monster_id, *player_id).await;
+        }
+        if is_dead {
             // Loot lands where the monster fell, which is not where the
             // registry has it: that only advances on the brain's tick, and
             // a bow kills a monster mid-charge, metres along from its last
@@ -1606,7 +1610,7 @@ impl super::GameState {
                 loot_owner,
                 key_grant,
                 loot_delay,
-                !raider,
+                lifecycle != MonsterLifecycle::EstateDefense,
             );
 
             self.drain_hunger_for_kill(player_id).await;

@@ -324,7 +324,6 @@ fn checked_batch_quantities<K: Eq + Hash>(
 
 #[derive(Default)]
 struct IdState {
-    next_monster_number: u64,
     next_player_number: u32,
     player_numbers: HashMap<PlayerId, u32>,
 }

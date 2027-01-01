@@ -307,6 +307,7 @@ impl MonsterBrain {
                 return BehaviorStatus::Running;
             }
             if (self.state == AiState::Attack && self.swing_left_ms > 0.0)
+                || stag.protecting()
                 || (stag.countering()
                     && self.position.dist_xz_sq(&target.position) <= self.chase_range.powi(2))
             {
@@ -347,7 +348,10 @@ impl MonsterBrain {
         if let Some(target) = target {
             self.last_known_target_pos = Some(target.position);
         }
-        if self.beyond_safe_dist(safe_dist) {
+        let scattering = self.grazing.is_some()
+            && self.group_order.is_some()
+            && (self.state != AiState::Flee || self.state_timer_ms < 1200.0);
+        if !scattering && self.beyond_safe_dist(safe_dist) {
             self.finish_flee(commands);
             return BehaviorStatus::Success;
         }
@@ -985,6 +989,12 @@ impl MonsterBrain {
                 .map(|p| (p.position.x, p.position.z, clearance)),
         );
 
+        if let Some(super::GroupOrder::Hunt { angle, .. }) = self.group_order {
+            if self.path_to_flank(target_pos, angle, path_provider) {
+                return true;
+            }
+        }
+
         if let Some(cell) = self.chase_goal_cell {
             if self.chase_cell_valid(cell, target_pos, max_d, path_provider)
                 && self.try_goal_cell(cell, path_provider)
@@ -1019,15 +1029,13 @@ impl MonsterBrain {
             })
         });
 
-        // The raycast half of validity is deferred to here — the sort
-        // discards most of the scan, so only cells about to be path-tested
-        // pay it. Invalid cells don't consume path tries.
+        // Raycast only the best candidates. Invalid cells cost no path tries.
         let mut tries = 0;
         for cell in candidates {
             if tries >= MAX_SLOT_PATH_TRIES {
                 break;
             }
-            if !self.chase_cell_attackable(cell, target_pos, path_provider) {
+            if !self.can_attack_from(cell_center(cell), target_pos, path_provider) {
                 continue;
             }
             tries += 1;
@@ -1041,7 +1049,18 @@ impl MonsterBrain {
 
     /// Slots require a complete route; reserve nodes for the raw-target fallback.
     fn try_goal_cell(&mut self, cell: (i32, i32), path_provider: &dyn PathProvider) -> bool {
-        let (gx, gz) = cell_center(cell);
+        if !self.try_chase_path(cell_center(cell), path_provider) {
+            return false;
+        }
+        self.chase_goal_cell = Some(cell);
+        true
+    }
+
+    pub(super) fn try_chase_path(
+        &mut self,
+        (gx, gz): (f32, f32),
+        path_provider: &dyn PathProvider,
+    ) -> bool {
         let result = self.query_path_from(
             self.position.x,
             self.position.z,
@@ -1054,14 +1073,10 @@ impl MonsterBrain {
             return false;
         }
         self.install_path(result.waypoints);
-        self.chase_goal_cell = Some(cell);
         true
     }
 
-    /// Cheap half of candidate validity: not the target's own cell,
-    /// unoccupied, and close enough that standing at its center can deliver
-    /// the attack. `Some` carries the cell's squared distance to the target,
-    /// which the caller ranks by.
+    /// Squared distance for ranking open cells in reach.
     fn chase_cell_open(
         &self,
         cell: (i32, i32),
@@ -1077,20 +1092,12 @@ impl MonsterBrain {
             .then_some(d_sq)
     }
 
-    /// Raycast half of candidate validity: standable, and with a clear attack
-    /// line. The line check is load-bearing: a target up a stair (or behind a
-    /// shut door) projects XZ-near cells on our own floor — settling in one
-    /// would leave us attack-refused against the wall, re-arriving every
-    /// tick, running in place. Rejecting them falls back to chasing the raw
-    /// target position, whose stair-cell goal is what lets the path climb
-    /// after it.
-    fn chase_cell_attackable(
+    pub(super) fn can_attack_from(
         &self,
-        cell: (i32, i32),
+        (cx, cz): (f32, f32),
         target_pos: &crate::Position,
         path_provider: &dyn PathProvider,
     ) -> bool {
-        let (cx, cz) = cell_center(cell);
         path_provider.cell_passable(cx, cz, self.path_floor)
             && !path_provider.attack_line_blocked(
                 cx,
@@ -1110,10 +1117,15 @@ impl MonsterBrain {
     ) -> bool {
         self.chase_cell_open(cell, cell_of(target_pos.x, target_pos.z), target_pos, max_d)
             .is_some()
-            && self.chase_cell_attackable(cell, target_pos, path_provider)
+            && self.can_attack_from(cell_center(cell), target_pos, path_provider)
     }
 
     fn select_target_in_range(&mut self, nearby_players: &[NearbyPlayer], range: f32) -> bool {
+        if let Some(super::GroupOrder::Hunt { target, .. }) = self.group_order {
+            return self
+                .current_target(nearby_players)
+                .is_some_and(|p| p.id == target);
+        }
         let range_sq = range * range;
 
         if let Some(target_id) = &self.target_player_id {

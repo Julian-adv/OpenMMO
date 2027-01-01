@@ -17,6 +17,7 @@ mod brain;
 mod command;
 pub(crate) mod deer;
 mod grazing;
+mod group;
 mod movement;
 mod path;
 mod skill;
@@ -28,6 +29,7 @@ mod tests;
 pub use aggro::{aggro_for, DRANK_RECENTLY_MS};
 pub use brain::MonsterBrain;
 pub use command::{AiCommand, AiState, ChaseAim, NearbyMonster, NearbyPlayer, SwingReach};
+pub use group::GroupOrder;
 pub use path::{CachePathProvider, PathProvider};
 pub use skill::{
     skill_by_id, skills_for, MonsterSkill, MonsterSkillId, SkillArea, SkillDamage, EARTHQUAKE,
