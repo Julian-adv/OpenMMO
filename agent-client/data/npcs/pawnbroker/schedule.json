@@ -5,7 +5,7 @@
       "pos": [-1491.1, 0.95, 4821.5],
       "rotation": 0.0,
       "floor_level": 0,
-      "label": "sleeping in the bedroom west of the pawnshop counter until 06:00",
+      "label": "sleeping in the bedroom of her house south of the animal shelter until 06:00",
       "action": "bed",
       "object_id": 225
     },
@@ -21,10 +21,10 @@
     },
     {
       "at": "06:30-18:00",
-      "pos": [-1486.5, 0.9, 4823.5],
-      "rotation": 90.0,
+      "pos": [-1468.0, 1.2, 4754.6],
+      "rotation": -45.0,
       "floor_level": 0,
-      "label": "minding the pawnshop counter until dinner at 18:00"
+      "label": "minding the pawnshop stall on the Aldermark plaza until dinner at 18:00"
     },
     {
       "at": "18:00-18:30",
@@ -38,10 +38,10 @@
     },
     {
       "at": "18:30-22:00",
-      "pos": [-1486.5, 0.9, 4823.5],
-      "rotation": 90.0,
+      "pos": [-1468.0, 1.2, 4754.6],
+      "rotation": -45.0,
       "floor_level": 0,
-      "label": "minding the pawnshop counter until bedtime at 22:00"
+      "label": "minding the pawnshop stall on the Aldermark plaza until bedtime at 22:00"
     }
   ]
 }
