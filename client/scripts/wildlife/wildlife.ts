@@ -12,6 +12,7 @@ import type { MonsterDefinition } from '../../src/lib/data/monsterDefs'
 import { sculptAnimal, type Species } from './models'
 import { isDeer, isHoofed } from '../../src/lib/types/Monster'
 import { deerFall, deerFallDuration, deerHit } from './deerReactions'
+import { foxDeath, foxDeathDuration, foxLegs } from './foxMotion'
 import { deerRun } from './deerRun'
 import { rabbitHop, rabbitStride } from './rabbitHop'
 import {
@@ -63,9 +64,9 @@ function stride(
   const t = phase * tau
   const swing = running ? 0.56 : 0.32
   const height = bones[3].position.y
-  for (let i = 3; i < 7; i++) {
-    const leg = bones[i]
-    const step = t + (i === 3 || i === 6 ? 0 : Math.PI)
+  for (let i = 0; i < 4; i++) {
+    const leg = bones[kind === 'fox' ? foxLegs[i].index : i + 3]
+    const step = t + (i === 0 || i === 3 ? 0 : Math.PI)
     leg.rotation.x = swing * Math.sin(step)
     leg.position.y +=
       height *
@@ -158,6 +159,8 @@ export function buildModel(kind: Species, def: MonsterDefinition) {
       return clip('Die', deerFallDuration, (p) =>
         deerFall(bones, p, kind === 'stag')
       )
+    if (kind === 'fox')
+      return clip('Die', foxDeathDuration, (p) => foxDeath(bones, p))
     if (kind === 'bear') return clip('Die', 2, (p) => bearDeath(bones, p))
     if (kind === 'wolf')
       return clip('Die', wolfDeathDuration, (p) => wolfDeath(bones, p))

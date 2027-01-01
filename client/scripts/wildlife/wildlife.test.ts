@@ -25,6 +25,7 @@ import sharp from 'sharp'
 import { boarKneeImpact } from './boarMotion'
 import { bearLegs } from './bearMotion'
 import { crocodileLegs } from './crocodileMotion'
+import { foxLegs } from './foxMotion'
 import { wolfLegs } from './wolfMotion'
 import { boarLegs, deerLegs } from './hoofedMotion'
 import { angleDelta } from '../../src/lib/utils/horseMovement'
@@ -487,6 +488,49 @@ it('bear folds its forelegs before the hips fall and the head settles', () => {
   expect(Math.abs(chin)).toBeLessThan(0.02)
 })
 
+it('fox rears, braces on its forelegs and kicks on impact before the tail settles', () => {
+  const { bones, sample, duration } = instance('fox', 'Die')
+  const [, head, tail] = bones
+  const [eyes, leftEar, rightEar] = head.children
+  const paws = () =>
+    foxLegs.map(({ index }) =>
+      bones[index + 2].getWorldPosition(new THREE.Vector3())
+    )
+  sample(0)
+  const start = paws()
+  const height = head.position.y
+  sample(0.2 / duration)
+  expect(head.position.y).toBeGreaterThan(height + 0.2)
+  const raised = paws()
+  expect(raised[0].y).toBeGreaterThan(0.36)
+  expect(raised[1].y).toBeGreaterThan(0.24)
+  for (const i of [2, 3])
+    expect(raised[i].distanceTo(start[i])).toBeLessThan(0.001)
+  expect(Math.max(leftEar.rotation.x, rightEar.rotation.x)).toBeLessThan(-0.8)
+  sample(0.5 / duration)
+  const brace = paws()
+  expect(brace[0].z).toBeGreaterThan(start[0].z + 0.15)
+  expect(brace[0].y).toBeLessThan(brace[1].y - 0.02)
+  expect(eyes.scale.y).toBeLessThan(0.1)
+  sample(0.53 / duration)
+  const low = head.position.y
+  sample(0.6 / duration)
+  expect(head.position.y).toBeGreaterThan(low + 0.05)
+  sample(0.93 / duration)
+  const impact = head.position.y
+  expect(paws()[3].y).toBeGreaterThan(0.12)
+  sample(1.03 / duration)
+  expect(paws()[1].y).toBeGreaterThan(0.13)
+  expect(head.position.y).toBeGreaterThan(impact + 0.045)
+  sample(1.24 / duration)
+  const rest = head.position.clone()
+  const tip = tail.children[0].quaternion.clone()
+  sample(0.999)
+  expect(head.position.distanceTo(rest)).toBeLessThan(0.001)
+  expect(head.position.y).toBeLessThan(0.09)
+  expect(tip.angleTo(tail.children[0].quaternion)).toBeGreaterThan(0.3)
+})
+
 it('wolf holds the recoil on planted hind paws and lands chest first', () => {
   const { bones, sample, duration } = instance('wolf', 'Die')
   const [, head, tail, chest, hip] = bones
@@ -645,26 +689,22 @@ it.each([
   ['doe', deerLegs],
   ['stag', deerLegs],
   ['boar', boarLegs],
+  ['fox', foxLegs],
   ['wolf', wolfLegs],
 ] as const)(
   '%s stays grounded without stretching its limbs during the fall',
   (kind, legs) => {
     const { bones, mesh, sample, duration } = instance(kind, 'Die')
     const frames = Math.max(32, Math.ceil(Math.fround(duration * 30)))
+    const joint = (i: number) => bones[i].getWorldPosition(new THREE.Vector3())
     for (let i = 0; i <= frames; i++) {
       sample(Math.min(i / frames, 0.999))
       mesh.computeBoundingBox()
       expect(Math.abs(mesh.boundingBox!.min.y)).toBeLessThan(0.02)
       for (const { index, upper, lower } of legs) {
-        const knee = bones[index + 1].position
-        expect(knee.distanceTo(bones[index].position)).toBeCloseTo(
-          upper / 100,
-          5
-        )
-        expect(knee.distanceTo(bones[index + 2].position)).toBeCloseTo(
-          lower / 100,
-          5
-        )
+        const knee = joint(index + 1)
+        expect(knee.distanceTo(joint(index))).toBeCloseTo(upper / 100, 5)
+        expect(knee.distanceTo(joint(index + 2))).toBeCloseTo(lower / 100, 5)
       }
     }
   }

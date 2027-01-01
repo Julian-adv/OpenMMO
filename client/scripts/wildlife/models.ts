@@ -3,6 +3,7 @@ import { crocodileLegs, crocodileRig } from './crocodileMotion'
 import { bear, shapeBear } from './bearModel'
 import { bearCoat } from './bearCoat'
 import * as THREE from 'three'
+import { foxLegs } from './foxMotion'
 import { wolf } from './wolfModel'
 import { eyeProjector, type EyeKind } from './eyes'
 import { foxUnit, mammalCoat } from './mammalCoat'
@@ -321,6 +322,7 @@ function fox(m: Sculpt) {
   const fur = 0xc9501b
   const back = 0xb74113
   const muzzle = 0xe27a32
+  const { smoothstep } = THREE.MathUtils
   const unit = foxUnit
   const bulk = 0.91
   const headY = 84
@@ -332,6 +334,13 @@ function fox(m: Sculpt) {
   ]
   const neck = m.joint(...at(0, headY - 11, 39))
   const tail = m.joint(...at(0, 60, -42))
+  for (const limb of foxLegs) {
+    const thigh = m.joint(limb.x, limb.y, limb.z)
+    const knee = m.joint(0, limb.kneeY - limb.y, limb.kneeZ - limb.z, thigh)
+    m.joint(0, limb.footY - limb.kneeY, limb.footZ - limb.kneeZ, knee)
+  }
+  const trunk = m.joint(...at(0, 57, 0))
+  const tip = m.joint(...at(0, -28, -30), tail)
   const body: Ring[] = [
     [-51, 57, 0, 0],
     [-47, 57, 9, 12],
@@ -363,14 +372,13 @@ function fox(m: Sculpt) {
     ]),
     fur,
     cream,
-    neck,
+    (z) => [neck, trunk, smoothstep(z / unit, 33, 53)],
     0,
     false,
-    24,
-    [33 * unit, 53 * unit]
+    24
   )
   m.coatEnd = m.vertexCount
-  m.eyes('fox', neck)
+  m.eyes('fox', m.joint(...at(0, 11, 28), neck))
   const nose = m.vertexCount
   m.oval(
     neck,
@@ -382,17 +390,17 @@ function fox(m: Sculpt) {
   )
   m.bare(nose, 'wet')
   for (const s of [-1, 1]) {
-    const tip = 116 * unit
+    const ear = m.joint(...at(s * 7.5, 20, 15), neck)
     m.loft(
       [
         [(headY + 6) * unit, (headZ - 2) * unit, 5 * unit, 4 * unit],
         [(headY + 12) * unit, (headZ - 2) * unit, 6 * unit, 3 * unit],
-        [tip - 5 * unit, (headZ - 4) * unit, 3 * unit, 2 * unit, ink],
-        [tip, (headZ - 5) * unit, 0, 0, ink],
+        [111 * unit, (headZ - 4) * unit, 3 * unit, 2 * unit, ink],
+        [116 * unit, (headZ - 5) * unit, 0, 0, ink],
       ],
       ink,
       0xc58e7a,
-      neck,
+      (y) => [ear, neck, smoothstep(y / unit, 90, 99)],
       s * 7.5 * unit,
       true
     )
@@ -418,41 +426,43 @@ function fox(m: Sculpt) {
     ]),
     fur,
     fur,
-    tail
+    (z) => [tail, tip, smoothstep(z / unit, -87, -57)]
   )
-  for (const front of [true, false])
-    for (const s of [-1, 1]) {
-      const x = s * 10 * bulk * unit
-      const z = front ? 26 : -32
-      const leg = m.joint(x, 51 * unit, z * unit)
-      const rings: Ring[] = [
-        [0, z + 3, 0, 0, ink],
-        [1, z + 3, 5, 8, ink],
-        [5, z + 3, 5.5, 8, ink],
-        [9, z, 4, 5, ink],
-        [19, z - (front ? 1 : 6), 3.5, 4, ink],
-        [24, z - (front ? 2 : 7), 4, 5, ink],
-        [34, z + (front ? -3 : 5), 5, 7],
-        [44, z + (front ? 0 : 3), 7, 11],
-        [54, z, 7, 12],
-        [63, z, 4, 7],
-        [67, z, 0, 0],
-      ]
-      m.loft(
-        rings.map(([y, p, w, d, c]) => [
-          y * unit,
-          p * unit,
-          w * unit * bulk,
-          d * unit * bulk,
-          c,
-        ]),
-        fur,
-        fur,
-        leg,
-        x,
-        true
-      )
-    }
+  for (const { index, x, z: restZ, kneeZ, front } of foxLegs) {
+    const z = restZ / unit
+    const rings: Ring[] = [
+      [0, z + 3, 0, 0, ink],
+      [1, z + 3, 5, 8, ink],
+      [5, z + 3, 5.5, 8, ink],
+      [9, z, 4, 5, ink],
+      [19, z - (front ? 1 : 6), 3.5, 4, ink],
+      [24, z - (front ? 2 : 7), 4, 5, ink],
+      [34, kneeZ / unit, 5, 7],
+      [44, z + (front ? 0 : 3), 7, 11],
+      [54, z, 7, 12],
+      [63, z, 4, 7],
+      [67, z, 0, 0],
+    ]
+    m.loft(
+      rings.map(([y, p, w, d, c]) => [
+        y * unit,
+        p * unit,
+        w * unit * bulk,
+        d * unit * bulk,
+        c,
+      ]),
+      fur,
+      fur,
+      (height) => {
+        const y = height / unit
+        if (y < 19) return [index + 1, index + 2, smoothstep(y, 4, 13)]
+        if (y > 44) return [trunk, index, smoothstep(y, 44, 64)]
+        return [index, index + 1, smoothstep(y, 24, 44)]
+      },
+      x,
+      true
+    )
+  }
 }
 
 function crocodileMouth(m: Sculpt, jaw: number) {
