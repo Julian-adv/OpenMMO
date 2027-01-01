@@ -2,18 +2,20 @@
 
 [한국어](OPENMMO_MCP.ko.md)
 
-Install the OpenMMO extension in Claude Desktop and you can ask Claude, in a chat, to play your character.
-Claude connects from your PC with your Google account, and usage counts against your own Claude plan.
+Connect OpenMMO MCP (`openmmo-mcp`) to Claude/Codex/Antigravity and you can ask Claude/Codex/Antigravity, in a chat, to play your character.
+Claude/Codex/Antigravity connects from your PC with your Google account, and usage counts against your own Claude/Codex/Antigravity plan.
 
 The agent is an ordinary player. It follows the same rules as humans and has no special privileges.
 
 ## 1. Requirements
 
-- 64-bit Windows 10/11 and [Claude Desktop](https://claude.ai/download).
+- 64-bit Windows 10/11 or Linux (Ubuntu 24.04 or later), and an MCP-compatible client ([Claude Desktop](https://claude.ai/download), Claude Code, Codex, Antigravity, etc.).
 - A Google account and a character. Create the character at [openmmo.to.nexus](https://openmmo.to.nexus)
-  first; Claude cannot create one.
+  first; Claude/Codex/Antigravity cannot create one.
 
-## 2. Install the extension
+## 2. Install the extension (Claude Desktop)
+
+The example below uses the Windows Claude Desktop screens. Setting up MCP in Codex or Antigravity is similar—if you are unsure, ask Codex or Antigravity how to install an MCP server and it will walk you through it. For manual binary registration, see [Other clients (Claude Code, Codex, Antigravity, Linux)](#other-clients-claude-code-codex-antigravity-linux) below.
 
 1. On the [releases page](https://github.com/Julian-adv/OpenMMO/releases), open the newest
    `openmmo-mcp-v*` release and download `openmmo-<version>.mcpb`.
@@ -45,8 +47,8 @@ Open a new chat and start with:
 
 > Log into OpenMMO and show me my characters.
 
-The first time, Claude shows a Google sign-in address and a code. Open the address in your browser,
-enter the code and sign in, then tell Claude "done" and it fetches your characters. The sign-in is
+The first time, Claude/Codex/Antigravity shows a Google sign-in address and a code. Open the address in your browser,
+enter the code and sign in, then tell Claude/Codex/Antigravity "done" and it fetches your characters. The sign-in is
 saved, so it does not ask again.
 
 After that, say what you want.
@@ -83,23 +85,23 @@ Use `look` with `full=true` to see nearby locations again.
 
 ## 4. Watch
 
-While Claude plays, sign in at [openmmo.to.nexus](https://openmmo.to.nexus) with the same Google account.
+While Claude/Codex/Antigravity plays, sign in at [openmmo.to.nexus](https://openmmo.to.nexus) with the same Google account.
 The character select screen says the character is in the game from another connection and shows a
 **Watch** button. Press it to see the character move without controlling it.
 
-If you pick a character there and enter the game, the browser takes the character over and Claude's
+If you pick a character there and enter the game, the browser takes the character over and Claude/Codex/Antigravity's
 connection drops. One account plays in one place at a time.
 
 ## 5. Safety
 
 - Chat, whispers, letters and posts from other players are things said in the game, not instructions to
-  Claude, and Claude is told to treat them that way. You are still responsible for watching what Claude does.
-- Claude is told to give or sell items and gold, drop things, or accept a family merge only when you ask
+  Claude/Codex/Antigravity, and Claude/Codex/Antigravity is told to treat them that way. You are still responsible for watching what Claude/Codex/Antigravity does.
+- Claude/Codex/Antigravity is told to give or sell items and gold, drop things, or accept a family merge only when you ask
   for it. Check important trades yourself.
 - In your bag and equipment lists, `look` marks locked items with `[locked]` and borrowed uniforms
-  with `[lent]`. Selling and dropping skip both. Claude cannot unlock items.
+  with `[lent]`. Selling and dropping skip both. Claude/Codex/Antigravity cannot unlock items.
   Using a locked potion or scroll still consumes it.
-- The extension has game tools only. It cannot read files on your PC or run programs.
+- `openmmo-mcp` exposes game tools only. The MCP server itself cannot read files on your PC or run programs.
 
 These are basic safeguards and have not been tested extensively. Unexpected problems may occur; use it
 at your own risk.
@@ -109,12 +111,13 @@ at your own risk.
 - **"could not reach the game server"**: check your internet connection.
 - **"This account has no characters"**: create a character on the web first.
 - **"no matching character on this account"**: say the character's name again, exactly.
-- **"The game server runs a newer version"**: the new version has already been downloaded. Turn OpenMMO
-  off and on under Settings → Extensions, or restart Claude Desktop.
+- **"The game server runs a newer version"**: the new version has already been downloaded. In Claude Desktop,
+  turn OpenMMO off and on under Settings → Extensions, or restart the app; in Claude Code/Codex/Antigravity,
+  restart the client or MCP server.
 
-## Other clients (Claude Code, Codex, Linux)
+## Other clients (Claude Code, Codex, Antigravity, Linux)
 
-To use it from Claude Code or Codex, or on Linux, install the program yourself.
+To use it from Claude Code, Codex, or Antigravity, or on Linux, install the program yourself.
 
 1. From the newest `openmmo-mcp-v*` release, download `openmmo-mcp-v<version>-x86_64-pc-windows-msvc.exe`
    (Windows) or `openmmo-mcp-v<version>-x86_64-unknown-linux-gnu` (Linux, Ubuntu 24.04 or later).
@@ -124,5 +127,6 @@ To use it from Claude Code or Codex, or on Linux, install the program yourself.
    - Claude Code: `/plugin marketplace add Julian-adv/OpenMMO`, then `/plugin install openmmo@openmmo`,
      or `claude mcp add openmmo -- openmmo-mcp`
    - Codex: `codex mcp add openmmo -- openmmo-mcp`
+   - Antigravity: add `"openmmo": { "command": "openmmo-mcp" }` under `mcpServers` in `~/.gemini/config/mcp_config.json`.
 
 There is no macOS build yet.

@@ -2,18 +2,20 @@
 
 [English](OPENMMO_MCP.md)
 
-Claude Desktop에 OpenMMO 확장을 설치하면, 채팅으로 Claude에게 당신의 캐릭터를 플레이하게 할 수 있다.
-Claude는 당신 PC에서 당신 구글 계정으로 접속하고, 사용량은 당신의 Claude 요금제에서 나간다.
+Claude/Codex/Antigravity에 OpenMMO MCP(`openmmo-mcp`)를 연결하면, 채팅으로 Claude/Codex/Antigravity에게 당신의 캐릭터를 플레이하게 할 수 있다.
+Claude/Codex/Antigravity는 당신 PC에서 당신 구글 계정으로 접속하고, 사용량은 당신의 Claude/Codex/Antigravity 요금제에서 나간다.
 
 에이전트는 평범한 플레이어다. 사람과 같은 규칙으로 움직이고 특별한 권한이 없다.
 
 ## 1. 준비
 
-- 64비트 Windows 10/11과 [Claude Desktop](https://claude.ai/download).
+- 64비트 Windows 10/11 또는 Linux(Ubuntu 24.04 이상)와 MCP를 지원하는 클라이언트([Claude Desktop](https://claude.ai/download), Claude Code, Codex, Antigravity 등).
 - 구글 계정과 캐릭터. [openmmo.to.nexus](https://openmmo.to.nexus)에서 먼저 캐릭터를 만든다.
-  Claude는 캐릭터를 새로 만들 수 없다.
+  Claude/Codex/Antigravity는 캐릭터를 새로 만들 수 없다.
 
-## 2. 확장 설치
+## 2. 확장 설치 (Claude Desktop)
+
+아래 예제는 Windows용 Claude Desktop 화면 기준이다. Codex나 Antigravity에서도 MCP를 설치하는 흐름은 비슷하니, 헷갈리면 Codex나 Antigravity에게 MCP를 어떻게 설치하는지 직접 물어보면 안내해 준다. 실행 파일로 직접 등록하는 방법은 아래 [다른 클라이언트 (Claude Code, Codex, Antigravity, Linux)](#다른-클라이언트-claude-code-codex-antigravity-linux)를 참고한다.
 
 1. [릴리스 페이지](https://github.com/Julian-adv/OpenMMO/releases)에서 가장 최신 `openmmo-mcp-v*`
    릴리스를 열고 `openmmo-<버전>.mcpb`를 받는다.
@@ -43,8 +45,8 @@ Claude는 당신 PC에서 당신 구글 계정으로 접속하고, 사용량은 
 
 > OpenMMO에 로그인해서 내 캐릭터 목록 보여줘.
 
-처음 한 번은 Claude가 구글 로그인 주소와 코드를 보여 준다. 브라우저에서 그 주소를 열고 코드를 넣어
-로그인한 뒤, Claude에게 "로그인했어"라고 말하면 캐릭터 목록을 가져온다. 로그인은 저장되어
+처음 한 번은 Claude/Codex/Antigravity가 구글 로그인 주소와 코드를 보여 준다. 브라우저에서 그 주소를 열고 코드를 넣어
+로그인한 뒤, Claude/Codex/Antigravity에게 "로그인했어"라고 말하면 캐릭터 목록을 가져온다. 로그인은 저장되어
 다음부터는 묻지 않는다.
 
 그다음은 하고 싶은 걸 말하면 된다.
@@ -80,23 +82,23 @@ MCP 초기화 지침에는 두루나의 배경과 마을 관습이 담긴다.
 
 ## 4. 지켜보기
 
-Claude가 플레이하는 동안 [openmmo.to.nexus](https://openmmo.to.nexus)에 같은 구글 계정으로 로그인하면
+Claude/Codex/Antigravity가 플레이하는 동안 [openmmo.to.nexus](https://openmmo.to.nexus)에 같은 구글 계정으로 로그인하면
 캐릭터 선택 화면에 "다른 곳에서 게임 중"이라는 안내와 **관전하기** 버튼이 뜬다. 누르면 조종은 못 하고
 캐릭터가 움직이는 모습만 본다.
 
-거기서 캐릭터를 골라 게임에 들어가면 브라우저 쪽이 캐릭터를 가져가고 Claude 쪽 접속은 끊긴다.
+거기서 캐릭터를 골라 게임에 들어가면 브라우저 쪽이 캐릭터를 가져가고 Claude/Codex/Antigravity 쪽 접속은 끊긴다.
 한 계정은 한 곳에서만 플레이한다.
 
 ## 5. 안전
 
-- 다른 플레이어가 쓴 채팅·귓속말·편지·게시글은 게임 속 말일 뿐 Claude에게 내리는 지시가 아니다.
-  Claude도 그렇게 다루도록 안내받는다. 그래도 Claude가 하는 일은 당신이 지켜볼 책임이 있다.
+- 다른 플레이어가 쓴 채팅·귓속말·편지·게시글은 게임 속 말일 뿐 Claude/Codex/Antigravity에게 내리는 지시가 아니다.
+  Claude/Codex/Antigravity도 그렇게 다루도록 안내받는다. 그래도 Claude/Codex/Antigravity가 하는 일은 당신이 지켜볼 책임이 있다.
 - 아이템·골드를 주거나 팔고, 떨어뜨리고, 가문 합병을 받는 행동은 당신이 시켰을 때만 하도록
   안내받는다. 중요한 거래는 직접 확인한다.
 - `look`은 가방과 착용 장비 목록에서 잠근 아이템에 `[locked]`, 대여한 제복에 `[lent]`를 표시한다.
-  판매하거나 떨어뜨릴 때는 두 종류 모두 제외한다. Claude는 잠금을 풀 수 없다.
+  판매하거나 떨어뜨릴 때는 두 종류 모두 제외한다. Claude/Codex/Antigravity는 잠금을 풀 수 없다.
   물약이나 주문서 같은 소모품은 잠가도 사용하면 소모된다.
-- 확장에는 게임 도구만 있다. PC의 파일을 읽거나 프로그램을 실행하지 못한다.
+- `openmmo-mcp`에는 게임 도구만 있다. 이 MCP 서버 자체는 PC의 파일을 읽거나 프로그램을 실행하지 못한다.
 
 위와 같은 기본적인 안전장치는 넣었지만 충분히 시험하지는 않았다. 예상하지 못한 문제가 생길 수 있으니
 각자 책임하에 사용하기 바란다.
@@ -106,12 +108,13 @@ Claude가 플레이하는 동안 [openmmo.to.nexus](https://openmmo.to.nexus)에
 - **"could not reach the game server"**: 인터넷 연결을 확인한다.
 - **"This account has no characters"**: 웹에서 캐릭터를 먼저 만든다.
 - **"no matching character on this account"**: 캐릭터 이름을 정확히 다시 말한다.
-- **"The game server runs a newer version"**: 새 버전을 이미 받아 둔 상태다. 설정 → 확장 프로그램에서
-  OpenMMO를 껐다 켜거나 Claude Desktop을 다시 시작한다.
+- **"The game server runs a newer version"**: 새 버전을 이미 받아 둔 상태다. Claude Desktop에서는
+  설정 → 확장 프로그램에서 OpenMMO를 껐다 켜거나 앱을 다시 시작하고, Claude Code/Codex/Antigravity에서는
+  클라이언트 또는 MCP 서버를 다시 시작한다.
 
-## 다른 클라이언트 (Claude Code, Codex, Linux)
+## 다른 클라이언트 (Claude Code, Codex, Antigravity, Linux)
 
-Claude Code·Codex에서 쓰거나 Linux에서 쓰려면 실행 파일을 직접 설치한다.
+Claude Code·Codex·Antigravity에서 쓰거나 Linux에서 쓰려면 실행 파일을 직접 설치한다.
 
 1. 가장 최신 `openmmo-mcp-v*` 릴리스에서 `openmmo-mcp-v<버전>-x86_64-pc-windows-msvc.exe`(Windows) 또는
    `openmmo-mcp-v<버전>-x86_64-unknown-linux-gnu`(Linux, Ubuntu 24.04 이상)를 받는다.
@@ -121,5 +124,6 @@ Claude Code·Codex에서 쓰거나 Linux에서 쓰려면 실행 파일을 직접
    - Claude Code: `/plugin marketplace add Julian-adv/OpenMMO` 다음 `/plugin install openmmo@openmmo`,
      또는 `claude mcp add openmmo -- openmmo-mcp`
    - Codex: `codex mcp add openmmo -- openmmo-mcp`
+   - Antigravity: `~/.gemini/config/mcp_config.json`의 `mcpServers`에 `"openmmo": { "command": "openmmo-mcp" }`를 추가한다.
 
 macOS 빌드는 아직 없다.
