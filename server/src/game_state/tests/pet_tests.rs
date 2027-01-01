@@ -102,6 +102,38 @@ async fn pet_fetches_the_nearest_loot_one_item_a_tick() {
     assert!(game.ground_items.read().await.contains_key(&43));
 }
 
+#[tokio::test(start_paused = true)]
+async fn pet_collects_weapon_and_scattered_loot_while_owner_stays_at_the_kill() {
+    let game = make_test_game_state("pet_kill");
+    let id = owner(&game, "keeper", vec![]).await;
+    game.players.write().await.get_mut(&id).unwrap().pet = Some(puppy());
+    let mut weapon = loot(41, "iron_sword", 1, -2.0);
+    weapon.claimed_by = Some(id);
+    let origin = game.players.read().await[&id].position;
+    game.spawn_kill_loot_after_impact(
+        Some(weapon),
+        vec!["bread".into(), "apple".into()],
+        origin,
+        0,
+        None,
+        id,
+        None,
+        std::time::Duration::ZERO,
+        true,
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    let count = game.ground_items.read().await.len();
+    assert!(count >= 3);
+    let now = GameState::now_ms();
+    for tick in 1..=count {
+        game.tick_pets_at(now + tick as u64 * 1_000).await;
+        assert_eq!(game.ground_items.read().await.len(), count - tick);
+    }
+    for item in ["iron_sword", "bread", "apple"] {
+        assert!(bag_count(&game, &id, item).await >= 1);
+    }
+}
+
 #[tokio::test]
 async fn no_pet_out_means_nothing_is_fetched() {
     let game = make_test_game_state("pet_not_out");
