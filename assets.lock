@@ -1,5 +1,5 @@
 repo jake-song-openmmo/onlinerpg-assets
-revision effec1809d7d98d5704de7f31c8fcc91e397364b
+revision b6f8efc06eb0c7f0c06a2fb80a7d304e5515c9f1
 file 74b7a9f450eb4c14e99f037b1cfe735eabdc64b3a94023418dabb24b6889e6f7 assets/all_animation.blend
 file 1043a18aae65ebfcca9aeb7ba70acd97be2886d2b9f51c608624372f2417ba86 assets/animations/Annoyed Head Shake.fbx
 file 5edac6dfec09f450747fa2d9ad9dc64b10e717f2fa5a01729f0d4ebc00396cdd assets/animations/Clapping.fbx
@@ -2794,6 +2794,18 @@ file e43fddf83bb6a9a75c1b016fcca04972cbbb96fecf8e661e1ea63758d2102141 assets/sfx
 file 92823fcfa2ddb1966eccd41d14ee1ab993391eeae5ea1e28a824e2ee4130ccb0 assets/sfx/terraclash-2026-10-22/terraclash-wake_composed_2026-10-22.json
 file 20a323b6fb89f34f5536c8cdb75b1e07d43d2669c2128d17f36a58ee4fb851bd assets/sfx/war-horn-2026-11-28/generation.json
 file 6210f64808807d14ea7393f47fbdbdd48bc5bde88ce88f24fe87815b87f8151f assets/sfx/war-horn-2026-11-28/war_horn-1.mp3
+file b849546aca445618c78a09aa77ca1e95c006a081364fad73a29bfd6f1d5091b7 assets/sfx/wildlife-2027-01-01/bear-1.mp3
+file 0aa4dbc4765703455fd613cf6226f4b9e9dfa4f8026e0e9fd4f037072bd15969 assets/sfx/wildlife-2027-01-01/boar-1.mp3
+file 5c7158593d9345e0d434d515296dddf88d572f68a1ccccb25a9341e072d9c435 assets/sfx/wildlife-2027-01-01/canine-1.mp3
+file ccdf53abe651d2385aa5d1344c11ef3ffc386113ded0fd238918f506ac5575eb assets/sfx/wildlife-2027-01-01/crocodile-1.mp3
+file e593ff8c4d603e88f8148811b07b99645a5e0b6e6133c779e758e97fc65b9b36 assets/sfx/wildlife-2027-01-01/doe-1.mp3
+file aeb0db1ecc98da69dc22eb319150564eecffc2d1c3d93a6022578adc84ec1c43 assets/sfx/wildlife-2027-01-01/fox-3.mp3
+file c851e9c1c495ecf0ef90c33a3ebf82cf7e4d7160a762a15c08066d15fb441afd assets/sfx/wildlife-2027-01-01/generation.json
+file 9d71f8a7f9539a9b4222a7ec2c7e9c41b838b6c1b36a2d43559f694926fd4ca5 assets/sfx/wildlife-2027-01-01/rabbit-3.mp3
+file b4091d1df24e4a4b20692b41765f6d995a4fc550a51ddfec02e6f9ea9a98d99a assets/sfx/wildlife-2027-01-01/rottweiler-1.mp3
+file 616ef4047bcbe21a7e80e151ad7676d1b63727c3150c39bf59c77e8c5c421730 assets/sfx/wildlife-2027-01-01/stag-2.mp3
+file d7f487ddc3ea6ebb488563e3bf816838180adeb598aa94331a67995597ff13fe assets/sfx/wildlife-2027-01-01/whine-2.mp3
+file 59ba4287b1a1249ba46ad8a410f77bbe62b82b5c6ea09fc2439d7298e9e9abac assets/sfx/wildlife-2027-01-01/wolf-1.mp3
 file 2191080a3118fa6fb9ae2c9e830d6a1ccf4789b517840256f9a1910925b7b217 assets/sfx/wood-step-2026-11-22/wood-footsteps-take2_2026-11-22.json
 file 9cf790a5ac26218f9398b4bfd117612e3e477fa8f52905de5a684d0d654c534d assets/sfx/wood-step-2026-11-22/wood-footsteps-take2_2026-11-22.mp3
 file 0e5b81171a9e7393df5d055104a238ce426061b8044c276d834fc200c97d5b91 assets/textures-src/cliff_side_1k.glb
