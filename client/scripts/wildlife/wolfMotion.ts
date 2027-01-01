@@ -1,54 +1,167 @@
 import { MathUtils, type Bone } from 'three'
-import { foldLeg, leg, placeFoot } from './leg'
+import { foldLeg, footSwing, leg, placeFoot } from './leg'
 
-export const wolfLegs = [
-  leg(6, 50, 28, 34, 19, 5, 28, -10),
-  leg(9, 50, 28, 34, 19, 5, 28, 10),
-  leg(12, 52, -34, 33, -23, 5, -34, -10),
-  leg(15, 52, -34, 33, -23, 5, -34, 10),
-]
+const { clamp, inverseLerp, smoothstep } = MathUtils
 
-export const wolfStrides: [number, number] = [0.9, 1.8]
-const walkPhases = [0, 0.5, 0.75, 0.25]
-const gallopPhases = [0.1, 0, 0.56, 0.46]
-const tau = 2 * Math.PI
-
-function stride(phase: number, length: number, stance: number) {
-  const u = phase % 1
-  const swing = Math.max(0, (u - stance) / (1 - stance))
-  const offset =
-    u < stance ? stance / 2 - u : -0.5 * stance * Math.cos(swing * Math.PI)
-  return { z: length * offset, lift: Math.sin(swing * Math.PI) ** 2 }
-}
-
-export function wolfStride(bones: Bone[], phase: number, running: boolean) {
-  const [body, head, tail] = bones
-  const t = tau * phase
-  body.position.y = running
-    ? 0.032 * Math.cos(t) - 0.018
-    : 0.009 * Math.sin(2 * t)
-  body.rotation.x = running ? 0.085 * Math.sin(t) : 0
-  head.rotation.x = 0.06 * Math.sin(t) - body.rotation.x
-  tail.rotation.y = 0.16 * Math.sin(t)
-  tail.rotation.x = (running ? 0.38 : 0) + 0.04 * Math.cos(t)
-  for (let i = 0; i < wolfLegs.length; i++) {
-    const limb = wolfLegs[i]
-    const { z: step, lift: rise } = running
-      ? stride(phase + gallopPhases[i], 100 * wolfStrides[1], 0.31)
-      : stride(phase + walkPhases[i], 100 * wolfStrides[0], 0.52)
-    const lift = (running ? 21 : 9) * rise
-    placeFoot(
-      bones,
-      limb,
-      limb.footY + lift,
-      limb.footZ + step,
-      lift * 0.035,
-      step * 0.25
-    )
+function wolfLeg(front: boolean, side: number, index: number) {
+  const stagger = side * (front ? 2.2 : -4)
+  const rest = front
+    ? leg(index, 56, 34, 39, 26, 5, 27, side * 8.6)
+    : leg(index, 58, -34, 38, -26, 5, -38, side * 9.5)
+  rest.z += stagger
+  rest.kneeZ += stagger
+  rest.footZ += stagger
+  const ankleY = front ? 13 : 19
+  const ankleZ = (front ? 25.5 : -41) + stagger
+  const dy = rest.kneeY - ankleY
+  const dz = rest.kneeZ - ankleZ
+  const shin = Math.atan2(dz, dy)
+  const pastern = Math.atan2(ankleZ - rest.footZ, ankleY - rest.footY)
+  return {
+    ...rest,
+    stagger,
+    ankleY,
+    ankleZ,
+    shin,
+    flex: pastern - shin,
+    shinLength: Math.hypot(dy, dz),
+    pasternLength: Math.hypot(ankleY - rest.footY, ankleZ - rest.footZ),
   }
 }
 
-const { clamp, inverseLerp, smoothstep } = MathUtils
+export const wolfLegs = [
+  wolfLeg(true, -1, 6),
+  wolfLeg(true, 1, 9),
+  wolfLeg(false, -1, 12),
+  wolfLeg(false, 1, 15),
+]
+
+export const wolfStrides: [number, number] = [0.9, 2.04]
+const walkTouchdown = [0, 0.5, 0.25, 0.75]
+const runTouchdown = [0, 7 / 32, 19 / 32, 15 / 32]
+const tau = 2 * Math.PI
+
+export function wolfIdle(bones: Bone[], phase: number) {
+  const [, head, tail, chest] = bones
+  const t = tau * phase
+  const breath = Math.sin(2 * t)
+  const sniff = Math.max(0, Math.sin(t)) ** 4
+  chest.position.y += 0.006 * breath
+  head.position.y += 0.005 * breath
+  head.rotation.x = 0.13 * sniff + 0.025 * Math.sin(t * 4)
+  head.rotation.y = 0.34 * Math.sin(t * 2) * Math.sin(t)
+  tail.rotation.y = 0.09 * Math.sin(t * 2)
+  tail.children[0].rotation.y = 0.08 * Math.sin(t * 2 - 0.7)
+}
+
+function stepWolf(
+  bones: Bone[],
+  limb: (typeof wolfLegs)[number],
+  step: number,
+  running: boolean
+) {
+  const front = limb.z > 0
+  const stance = running ? (front ? 8 : 9) / 32 : 0.56
+  const length = 100 * wolfStrides[running ? 1 : 0]
+  const { reach, lift, swing } = footSwing(step, stance, length)
+  let height: number
+  let flex: number
+  let pitch = 0
+  let offset = 0
+  if (front) {
+    const leading = running && limb.x > 0
+    const fold =
+      smoothstep(swing, 0, 0.32) *
+      (1 - smoothstep(swing, leading ? 0.57 : 0.38, leading ? 0.91 : 0.8))
+    flex = limb.flex + fold * (running ? 1.71 : 0.85)
+    height = lift * (running ? 8 + 13 * swing : 7) + 3.3 * fold
+    if (running) {
+      height += 6 * Math.sqrt(lift) * smoothstep(swing, 0.5, 0.8)
+      const delay = leading
+        ? smoothstep(swing, 0.3, 0.68) * (1 - smoothstep(swing, 0.68, 1))
+        : 0
+      offset = 11 + 10 * lift - 30 * delay
+    }
+  } else {
+    const recovery = lift * (1.42 - 0.88 * swing)
+    height = recovery * (running ? 20 : 8)
+    pitch = lift * (running ? 1.15 : 0.56) * (1.55 - swing)
+    flex =
+      limb.flex +
+      (running ? 0.42 : 0.12) * Math.cos(tau * (step - stance)) -
+      recovery * (running ? 0.67 : 0.38)
+    if (running) offset = -6 - 11 * lift
+  }
+  // Solve to the paw, then split the lower segment at the wrist or hock.
+  const along = limb.shinLength + limb.pasternLength * Math.cos(flex)
+  const across = limb.pasternLength * Math.sin(flex)
+  placeFoot(
+    bones,
+    { ...limb, lower: Math.hypot(along, across) },
+    limb.footY + height,
+    limb.footZ - limb.stagger + reach + offset,
+    pitch,
+    reach * (front ? 0.18 : 0.14) - limb.stagger,
+    front ? -6 * lift : 0,
+    { cushion: 7, support: front ? 0.65 * (1 - smoothstep(lift, 0, 0.45)) : 0 }
+  )
+  const shin = bones[limb.index + 1]
+  shin.rotation.x += limb.shinAngle - Math.atan2(across, along) - limb.shin
+  shin.children[0].rotation.x = flex - limb.flex
+  if (front) {
+    const paw = bones[limb.index + 2]
+    const wrist = shin.rotation.x + shin.children[0].rotation.x
+    const follow =
+      smoothstep(swing, 0, running ? 0.36 : 0.43) *
+      (1 - smoothstep(swing, 0.7, 1))
+    paw.rotation.x = MathUtils.lerp(
+      paw.rotation.x,
+      wrist + (running ? 0.95 : 0.59),
+      follow
+    )
+    const shoulder = bones[3].children[limb.x < 0 ? 0 : 1]
+    shoulder.position.z +=
+      0.5 *
+      (shin.position.z - limb.kneeZ / 100 - 0.125 * Math.sin(shin.rotation.x))
+    shoulder.position.y +=
+      0.2 * (shin.position.y - limb.kneeY / 100) + lift * 0.045
+    shoulder.rotation.x = 0.23 * shin.rotation.x
+    shoulder.position.x += Math.sign(limb.x) * lift * 0.01
+  }
+}
+
+export function wolfStride(bones: Bone[], phase: number, running: boolean) {
+  const [body, head, tail, chest, hip] = bones
+  const t = tau * (phase - (running ? 1.5 / 32 : 0))
+  if (running) {
+    const pitch = 0.088 * Math.cos(t - 1)
+    const gather = Math.cos(t - 2.55)
+    body.rotation.x = pitch
+    body.position.z = -0.58 * Math.sin(pitch)
+    body.position.y = -0.027 + 0.041 * Math.cos(t + 0.65)
+    chest.position.z -= 0.026 * gather
+    hip.position.z += 0.03 * gather
+    chest.rotation.x = 0.09 * gather
+    hip.rotation.x = -0.12 * gather
+    head.position.y -= 0.064
+    head.position.z -= 0.024 * gather
+    head.rotation.x = 0.105 - pitch + 0.036 * Math.sin(t)
+    head.children[1].rotation.x = 0.15 + 0.026 * Math.cos(t)
+    tail.position.z += 0.03 * gather
+    tail.rotation.x = 0.66 - pitch + 0.095 * Math.sin(t)
+    tail.children[0].rotation.x = 0.09 * Math.sin(t - 0.95)
+    tail.rotation.y = 0.06 * Math.sin(t)
+  } else {
+    body.position.y = 0.009 * Math.sin(2 * t)
+    head.rotation.x = 0.045 * Math.sin(2 * t)
+    tail.rotation.y = 0.14 * Math.sin(t)
+    tail.rotation.x = 0.04 * Math.cos(t)
+  }
+  const touchdown = running ? runTouchdown : walkTouchdown
+  for (const [i, limb] of wolfLegs.entries())
+    stepWolf(bones, limb, (phase + 1 - touchdown[i]) % 1, running)
+}
+
 const motionSeconds = 1.2
 const peakHold = 0.2
 const peak = 0.15
@@ -77,6 +190,8 @@ export function wolfDeath(bones: Bone[], progress: number) {
   chest.position.x -= 0.05 * recoil + 0.18 * shoulders
   chest.position.y +=
     0.19 * rear - 0.34 * buckle - 0.05 * shoulders + 0.038 * bounce
+  chest.children[0].position.x +=
+    0.041 * shoulders + 0.04 * (ease(0.36, 0.49) - ease(0.49, 0.63))
   chest.position.z += drift - 0.025 * rear
   chest.rotation.set(pitch, -0.09 * rear, 1.3 * shoulders)
   hip.position.x -= 0.17 * haunches
@@ -88,7 +203,7 @@ export function wolfDeath(bones: Bone[], progress: number) {
   const settle = ease(0.58, 0.74)
   const nod = ease(0.58, 0.63) - settle
   head.position.x -= 0.08 * recoil + 0.25 * shoulders
-  head.position.y += 0.25 * rear - 0.52 * drop - 0.031 * settle + 0.045 * nod
+  head.position.y += 0.25 * rear - 0.492 * drop + 0.004 * settle + 0.045 * nod
   head.position.z += drift - 0.1 * rear
   head.rotation.set(
     -0.38 * toss + 0.32 * drop - 0.17 * settle - 0.09 * nod,
@@ -104,10 +219,10 @@ export function wolfDeath(bones: Bone[], progress: number) {
   const relax = ease(0.66, 0.96)
   tail.children[0].rotation.x = -0.47 * relax
   tail.position.x = hip.position.x - 0.05 * haunches
-  tail.position.y += hip.position.y - 0.58 - 0.05 * haunches
+  tail.position.y += hip.position.y - 0.58 - 0.03 * haunches
   tail.position.z += drift
   tail.rotation.set(
-    0.28 * (ease(0.06, 0.23) - sweep) + 0.56 * sink,
+    0.28 * (ease(0.06, 0.23) - sweep) + 0.76 * sink,
     0.43 * sweep - 0.21 * relax,
     0.45 * haunches,
     'YXZ'
@@ -118,7 +233,8 @@ export function wolfDeath(bones: Bone[], progress: number) {
     const underneath = limb.x < 0
     const trunk = front ? chest : hip
     const roll = front ? shoulders : haunches
-    const anchor = bones[limb.index].position.clone().setZ(0)
+    const anchor = bones[limb.index].position.clone()
+    anchor.z -= front ? 0.28 : -0.34
     anchor.y -= 0.58
     anchor.x *= 1 - 0.1 * roll
     anchor.applyQuaternion(trunk.quaternion).add(trunk.position)

@@ -1412,35 +1412,48 @@ fn chase_until_attack(players: &[NearbyPlayer], monsters: &[NearbyMonster]) -> M
     brain
 }
 
-fn charging_boar(x: f32, z: f32) -> MonsterBrain {
-    let mut brain = MonsterBrain::new(
-        "boar_1".into(),
-        "boar",
-        DEFAULT_BEHAVIOR.into(),
-        Position { x, y: 0.0, z },
-        10,
-        10,
-        0.85,
-        4.0,
-        1.6,
-        9.0,
-        1900.0,
-    );
-    brain.radius = 0.46;
-    brain
+fn pursuers(x: f32, z: f32) -> impl Iterator<Item = MonsterBrain> {
+    [
+        ("boar", 0.85, 4.0, 1.6, 9.0, 1900.0, 0.46),
+        ("wolf", 0.9, 3.6, 1.7, 16.0, 1700.0, 0.43),
+        ("orc", 1.0, 4.5, 2.0, 25.0, 1800.0, 0.31),
+    ]
+    .into_iter()
+    .map(move |(kind, walk, run, range, chase, cooldown, radius)| {
+        let mut brain = MonsterBrain::new(
+            format!("{kind}_1"),
+            kind,
+            DEFAULT_BEHAVIOR.into(),
+            Position { x, y: 0.0, z },
+            10,
+            10,
+            walk,
+            run,
+            range,
+            chase,
+            cooldown,
+        );
+        brain.radius = radius;
+        brain
+    })
 }
 
 #[test]
-fn boar_tracks_a_straight_runner_across_repaths_then_stops_to_strike() {
-    let mut brain = charging_boar(10.1, 10.1);
+fn chasers_track_a_straight_runner_across_repaths_then_stop_to_strike() {
+    pursuers(10.1, 10.1).for_each(assert_straight_pursuit);
+}
+
+fn assert_straight_pursuit(mut brain: MonsterBrain) {
     let tree = chase_attack_tree();
     let mut rng = SmallRng::seed_from_u64(42);
     let mut error = 0.0f32;
     for tick in 0..35 {
         let mut players = attacker_at(13.3 + 0.9 * tick.min(20) as f32, 10.1);
         players[0].vx = if tick < 20 { 4.5 } else { 0.0 };
+        let previous_x = brain.position.x;
         let commands =
             brain.tick_with_behavior_tree(200.0, &players, &[], &tree, &DirectPath, &mut rng);
+        assert!(brain.position.x >= previous_x, "backtracked at tick {tick}");
         error = error.max((brain.position.z - 10.1).abs());
         for cmd in commands {
             if let AiCommand::Move {
@@ -1454,7 +1467,10 @@ fn boar_tracks_a_straight_runner_across_repaths_then_stops_to_strike() {
         }
         if brain.state() == AiState::Attack {
             assert!(tick >= 20);
-            assert!((0.77..=1.6).contains(&(players[0].position.x - brain.position.x)));
+            assert!(
+                (brain.radius + crate::occupancy::BODY_RADIUS_M..=brain.attack_range)
+                    .contains(&(players[0].position.x - brain.position.x))
+            );
             break;
         }
     }
@@ -1463,27 +1479,33 @@ fn boar_tracks_a_straight_runner_across_repaths_then_stops_to_strike() {
 }
 
 #[test]
-fn boar_keeps_clear_of_other_bodies_while_charging() {
+fn crowded_pursuers_follow_server_slots() {
     let tree = chase_attack_tree();
-    let mut rng = SmallRng::seed_from_u64(42);
     let players = attacker_at(10.0, 10.5);
     let standers = [stander_at("blocker", 11.5, 10.5)];
-    let mut brain = charging_boar(14.0, 10.5);
-    brain.tick_with_behavior_tree(100.0, &players, &standers, &tree, &DirectPath, &mut rng);
-    let slot = brain
-        .chase_goal_cell
-        .expect("crowded approach needs a slot");
-    assert_ne!(slot, (11, 10));
-
-    let mut crowded = charging_boar(10.2, 10.5);
-    crowded.state = AiState::Chase;
-    crowded.target_player_id = Some(1.into());
-    let commands =
-        crowded.tick_with_behavior_tree(100.0, &players, &[], &tree, &DirectPath, &mut rng);
-    assert!(commands
-        .iter()
-        .any(|cmd| matches!(cmd, AiCommand::Move { chasing: None, .. })));
-    assert!(crowded.chase_goal_cell.is_some());
+    for mut brain in pursuers(14.0, 10.5) {
+        let mut rng = SmallRng::seed_from_u64(42);
+        let commands =
+            brain.tick_with_behavior_tree(100.0, &players, &standers, &tree, &DirectPath, &mut rng);
+        assert!(commands
+            .iter()
+            .any(|cmd| matches!(cmd, AiCommand::Move { chasing: None, .. })));
+        let slot = brain
+            .chase_goal_cell
+            .expect("crowded approach needs a slot");
+        assert_ne!(slot, (11, 10));
+    }
+    for mut crowded in pursuers(10.2, 10.5) {
+        let mut rng = SmallRng::seed_from_u64(42);
+        crowded.state = AiState::Chase;
+        crowded.target_player_id = Some(1.into());
+        let commands =
+            crowded.tick_with_behavior_tree(100.0, &players, &[], &tree, &DirectPath, &mut rng);
+        assert!(commands
+            .iter()
+            .any(|cmd| matches!(cmd, AiCommand::Move { chasing: None, .. })));
+        assert!(crowded.chase_goal_cell.is_some());
+    }
 }
 
 #[test]

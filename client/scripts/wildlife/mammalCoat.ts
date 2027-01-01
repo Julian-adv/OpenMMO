@@ -9,7 +9,7 @@ export const foxUnit = 0.61
 const profiles = {
   rabbit: { seed: 183, length: 8, relief: 0.19, contrast: 23 },
   fox: { seed: 1528, length: 14, relief: 0.27, contrast: 27 },
-  wolf: { seed: 8947, length: 16, relief: 0.27, contrast: 30 },
+  wolf: { seed: 8947, length: 13, relief: 0.22, contrast: 39 },
 }
 
 export function mammalCoat(
@@ -36,12 +36,14 @@ export function mammalCoat(
         body = 55 + (m.flank[i] - 0.5) * breadth
       }
       v = lerp(body, v, face)
+      if (kind === 'wolf') {
+        const shoulder = smoothstep(z, -5, 12) * (1 - smoothstep(z, 41, 52))
+        v = lerp(v, y, shoulder * (1 - smoothstep(y, 54, 72)))
+      }
     } else if (kind === 'fox' && skinIndex.getX(i) === 2) {
       v = 35 + (m.flank[i] - 0.5) * 34
     } else if (kind === 'wolf' && y >= 83) {
-      // Map the ears away from the dark facial markings.
-      u = z - 76
-      v = y - 72
+      u = 98 + 25 * m.flank[i]
     }
     uv.setXY(i, (u + 128) / 256, (v + 8) / 128)
   }
@@ -85,24 +87,39 @@ export function mammalCoat(
           shade,
           0.26 +
             0.58 * smoothstep(ridge - 55, -10, 11) +
-            0.6 * (1 - smoothstep(z, -105, -86)),
+            0.62 * (1 - smoothstep(z, -90, -76)),
           1 - smoothstep(z, -74, -42)
         )
       }
       shade -= 0.18 * smoothstep(z, 25, 42) * (1 - smoothstep(ridge, 60, 72))
-      if (z > 48) {
+      if (z > 94) {
+        const rim = Math.hypot((z - 98) / 8, (y - 95) / 6.8) + 0.08 * patch
+        shade =
+          0.71 -
+          0.7 * smoothstep(rim, 0, 0.68) +
+          0.86 * smoothstep(rim, 0.71, 1.04)
+        shade -= 0.21 * smoothstep(z, 109, 120)
+      } else if (z > 48) {
         const mask = Math.hypot((z - 69) / 9, (y - 76 - 0.12 * (z - 69)) / 3.5)
-        shade += 0.62 * (1 - smoothstep(mask, 0.28, 1.2))
+        const cheek = Math.hypot((z - 64) / 15, (y - 67) / 8)
+        shade -= 0.22 * (1 - smoothstep(cheek, 0.36, 1))
+        shade += 0.76 * (1 - smoothstep(mask, 0.28, 1.2))
         const crease = Math.hypot(
           (z - 71.6) / 2.4,
           (y - 76.45 - 0.2 * (z - 71.6)) / 0.65
         )
         shade += 0.26 * (1 - smoothstep(crease, 0.45, 1.2))
-        shade += 0.31 * smoothstep(z, 71, 81) * smoothstep(ridge, 71, 78)
-        shade -= 0.22 * (1 - smoothstep(Math.hypot(z - 68, y - 80), 0, 4.2))
+        shade += 0.53 * smoothstep(z, 71, 76) * smoothstep(y + patch, 72, 78)
+        shade += 0.21 * smoothstep(y, 77, 84)
+        shade -= 0.34 * (1 - smoothstep(Math.hypot(z - 68, y - 80), 0.5, 4.8))
+      } else {
+        const saddle = smoothstep(z, -48, -27) * (1 - smoothstep(z, 26, 48))
+        shade +=
+          saddle * smoothstep(y, 48, 68) * (0.14 * noise(u / 9, v / 7) - 0.12)
+        shade += 0.21 * smoothstep(y, 65, 76) * saddle
       }
       warmth = 1 - Math.min(shade, 1)
-      tone = 47 + 144 * warmth + grain
+      tone = 42 + 158 * warmth + grain
     } else if (rabbit) {
       tone += 9 - 27 * back + 8 * noise(u / 9, v / 9)
       const socket = Math.hypot((z - 59.6) / 4.3, (y - 59.3) / 3.2)

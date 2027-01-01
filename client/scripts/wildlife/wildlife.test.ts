@@ -286,24 +286,158 @@ it('wolf blends the tail into the hips across a continuous coat', () => {
   expect(crossings).toBeGreaterThan(0)
 })
 
-it.each(['Walk', 'Run'])(
-  'wolf %s preserves leg lengths and gallops only when running',
-  (motion) => {
-    const { bones, sample } = instance('wolf', motion)
-    let airborne = false
-    for (let i = 0; i < 32; i++) {
-      sample(i / 32)
-      const heights = wolfLegs.map(({ index, lower }) => {
-        const shin = bones[index + 1]
-        const paw = bones[index + 2]
-        expect(shin.position.distanceTo(paw.position)).toBeCloseTo(
-          lower / 100,
-          5
-        )
-        return paw.getWorldPosition(new THREE.Vector3()).y
-      })
-      if (Math.min(...heights) > 0.052) airborne = true
+const wolfForepawLanding = [0, 7 / 32]
+
+it('both wolf forelegs share a continuous surface with the chest', () => {
+  const { mesh, bones, sample } = instance('wolf', 'Run')
+  const { geometry } = mesh
+  const { skinIndex, skinWeight, position } = geometry.attributes
+  const indices = geometry.index!.array
+  const neighbors = Array.from({ length: position.count }, () => [] as number[])
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i]
+    const b = indices[i + 1]
+    const c = indices[i + 2]
+    neighbors[a].push(b, c)
+    neighbors[b].push(a, c)
+    neighbors[c].push(a, b)
+  }
+  const chest = indices.find(
+    (i) => skinIndex.getX(i) === 3 && skinWeight.getX(i) > 0.9
+  )!
+  const connected = new Set([chest])
+  for (const i of connected) for (const j of neighbors[i]) connected.add(j)
+
+  const shoulders = bones[3].children
+  expect(shoulders).toHaveLength(2)
+  for (const [side, { index }] of wolfLegs.slice(0, 2).entries()) {
+    const shin = indices.find(
+      (i) => skinIndex.getX(i) === index + 1 && skinWeight.getX(i) > 0.8
+    )!
+    expect(connected.has(shin)).toBe(true)
+    const shoulder = shoulders[side]
+    sample(wolfForepawLanding[side] + 12 / 32)
+    const back = shoulder.position.z
+    sample(wolfForepawLanding[side] + 29 / 32)
+    expect(shoulder.position.z - back).toBeGreaterThan(0.1)
+  }
+})
+
+it('wolf stands with its wrists below the elbows and its paws planted', () => {
+  const { bones, sample } = instance('wolf', 'Idle')
+  const pawPositions = wolfLegs.map(({ index }) =>
+    bones[index + 2].getWorldPosition(new THREE.Vector3())
+  )
+  for (let frame = 0; frame < 24; frame++) {
+    sample(frame / 24)
+    for (const [i, { index, z }] of wolfLegs.entries()) {
+      const paw = bones[index + 2].getWorldPosition(new THREE.Vector3())
+      expect(paw.distanceTo(pawPositions[i])).toBeLessThan(0.001)
+      if (z < 0) continue
+      const elbow = bones[index + 1].getWorldPosition(new THREE.Vector3())
+      const wrist = bones[index + 1].children[0].getWorldPosition(
+        new THREE.Vector3()
+      )
+      expect(Math.abs(elbow.z - wrist.z)).toBeLessThan(0.015)
+      expect(Math.abs(elbow.z - paw.z)).toBeLessThan(0.025)
+      expect(Math.abs(elbow.x - paw.x)).toBeLessThan(0.01)
     }
+  }
+})
+
+it('running wolf reaches past the planted forepaw before the second touchdown', () => {
+  const { bones, sample } = instance('wolf', 'Run')
+  const [first, second] = wolfLegs
+    .slice(0, 2)
+    .map(({ index }) => bones[index + 2])
+  const position = (paw: THREE.Bone) =>
+    paw.getWorldPosition(new THREE.Vector3())
+  sample(0)
+  const ground = wolfLegs[0].footY / 100
+  expect(position(first).y).toBeCloseTo(ground, 4)
+  expect(position(second).y - ground).toBeGreaterThan(0.1)
+  expect(position(first).z - position(second).z).toBeGreaterThan(0.15)
+  sample(4 / 32)
+  expect(position(first).y).toBeCloseTo(ground, 4)
+  expect(position(second).y - ground).toBeGreaterThan(0.04)
+  expect(position(second).z - position(first).z).toBeGreaterThan(0.2)
+})
+
+it('running wolf folds its toes with the wrist and opens them before landing', () => {
+  const { bones, sample } = instance('wolf', 'Run')
+  for (const [side, { index }] of wolfLegs.slice(0, 2).entries()) {
+    const paw = bones[index + 2]
+    const wrist = bones[index + 1].children[0]
+    const toe = () =>
+      new THREE.Vector3(0, -0.04, 0.08).transformDirection(paw.matrixWorld)
+    const landing = wolfForepawLanding[side]
+    sample(landing + 16 / 32)
+    const pastern = paw
+      .getWorldPosition(new THREE.Vector3())
+      .sub(wrist.getWorldPosition(new THREE.Vector3()))
+      .normalize()
+    expect(toe().z).toBeLessThan(-0.5)
+    expect(toe().dot(pastern)).toBeGreaterThan(0.95)
+    sample(landing + 29 / 32)
+    expect(toe().z).toBeGreaterThan(0.7)
+  }
+})
+
+it.each(['Walk', 'Run'])('wolf %s keeps its claws above ground', (motion) => {
+  const { mesh, sample } = instance('wolf', motion)
+  for (let i = 0; i < 64; i++) {
+    sample(i / 64)
+    mesh.computeBoundingBox()
+    expect(mesh.boundingBox!.min.y).toBeGreaterThan(-0.001)
+  }
+})
+
+it.each(['Walk', 'Run'])(
+  'wolf %s preserves leg lengths and plants its paws at server speed',
+  (motion) => {
+    const { bones, sample, duration } = instance('wolf', motion)
+    const def = getMonsterDef('wolf')!
+    const speed = motion === 'Run' ? def.runSpeed : def.walkSpeed
+    const previous = new Map<number, THREE.Vector3>()
+    const contacts = new Set<number>()
+    const landings: [number, number][] = []
+    let airborne = false
+    for (let i = 0; i <= 32; i++) {
+      sample(i / 32)
+      const heights = wolfLegs.map((limb) => {
+        const { index, upper, shinLength, pasternLength, footY } = limb
+        const knee = bones[index + 1].getWorldPosition(new THREE.Vector3())
+        const ankle = bones[index + 1].children[0].getWorldPosition(
+          new THREE.Vector3()
+        )
+        const paw = bones[index + 2].getWorldPosition(new THREE.Vector3())
+        const root = bones[index].getWorldPosition(new THREE.Vector3())
+        expect(root.distanceTo(knee)).toBeCloseTo(upper / 100, 5)
+        expect(knee.distanceTo(ankle)).toBeCloseTo(shinLength / 100, 5)
+        expect(ankle.distanceTo(paw)).toBeCloseTo(pasternLength / 100, 5)
+        const height = paw.y - footY / 100
+        expect(height).toBeGreaterThan(-0.001)
+        if (height < 0.0001) {
+          paw.z += (i / 32) * duration * speed
+          const planted = previous.get(index)
+          if (planted) {
+            expect(paw.distanceTo(planted)).toBeLessThan(0.001)
+            contacts.add(index)
+          } else if (i < 32) landings.push([index, i])
+          previous.set(index, paw)
+        } else previous.delete(index)
+        return height
+      })
+      if (Math.min(...heights) > 0.01) airborne = true
+    }
+    expect(contacts.size).toBe(4)
+    if (motion === 'Run')
+      expect(landings).toEqual([
+        [6, 0],
+        [9, 7],
+        [15, 15],
+        [12, 19],
+      ])
     expect(airborne).toBe(motion === 'Run')
   }
 )

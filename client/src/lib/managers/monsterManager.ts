@@ -18,7 +18,7 @@ import {
 import { dungeonManager } from './dungeonManager'
 import { SLEEP_SINK_MS } from '../effects/dormant-sleep'
 import { housingManager } from './housingManager'
-import { chargeDistanceCorrection, computeChaseAim } from './chase-aim'
+import { chaseDistanceCorrection, computeChaseAim } from './chase-aim'
 import type { Position } from '../utils/movementUtils'
 import type { TerrainHeightManager } from './terrainHeightManager'
 import {
@@ -55,7 +55,7 @@ type MonsterState = MonsterData['state']
 const MONSTER_POSITION_EPSILON = 0.001
 // Server corrections under this size are absorbed by speed, not snapped.
 const SYNC_BLEND_MAX_METERS = 2.5
-const CHARGE_SYNC_MS = 500
+const CHASE_SYNC_MS = 500
 const SYNC_CATCHUP_FRACTION = 0.5 // of move speed, while moving
 const SYNC_IDLE_ABSORB_MPS = 2.0
 const COMBAT_IDLE_HOLD_MS = 2500
@@ -1008,8 +1008,7 @@ class MonsterManager {
           ? this.liveChaseTarget(monster, get(gameStore))
           : undefined
         const liveAim = this.liveChaseAim(monster, liveTarget)
-        if (liveAim && monster.type === 'boar' && state === 'run')
-          this.syncCharge(monster, liveAim)
+        if (liveAim && state === 'run') this.syncChase(monster, liveAim)
         const aim = liveAim ?? snappedTargetPosition
         const aimFacing = bearingTo(snappedPosition, aim)
         if (aimFacing === undefined) {
@@ -1026,13 +1025,13 @@ class MonsterManager {
     }
   }
 
-  private syncCharge(monster: MonsterData, aim: Position) {
+  private syncChase(monster: MonsterData, aim: Position) {
     const { chaseAim, syncCorrection } = monster
     if (!chaseAim) return
     chaseAim.aimAtSync = aim
     if (!syncCorrection) return
 
-    const meters = chargeDistanceCorrection(
+    const meters = chaseDistanceCorrection(
       syncCorrection,
       monster.position,
       aim,
@@ -1041,7 +1040,7 @@ class MonsterManager {
     if (meters === undefined) return
     monster.syncCorrection = undefined
     if (Math.abs(meters) > MONSTER_POSITION_EPSILON)
-      chaseAim.pace = { meters, rate: Math.abs(meters) / CHARGE_SYNC_MS }
+      chaseAim.pace = { meters, rate: Math.abs(meters) / CHASE_SYNC_MS }
   }
 
   private liveChaseTarget(
@@ -1120,7 +1119,7 @@ class MonsterManager {
   ): boolean {
     let { x, z } = monster.position
     let moveStep = (speed * deltaTime) / 1000
-    // Spread charge corrections along the current heading over one sync.
+    // Spread chase corrections along the current heading over one sync.
     const chase = monster.chaseAim
     if (face && chase?.pace) {
       const pace = chase.pace

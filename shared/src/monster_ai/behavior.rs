@@ -633,7 +633,7 @@ impl MonsterBrain {
             }
             self.last_known_target_pos = Some(target_pos);
             if !self.continue_detour(path_provider)
-                && (self.can_charge(target, nearby_players)
+                && (self.can_chase_directly(target, nearby_players)
                     || !self.path_to_chase_slot(&target_pos, nearby_players, path_provider))
             {
                 self.chase_goal_cell = None;
@@ -724,9 +724,11 @@ impl MonsterBrain {
         BehaviorStatus::Running
     }
 
-    // A clear charge needs no grid slot.
-    fn can_charge(&self, target: &NearbyPlayer, players: &[NearbyPlayer]) -> bool {
-        if !self.charges || self.reslotting || self.cell_yield {
+    fn can_chase_directly(&self, target: &NearbyPlayer, players: &[NearbyPlayer]) -> bool {
+        if self.reslotting
+            || self.cell_yield
+            || matches!(self.group_order, Some(super::GroupOrder::Hunt { .. }))
+        {
             return false;
         }
         let goal = &target.position;
@@ -832,12 +834,7 @@ impl MonsterBrain {
         let cur_dz = goal_z - self.position.z;
         let cur_d = cur_dx * cur_dx + cur_dz * cur_dz;
 
-        // Route-closer, not just euclidean-closer: near a wall the
-        // straight-line gradient points into dead pockets, and a sidestep
-        // picked by it undoes the goal path every cycle — walk 0.6m up,
-        // repath walks 0.6m back down, forever (the dungeon-wall jog). Only
-        // a candidate whose own route to the goal is strictly shorter than
-        // the one we hold makes progress.
+        // A shorter straight line can still lead into a dead end.
         let cur_route = path_len(self.position.x, self.position.z, self.remaining_waypoints());
         if require_closer && cur_route <= 0.0 {
             // No candidate route can be strictly shorter than nothing.
@@ -850,6 +847,9 @@ impl MonsterBrain {
         for &(ox, oz) in crate::pathfinding::DIRS.iter() {
             let cell = (here.0 + ox, here.1 + oz);
             let (cx, cz) = cell_center(cell);
+            // Keep forward progress when stepping into the next lane.
+            let cx = if ox == 0 { self.position.x } else { cx };
+            let cz = if oz == 0 { self.position.z } else { cz };
             if cell == target_cell
                 || self.occupancy.blocks_walk(cell)
                 || !path_provider.cell_passable(cx, cz, self.path_floor)

@@ -24,7 +24,7 @@ export function computeChaseAim(
   )
     return aim
 
-  // A late sync must not send a charge back to a passed waypoint.
+  // A late sync must not send a chaser back to a passed waypoint.
   if (!aimAtSync) return undefined
   const tx = shortestWrappedDeltaX(monsterPos.x, legTarget.x)
   const tz = legTarget.z - monsterPos.z
@@ -32,7 +32,7 @@ export function computeChaseAim(
 }
 
 // Nearby attack slots can alternate sides of a straight pursuit.
-export function chargeDistanceCorrection(
+export function chaseDistanceCorrection(
   offset: Pick<Position, 'x' | 'z'>,
   from: Position,
   aim: Position,

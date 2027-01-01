@@ -8,7 +8,7 @@ import { wolf } from './wolfModel'
 import { eyeProjector, type EyeKind } from './eyes'
 import { foxUnit, mammalCoat } from './mammalCoat'
 import { crocodileSkin } from './crocodileSkin'
-import { blendShoulders, boar, deer } from './hoofedModel'
+import { boar, deer } from './hoofedModel'
 import { deerCoat } from './hoofedCoat'
 import { boarCoat } from './boarCoat'
 import { foreleg, hindleg } from './rabbitHop'
@@ -123,6 +123,62 @@ export class Sculpt {
         this.indices.push(p - sides, q - sides, p, p, q - sides, q)
       }
     }
+  }
+
+  stitch(patch: Set<number>, rim: number[], steps: number) {
+    const faces: number[] = []
+    for (let i = 0; i < this.indices.length; i += 3) {
+      const a = this.indices[i]
+      const b = this.indices[i + 1]
+      const c = this.indices[i + 2]
+      if (!patch.has(a) || !patch.has(b) || !patch.has(c)) faces.push(a, b, c)
+    }
+
+    const start = this.vertexCount - rim.length
+    let previous = rim.map((_, i) => start + i)
+    for (let j = 1; j <= steps; j++) {
+      const t = j / steps
+      const next =
+        j === steps
+          ? rim
+          : rim.map((end, i) => this.bridgeVertex(start + i, end, t))
+      for (let i = 0; i < rim.length; i++) {
+        const k = (i + 1) % rim.length
+        faces.push(
+          previous[i],
+          previous[k],
+          next[i],
+          next[i],
+          previous[k],
+          next[k]
+        )
+      }
+      previous = next
+    }
+    this.indices = faces
+  }
+
+  private bridgeVertex(base: number, end: number, t: number) {
+    const vertex = this.vertexCount
+    for (let axis = 0; axis < 3; axis++) {
+      const a = 3 * base + axis
+      const b = 3 * end + axis
+      this.positions.push(
+        THREE.MathUtils.lerp(this.positions[a], this.positions[b], t)
+      )
+      this.colors.push(THREE.MathUtils.lerp(this.colors[a], this.colors[b], t))
+    }
+    this.flank.push(this.flank[base])
+    this.joints.push(0, 0, 0, 0)
+    this.weights.push(1, 0, 0, 0)
+    return vertex
+  }
+
+  bindVertex(i: number, first: number, second: number, weight: number) {
+    this.joints[i * 4] = first
+    this.joints[i * 4 + 1] = second
+    this.weights[i * 4] = weight
+    this.weights[i * 4 + 1] = 1 - weight
   }
 
   oval(
@@ -631,6 +687,42 @@ function crocodile(m: Sculpt) {
   }
 }
 
+function blendShoulders(
+  geometry: THREE.BufferGeometry,
+  kind: 'doe' | 'stag' | 'boar' | 'wolf'
+) {
+  const wolf = kind === 'wolf'
+  const { low, high, center, first } = wolf
+    ? { low: 0.34, high: 0.56, center: 0.57, first: 12 }
+    : kind === 'boar'
+      ? { low: 0.24, high: 0.49, center: 0.53, first: 3 }
+      : { low: 0.53, high: 0.78, center: 0.84, first: 3 }
+  const { smoothstep } = THREE.MathUtils
+  const { position, normal, skinIndex } = geometry.attributes
+  const direction = new THREE.Vector3()
+  const flank = new THREE.Vector3()
+  for (let i = 0; i < position.count; i++) {
+    const joint = skinIndex.getX(i)
+    const neck = kind === 'stag' && joint === 1
+    if (!neck && (joint < first || joint >= first + (wolf ? 6 : 12))) continue
+    const y = position.getY(i)
+    const weight = neck
+      ? 1 - smoothstep(y, 1.03, 1.26)
+      : smoothstep(y, low, high)
+    if (!weight) continue
+    const x = position.getX(i)
+    const z = position.getZ(i)
+    if (neck) flank.set(x, (y - 0.84) * 0.55, (z - 0.29) * 0.62)
+    else flank.set(x, (y - center) * 0.68, z * (wolf ? 0.24 : 0.16))
+    flank.normalize()
+    direction
+      .fromBufferAttribute(normal, i)
+      .lerp(flank, weight * 0.85)
+      .normalize()
+    normal.setXYZ(i, direction.x, direction.y, direction.z)
+  }
+}
+
 export function sculptAnimal(species: Species) {
   const m = new Sculpt(species)
   if (species === 'rabbit') rabbit(m)
@@ -644,7 +736,7 @@ export function sculptAnimal(species: Species) {
   const { geometry } = model
   if (species === 'bear') shapeBear(geometry, m.coatEnd)
   else geometry.computeVertexNormals()
-  if (isHoofed(species)) blendShoulders(geometry, species)
+  if (isHoofed(species) || species === 'wolf') blendShoulders(geometry, species)
   let coat: THREE.MeshStandardMaterialParameters
   if (species === 'boar') coat = boarCoat(geometry, m)
   else if (isDeer(species)) coat = deerCoat(geometry, m.flank)

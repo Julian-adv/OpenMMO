@@ -1,4 +1,4 @@
-import { MathUtils, Vector3, type BufferGeometry } from 'three'
+import { MathUtils } from 'three'
 import type { Ring, Sculpt } from './models'
 import { deerHock } from './deerRun'
 import { boarLegs, deerLegs } from './hoofedMotion'
@@ -387,36 +387,4 @@ export function boar(m: Sculpt) {
     )
   }
   legs(m, hide, true)
-}
-
-export function blendShoulders(
-  geometry: BufferGeometry,
-  kind: 'doe' | 'stag' | 'boar'
-) {
-  const boar = kind === 'boar'
-  const { position, normal, skinIndex } = geometry.attributes
-  const direction = new Vector3()
-  const flank = new Vector3()
-  for (let i = 0; i < position.count; i++) {
-    const joint = skinIndex.getX(i)
-    const neck = kind === 'stag' && joint === 1
-    if (!neck && (joint < 3 || joint >= 15)) continue
-    const y = position.getY(i)
-    const weight = neck
-      ? 1 - smoothstep(y, 1.03, 1.26)
-      : boar
-        ? smoothstep(y, 0.24, 0.49)
-        : smoothstep(y, 0.53, 0.78)
-    if (!weight) continue
-    const x = position.getX(i)
-    const z = position.getZ(i)
-    if (neck) flank.set(x, (y - 0.84) * 0.55, (z - 0.29) * 0.62)
-    else flank.set(x, (y - (boar ? 0.53 : 0.84)) * 0.68, z * 0.16)
-    flank.normalize()
-    direction
-      .fromBufferAttribute(normal, i)
-      .lerp(flank, weight * 0.85)
-      .normalize()
-    normal.setXYZ(i, direction.x, direction.y, direction.z)
-  }
 }

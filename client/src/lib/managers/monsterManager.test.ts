@@ -370,101 +370,106 @@ describe('chase arrival visuals', () => {
     }
   }
 
-  it.each([
-    { runnerX: 3.8, waypoint: { x: 0.65, y: 0, z: 0.25 } },
-    { runnerX: 3, waypoint: { x: 1, y: 0, z: 0 } },
-  ])(
-    'keeps charging past $waypoint without doubling back on a late sync',
-    async ({ runnerX, waypoint }) => {
-      await withCurrentPlayer(runnerX, 0, (player) => {
-        const { id, position } = spawn('boar_pursuit', 'boar')
+  describe.each([
+    { kind: 'boar', speed: 4, stopRange: 0.91 },
+    { kind: 'wolf', speed: 3.6, stopRange: 0.97 },
+    { kind: 'orc', speed: 4.5, stopRange: 1.15 },
+    { kind: 'skeleton', speed: 3, stopRange: 0.91 },
+  ])('$kind pursuit', ({ kind, speed, stopRange }) => {
+    it.each([
+      { runnerX: 3.8, waypoint: { x: 0.65, y: 0, z: 0.25 } },
+      { runnerX: 3, waypoint: { x: 1, y: 0, z: 0 } },
+    ])(
+      'keeps chasing past $waypoint without doubling back on a late sync',
+      async ({ runnerX, waypoint }) => {
+        await withCurrentPlayer(runnerX, 0, (player) => {
+          const { id, position } = spawn(`${kind}_pursuit`, kind)
+          try {
+            monsterManager.updateMonsterFromNetwork(
+              id,
+              position,
+              Math.PI / 2,
+              'run',
+              waypoint,
+              { player_id: 42, stop_range: stopRange }
+            )
+            let last = 0
+            for (let frame = 1; frame <= 60; frame++) {
+              player.x += 5 / 60
+              monsterManager.update(1000 / 60)
+              const animal = monsterManager.monsters.get(id)!
+              expect(animal.rotation).toBeCloseTo(Math.PI / 2)
+              expect(animal.position.z).toBeCloseTo(0)
+              if (frame <= 30)
+                expect(animal.position.x).toBeCloseTo((frame * speed) / 60)
+              expect(animal.position.x).toBeGreaterThanOrEqual(last)
+              last = animal.position.x
+            }
+          } finally {
+            monsterManager.remove(id)
+          }
+        })
+      }
+    )
+
+    it('absorbs alternating slot offsets along the chase without sliding sideways', async () => {
+      await withCurrentPlayer(4.8, 6.4, () => {
+        const { id } = spawn(`${kind}_slots`, kind)
         try {
-          monsterManager.updateMonsterFromNetwork(
-            id,
-            position,
-            Math.PI / 2,
-            'run',
-            waypoint,
-            { player_id: 42, stop_range: 0.91 }
-          )
-          let last = 0
-          for (let frame = 1; frame <= 60; frame++) {
-            player.x += 5 / 60
-            monsterManager.update(1000 / 60)
-            const boar = monsterManager.monsters.get(id)!
-            expect(boar.rotation).toBeCloseTo(Math.PI / 2)
-            expect(boar.position.z).toBeCloseTo(0)
-            if (frame <= 30)
-              expect(boar.position.x).toBeCloseTo((frame * 4) / 60)
-            expect(boar.position.x).toBeGreaterThanOrEqual(last)
-            last = boar.position.x
+          for (const side of [0.45, -0.45]) {
+            const along = side > 0 ? 0.2 : -0.2
+            const p = monsterManager.monsters.get(id)!.position
+            monsterManager.updateMonsterFromNetwork(
+              id,
+              {
+                x: p.x + along * 0.6 + side * 0.8,
+                y: 0,
+                z: p.z + along * 0.8 - side * 0.6,
+              },
+              0,
+              'run',
+              { x: p.x + 2.4, y: 0, z: p.z + 3.2 },
+              { player_id: 42, stop_range: stopRange }
+            )
+            for (let i = 0; i < 30; i++) {
+              monsterManager.update(1000 / 60)
+              const animal = monsterManager.monsters.get(id)!
+              const travel = ((speed * 0.5 + along) * (i + 1)) / 30
+              expect(animal.position.x).toBeCloseTo(p.x + travel * 0.6, 5)
+              expect(
+                animal.position.x * 0.8 - animal.position.z * 0.6
+              ).toBeCloseTo(0, 5)
+              expect(animal.rotation).toBeCloseTo(Math.atan2(0.6, 0.8), 5)
+            }
           }
         } finally {
           monsterManager.remove(id)
         }
       })
-    }
-  )
+    })
 
-  it('absorbs alternating slot offsets along the charge without sliding sideways', async () => {
-    await withCurrentPlayer(4.8, 6.4, () => {
-      const { id } = spawn('boar_slots', 'boar')
-      try {
-        for (const side of [0.45, -0.45]) {
-          const along = side > 0 ? 0.2 : -0.2
-          const p = monsterManager.monsters.get(id)!.position
+    it('keeps the server route and correction when a wall blocks direct pursuit', async () => {
+      await withCurrentPlayer(4, 0, () => {
+        const { id } = spawn(`${kind}_wall`, kind)
+        vi.mocked(passability_is_movement_blocked).mockReturnValue(true)
+        try {
           monsterManager.updateMonsterFromNetwork(
             id,
-            {
-              x: p.x + along * 0.6 + side * 0.8,
-              y: 0,
-              z: p.z + along * 0.8 - side * 0.6,
-            },
+            { x: 0, y: 0, z: 0.25 },
             0,
             'run',
-            { x: p.x + 2.4, y: 0, z: p.z + 3.2 },
-            { player_id: 42, stop_range: 0.91 }
+            { x: 0, y: 0, z: 1.5 },
+            { player_id: 42, stop_range: stopRange }
           )
-          for (let i = 0; i < 30; i++) {
-            monsterManager.update(1000 / 60)
-            const boar = monsterManager.monsters.get(id)!
-            const travel = ((2 + along) * (i + 1)) / 30
-            expect(boar.position.x).toBeCloseTo(p.x + travel * 0.6, 5)
-            expect(boar.position.x * 0.8 - boar.position.z * 0.6).toBeCloseTo(
-              0,
-              5
-            )
-            expect(boar.rotation).toBeCloseTo(Math.atan2(0.6, 0.8), 5)
-          }
+          monsterManager.update(200)
+          const { position } = monsterManager.monsters.get(id)!
+          expect(position.x).toBe(0)
+          expect(position.z).toBeCloseTo(0.25 + speed * 0.2, 5)
+        } finally {
+          vi.mocked(passability_is_movement_blocked).mockReturnValue(false)
+          monsterManager.remove(id)
         }
-      } finally {
-        monsterManager.remove(id)
-      }
-    })
-  })
-
-  it('keeps the server route and correction when a wall blocks the boar', async () => {
-    await withCurrentPlayer(4, 0, () => {
-      const { id } = spawn('boar_wall', 'boar')
-      vi.mocked(passability_is_movement_blocked).mockReturnValue(true)
-      try {
-        monsterManager.updateMonsterFromNetwork(
-          id,
-          { x: 0, y: 0, z: 0.25 },
-          0,
-          'run',
-          { x: 0, y: 0, z: 1.5 },
-          { player_id: 42, stop_range: 0.91 }
-        )
-        monsterManager.update(125)
-        expect(monsterManager.monsters.get(id)!.position).toMatchObject({
-          x: 0,
-          z: 0.75,
-        })
-      } finally {
-        vi.mocked(passability_is_movement_blocked).mockReturnValue(false)
-        monsterManager.remove(id)
-      }
+      })
     })
   })
 

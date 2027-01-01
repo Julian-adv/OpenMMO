@@ -53,7 +53,6 @@ pub struct MonsterBrain {
     pub(super) move_speed: f32,
     pub(super) target_position: Option<Position>,
     pub(super) waypoints: Vec<PathWaypoint>,
-    pub(super) charges: bool,
     pub(super) deer_turns: Option<Vec<Option<super::deer::DeerTurn>>>,
     pub(super) grazing: Option<super::grazing::Grazing>,
     pub(super) stag: Option<Box<super::deer::StagDefense>>,
@@ -204,7 +203,6 @@ impl MonsterBrain {
             move_speed: walk_speed,
             target_position: None,
             waypoints: Vec::new(),
-            charges: monster_type == "boar",
             deer_turns: deer.then(Vec::new),
             current_waypoint_idx: 0,
             path_elapsed_ms: 0.0,
@@ -1142,7 +1140,7 @@ impl MonsterBrain {
         self.sync_elapsed_ms = 0.0;
         self.last_synced_state = self.state;
         self.pending_bend_sync = false;
-        let chasing = if self.state == AiState::Chase {
+        let chasing = if self.state == AiState::Chase && self.chase_goal_cell.is_none() {
             self.target_player_id
                 .zip(self.chase_stop_range())
                 .map(|(player_id, stop_range)| ChaseAim {

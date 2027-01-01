@@ -22,6 +22,7 @@ export class WolfHowl {
   private neckY = 0
   private neckZ = 0
   private chestY = 0
+  private jawPitch = 0
   private posed = false
 
   constructor(
@@ -54,7 +55,7 @@ export class WolfHowl {
     this.neck.position.z = this.neckZ
     this.chest.position.y = this.chestY
     this.eyes.scale.y = 1
-    if (this.jaw) this.jaw.rotation.x = 0
+    if (this.jaw) this.jaw.rotation.x = this.jawPitch
     this.posed = false
   }
 
@@ -66,6 +67,7 @@ export class WolfHowl {
     this.neckY = this.neck.position.y
     this.neckZ = this.neck.position.z
     this.chestY = this.chest.position.y
+    this.jawPitch = this.jaw?.rotation.x ?? 0
 
     const lift = smoothstep(t, 0, 0.68) * (1 - smoothstep(t, 3.24, duration))
     const voice = smoothstep(t, 0.1, 0.65) * (1 - smoothstep(t, 2.95, 3.85))
@@ -78,8 +80,11 @@ export class WolfHowl {
     this.chest.position.y += 0.024 * breath
     this.eyes.scale.y = 1 - 0.38 * voice
     if (this.jaw)
-      this.jaw.rotation.x =
-        voice * (0.26 + 0.06 * breath + 0.014 * Math.sin(t * 14))
+      this.jaw.rotation.x = MathUtils.lerp(
+        this.jawPitch,
+        0.26 + 0.06 * breath + 0.014 * Math.sin(t * 14),
+        voice
+      )
     return true
   }
 }

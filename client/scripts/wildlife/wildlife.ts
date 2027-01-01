@@ -27,6 +27,7 @@ import { stagStrike, boarStrides, deerStrides, deerWalk } from './hoofedMotion'
 import {
   wolfDeath,
   wolfDeathDuration,
+  wolfIdle,
   wolfStride,
   wolfStrides,
 } from './wolfMotion'
@@ -176,6 +177,7 @@ export function buildModel(kind: Species, def: MonsterDefinition) {
   const animations = [
     clip('Idle', 6, (p) => {
       if (kind === 'boar') return boarIdle(bones, p)
+      if (kind === 'wolf') return wolfIdle(bones, p)
       if (kind === 'bear') return bearIdle(bones, p)
       const t = p * tau
       head.rotation.x =

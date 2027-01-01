@@ -340,9 +340,9 @@ impl MonsterBrain {
         let waypoint_idx = self.current_waypoint_idx;
         let pending_bend_sync = self.pending_bend_sync;
         let outside = before.dist_xz_sq(&target) > range * range;
-        let mut result = self.follow_path_gated(delta_ms, true);
+        let (reached, held) = self.follow_path_gated(delta_ms, true);
         let mut clamped = false;
-        if outside && !result.1 {
+        if outside && !held {
             let dx = shortest_world_delta_x(before.x, self.position.x);
             let dz = self.position.z - before.z;
             let dist = (dx * dx + dz * dz).sqrt();
@@ -359,20 +359,18 @@ impl MonsterBrain {
                     self.position.x = cx;
                     self.position.z = cz;
                     clamped = true;
-                    if d < dist && self.current_waypoint_idx != waypoint_idx {
+                    // A stop before a bend must keep the bend, but can finish the final leg.
+                    if d < dist && !reached && self.current_waypoint_idx != waypoint_idx {
                         self.current_waypoint_idx = waypoint_idx;
                         self.pending_bend_sync = pending_bend_sync;
-                        result.0 = false;
                     }
                 }
             }
         }
-        (result.0, result.1, clamped)
+        (reached, held, clamped)
     }
 
-    /// Like `follow_path`, but when `gated` refuses to step into a cell in
-    /// a standing monster's cell — the mover holds in place instead (NetHack-style
-    /// queueing, doc/MONSTER_SEPARATION.md). Returns (reached, held).
+    /// Gated movement waits at occupied cells. Returns (reached, held).
     pub(super) fn follow_path_gated(&mut self, delta_ms: f32, gated: bool) -> (bool, bool) {
         if self.current_waypoint_idx >= self.waypoints.len() {
             return (true, false);
