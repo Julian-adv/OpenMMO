@@ -1,4 +1,4 @@
-import { isDeer, isHoofed } from '../../../types/Monster'
+import { isDeer, isHoofed } from '../../src/lib/types/Monster'
 import { crocodileLegs, crocodileRig } from './crocodileMotion'
 import { bearSpine, bearLegs, bearLeg, bearUnit } from './bearMotion'
 import * as THREE from 'three'
@@ -217,7 +217,6 @@ export class Sculpt {
     )
     geometry.setIndex(this.indices)
     geometry.computeVertexNormals()
-    geometry.computeBoundingSphere()
     return {
       geometry,
       pivots: this.pivots,

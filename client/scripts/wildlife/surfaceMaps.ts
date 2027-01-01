@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { createRng } from '../../../utils/simplex-noise'
+import { createRng } from '../../src/lib/utils/simplex-noise'
 
 export const coatSize = 512
 
@@ -8,17 +8,12 @@ function texture(
   height: number,
   format: THREE.PixelFormat = THREE.RGBAFormat
 ) {
-  const map = new THREE.DataTexture(
+  return new THREE.DataTexture(
     new Uint8Array(data.buffer),
     coatSize,
     height,
     format
   )
-  map.generateMipmaps = true
-  map.minFilter = THREE.LinearMipmapLinearFilter
-  map.magFilter = THREE.LinearFilter
-  map.needsUpdate = true
-  return map
 }
 
 export function surfaceMaps(
@@ -45,10 +40,8 @@ export function surfaceMaps(
     normal[4 * i + 2] = 128 + scale
     normal[4 * i + 3] = 255
   }
-  const map = texture(albedo, height)
-  map.colorSpace = THREE.SRGBColorSpace
   return {
-    map,
+    map: texture(albedo, height),
     normalMap: texture(normal, height),
     roughnessMap: texture(roughness, height, THREE.RGFormat),
   }

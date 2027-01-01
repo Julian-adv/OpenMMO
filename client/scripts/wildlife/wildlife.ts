@@ -1,9 +1,10 @@
+import { hoofedHitDuration } from '../../src/lib/components/game-scene/wildlife/motion'
 import { crocodileBite, crocodileRun, crocodileStride } from './crocodileMotion'
 import { bearDeath, bearMotion, bearStride, bearSwipe } from './bearMotion'
 import * as THREE from 'three'
-import type { MonsterDefinition } from '../../../data/monsterDefs'
-import { sculptAnimal, species, type Species } from './models'
-import { isDeer, isHoofed } from '../../../types/Monster'
+import type { MonsterDefinition } from '../../src/lib/data/monsterDefs'
+import { sculptAnimal, type Species } from './models'
+import { isDeer, isHoofed } from '../../src/lib/types/Monster'
 import { deerFall, deerFallDuration, deerHit } from './deerReactions'
 import { deerRun } from './deerRun'
 import { rabbitHop, rabbitStride } from './rabbitHop'
@@ -15,13 +16,7 @@ import {
   boarIdle,
   boarStride,
 } from './boarMotion'
-import {
-  stagStrike,
-  boarStrides,
-  deerStrides,
-  deerWalk,
-  hoofedHitDuration,
-} from './hoofedMotion'
+import { stagStrike, boarStrides, deerStrides, deerWalk } from './hoofedMotion'
 import {
   wolfDeath,
   wolfDeathDuration,
@@ -78,7 +73,7 @@ function stride(
   }
 }
 
-function buildModel(kind: Species, def: MonsterDefinition) {
+export function buildModel(kind: Species, def: MonsterDefinition) {
   const { geometry, pivots, parents, coat } = sculptAnimal(kind)
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -104,12 +99,7 @@ function buildModel(kind: Species, def: MonsterDefinition) {
   mesh.add(body)
   for (let i = 1; i < bones.length; i++) bones[parents[i]].add(bones[i])
   mesh.bind(new THREE.Skeleton(bones))
-  mesh.boundingSphere = geometry.boundingSphere!.clone()
-  mesh.boundingSphere.radius += 0.35
-  const scene = new THREE.Group()
-  scene.add(mesh)
 
-  // Sample the rig once per species. Monster instances share immutable clips.
   function clip(name: string, duration: number, pose: (phase: number) => void) {
     const frames = Math.max(32, Math.ceil(duration * 30))
     const times = new Float32Array(frames + 1)
@@ -213,18 +203,5 @@ function buildModel(kind: Species, def: MonsterDefinition) {
     }),
     deathClip(),
   ]
-  return { scene, animations }
-}
-
-const templates = new Map<Species, ReturnType<typeof buildModel>>()
-
-export function wildlifeModel(def: MonsterDefinition | undefined) {
-  if (!def?.model.startsWith('wildlife/')) return
-  const kind = species.find((s) => def.model === 'wildlife/' + s)
-  if (!kind) throw new Error(`Unknown animal model: ${def.model}`)
-  const existing = templates.get(kind)
-  if (existing) return existing
-  const model = buildModel(kind, def)
-  templates.set(kind, model)
-  return model
+  return { mesh, animations }
 }

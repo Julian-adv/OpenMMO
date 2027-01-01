@@ -2,14 +2,11 @@
   import { applyCrystalGlow } from '../effects/crystal-glow'
   import * as THREE from 'three'
 
-  // Bind-pose bounding box per model file, shared across instances. Sizes the
-  // nameplate height and the invisible hover proxy. Deliberately non-reactive.
+  // Shared bind-pose bounds for nameplates and targeting.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const bindPoseBoxByModel = new Map<string, THREE.Box3>()
 
-  // Raw corpse ground offset per monster type (die-clip final pose is
-  // type-invariant), so the per-vertex scan runs once per type, not per
-  // corpse. Deliberately non-reactive.
+  // Cache the final pose offset per type.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const corpseGroundOffsetByType = new Map<string, number>()
 
@@ -39,20 +36,14 @@
 </script>
 
 <script lang="ts">
-  import { T, useLoader, useThrelte } from '@threlte/core'
+  import { T, useThrelte } from '@threlte/core'
   import TextLabel from './TextLabel.svelte'
   import Nameplate from './Nameplate.svelte'
   import ResourceBar, { RESOURCE_BAR_HEIGHT } from './ResourceBar.svelte'
-  import {
-    GLTFLoader,
-    type GLTF,
-  } from 'three/examples/jsm/loaders/GLTFLoader.js'
-  import { releaseGLTFParser } from '../utils/gltfCache'
-  import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+  import { useMonsterLoader } from '../utils/monsterLoader'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
-  import { get, readable } from 'svelte/store'
-  import { wildlifeModel } from './game-scene/wildlife/wildlife'
-  import { boarRunRate } from './game-scene/wildlife/boarMotion'
+  import { get } from 'svelte/store'
+  import { boarRunRate } from './game-scene/wildlife/motion'
   import { BoarFallDust } from './game-scene/wildlife/boarFallDust'
   import { HoofedTurn } from './game-scene/wildlife/hoofedTurn'
   import { onDestroy, untrack } from 'svelte'
@@ -153,30 +144,19 @@
   const def = $derived(getMonsterDef(type))
   const labelled = $derived(monsterState !== 'dead' && !dormant)
   const attackClips = $derived(attackClipNames(def))
-  // Re-rolled at the start of every swing, so this is only a seed — `untrack`
-  // says that out loud, the way the model resolution below does, instead of
-  // leaving a reactive read that never re-runs.
+  // Each swing re-rolls the clip.
   let attackClip = untrack(() => attackClips[0])
 
-  // Monster type is fixed for the component's lifetime, so the model and any
-  // hand weapon are resolved once at init from the initial type, not reactively.
+  // Monster type stays fixed for this component's lifetime.
   const initialDef = untrack(() => getMonsterDef(type))
   const initialModel = initialDef?.model ?? 'monsters/scp939.glb'
   const initialScale = (initialDef?.scale ?? 1) * untrack(() => scale)
   const isBoss = initialDef?.boss === true
-  const withoutParser = (loaded: GLTF) => {
-    releaseGLTFParser(loaded)
-    return loaded
-  }
-  const animal = wildlifeModel(initialDef)
-  const gltf = animal
-    ? readable(animal)
-    : useLoader(GLTFLoader, {
-        extend: (loader) => loader.setMeshoptDecoder(MeshoptDecoder),
-      }).load(`/models/${initialModel}`, { transform: withoutParser })
+  const wildlife = initialModel.startsWith('wildlife/')
+  const loadModel = useMonsterLoader()
+  const gltf = loadModel(`/models/${initialModel}`)
 
-  // Monsters rigged on the character skeleton borrow the player's animation
-  // packs, which every client already has cached, instead of shipping clips.
+  // Character rigs reuse the player's animation packs.
   let sharedClips: THREE.AnimationClip[] = []
 
   // Every anim* field of the def, so only the clips this monster plays are
@@ -201,9 +181,7 @@
     ? (getItemDef(initialWeapon)?.worldModel ?? initialWeapon)
     : undefined
   const weaponGltf = initialWeaponModel
-    ? useLoader(GLTFLoader).load(`/models/${initialWeaponModel}`, {
-        transform: withoutParser,
-      })
+    ? loadModel(`/models/${initialWeaponModel}`)
     : undefined
 
   const WEAPON_SCALE = 1
@@ -305,7 +283,7 @@
     if (weaponObject) disposeMeshMaterials(weaponObject)
     if (!model) return
     if (materialsCloned) disposeMeshMaterials(model)
-    if (animal)
+    if (wildlife)
       model.traverse((node) => {
         if (node instanceof THREE.SkinnedMesh) node.skeleton.dispose()
       })
@@ -815,17 +793,14 @@
 
   $effect(() => {
     if ($gltf) {
-      // Clone the model for this instance
       if (!model) {
         if (initialDef?.crystalGlow) applyCrystalGlow($gltf.scene)
         const clonedScene = SkeletonUtils.clone($gltf.scene) as THREE.Group
 
-        // Enable shadows on all meshes
         clonedScene.traverse((child) => {
           if ((child as THREE.Mesh).isMesh) {
             child.castShadow = true
             child.receiveShadow = true
-            // Add user data to identify as monster part
             child.userData.monsterId = id
           }
         })

@@ -1,26 +1,60 @@
-import { expect, it, vi } from 'vitest'
+import {
+  boarSideImpact,
+  boarRunRate,
+} from '../../src/lib/components/game-scene/wildlife/motion'
+import { BoarFallDust } from '../../src/lib/components/game-scene/wildlife/boarFallDust'
+import { HoofedTurn } from '../../src/lib/components/game-scene/wildlife/hoofedTurn'
+import { beforeAll, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
-import { getMonsterDef } from '../../../data/monsterDefs'
+import { getMonsterDef } from '../../src/lib/data/monsterDefs'
 import {
   monsterClipNames,
   preloadMonsterTypes,
-} from '../../../utils/monsterPreload'
-import attackMs from '../../../../../../data/monster_attack_clips.json'
+} from '../../src/lib/utils/monsterPreload'
+import attackMs from '../../../data/monster_attack_clips.json'
 import { species, type Species } from './models'
-import { wildlifeModel } from './wildlife'
-import { boarKneeImpact, boarRunRate, boarSideImpact } from './boarMotion'
-import { BoarFallDust } from './boarFallDust'
+import { encodeWildlife } from './encode'
+import type { buildModel } from './wildlife'
+import { prepareWildlife } from '../../src/lib/components/game-scene/wildlife/model'
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+import sharp from 'sharp'
+import { boarKneeImpact } from './boarMotion'
 import { bearLegs } from './bearMotion'
 import { crocodileLegs } from './crocodileMotion'
 import { wolfLegs } from './wolfMotion'
 import { boarLegs, deerLegs } from './hoofedMotion'
-import { HoofedTurn } from './hoofedTurn'
-import { angleDelta } from '../../../utils/horseMovement'
+import { angleDelta } from '../../src/lib/utils/horseMovement'
 import { foreleg, hindleg } from './rabbitHop'
 
+const templates = new Map<Species, GLTF>()
+const sources = new Map<Species, ReturnType<typeof buildModel>>()
+
+beforeAll(async () => {
+  vi.stubGlobal('self', globalThis)
+  vi.stubGlobal('createImageBitmap', async (blob: Blob) => {
+    const { data, info } = await sharp(await blob.arrayBuffer())
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    return { data, width: info.width, height: info.height }
+  })
+  try {
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+    for await (const { model, bytes } of encodeWildlife()) {
+      sources.set(model.kind, model)
+      const gltf = await loader.parseAsync(bytes.buffer as ArrayBuffer, '')
+      prepareWildlife(gltf.scene)
+      templates.set(model.kind, gltf)
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+}, 30000)
+
 function instance(kind: Species, motion: string) {
-  const template = wildlifeModel(getMonsterDef(kind))!
+  const template = templates.get(kind)!
   const scene = clone(template.scene)
   const mesh = scene.children[0] as THREE.SkinnedMesh
   const mixer = new THREE.AnimationMixer(scene)
@@ -37,26 +71,27 @@ function instance(kind: Species, motion: string) {
   }
 }
 
-it('preloads wildlife without requesting model files', () => {
+it('preloads one GLB per species', () => {
   const load = vi.fn()
-  preloadMonsterTypes([...species], load)
-  expect(load).not.toHaveBeenCalled()
-  expect(wildlifeModel(getMonsterDef('kobold'))).toBeUndefined()
+  preloadMonsterTypes([...species, ...species], load)
+  expect(load.mock.calls).toEqual(
+    species.map((kind) => [`/models/wildlife/${kind}.glb`])
+  )
 })
 
 it.each(species)(
   '%s uses the server clips and an independent, targetable rig',
   (kind) => {
     const def = getMonsterDef(kind)!
-    const template = wildlifeModel(def)!
+    const template = templates.get(kind)!
     const clips = template.animations
     expect(new Set(clips.map((c) => c.name))).toEqual(
       new Set(monsterClipNames(def))
     )
     expect(clips.every((c) => c.validate())).toBe(true)
-    expect(clips.find((c) => c.name === def.animAttack)!.duration * 1000).toBe(
-      attackMs[kind]
-    )
+    expect(
+      clips.find((c) => c.name === def.animAttack)!.duration * 1000
+    ).toBeCloseTo(attackMs[kind])
     const a = instance(kind, 'Run')
     const b = instance(kind, 'Idle')
     expect(a.mesh.geometry).toBe(b.mesh.geometry)
@@ -126,7 +161,7 @@ it('bear rounds its back on gathering and extends it on push-off', () => {
 
 it('bear keeps its paws planted as the server moves it forward', () => {
   const def = getMonsterDef('bear')!
-  const { animations } = wildlifeModel(def)!
+  const { animations } = templates.get('bear')!
   const distance =
     def.runSpeed * animations.find((c) => c.name === def.animRun)!.duration
   const { bones, sample } = instance('bear', 'Run')
@@ -210,9 +245,9 @@ it('crocodile bends through the trunk and sweeps its tail behind the hips', () =
 
 it('crocodile plants diagonal feet while the torso sways', () => {
   const def = getMonsterDef('crocodile')!
-  const run = wildlifeModel(def)!.animations.find(
-    (c) => c.name === def.animRun
-  )!
+  const run = templates
+    .get('crocodile')!
+    .animations.find((c) => c.name === def.animRun)!
   const { bones, sample } = instance('crocodile', 'Run')
   for (const { side, z, foot } of crocodileLegs) {
     const start = side * z < 0 ? 0 : 0.5
@@ -527,7 +562,7 @@ it.each([
   '%s stays grounded without stretching its limbs during the fall',
   (kind, legs) => {
     const { bones, mesh, sample, duration } = instance(kind, 'Die')
-    const frames = Math.max(32, Math.ceil(duration * 30))
+    const frames = Math.max(32, Math.ceil(Math.fround(duration * 30)))
     for (let i = 0; i <= frames; i++) {
       sample(Math.min(i / frames, 0.999))
       mesh.computeBoundingBox()
@@ -930,7 +965,14 @@ function coatSampler(mesh: THREE.SkinnedMesh) {
     const pixel = y * normal.width + x
     const tilt = Math.abs(normal.data![4 * pixel] - 128)
     const relief = tilt + Math.abs(normal.data![4 * pixel + 1] - 128)
-    return { x, tilt, relief, matte: roughness.data![2 * pixel + 1] }
+    const rx = Math.floor(uv.getX(i) * roughness.width)
+    const ry = Math.floor(uv.getY(i) * roughness.height)
+    return {
+      x,
+      tilt,
+      relief,
+      matte: roughness.data![4 * (ry * roughness.width + rx) + 1],
+    }
   }
 }
 
@@ -943,10 +985,12 @@ it.each(species)(
       .material as THREE.MeshStandardMaterial
     const { uv, position } = mesh.geometry.attributes
     expect(uv.count).toBe(position.count)
-    expect(uv.array.every((value) => value >= 0 && value < 1)).toBe(true)
+    expect(uv.normalized).toBe(true)
+    expect(uv.array).toBeInstanceOf(Uint16Array)
+    expect(uv.array.every((value) => value < 65535)).toBe(true)
     for (const key of ['map', 'normalMap', 'roughnessMap'] as const) {
       const map = material[key]!
-      expect(map).toBeInstanceOf(THREE.DataTexture)
+      expect(map.userData.mimeType).toBe('image/webp')
       expect(map).toBe(other[key])
       expect(map.generateMipmaps).toBe(true)
       expect(map.colorSpace).toBe(
@@ -1003,6 +1047,88 @@ it('shares all coat maps between does and stags', () => {
     .material as THREE.MeshStandardMaterial
   for (const key of ['map', 'normalMap', 'roughnessMap'] as const)
     expect(doe[key]).toBe(stag[key])
+})
+
+it.each(species)('%s preserves the source geometry', (kind) => {
+  const { mesh } = sources.get(kind)!
+  const loaded = templates.get(kind)!
+  const result = loaded.scene.children[0] as typeof mesh
+  const source = mesh.geometry.attributes
+  const attrs = result.geometry.attributes
+  expect(attrs.position.array).toEqual(source.position.array)
+  for (const key of ['color', 'normal', 'uv', 'skinWeight']) {
+    const input = source[key]
+    const packed = attrs[key]
+    const scale = key === 'color' ? result.material.color.r : 1
+    expect(packed.normalized).toBe(true)
+    expect(packed.array.BYTES_PER_ELEMENT).toBe(2)
+    let error = 0
+    for (let i = 0; i < input.count; i++)
+      for (let c = 0; c < input.itemSize; c++)
+        error = Math.max(
+          error,
+          Math.abs(input.getComponent(i, c) - scale * packed.getComponent(i, c))
+        )
+    expect(error).toBeLessThan(0.00002)
+  }
+})
+
+it.each(species)('%s preserves the surface detail', (kind) => {
+  const { mesh } = sources.get(kind)!
+  const result = templates.get(kind)!.scene.children[0] as typeof mesh
+  const { uv } = mesh.geometry.attributes
+  expect(result.material.normalScale.equals(mesh.material.normalScale)).toBe(
+    true
+  )
+  for (const key of ['map', 'normalMap', 'roughnessMap'] as const) {
+    const original = (mesh.material[key] as THREE.DataTexture).image
+    const decoded = (result.material[key] as THREE.DataTexture).image
+    const roughness = key === 'roughnessMap'
+    const factor = roughness ? 2 : 1
+    expect(decoded.width * factor).toBe(original.width)
+    expect(decoded.height * factor).toBe(original.height)
+    const channels = roughness ? 1 : 3
+    let squaredError = 0
+    let maxError = 0
+    for (let i = 0; i < uv.count; i++) {
+      const x = Math.floor(uv.getX(i) * decoded.width)
+      const y = Math.floor(uv.getY(i) * decoded.height)
+      const pixel = y * decoded.width + x
+      const start = 2 * (2 * y * original.width + 2 * x) + 1
+      for (let c = 0; c < channels; c++) {
+        const reference = roughness
+          ? (original.data![start] +
+              original.data![start + 2] +
+              original.data![start + 2 * original.width] +
+              original.data![start + 2 * original.width + 2]) /
+            4
+          : original.data![4 * pixel + c]
+        const error = reference - decoded.data![4 * pixel + (roughness ? 1 : c)]
+        maxError = Math.max(maxError, Math.abs(error))
+        squaredError += error * error
+      }
+    }
+    if (key === 'normalMap') expect(maxError).toBeLessThanOrEqual(6)
+    else
+      expect(Math.sqrt(squaredError / (channels * uv.count))).toBeLessThan(
+        roughness ? 4 : 3
+      )
+  }
+})
+
+it.each(species)('%s preserves every animation keyframe', (kind) => {
+  const { animations } = sources.get(kind)!
+  const loaded = templates.get(kind)!
+  for (const clip of animations) {
+    const baked = loaded.animations.find((c) => c.name === clip.name)!
+    expect(baked.duration).toBeCloseTo(clip.duration, 6)
+    expect(baked.tracks.length).toBe(clip.tracks.length)
+    for (const track of clip.tracks) {
+      const copy = baked.tracks.find((t) => t.name === track.name)!
+      expect(copy.times).toEqual(track.times)
+      expect(copy.values).toEqual(track.values)
+    }
+  }
 })
 
 it.each(['Walk', 'Run'])(

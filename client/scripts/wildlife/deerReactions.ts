@@ -1,5 +1,10 @@
+import {
+  flinchNeck,
+  hoofedHitDuration,
+  pulse,
+} from '../../src/lib/components/game-scene/wildlife/motion'
 import { MathUtils, type Bone } from 'three'
-import { deerLegs, flinchNeck, hoofedHitDuration, pulse } from './hoofedMotion'
+import { deerLegs } from './hoofedMotion'
 import { placeFoot, tiltLeg } from './leg'
 
 export function deerHit(bones: Bone[], phase: number) {

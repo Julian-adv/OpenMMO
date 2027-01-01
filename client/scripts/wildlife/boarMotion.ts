@@ -1,13 +1,11 @@
-import { MathUtils, type Bone } from 'three'
-import { shortestWrappedDeltaX } from '../../../terrain/world-wrap'
-import type { Position } from '../../../utils/movementUtils'
 import {
-  boarLegs,
-  boarStrides,
   flinchNeck,
   hoofedHitDuration,
   pulse,
-} from './hoofedMotion'
+  boarSideImpact,
+} from '../../src/lib/components/game-scene/wildlife/motion'
+import { MathUtils, type Bone } from 'three'
+import { boarLegs, boarStrides } from './hoofedMotion'
 import { footSwing, placeFoot, tiltLeg } from './leg'
 
 const { smoothstep } = MathUtils
@@ -37,19 +35,6 @@ export function boarIdle(bones: Bone[], phase: number) {
     placeFoot(bones, leg, leg.footY, leg.footZ, 0, 0, 0, {
       support: leg.z > 0 ? 1 : 0,
     })
-}
-
-export function boarRunRate(
-  previous: Position | undefined,
-  current: Position,
-  expected: number
-) {
-  if (!previous || expected <= 0) return 1
-  const travel = Math.hypot(
-    shortestWrappedDeltaX(previous.x, current.x),
-    current.z - previous.z
-  )
-  return travel > 2 * expected ? 1 : travel / expected
 }
 
 export function boarStride(bones: Bone[], phase: number, running: boolean) {
@@ -150,7 +135,6 @@ export function boarHit(bones: Bone[], phase: number) {
 
 export const boarFallDuration = 1.6
 export const boarKneeImpact = 0.5
-export const boarSideImpact = 0.9
 
 export function boarFall(bones: Bone[], phase: number) {
   const [body, head, tail] = bones

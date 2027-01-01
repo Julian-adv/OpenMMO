@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { T, useLoader, useThrelte } from '@threlte/core'
+  import { T, useThrelte } from '@threlte/core'
   import { onDestroy } from 'svelte'
   import { get } from 'svelte/store'
   import * as THREE from 'three'
   import type { WebGPURenderer } from 'three/webgpu'
-  import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-  import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+  import { useMonsterLoader } from '../../utils/monsterLoader'
   import type { LocalPlayer } from '../../stores/gameStore'
   import type { Position } from '../../network/networkTypes'
   import {
@@ -35,10 +34,7 @@
 
   let { currentPlayer }: { currentPlayer: LocalPlayer | null } = $props()
   const { camera, renderer, scene, size } = useThrelte()
-  // Same loader and key as Monster.svelte, so its cache is the one warmed.
-  const monsterLoader = useLoader(GLTFLoader, {
-    extend: (loader) => loader.setMeshoptDecoder(MeshoptDecoder),
-  })
+  const loadModel = useMonsterLoader()
   /** The most pillars up at once: the last wave and its leader. */
   const PILLAR_SLOTS = 13
   const CHEST_LINGER_MS = 60_000
@@ -114,9 +110,7 @@
     if (!current || preloadedFor === current.state.estate_id) return
     preloadedFor = current.state.estate_id
     if (!ready) prepare()
-    preloadMonsterTypes(current.state.monsters, (url) =>
-      monsterLoader.load(url)
-    )
+    preloadMonsterTypes(current.state.monsters, loadModel)
   })
   onDestroy(() => {
     unsubscribe()

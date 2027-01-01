@@ -6,7 +6,7 @@ import {
   type Dust,
 } from '../../../effects/dormant-wake'
 import { createRng } from '../../../utils/simplex-noise'
-import { boarSideImpact } from './boarMotion'
+import { boarSideImpact } from './motion'
 
 const localCamera = new THREE.Camera()
 const puffs: Dust[] = []

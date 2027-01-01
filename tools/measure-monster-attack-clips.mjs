@@ -31,8 +31,7 @@ const modelPath = (m) => resolve(MODELS_DIR, m.model)
 const monsters = Object.values(
   JSON.parse(readFileSync(MONSTERS_PATH, 'utf8'))
 ).filter((m) => m.id && m.model)
-const isWildlife = (m) => m.model.startsWith('wildlife/')
-const modelPaths = monsters.filter((m) => !isWildlife(m)).map(modelPath)
+const modelPaths = monsters.map(modelPath)
 const sharedPackPaths = monsters.some((m) => m.sharedAnims)
   ? SHARED_PACKS.map((p) => resolve(MODELS_DIR, p))
   : []
@@ -77,11 +76,6 @@ const sharedDurations = Object.assign(
 )
 
 for (const m of monsters) {
-  if (isWildlife(m)) {
-    // Wildlife attacks hit halfway through the clip.
-    clips[m.id] = m.attackImpactDelay * 2
-    continue
-  }
   if (!durationsByModel.has(m.model)) {
     durationsByModel.set(m.model, extractDurations(modelPath(m)))
   }

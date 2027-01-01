@@ -1,7 +1,7 @@
 import { MathUtils, Object3D } from 'three'
 import type { MonsterData } from '../../../types/Monster'
 import { angleDelta } from '../../../utils/horseMovement'
-import { hoofedHitDuration, flinchNeck } from './hoofedMotion'
+import { hoofedHitDuration, flinchNeck } from './motion'
 
 export class HoofedTurn {
   private hitTime = hoofedHitDuration

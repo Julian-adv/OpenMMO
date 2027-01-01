@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { createNoise2D } from '../../../utils/simplex-noise'
+import { createNoise2D } from '../../src/lib/utils/simplex-noise'
 import { eye } from './hoofedCoat'
 import { coatSize as size, furStrands, surfaceMaps } from './surfaceMaps'
 import type { Sculpt } from './models'

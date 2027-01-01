@@ -1,5 +1,5 @@
 import { MathUtils, type BufferGeometry } from 'three'
-import { createNoise2D } from '../../../utils/simplex-noise'
+import { createNoise2D } from '../../src/lib/utils/simplex-noise'
 import type { Sculpt } from './models'
 import { bearUnit } from './bearMotion'
 import { coatSize, furStrands, surfaceMaps } from './surfaceMaps'

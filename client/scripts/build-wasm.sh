@@ -38,6 +38,7 @@ fi
 cd "$client_dir"
 npm run generate:csv
 npm run generate:footprints
+npm run generate:wildlife
 npm run generate:monster-clips
 npm run generate:animations
 rm -rf src/lib/wasm

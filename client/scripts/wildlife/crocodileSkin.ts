@@ -1,7 +1,7 @@
 import { MathUtils, type BufferGeometry } from 'three'
 import { crocodileLegs } from './crocodileMotion'
 import type { Sculpt } from './models'
-import { createNoise2D } from '../../../utils/simplex-noise'
+import { createNoise2D } from '../../src/lib/utils/simplex-noise'
 import { coatSize as width, surfaceMaps } from './surfaceMaps'
 
 const height = 256

@@ -1,4 +1,4 @@
-import { MathUtils, type Bone, type Object3D } from 'three'
+import { MathUtils, type Bone } from 'three'
 import { footSwing, leg, placeFoot } from './leg'
 
 export const deerStrides: [number, number] = [1.2, 2.72]
@@ -16,21 +16,6 @@ export const boarLegs = [
   leg(9, 50, -34, 34, -28, 5, -35, -13),
   leg(12, 50, -34, 34, -28, 5, -35, 13),
 ]
-
-export const hoofedHitDuration = 0.4
-
-export function pulse(t: number, start: number, peak: number, end: number) {
-  return (
-    MathUtils.smoothstep(t, start, peak) - MathUtils.smoothstep(t, peak, end)
-  )
-}
-
-export function flinchNeck(neck: Object3D, t: number) {
-  const jolt = pulse(t, 0, 0.075, 0.22)
-  const recover = pulse(t, 0.09, 0.2, hoofedHitDuration)
-  neck.rotation.x = -0.31 * jolt + 0.19 * recover
-  neck.rotation.z = 0.23 * jolt - 0.055 * recover
-}
 
 const walk = [0, 0.5, 0.75, 0.25]
 

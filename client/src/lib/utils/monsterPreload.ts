@@ -1,4 +1,3 @@
-import { wildlifeModel } from '../components/game-scene/wildlife/wildlife'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { getMonsterDef, splitClipNames } from '../data/monsterDefs'
 import type { MonsterDefinition } from '../data/monsterDefs'
@@ -19,16 +18,13 @@ export function sharedPackGrounding(def: MonsterDefinition) {
   }
 }
 
-/** Load the models of `types` with `load` (Monster.svelte's loader, so its
- * cache is the one warmed) and retarget their borrowed clips now, so the
- * first of them to appear already moves. */
 export function preloadMonsterTypes(
   types: string[],
   load: (url: string) => PromiseLike<GLTF>
 ) {
   for (const type of new Set(types)) {
     const def = getMonsterDef(type)
-    if (!def || wildlifeModel(def)) continue
+    if (!def) continue
     void Promise.resolve(load(`/models/${def.model}`))
       .then((gltf) =>
         def.sharedAnims
