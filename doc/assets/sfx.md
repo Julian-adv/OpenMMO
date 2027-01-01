@@ -209,22 +209,26 @@ Starter 유료 플랜으로 생성했다. [유료 플랜 상업 이용 라이선
 
 2027-01-01에 [ElevenLabs Sound Effects API](https://elevenlabs.io/sound-effects)의
 Starter 유료 플랜으로 생성했다. [유료 플랜 상업 이용 라이선스](https://help.elevenlabs.io/hc/en-us/articles/13313564601361-Can-I-publish-the-content-I-generate-on-the-platform)를 따른다.
-`eleven_text_to_sound_v2`로 후보 36개를 생성해 총 327크레딧을 사용했다.
+`eleven_text_to_sound_v2`로 후보 39개를 생성해 총 354크레딧을 사용했다.
 원본 MP3와 생성·가공 기록(`generation.json`)은 `assets/sfx/wildlife-2027-01-01/`에 보관했다.
 
 | 동물 | 게임 파일 | 원본 | 길이 |
 | --- | --- | --- | --- |
 | 토끼 | `rabbit-death.ogg` | `rabbit-3.mp3` | 0.52초 |
 | 암사슴 | `doe-death.ogg` | `doe-1.mp3` | 0.56초 |
-| 수사슴 | `stag-death.ogg` | `stag-2.mp3` | 0.94초 |
+| 수사슴 | `stag-death.ogg` | `ss-deer-snort.mp3`, `buck-1.mp3` | 0.54초 |
 | 멧돼지 | `boar-death.ogg` | `boar-1.mp3` | 0.58초 |
 | 여우 | `fox-death.ogg` | `fox-3.mp3` | 0.40초 |
 | 늑대 | `wolf-death.ogg` | `rottweiler-1.mp3`, `whine-2.mp3` | 0.46초 |
 | 곰 | `bear-death.ogg` | `bear-1.mp3` | 1.19초 |
 | 악어 | `crocodile-death.ogg` | `crocodile-1.mp3` | 0.85초 |
 
-울음 한 번만 남기고 음량과 주파수 대역을 조정했다. 시작에 5ms, 끝에 90~170ms 페이드를 넣고
 44.1kHz 모노 Ogg Vorbis q5로 저장했다. `data-src/monsters.csv`의 `deathSound`로 연결해 마지막 타격 때 재생한다.
+
+수사슴은 kvgarlic이 녹음한 [흰꼬리사슴의 경계 콧소리](https://freesound.org/people/kvgarlic/sounds/816601/)
+([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), [BHH 발췌본](https://bhhyouthhuntersacademy.com/hunting-animal-sounds))에
+ElevenLabs로 만든 `buck-1.mp3`를 −17dB로 겹쳤다.
+**[미사용]** 수사슴의 이전 두 사망음은 `stag-2.mp3`와 음을 낮춘 `doe-1.mp3`였다.
 
 늑대는 로트와일러의 첫 울음을 90% 속도로 0.25초간 재생하고, 0.15초부터 셰퍼드의 가는 울음을 겹쳤다.
 **[미사용]** `wolf-1.mp3`는 사람 목소리처럼, `canine-1.mp3`는 작은 개처럼 들려 교체했다.
