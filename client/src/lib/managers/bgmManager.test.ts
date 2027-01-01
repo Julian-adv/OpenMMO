@@ -36,6 +36,15 @@ let fetchMock: ReturnType<typeof vi.fn>
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
+async function restartAfterBattleFade(battle: FakeAudio) {
+  vi.useFakeTimers()
+  bgm.stopBattleMusic()
+  await vi.advanceTimersByTimeAsync(9000)
+  expect(battle.paused).toBe(true)
+  bgm.startBattleMusic()
+  await vi.advanceTimersByTimeAsync(0)
+}
+
 function deferSuccessfulFetch() {
   let resolveFetch!: (value: unknown) => void
   fetchMock.mockImplementationOnce(
@@ -94,16 +103,39 @@ describe('bgmManager fetches tracks whole and plays them from a blob', () => {
     expect(battle.play).toHaveBeenCalledTimes(1)
   })
 
-  it('loads repeated battle tracks through fetch and releases the previous playback', async () => {
+  it.each([2000, 6500])(
+    'keeps the battle track playing when combat resumes after %i ms',
+    async (delay) => {
+      bgm.startBattleMusic()
+      await flush()
+      const battle = FakeAudio.created[0]
+      const src = battle.src
+      const volume = battle.volume
+      vi.useFakeTimers()
+
+      bgm.stopBattleMusic()
+      await vi.advanceTimersByTimeAsync(delay)
+      if (delay > 5000) expect(battle.volume).toBeLessThan(volume)
+      bgm.startBattleMusic()
+      expect(battle.volume).toBe(volume)
+      await vi.advanceTimersByTimeAsync(9000)
+
+      expect(battle.paused).toBe(false)
+      expect(battle.pause).not.toHaveBeenCalled()
+      expect(battle.play).toHaveBeenCalledTimes(1)
+      expect(battle.src).toBe(src)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('loads a fresh battle track after the previous one fades out', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0)
     bgm.startBattleMusic()
     await flush()
     const battle = FakeAudio.created[0]
     const firstSrc = battle.src
 
-    bgm.stopBattleMusic()
-    bgm.startBattleMusic()
-    await flush()
+    await restartAfterBattleFade(battle)
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock.mock.calls[1][0]).toBe(fetchMock.mock.calls[0][0])
@@ -204,13 +236,13 @@ describe('bgmManager fetches tracks whole and plays them from a blob', () => {
       else fetchMock.mockResolvedValueOnce({ ok: false })
       bgm.startBattleMusic()
       await flush()
-      expect(FakeAudio.created[0].src).toMatch(/\/bgm\//)
+      const battle = FakeAudio.created[0]
+      expect(battle.src).toMatch(/\/bgm\//)
 
-      bgm.stopBattleMusic()
-      bgm.startBattleMusic()
-      await flush()
+      await restartAfterBattleFade(battle)
+
       expect(fetchMock).toHaveBeenCalledTimes(2)
-      expect(FakeAudio.created[0].src).toMatch(/^blob:/)
+      expect(battle.src).toMatch(/^blob:/)
     }
   )
 

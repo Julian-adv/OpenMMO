@@ -271,19 +271,29 @@ function enterBattle() {
   if (performanceEnded) endedCallback = dropPerformance()
   else performanceAudio?.pause()
 
-  // Pause normal BGM
   clearTimeout(quietTimer)
-  if (audio) {
-    audio.pause()
-  }
-  currentBgmTrack.set('')
-
-  // Clear any pending linger/fade/quiet from a previous battle
+  audio?.pause()
   clearTimeout(battleLingerTimer)
   clearInterval(battleFadeTimer)
   battleFadeTimer = undefined
   clearTimeout(battleQuietTimer)
 
+  if (
+    battleAudio &&
+    !battleAudio.paused &&
+    !battleAudio.ended &&
+    !battleAudio.error
+  ) {
+    applyAudioSettings(battleAudio)
+    currentBgmTrack.set(battleAudio.dataset.trackName ?? '')
+  } else {
+    playNewBattleTrack()
+  }
+  endedCallback?.()
+}
+
+function playNewBattleTrack() {
+  currentBgmTrack.set('')
   battleFile =
     BATTLE_BGM_FILES[Math.floor(Math.random() * BATTLE_BGM_FILES.length)]
 
@@ -300,8 +310,6 @@ function enterBattle() {
   battleAudio.dataset.trackName = battleFile.replace(/\.(mp3|m4a)$/, '')
   applyAudioSettings(battleAudio)
   resumeBattleMusic()
-
-  endedCallback?.()
 }
 
 function resumeBattleMusic() {
