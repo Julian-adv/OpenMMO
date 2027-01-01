@@ -4,6 +4,24 @@ Short one-shot effects in `client/public/sounds/` (plain `.ogg`, not LFS).
 All effects route through `sfxManager.ts` so the Settings SFX slider/mute
 applies — never construct `Audio` elements elsewhere.
 
+## 펫 울음소리
+
+고양이는 Luke100000이 생후 8주인 반려묘를 녹음한 [Kitten meows](https://freesound.org/people/Luke100000/sounds/476918/)를 사용한다.
+2019-07-16에 Freesound에 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)으로 공개됐다.
+2027-01-01에 [고음질 MP3 미리듣기](https://cdn.freesound.org/previews/476/476918_3211895-hq.mp3)에서 고음이 약한 울음을 골라 시작 40 ms와 끝 140 ms에 페이드를 넣었다.
+
+강아지와 까마귀 효과음은 2027-01-01에 OpenAI Sound로 생성했다. 프로젝트의 ChatGPT 구독 등급은 Pro 20x이며 OpenAI 출력물 이용 조건을 따른다.
+고양이 녹음 MP3와 강아지·까마귀 원본 WAV, 생성 프롬프트는 `assets/sfx/pet-calls-2027-01-01/`에 보관했다.
+
+| 파일 | 소리 | 원본 구간 | 음량 조정 |
+| --- | --- | --- | --- |
+| `pet-kitten.ogg` | 야옹 한 번 | `476918_3211895-hq.mp3` 18.34~19.06초 | −3 dB |
+| `pet-puppy.ogg` | 멍멍 두 번 | 0.42~1.04초 | 0 dB |
+| `pet-crow.ogg` | 까깍 두 번 | 0.48~1.32초 | +7.5 dB |
+
+강아지와 까마귀는 100 Hz 하이패스 필터를 적용하고 시작 16 ms와 끝 65 ms에 페이드를 넣었다.
+세 파일 모두 모노 44.1 kHz OGG Vorbis q5로 저장했다. 재생할 때마다 속도를 96~104% 범위에서 무작위로 정한다.
+
 ## 영지 수호전 뿔나팔
 
 `war-horn.ogg`는 도발의 뿔나팔 네 등급이 함께 쓰는 한 번의 낮고 긴 나팔음이다.

@@ -23,7 +23,7 @@ const WORTHLESS_JUNK_GROUND_LIFETIME_MS: u64 = 2 * 60 * 1000;
 const MAX_PICKUP_DISTANCE: f32 = 2.5;
 const NEARBY_PICKUP_DISTANCE: f32 = 2.0;
 /// How long kill, chest and prop loot stays its earner's alone.
-const LOOT_CLAIM: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const LOOT_CLAIM: std::time::Duration = std::time::Duration::from_secs(30);
 const COIN_PILE_COPPER: RangeInclusive<i64> = 1..=10;
 /// A rare pile worth about 1g, so breaking props is worth a gamble.
 const COIN_PILE_JACKPOT_COPPER: RangeInclusive<i64> = 5_000..=15_000;
@@ -102,7 +102,7 @@ fn armor_enchant_success_bp(enchant: i32) -> u32 {
     enchant_success_bp(enchant.saturating_add(2))
 }
 
-fn pickup_quantity(wanted: u32, room: f32, weight: f32) -> u32 {
+pub(super) fn pickup_quantity(wanted: u32, room: f32, weight: f32) -> u32 {
     if weight <= 0.0 {
         return wanted;
     }

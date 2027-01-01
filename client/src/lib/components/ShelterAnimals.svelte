@@ -7,6 +7,8 @@
   import { onDestroy } from 'svelte'
   import ShelterHearts from './ShelterHearts.svelte'
   import { shelterHearts } from '../stores/interactionWindows'
+  import { currentPlayerPosition } from '../stores/gameStore'
+  import { sceneFloorLevel } from '../stores/dungeonStore'
   import { groundItemManager } from '../managers/groundItemManager'
   import { PET_KINDS } from '../network/networkTypes'
   import { PetCompanion, SHELTER_PERCH_Z } from '../utils/petCompanion'
@@ -29,6 +31,8 @@
         groundItemManager.shelterMeals.delete(kind)
       }
       animal.wander(dt, i * Math.PI)
+      if ($sceneFloorLevel === 0)
+        animal.updateCall(dt, currentPlayerPosition, shelterYard)
     })
   })
   onDestroy(() => animals.forEach((animal) => animal.dispose()))

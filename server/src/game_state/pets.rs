@@ -1,3 +1,4 @@
+use super::inventory::{pickup_quantity, LOOT_CLAIM};
 use super::localization::localized;
 use super::trading::MAX_TRADE_DISTANCE;
 use super::{auth_db, GameState};
@@ -529,6 +530,7 @@ impl GameState {
                 };
                 max - self.calc_total_weight(inv, armor)
             };
+            let mut overweight_claim = false;
             let target = {
                 let ground = self.ground_items.read().await;
                 nearby
@@ -543,9 +545,9 @@ impl GameState {
                         }
                         let weight = self.item_defs.weight_with(&item.item_def_id, armor);
                         if item.item_def_id != super::COIN_PILE_ITEM_ID
-                            && weight > 0.0
-                            && room / weight + 1e-3 < 1.0
+                            && pickup_quantity(1, room, weight) == 0
                         {
+                            overweight_claim |= item.claimed_by == Some(id);
                             return None;
                         }
                         Some((dist, *key))
@@ -559,6 +561,25 @@ impl GameState {
                 {
                     self.change_satiety(&id, None).await;
                 }
+            } else if overweight_claim
+                && self
+                    .pet_weight_warnings
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .try_start(id, LOOT_CLAIM, std::time::Instant::now())
+            {
+                let warning = if armor > 1.0 {
+                    localized(
+                        "pet.tooHeavyWet",
+                        "Your pet can't fetch more loot at your carry limit. Wet armor weighs more.",
+                    )
+                } else {
+                    localized(
+                        "pet.tooHeavy",
+                        "Your pet can't fetch the remaining loot. Lighten your bag first.",
+                    )
+                };
+                self.send_system_message(&id, warning).await;
             }
         }
     }

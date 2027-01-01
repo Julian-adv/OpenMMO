@@ -586,6 +586,7 @@ pub struct GameState {
     /// Player inventories (bag + equipment), keyed by player_id.
     inventories: Arc<RwLock<HashMap<PlayerId, PlayerInventory>>>,
     pet_clock: Arc<std::sync::atomic::AtomicI64>,
+    pet_weight_warnings: Arc<std::sync::Mutex<cooldowns::Cooldowns<PlayerId>>>,
     shelter_meals: Arc<Mutex<HashMap<pets::Diner, pets::ShelterMeal>>>,
     ground_items: Arc<RwLock<inventory::GroundStore>>,
     item_store: Arc<std::sync::OnceLock<crate::auth::AuthService>>,
@@ -967,6 +968,7 @@ impl GameState {
             no_spawn_zones,
             inventories: Arc::new(RwLock::new(HashMap::new())),
             pet_clock: Arc::new(std::sync::atomic::AtomicI64::new(-1)),
+            pet_weight_warnings: Arc::default(),
             shelter_meals: Default::default(),
             ground_items: Default::default(),
             item_store: Default::default(),

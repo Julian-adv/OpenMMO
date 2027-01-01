@@ -36,7 +36,11 @@ import { playerEffectiveStats } from '../../stores/inventoryStore'
 import { queueLevelUp } from '../../stores/levelUpEffectStore'
 import { capeDyeDialog } from '../../stores/capeDyeStore'
 import { capeTextureDialog } from '../../stores/capeTextureStore'
-import { hungerState, type HungerBand } from '../../stores/hungerStore'
+import {
+  clearPetWeightWarning,
+  hungerState,
+  type HungerBand,
+} from '../../stores/hungerStore'
 import { maidRoster, uniformWardrobe } from '../../stores/maidStore'
 import { setXpRecovery } from '../../stores/xpRecoveryStore'
 import { activeDebuffs, type ActiveDebuff } from '../../stores/debuffStore'
@@ -404,8 +408,10 @@ export const playerHandlers: HandlerMap = {
   },
   PlayerPetChanged(data) {
     updatePlayer(data.player_id, { pet: data.pet })
+    if (!isSelfPlayer(data.player_id)) return
+    clearPetWeightWarning()
     const shelter = get(petShelter)
-    if (isSelfPlayer(data.player_id) && shelter?.pet && !shelter.boarded) {
+    if (shelter?.pet && !shelter.boarded) {
       if (!data.pet) petShelter.set(null)
       else petShelter.set({ ...shelter, pet: data.pet })
     }

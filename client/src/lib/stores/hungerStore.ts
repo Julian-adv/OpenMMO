@@ -18,10 +18,26 @@ export interface HungerSnapshot {
 
 export const hungerState = writable<HungerSnapshot | null>(null)
 
+export const petWeightWarning = writable(false)
+let weightTimer: ReturnType<typeof setTimeout> | undefined
+
+export function clearPetWeightWarning() {
+  clearTimeout(weightTimer)
+  weightTimer = undefined
+  petWeightWarning.set(false)
+}
+
+export function showPetWeightWarning() {
+  clearTimeout(weightTimer)
+  petWeightWarning.set(true)
+  weightTimer = setTimeout(clearPetWeightWarning, 4000)
+}
+
 /** Local grill cast in progress. */
 export const grilling = writable(false)
 
 export function resetHungerStore() {
+  clearPetWeightWarning()
   hungerState.set(null)
   grilling.set(false)
 }

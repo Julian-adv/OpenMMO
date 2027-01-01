@@ -6,6 +6,7 @@
 
 ## Icon
 
+- Pet food and carry warning icons in `PetBubbleIcon.svelte` — original inline SVG paths drawn with OpenAI Codex (ChatGPT Pro 20x), 2027-01-01. Project-owned under the PolyForm Noncommercial License 1.0.0.
 - ORKEA cart remove icon — [Heroicons v2.2.0, 24px outline `trash`](https://github.com/tailwindlabs/heroicons/blob/v2.2.0/optimized/24/outline/trash.svg), Tailwind Labs, Inc.; MIT license, added 2026-09-19. Inline SVG in `FurnitureBasket.svelte`, white with a transparent background. License included at `client/public/licenses/heroicons-MIT.txt`.
 - https://icon-sets.iconify.design/fa6-solid/people-group/
 - https://icon-sets.iconify.design/icon-park-solid/backpack/

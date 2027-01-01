@@ -8,7 +8,7 @@ import {
   getAllMaterialMissSoundUrls,
 } from '../data/materialImpactSounds'
 import monsterDefs from '../data/monsterDefs'
-import type { Gender } from '../network/networkTypes'
+import type { Gender, PetKind } from '../network/networkTypes'
 import type { AbilityId } from '../data/abilities'
 import type { WalkSurface } from '../utils/housing-textures'
 import { FOOTSTEP_HEARING_RANGE_M } from '../effects/footstep-sounds'
@@ -389,6 +389,22 @@ export function playDungeonSound(kind: DungeonSound) {
 
 const distanceGain = (distance: number, range: number) =>
   Math.max(0, 1 - distance / range) ** 2
+
+let nextPetCallAt = 0
+
+export function playPetCall(kind: PetKind, distance: number | 'alert') {
+  const gain = distance === 'alert' ? 1 : distanceGain(distance, 12)
+  if (gain <= 0 || globalThis.document?.hidden || !canUseAudio()) return
+  const now = performance.now()
+  if (distance !== 'alert' && now < nextPetCallAt) return
+  const voice = playAudioFromPool(
+    `/sounds/pet-${kind}.ogg`,
+    0.35 * gain,
+    1,
+    0.96 + Math.random() * 0.08
+  )
+  if (voice) nextPetCallAt = now + 12_000
+}
 
 function pauseSounds(specs: readonly SoundSpec[]) {
   for (const { url } of specs) {

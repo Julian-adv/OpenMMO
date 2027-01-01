@@ -21,6 +21,7 @@ import {
   preloadDungeonSounds,
   preloadMonsterSound,
   playMonsterSound,
+  playPetCall,
   playWolfHowl,
   sfxMuted,
   sfxVolume,
@@ -262,6 +263,44 @@ describe('muted SFX deferral', () => {
     sfxVolume.set(0.5)
     sfxMuted.set(false)
     vi.unstubAllGlobals()
+  })
+
+  it('limits nearby pet calls but lets each visible pet alert play', () => {
+    vi.useFakeTimers()
+    try {
+      playPetCall('puppy', 0)
+      playPetCall('kitten', 'alert')
+      sfxMuted.set(false)
+      playPetCall('kitten', 12)
+      vi.stubGlobal('document', { hidden: true })
+      playPetCall('crow', 0)
+      playPetCall('puppy', 'alert')
+      expect(loadedUrls).toHaveLength(0)
+
+      vi.stubGlobal('document', { hidden: false })
+      playPetCall('kitten', 6)
+      expect(playbacks[0].volume).toBeCloseTo(0.35 * 0.5 * 0.25)
+      vi.advanceTimersByTime(11_999)
+      playPetCall('puppy', 0)
+      expect(playbacks).toHaveLength(1)
+      vi.advanceTimersByTime(1)
+      playPetCall('puppy', 0)
+      vi.advanceTimersByTime(4_000)
+      playPetCall('crow', 'alert')
+      vi.advanceTimersByTime(4_000)
+      playPetCall('kitten', 'alert')
+      vi.advanceTimersByTime(4_000)
+      playPetCall('puppy', 1)
+      expect(playbacks.map(({ audio }) => audio.url)).toEqual([
+        '/sounds/pet-kitten.ogg',
+        '/sounds/pet-puppy.ogg',
+        '/sounds/pet-crow.ogg',
+        '/sounds/pet-kitten.ogg',
+      ])
+      expect(playbacks[2].volume).toBeCloseTo(0.35 * 0.5)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('attenuates wolf howls and lets a call finish before playing another', () => {

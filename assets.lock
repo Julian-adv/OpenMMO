@@ -1,5 +1,5 @@
 repo jake-song-openmmo/onlinerpg-assets
-revision 7a7369fc41919fd0926fc99a59583c4a36f36004
+revision 1f1ab4acdd9ee476f43199ae91e899771eda26c0
 file 74b7a9f450eb4c14e99f037b1cfe735eabdc64b3a94023418dabb24b6889e6f7 assets/all_animation.blend
 file 1043a18aae65ebfcca9aeb7ba70acd97be2886d2b9f51c608624372f2417ba86 assets/animations/Annoyed Head Shake.fbx
 file 5edac6dfec09f450747fa2d9ad9dc64b10e717f2fa5a01729f0d4ebc00396cdd assets/animations/Clapping.fbx
@@ -2763,6 +2763,12 @@ file 6b17ce64160926707ab59be877a15dad99eacc675c341cb2699a8be9a8ca3bf9 assets/sfx
 file 68dffbe2cb4bb58c1042b3ce8073f6fb0d5752afd5015dc4f7f38fc4dc036de8 assets/sfx/merger-bells-2026-11-12/merger-bell-strike_take1_2026-11-12.mp3
 file e28c41e93baaf4004491c971d589fdcfdb10d98effe1ecd6e44c56227d13b27e assets/sfx/merger-bells-2026-11-12/merger-bell-strike_take2_2026-11-12.mp3
 file 9bbbf1293af39611524121f5d63fcdeb2377867fca100787e38ccf6f17d902ac assets/sfx/merger-bells-2026-11-12/merger-bell-strike_take3_2026-11-12.mp3
+file 5226189b56cefdca511877281b8d06e17d2e640bf9d8bf35721d41841ac831a8 assets/sfx/pet-calls-2027-01-01/476918_3211895-hq.mp3
+file 4dbca0581d8529c25aa0e3fd0d4eebeecfecf735dba562738bc9412eb9f65719 assets/sfx/pet-calls-2027-01-01/crow.json
+file b19d1ffb18ce39e08ee628fc1e9b55dc9b35676c48004e2d3f9270222e799345 assets/sfx/pet-calls-2027-01-01/crow.wav
+file ac5080cd801f471eedf8e0e7e587576e83481625947b872fd9dae6144d3d382f assets/sfx/pet-calls-2027-01-01/pet-kitten-soft.wav
+file 8b0b187f1e494865ac58b08a367a08f2d3d6793bc1c0c14417f29df96bef0be2 assets/sfx/pet-calls-2027-01-01/puppy.json
+file abffcec0132adb580148fe34f19b141dcdf968874eaf5182012289c183b44423 assets/sfx/pet-calls-2027-01-01/puppy.wav
 file 4db4a2422108aeb6ae143ff5e2ef1bb41596fa2872e8dfd8c4f76438a2b1701b assets/sfx/petrify-2026-11-22/petrify-take1_2026-11-22.json
 file 5181cfff2a817bff547a71271849867374be2375d54ae6045e3bc0796335d303 assets/sfx/petrify-2026-11-22/petrify-take1_2026-11-22.mp3
 file 5e4c04cc0d1622045ca2af04e887351def87bd1fce59e17a30acebb4047d5065 assets/sfx/pickaxe-ore-2026-11-05/pickaxe-ore_chunk-take2_2026-11-05.json

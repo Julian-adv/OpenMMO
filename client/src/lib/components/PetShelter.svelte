@@ -111,9 +111,7 @@
       <img src="/items/objects/pet_{kind}.png" alt={$t(`pet.${kind}`)} />
       <div>
         <strong>{pet.name}</strong>
-        <p class:warning={pet.satiety === 0}>
-          {$t(petHungerKey(pet) ?? 'pet.content')}
-        </p>
+        <p>{$t(petHungerKey(pet) ?? 'pet.content')}</p>
         <p>
           {$t(shelter.boarded ? 'pet.waiting' : 'pet.welcome', {
             name: pet.name,
@@ -210,9 +208,6 @@
   }
   .animal[aria-pressed='true'] {
     background: rgba(240, 192, 64, 0.1);
-  }
-  .warning {
-    color: #ff7369;
   }
   .heart {
     color: #ff8594;

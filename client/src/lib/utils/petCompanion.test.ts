@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { loadHeadlessGlb } from './headless-glb.fixture'
 import { PET_MODELS, PetModel } from './petModel'
 import * as cache from './gltfCache'
+import * as sfx from '../managers/sfxManager'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -115,6 +116,33 @@ describe('pet companion', () => {
       expect(next.loaded).toBe(true)
       next.dispose()
     })
+  })
+
+  it.each(PET_KINDS)('spaces out calls from visible %s pets', async (kind) => {
+    const play = vi.spyOn(sfx, 'playPetCall').mockImplementation(() => {})
+    const pet = new PetCompanion(kind)
+    const yard = { x: 100, z: 200 }
+    const listener = vi.fn(() => yard)
+    try {
+      pet.updateCall(100, listener)
+      await pet.ready
+      pet.root.visible = false
+      pet.updateCall(100, listener)
+      pet.root.visible = true
+      pet.root.position.set(3, 0, 4)
+      pet.updateCall(9, listener, yard)
+      expect(listener).not.toHaveBeenCalled()
+      pet.updateCall(21, listener, yard)
+      expect(play).toHaveBeenCalledWith(kind, 5)
+      pet.updateCall(34, listener)
+      expect(play).toHaveBeenCalledTimes(1)
+      pet.root.position.set(WORLD_MIN_X + 1, 0, 0)
+      pet.updateCall(41, () => ({ x: WORLD_MAX_X - 1, z: 0 }))
+      expect(play).toHaveBeenLastCalledWith(kind, 2)
+    } finally {
+      pet.dispose()
+      play.mockRestore()
+    }
   })
 
   it.each(PET_KINDS)(

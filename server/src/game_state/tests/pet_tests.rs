@@ -162,7 +162,74 @@ async fn pet_leaves_what_a_player_set_down() {
 }
 
 #[tokio::test]
-async fn pet_skips_loot_too_heavy_for_its_owner_without_a_message() {
+async fn pet_warns_once_for_overweight_claimed_loot_and_retries() {
+    let game = make_test_game_state("pet_heavy_claim");
+    let id = owner(&game, "keeper", vec![bag_item(2, "apple", 495)]).await;
+    game.players.write().await.get_mut(&id).unwrap().pet = Some(puppy());
+    let mut sword = loot(41, "iron_sword", 1, 0.5);
+    sword.claimed_by = Some(id);
+    game.spawn_ground_item(sword).await;
+    game.spawn_ground_item(loot(42, "bread", 1, 1.0)).await;
+    let mut rx = game.register_direct_channel(&id).await;
+    let start = GameState::now_ms();
+    game.tick_pets_at(start + 1_000).await;
+    assert_eq!(bag_count(&game, &id, "bread").await, 1);
+    for tick in 2..=5 {
+        game.tick_pets_at(start + tick * 1_000).await;
+    }
+    assert!(game.ground_items.read().await.contains_key(&41));
+    assert_eq!(
+        game.players.read().await[&id].pet.as_ref().unwrap().satiety,
+        119
+    );
+    let warnings = drain(&mut rx).into_iter().filter(|msg| {
+        matches!(msg, ServerMessage::SystemMessage { localization: Some(l), .. }
+            if l.code == "pet.tooHeavy")
+    });
+    assert_eq!(warnings.count(), 1);
+
+    game.inventories
+        .write()
+        .await
+        .get_mut(&id)
+        .unwrap()
+        .bag
+        .retain(|item| item.instance_id != 2);
+    game.tick_pets_at(start + 6_000).await;
+    assert_eq!(bag_count(&game, &id, "iron_sword").await, 1);
+    assert_eq!(
+        game.players.read().await[&id].pet.as_ref().unwrap().satiety,
+        118
+    );
+}
+
+#[tokio::test]
+async fn pet_fetches_the_scroll_once_wet_armor_dries() {
+    let game = make_test_game_state("pet_wet_armor");
+    let bag = vec![bag_item(2, "breastplate", 1), bag_item(3, "bread", 125)];
+    let id = owner(&game, "keeper", bag).await;
+    game.players.write().await.get_mut(&id).unwrap().pet = Some(puppy());
+    game.register_hunger(&id, onlinerpg_shared::hunger::SATIATION_START)
+        .await;
+    assert!(game.inflict_debuff(&id, WET_DEBUFF_ID, Some(true)).await);
+    let mut rx = game.register_direct_channel(&id).await;
+    let mut scroll = loot(41, "scroll_of_enchant_weapon", 1, 1.0);
+    scroll.claimed_by = Some(id);
+    game.spawn_ground_item(scroll).await;
+    let start = GameState::now_ms();
+    game.tick_pets_at(start + 1_000).await;
+    assert!(game.ground_items.read().await.contains_key(&41));
+    assert!(drain(&mut rx).iter().any(|msg| {
+        matches!(msg, ServerMessage::SystemMessage { localization: Some(l), .. }
+            if l.code == "pet.tooHeavyWet")
+    }));
+    game.clear_debuffs(&id).await;
+    game.tick_pets_at(start + 2_000).await;
+    assert_eq!(bag_count(&game, &id, "scroll_of_enchant_weapon").await, 1);
+}
+
+#[tokio::test]
+async fn pet_skips_overweight_unclaimed_loot_without_a_message() {
     let game = make_test_game_state("pet_weight");
     let id = owner(&game, "keeper", vec![bag_item(2, "apple", 495)]).await;
     game.players.write().await.get_mut(&id).unwrap().pet = Some(puppy());

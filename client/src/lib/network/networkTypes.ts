@@ -728,8 +728,7 @@ export type Pet = {
   hungry_seconds: number
 }
 export function petHungerKey(pet: Pet) {
-  if (pet.satiety === 0) return 'pet.starving'
-  return pet.satiety <= 60 ? 'pet.peckish' : null
+  return pet.satiety <= 60 ? 'hunger.hungry' : null
 }
 
 export type ShelterState = {

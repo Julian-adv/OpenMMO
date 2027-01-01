@@ -5,6 +5,7 @@ import {
 import { translate, translateServerMessage } from '../../i18n'
 import { npcNameById } from '../../data/traderDefs'
 import { isCoinPileJackpot } from '../coinPileJackpot'
+import { showPetWeightWarning } from '../../stores/hungerStore'
 import { handleAltarStatus } from '../altarMessages'
 import {
   handleNoticeBoard,
@@ -167,6 +168,8 @@ export const socialHandlers: HandlerMap = {
     }
     if (isCoinPileJackpot(data.localization)) playPropSound('coinJackpot')
     if (code === 'server.dungeonKeyFound') playPropSound('keyDrop')
+    if (code === 'pet.tooHeavy' || code === 'pet.tooHeavyWet')
+      showPetWeightWarning()
     addSystemMessage(data.message, {
       localization: data.localization,
       autoTranslate: true,

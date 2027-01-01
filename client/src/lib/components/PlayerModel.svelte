@@ -57,7 +57,11 @@
   import { createSecondaryMotionScheduler } from '../effects/secondary-motion-scheduler'
   import { t, translate, type MessageKey } from '../i18n'
   import { visibleMana } from '../stores/gameStore'
-  import { playPrimalRoarSound, playPropSound } from '../managers/sfxManager'
+  import {
+    playPetCall,
+    playPrimalRoarSound,
+    playPropSound,
+  } from '../managers/sfxManager'
   import {
     playerHealthDisplay,
     tempHealth,
@@ -92,6 +96,8 @@
   import { T, useThrelte } from '@threlte/core'
   import TextLabel from './TextLabel.svelte'
   import Nameplate from './Nameplate.svelte'
+  import PetBubbleIcon from './PetBubbleIcon.svelte'
+  import { petWeightWarning } from '../stores/hungerStore'
   import ResourceBar, { RESOURCE_BAR_HEIGHT } from './ResourceBar.svelte'
   import type { Vector3 } from 'three'
   import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -183,7 +189,7 @@
     chargeLandsAt,
   } from '../stores/chargeStrikeStore'
   import { PLAYER_ATTACK_IMPACT_DELAY_MS } from '../data/combatTiming'
-  import { gameStore } from '../stores/gameStore'
+  import { currentPlayerPosition, gameStore } from '../stores/gameStore'
   import {
     miningPlayers,
     PICKAXE_ITEM,
@@ -201,7 +207,7 @@
     SNOW_SHOVEL_ITEM,
     snowDigs,
   } from '../stores/roadSnowStore'
-  import { currentDungeonId } from '../stores/dungeonStore'
+  import { currentDungeonId, sceneFloorLevel } from '../stores/dungeonStore'
   import { pickRandom } from '../utils/randomUtils'
   import {
     equippedArmor,
@@ -2351,6 +2357,8 @@
     }
     if (onScreen && petCompanion && !petCompanion.crow)
       petCompanion.alignToGround(petGroundY)
+    if (petCompanion && floorLevel === $sceneFloorLevel && treatId == null)
+      petCompanion.updateCall(deltaTime, currentPlayerPosition)
     if (petLabel && petCompanion && camera) {
       petLabel.visible = petCompanion.loaded && petCompanion.root.visible
       if (petLabel.visible) {
@@ -2724,16 +2732,26 @@
 <T.Group visible={!teleportHidden}>
   {#if petCompanion}
     <T is={petCompanion.root} />
-    {#if pet && $characterNameplatesVisible}
-      {@const hunger = isCurrentPlayer && petHungerKey(pet)}
+    {@const hunger = isCurrentPlayer && pet ? petHungerKey(pet) : null}
+    {@const warning = isCurrentPlayer && $petWeightWarning}
+    {#if pet && ($characterNameplatesVisible || hunger || warning)}
       <T.Group bind:ref={petLabel} visible={false}>
         {#if petLabel}
+          {#snippet foodIcon()}
+            <PetBubbleIcon kind={pet.kind} />
+          {/snippet}
+          {#snippet weightIcon()}
+            <PetBubbleIcon kind="weight" />
+          {/snippet}
           <Nameplate
             anchor={petLabel}
             kind="pet"
-            text={pet.name}
-            suffix={hunger ? $t(hunger) : null}
-            suffixColor={pet.satiety === 0 ? '#ff7369' : '#ffcd7e'}
+            text={$characterNameplatesVisible ? pet.name : ''}
+            suffix={$characterNameplatesVisible && hunger ? $t(hunger) : null}
+            suffixColor="#ffcd7e"
+            bubble={hunger ? foodIcon : undefined}
+            notice={warning ? weightIcon : undefined}
+            onBubbleShow={() => playPetCall(pet.kind, 'alert')}
             color="#ffe4a3"
           />
         {/if}

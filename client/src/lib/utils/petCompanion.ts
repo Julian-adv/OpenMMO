@@ -5,6 +5,8 @@ import { CrowFlight } from './crowFlight'
 import { loadGLB, retainGLB } from './gltfCache'
 import { PetModel, PET_MODELS, preparePetSurface } from './petModel'
 import type { PetKind } from '../network/networkTypes'
+import { playPetCall } from '../managers/sfxManager'
+import { shortestWrappedDeltaX } from '../terrain/world-wrap'
 
 export const SHELTER_PERCH_Z = 2.45
 const MAX_MODEL_RETRY_MS = 30_000
@@ -97,6 +99,7 @@ export class PetCompanion {
   private readonly rest = { x: 0, z: 0 }
   private placed = false
   private clock = 0
+  private callIn = 10 + Math.random() * 20
   private fetchTarget: { x: number; z: number } | null = null
   private fetchTime = 0
   private returning = false
@@ -109,7 +112,7 @@ export class PetCompanion {
   readonly height: number
   readonly ready: Promise<void>
 
-  constructor(kind: PetKind) {
+  constructor(private readonly kind: PetKind) {
     if (kind === 'crow') this.crow = new CrowFlight(this.root)
     else this.root.rotation.order = 'YXZ'
     this.root.name = `Pet:${kind}`
@@ -159,6 +162,23 @@ export class PetCompanion {
 
   get loaded() {
     return !!this.model
+  }
+
+  updateCall(
+    dt: number,
+    getListener: () => { x: number; z: number } | undefined,
+    origin?: { x: number; z: number }
+  ) {
+    if (!this.loaded || !this.root.visible) return
+    this.callIn -= dt
+    if (this.callIn > 0) return
+    this.callIn = 35 + Math.random() * 40
+    const listener = getListener()
+    if (!listener) return
+    const { x, z } = this.root.position
+    const dx = shortestWrappedDeltaX(listener.x, x + (origin?.x ?? 0))
+    const dz = z + (origin?.z ?? 0) - listener.z
+    playPetCall(this.kind, Math.hypot(dx, dz))
   }
 
   get fetching() {
