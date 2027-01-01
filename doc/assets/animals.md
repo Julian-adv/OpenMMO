@@ -136,12 +136,15 @@ blender -b --python-exit-code 1 -P tools/blender-scripts/pet_rig.py -- kitten
 2026-12-23에 토끼, 여우, 늑대, 곰, 악어의 메시와 골격, 동작을 Three.js로 자체 제작했다. 외부 모델이나 텍스처를 사용하지 않았으며 저장소 라이선스를 따른다.
 
 - [모델](../../client/scripts/wildlife/models.ts)은 단면을 연결하고 정점 색상과 PBR 텍스처로 털과 비늘을 표현한다. 전방은 +Z, 지면은 Y=0이다. 치수는 cm로 입력하고 메시와 본을 만들 때 m로 변환한다.
-- 토끼는 5,000개, 여우는 4,020개, 늑대는 7,032개, 곰은 4,632개, 악어는 7,200개의 삼각형으로 구성된다. 종별로 메시 데이터를 공유한다.
+- 토끼는 4,064개, 여우는 3,500개, 늑대는 5,536개, 곰은 6,964개, 악어는 6,752개의 삼각형으로 구성된다. 종별로 메시 데이터를 공유한다.
+- 2027-01-01에 토끼·여우·늑대·악어의 [눈](../../client/scripts/wildlife/eyes.ts)을 각 종의 얼굴 곡면에 맞춰 다시 만들었다. 눈꺼풀과 홍채, 동공, 반사광을 한 표면에 넣고 눈꺼풀 가장자리를 피부에 묻었다. 여우의 눈썹은 털 맵으로 표현하고 악어의 눈두덩은 머리와 연결했다. 늑대는 사망 시 눈을 감으면 홍채가 가려진다. 모델과 텍스처 및 동작은 Three.js로 자체 제작했으며 저장소 라이선스를 따른다.
 - 2026-12-24에 토끼의 앞다리와 뒷다리에 각각 세 관절을 추가했다. [점프 동작](../../client/scripts/wildlife/rabbitHop.ts)은 뒷발로 밀고 앞발부터 착지한다. 좌우 다리는 한 쌍씩 함께 움직인다. 토끼 눈은 얼굴 곡면에 맞춰 홍채와 동공을 안쪽으로 옮겼다.
 - 2026-12-24에 [늑대](../../client/scripts/wildlife/wolfModel.ts)의 골격과 눈을 수정하고 512×256 털 텍스처를 코드로 자체 제작했다. 늑대끼리 텍스처를 공유한다. [걷기와 달리기](../../client/scripts/wildlife/wolfMotion.ts)는 이동 거리에 맞춰 네 다리를 움직인다. 모델과 텍스처, 동작 모두 저장소 라이선스를 따른다.
 - 2027-01-01에 늑대의 몸통과 꼬리를 하나의 표면으로 연결했다. 꼬리 뿌리에는 골반과 꼬리 관절의 영향을 나눠 주고 등의 털결을 꼬리까지 이어 그렸다. Three.js로 자체 제작했으며 저장소 라이선스를 따른다.
 - 2026-12-24에 [곰의 달리기](../../client/scripts/wildlife/bearMotion.ts)를 자체 제작했다. 골반, 등, 어깨에 관절을 추가하고 네 다리를 각각 세 부분으로 나눴다. 달릴 때는 발을 모으며 등을 굽히고 뒷발로 밀면서 등을 편다. 저장소 라이선스를 따른다.
 - 2026-12-24에 곰의 앞발톱과 [앞발 공격](../../client/scripts/wildlife/bearMotion.ts)을 자체 제작했다. 두 뒷발로 버티며 상체를 약 53도 세운 뒤 몸을 앞으로 숙이면서 오른쪽 앞발로 후려친다. 공격 시작 0.46초에 발끝이 정면을 지난다. 저장소 라이선스를 따른다.
+- 2027-01-01에 성체 불곰을 기준으로 [곰 모델](../../client/scripts/wildlife/bearModel.ts)을 다시 만들었다. 어깨를 높이고 눈을 작고 깊게 배치했다. 주둥이와 아래턱, 귀 안쪽, 발가락과 발톱을 다듬었다. [털 맵](../../client/scripts/wildlife/bearCoat.ts)은 목과 뺨, 다리의 털 방향과 길이를 달리했다. [대기 동작](../../client/scripts/wildlife/bearMotion.ts)에 호흡, 냄새 맡기와 눈 깜박임을 넣었다. 기존 본 19개를 유지했고 GLB는 291,412바이트다.
+- [옆모습](https://commons.wikimedia.org/wiki/File:GrizzlyBearJeanBeaufort.jpg), [정면](https://commons.wikimedia.org/wiki/File:Grizzly_Denali_Crop.jpg), [앞다리와 어깨](https://commons.wikimedia.org/wiki/File:Jasper_Dwayne_Reilander-4.jpg), [고개를 숙인 모습](https://commons.wikimedia.org/wiki/File:Grizzly_Bear_Fishing_Brooks_Falls.jpg) 사진을 비율과 털 방향 참고용으로만 사용했다. 사진은 게임에 포함하지 않았다. 모델과 텍스처, 동작은 Three.js로 자체 제작했으며 저장소 라이선스를 따른다.
 - 2026-12-24에 [악어의 달리기](../../client/scripts/wildlife/crocodileMotion.ts)를 자체 제작했다. 어깨와 골반을 반대로 돌리고 꼬리 여섯 구간을 차례로 굽힌다. 대각선 방향의 두 발을 함께 디딘다. 눈두덩을 낮추고 홍채와 세로 동공을 안쪽으로 옮겼다. 저장소 라이선스를 따른다.
 - 2026-12-24에 [악어 물기](../../client/scripts/wildlife/crocodileMotion.ts)를 자체 제작했다. 아래턱을 머리 관절에 연결하고 윗니와 아랫니가 엇갈리게 배치했다. 입을 약 60도 벌렸다가 공격 시작 0.36초에 닫는다. 저장소 라이선스를 따른다.
 - 2026-12-24에 다섯 종을 [몬스터](../../data-src/monsters.csv)로 등록했다. 서버가 [출현 위치와 종류](../../server/src/game_state/wildlife.rs), 이동, 전투, 사망을 관리한다. 클라이언트는 서버가 보낸 상태에 맞춰 GLB에 저장된 [동작](../../client/scripts/wildlife/wildlife.ts)을 재생한다.

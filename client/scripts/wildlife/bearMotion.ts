@@ -1,8 +1,9 @@
 import { MathUtils, Vector3, type Bone } from 'three'
+import { pulse } from '../../src/lib/components/game-scene/wildlife/motion'
 import { foldLeg, footSwing, leg, placeFoot } from './leg'
 import type { Sculpt } from './models'
 
-export const bearUnit = 1.55
+const bearUnit = 1.55
 export const bearStride = 1.9
 const tau = Math.PI * 2
 const { smoothstep } = MathUtils
@@ -32,15 +33,37 @@ export const bearLegs = [26, 26, -32, -32].map((z, i) =>
   )
 )
 
+export const bearLegJoints = new Set(
+  bearLegs.flatMap(({ index }) => [index, index + 1, index + 2])
+)
+
 export function bearLeg(m: Sculpt, limb: (typeof bearLegs)[number]) {
   const { index, x, y, z, kneeY, kneeZ, footY, footZ } = limb
   m.joint(x, y, z)
   m.joint(x, kneeY, kneeZ)
   m.joint(x, footY, footZ)
-  return (height: number): [number, number, number] =>
-    height < 24
-      ? [index + 2, index + 1, 1 - smoothstep(height, 8, 23)]
-      : [index, index + 1, smoothstep(height, kneeY - 13, kneeY + 12)]
+  const torso = z > 0 ? 5 : 3
+  return (height: number): [number, number, number] => {
+    if (height > 65) return [index, torso, 1 - smoothstep(height, 65, 101)]
+    if (height < 24)
+      return [index + 2, index + 1, 1 - smoothstep(height, 8, 23)]
+    return [index, index + 1, smoothstep(height, kneeY - 13, kneeY + 12)]
+  }
+}
+
+export function bearIdle(bones: Bone[], phase: number) {
+  const [, head, , , back, chest] = bones
+  const t = phase * tau
+  const breath = Math.sin(2 * t)
+  const sniff = pulse(phase, 0.24, 0.38, 0.58)
+  const turn = pulse(phase, 0.5, 0.7, 0.97)
+  back.position.y += 0.007 * breath
+  chest.position.y += 0.014 * breath
+  head.position.y += 0.009 * breath - 0.035 * sniff
+  head.rotation.x =
+    0.06 + 0.2 * sniff + 0.029 * Math.sin(9 * t) * sniff - 0.075 * turn
+  head.rotation.y = 0.13 * sniff - 0.22 * turn
+  head.children[0].scale.y = 1 - 0.93 * pulse(phase, 0.51, 0.525, 0.55)
 }
 
 function walk(bones: Bone[], t: number) {
@@ -208,11 +231,9 @@ export function bearSwipe(bones: Bone[], phase: number) {
 export function bearDeath(bones: Bone[], phase: number) {
   const [, head, tail, hip, back, chest] = bones
   const ease = (start: number, end: number) => smoothstep(phase, start, end)
-  const pulse = (start: number, peak: number, end: number) =>
-    ease(start, peak) - ease(peak, end)
   const rearUp = ease(0, 0.17)
   const recoil = rearUp - ease(0.36, 0.59)
-  const sag = pulse(0.2, 0.4, 0.54)
+  const sag = pulse(phase, 0.2, 0.4, 0.54)
   const stepBack = 24
   const forward = 14
   const fall = ease(0.39, 0.61)
@@ -236,7 +257,7 @@ export function bearDeath(bones: Bone[], phase: number) {
       .sub(joint.position)
       .add(shift)
 
-  const rebound = pulse(0.61, 0.66, 0.74)
+  const rebound = pulse(phase, 0.61, 0.66, 0.74)
   const front = rise(chest)
   front.x -= 0.09 * buckle + 0.35 * shoulders
   front.y += 0.035 * rebound - 0.36 * buckle - 0.11 * shoulders
@@ -260,10 +281,10 @@ export function bearDeath(bones: Bone[], phase: number) {
   eyes.scale.y = 1 - 0.91 * close
   eyes.position.z -= 0.012 * close
 
-  const toss = pulse(0, 0.08, 0.33)
+  const toss = pulse(phase, 0, 0.08, 0.33)
   const drop = ease(0.48, 0.64)
   const flop = ease(0.61, 0.79)
-  const bounce = pulse(0.79, 0.84, 0.95)
+  const bounce = pulse(phase, 0.79, 0.84, 0.95)
   head.position.add(rise(head))
   head.position.x -= 0.12 * drop + 0.38 * flop
   head.position.y += 0.04 * toss - 0.4 * drop - 0.25 * flop + 0.04 * bounce

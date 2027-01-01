@@ -52,13 +52,18 @@ export function crocodileSkin(geometry: BufferGeometry, m: Sculpt) {
     const band =
       smoothstep(Math.sin(u * 0.17 + patch + v * 0.03), 0.2, 0.95) *
       (1 - smoothstep(u, 112, 255))
+    const socket = Math.hypot(
+      (u - 426.2) / 3.25,
+      (v - 164.8 - 2.1 * (u - 426.2)) / 6.4
+    )
     const shade =
       lerp(142, 196, plate) +
       21 * keel +
       21 * patch +
       8 * grain -
       12 * dorsal -
-      34 * band
+      34 * band -
+      98 * (1 - smoothstep(socket, 0.72, 1.72))
     albedo[i * 4] = shade + 9 * moss
     albedo[i * 4 + 1] = shade
     albedo[i * 4 + 2] = shade - 17 * moss

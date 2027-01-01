@@ -96,7 +96,9 @@ export function wolfDeath(bones: Bone[], progress: number) {
     1.28 * ease(0.37, 0.69),
     'YXZ'
   )
-  head.children[0].scale.y = 1 - 0.94 * ease(0.18, 0.37)
+  const close = ease(0.18, 0.37)
+  head.children[0].scale.y = 1 - 0.94 * close
+  head.children[0].position.z -= 0.009 * close ** 3
 
   const sweep = ease(0.25, 0.68)
   const relax = ease(0.66, 0.96)

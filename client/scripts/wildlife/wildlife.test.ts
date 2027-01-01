@@ -4,7 +4,7 @@ import {
 } from '../../src/lib/components/game-scene/wildlife/motion'
 import { BoarFallDust } from '../../src/lib/components/game-scene/wildlife/boarFallDust'
 import { HoofedTurn } from '../../src/lib/components/game-scene/wildlife/hoofedTurn'
-import { beforeAll, expect, it, vi } from 'vitest'
+import { assert, beforeAll, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { getMonsterDef } from '../../src/lib/data/monsterDefs'
@@ -15,6 +15,7 @@ import {
 import attackMs from '../../../data/monster_attack_clips.json'
 import { species, type Species } from './models'
 import { encodeWildlife } from './encode'
+import { eyeProfiles } from './eyes'
 import type { buildModel } from './wildlife'
 import { prepareWildlife } from '../../src/lib/components/game-scene/wildlife/model'
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -110,6 +111,44 @@ it.each(species)(
   }
 )
 
+it.each(['rabbit', 'fox', 'wolf', 'crocodile'] as const)(
+  '%s embeds each eyelid and keeps the cornea within 2 mm of the face',
+  (kind) => {
+    const { geometry } = instance(kind, 'Idle').mesh
+    const face = new THREE.Mesh(geometry)
+    const { position, uv } = geometry.attributes
+    const profile = eyeProfiles[kind]
+    const ray = new THREE.Raycaster()
+    for (const side of [-1, 1]) {
+      const center = new THREE.Vector3()
+        .fromArray(profile.center)
+        .multiplyScalar(0.01)
+      center.x *= side
+      const normal = new THREE.Vector3().fromArray(profile.normal).normalize()
+      normal.x *= side
+      ray.ray.direction.copy(normal).negate()
+      let minDepth = Infinity
+      let maxDepth = -Infinity
+      for (let i = 0; i < position.count; i++) {
+        if (uv.getX(i) > 0.04) continue
+        const origin = ray.ray.origin.fromBufferAttribute(position, i)
+        if (origin.distanceTo(center) > 0.05) continue
+        origin.addScaledVector(normal, 0.01)
+        const skin = ray
+          .intersectObject(face, false)
+          .find((hit) => hit.uv!.x > 0.04)
+        assert.isDefined(skin, `${kind} eye vertex ${i} missed the face`)
+        const depth = skin.distance - 0.01
+        minDepth = Math.min(minDepth, depth)
+        maxDepth = Math.max(maxDepth, depth)
+      }
+      expect(minDepth).toBeLessThan(0)
+      expect(maxDepth).toBeGreaterThan(0)
+      expect(maxDepth).toBeLessThan(0.002)
+    }
+  }
+)
+
 it.each(['Walk', 'Run'])(
   'rabbit %s pushes off and lands without sliding',
   (motion) => {
@@ -134,6 +173,25 @@ it.each(['Walk', 'Run'])(
     }
   }
 )
+
+it('bear breathes and scents the ground without lifting its paws', () => {
+  const { bones, sample } = instance('bear', 'Idle')
+  const [, head, , , , chest] = bones
+  sample(0)
+  const rest = chest.position.y
+  const paws = bearLegs.map(({ index }) => bones[index + 2].position.clone())
+  sample(0.125)
+  expect(chest.position.y).toBeGreaterThan(rest + 0.01)
+  sample(0.38)
+  expect(head.rotation.x).toBeGreaterThan(0.2)
+  for (const [i, { index }] of bearLegs.entries())
+    expect(bones[index + 2].position).toEqual(paws[i])
+  sample(0.525)
+  expect(head.children[0].scale.y).toBeLessThan(0.25)
+  sample(0.7)
+  expect(head.children[0].scale.y).toBeCloseTo(1)
+  expect(head.rotation.y).toBeLessThan(-0.15)
+})
 
 it('bear rounds its back on gathering and extends it on push-off', () => {
   const { bones, sample } = instance('bear', 'Run')

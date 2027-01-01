@@ -1,6 +1,12 @@
 import { hoofedHitDuration } from '../../src/lib/components/game-scene/wildlife/motion'
 import { crocodileBite, crocodileRun, crocodileStride } from './crocodileMotion'
-import { bearDeath, bearMotion, bearStride, bearSwipe } from './bearMotion'
+import {
+  bearDeath,
+  bearIdle,
+  bearMotion,
+  bearStride,
+  bearSwipe,
+} from './bearMotion'
 import * as THREE from 'three'
 import type { MonsterDefinition } from '../../src/lib/data/monsterDefs'
 import { sculptAnimal, type Species } from './models'
@@ -167,6 +173,7 @@ export function buildModel(kind: Species, def: MonsterDefinition) {
   const animations = [
     clip('Idle', 6, (p) => {
       if (kind === 'boar') return boarIdle(bones, p)
+      if (kind === 'bear') return bearIdle(bones, p)
       const t = p * tau
       head.rotation.x =
         (low ? -0.05 : 0.36) * Math.max(0, Math.sin(t)) ** 3 +

@@ -1,9 +1,11 @@
 import { isDeer, isHoofed } from '../../src/lib/types/Monster'
 import { crocodileLegs, crocodileRig } from './crocodileMotion'
-import { bearSpine, bearLegs, bearLeg, bearUnit } from './bearMotion'
+import { bear, shapeBear } from './bearModel'
+import { bearCoat } from './bearCoat'
 import * as THREE from 'three'
 import { wolf } from './wolfModel'
-import { mammalCoat } from './mammalCoat'
+import { eyeProjector, type EyeKind } from './eyes'
+import { foxUnit, mammalCoat } from './mammalCoat'
 import { crocodileSkin } from './crocodileSkin'
 import { blendShoulders, boar, deer } from './hoofedModel'
 import { deerCoat } from './hoofedCoat'
@@ -63,7 +65,7 @@ export class Sculpt {
 
   pivots: Pivot[] = [[0, 0, 0]]
   parents = [-1]
-  private positions: number[] = []
+  readonly positions: number[] = []
   private colors: number[] = []
   private joints: number[] = []
   private weights: number[] = []
@@ -147,48 +149,18 @@ export class Sculpt {
     this.loft(rings, color, color, joint, x, false, sides)
   }
 
-  eyes(
-    joint: number,
-    x: number,
-    y: number,
-    z: number,
-    r: number,
-    iris: number
-  ) {
+  eyes(kind: EyeKind, joint: number) {
     const start = this.vertexCount
+    const { rings, project } = eyeProjector(
+      kind,
+      this.positions,
+      this.indices.filter((i) => i < this.coatEnd),
+      this.colors
+    )
     for (const side of [-1, 1]) {
-      this.oval(joint, ink, side * x, y, z, r, r, r)
-      this.oval(
-        joint,
-        iris,
-        side * (x + r * 0.4),
-        y,
-        z + r * 0.55,
-        r * 0.65,
-        r * 0.75,
-        r * 0.55
-      )
-      this.oval(
-        joint,
-        ink,
-        side * (x + r * 0.52),
-        y,
-        z + r * 0.77,
-        r * 0.45,
-        r * 0.55,
-        r * 0.4
-      )
-      this.oval(
-        joint,
-        cream,
-        side * (x + r * 0.66),
-        y + r * 0.34,
-        z + r,
-        r * 0.18,
-        r * 0.18,
-        r * 0.18,
-        6
-      )
+      const offset = this.positions.length
+      this.loft(rings, ink, ink, joint, 0, false, 24)
+      for (let i = offset; i < this.positions.length; i += 3) project(i, side)
     }
     this.bare(start, 'wet')
   }
@@ -216,7 +188,6 @@ export class Sculpt {
       new THREE.Float32BufferAttribute(this.vertexCount * 2, 2)
     )
     geometry.setIndex(this.indices)
-    geometry.computeVertexNormals()
     return {
       geometry,
       pivots: this.pivots,
@@ -259,6 +230,7 @@ function rabbit(m: Sculpt) {
     [8, 16]
   )
   m.coatEnd = m.vertexCount
+  m.eyes('rabbit', 1)
   m.oval(2, cream, 0, 17, -23, 4, 4.5, 4)
   for (const s of [-1, 1]) {
     m.loft(
@@ -276,11 +248,6 @@ function rabbit(m: Sculpt) {
       true
     )
     m.oval(1, cream, s * 2, 23.8, 26, 2.8, 2.6, 3)
-    const eye = m.vertexCount
-    m.oval(1, 0x512f1c, s * 4.7, 27.6, 22.1, 2.25, 2.35, 2.25, 16, 12)
-    m.oval(1, ink, s * 5.35, 27.8, 22.6, 1.55, 1.6, 1.55, 16, 12)
-    m.oval(1, cream, s * 6.4, 28.62, 23.45, 0.2, 0.2, 0.2, 6)
-    m.bare(eye, 'wet')
     m.loft(
       [
         [7, 3, 0, 0],
@@ -350,40 +317,14 @@ function rabbit(m: Sculpt) {
   m.bare(nose, 'wet')
 }
 
-function bearClaws(m: Sculpt, limb: (typeof bearLegs)[number]) {
-  const start = m.vertexCount
-  const horn = 0xbba286
-  for (let i = -2; i <= 2; i++) {
-    const z = limb.footZ + 21 - i * i * 1.1
-    m.loft(
-      [
-        [z - 2, 5, 1.5, 1.6],
-        [z + 2, 4.9, 1.3, 1.4],
-        [z + 5.5, 3.7, 0.8, 0.9],
-        [z + 7, 2.3, 0, 0],
-      ],
-      horn,
-      horn,
-      limb.index + 2,
-      limb.x + i * 4,
-      false,
-      6
-    )
-  }
-  m.bare(start, 'horn')
-}
-
-function mammal(m: Sculpt, species: 'fox' | 'bear') {
-  const bear = species === 'bear'
-  const fur = bear ? 0x69432b : 0xc9501b
-  const back = bear ? fur : 0xb74113
-  const darkFur = bear ? 0x422b20 : ink
-  const belly = bear ? 0x432b20 : cream
-  const muzzle = bear ? 0xb28555 : 0xe27a32
-  const unit = bear ? bearUnit : 0.61
-  const bulk = bear ? 1.42 : 0.91
-  const headY = bear ? 73 : 84
-  const headZ = bear ? 60 : 56
+function fox(m: Sculpt) {
+  const fur = 0xc9501b
+  const back = 0xb74113
+  const muzzle = 0xe27a32
+  const unit = foxUnit
+  const bulk = 0.91
+  const headY = 84
+  const headZ = 56
   const at = (x: number, y: number, z: number): Pivot => [
     x * unit,
     y * unit,
@@ -396,13 +337,13 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
     [-47, 57, 9, 12],
     [-40, 57, 14, 17],
     [-31, 58, 15, 19],
-    [-21, 58, 14, bear ? 19 : 17, back],
-    [-10, 57, 13, bear ? 20 : 16, back],
-    [3, 55, 15, bear ? 23 : 20, back],
+    [-21, 58, 14, 17, back],
+    [-10, 57, 13, 16, back],
+    [3, 55, 15, 20, back],
     [17, 55, 17, 23, back],
     [28, 56, 18, 26],
     [36, 59, 16, 24],
-    [42, headY - 12, 14, bear ? 21 : 19],
+    [42, headY - 12, 14, 19],
     [47, headY - 6, 12, 16],
     [headZ, headY, 12, 13],
     [headZ + 6, headY - 1, 12, 12],
@@ -417,18 +358,20 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
       z * unit,
       y * unit,
       w * unit * bulk,
-      h * unit * (bear ? 1.21 : 1),
+      h * unit,
       c,
     ]),
     fur,
-    belly,
-    bear ? bearSpine(m) : neck,
+    cream,
+    neck,
     0,
     false,
     24,
     [33 * unit, 53 * unit]
   )
   m.coatEnd = m.vertexCount
+  m.eyes('fox', neck)
+  const nose = m.vertexCount
   m.oval(
     neck,
     ink,
@@ -437,90 +380,59 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
     3.5 * unit,
     3.3 * unit
   )
-  m.bare(m.coatEnd, 'wet')
+  m.bare(nose, 'wet')
   for (const s of [-1, 1]) {
-    if (bear) {
-      m.oval(neck, darkFur, ...at(s * 12, headY + 12, headZ - 2), 8, 9, 5)
-      m.oval(neck, ink, ...at(s * 12, headY + 12, headZ), 5, 6, 3)
-    } else {
-      const tip = 116 * unit
-      m.loft(
-        [
-          [(headY + 6) * unit, (headZ - 2) * unit, 5 * unit, 4 * unit],
-          [(headY + 12) * unit, (headZ - 2) * unit, 6 * unit, 3 * unit],
-          [tip - 5 * unit, (headZ - 4) * unit, 3 * unit, 2 * unit, ink],
-          [tip, (headZ - 5) * unit, 0, 0, ink],
-        ],
-        ink,
-        0xc58e7a,
-        neck,
-        s * 7.5 * unit,
-        true
-      )
-    }
-    m.oval(
-      neck,
-      bear ? fur : muzzle,
-      ...at(s * 8.5 * bulk, headY + 4, headZ + 10),
-      3.1 * unit,
-      1.5 * unit,
-      2.3 * unit
-    )
-  }
-  if (bear) m.oval(tail, fur, 0, 90, -76, 10, 9, 9)
-  else {
-    const plume: Ring[] = [
-      [-111, 23, 0, 0],
-      [-103, 20, 5, 5],
-      [-93, 19, 8, 8],
-      [-82, 23, 10, 11],
-      [-72, 32, 10, 14],
-      [-63, 43, 9, 14],
-      [-55, 54, 8, 11],
-      [-43, 62, 6, 6],
-      [-38, 62, 0, 0],
-    ]
+    const tip = 116 * unit
     m.loft(
-      plume.map(([z, y, w, h]) => [
-        z * unit,
-        y * unit,
-        w * unit,
-        h * unit,
-        z <= -93 ? cream : fur,
-      ]),
-      fur,
-      fur,
-      tail
+      [
+        [(headY + 6) * unit, (headZ - 2) * unit, 5 * unit, 4 * unit],
+        [(headY + 12) * unit, (headZ - 2) * unit, 6 * unit, 3 * unit],
+        [tip - 5 * unit, (headZ - 4) * unit, 3 * unit, 2 * unit, ink],
+        [tip, (headZ - 5) * unit, 0, 0, ink],
+      ],
+      ink,
+      0xc58e7a,
+      neck,
+      s * 7.5 * unit,
+      true
     )
   }
+  const plume: Ring[] = [
+    [-111, 23, 0, 0],
+    [-103, 20, 5, 5],
+    [-93, 19, 8, 8],
+    [-82, 23, 10, 11],
+    [-72, 32, 10, 14],
+    [-63, 43, 9, 14],
+    [-55, 54, 8, 11],
+    [-43, 62, 6, 6],
+    [-38, 62, 0, 0],
+  ]
+  m.loft(
+    plume.map(([z, y, w, h]) => [
+      z * unit,
+      y * unit,
+      w * unit,
+      h * unit,
+      z <= -93 ? cream : fur,
+    ]),
+    fur,
+    fur,
+    tail
+  )
   for (const front of [true, false])
     for (const s of [-1, 1]) {
       const x = s * 10 * bulk * unit
       const z = front ? 26 : -32
-      if (bear && front) bearClaws(m, bearLegs[s > 0 ? 1 : 0])
-      const leg = bear
-        ? bearLeg(m, bearLegs[(front ? 0 : 2) + (s > 0 ? 1 : 0)])
-        : m.joint(x, 51 * unit, z * unit)
+      const leg = m.joint(x, 51 * unit, z * unit)
       const rings: Ring[] = [
-        [0, z + 3, 0, 0, darkFur],
-        [1, z + 3, 5, 8, darkFur],
-        [5, z + 3, 5.5, 8, darkFur],
-        [9, z, bear ? 5 : 4, bear ? 6 : 5, darkFur],
-        [
-          19,
-          z - (front ? 1 : bear ? 2 : 6),
-          bear ? 6 : 3.5,
-          bear ? 7 : 4,
-          darkFur,
-        ],
-        [
-          24,
-          z - (front ? 2 : bear ? 2 : 7),
-          bear ? 6 : 4,
-          bear ? 8 : 5,
-          darkFur,
-        ],
-        [34, z + (front ? -3 : bear ? 2 : 5), bear ? 7 : 5, bear ? 10 : 7],
+        [0, z + 3, 0, 0, ink],
+        [1, z + 3, 5, 8, ink],
+        [5, z + 3, 5.5, 8, ink],
+        [9, z, 4, 5, ink],
+        [19, z - (front ? 1 : 6), 3.5, 4, ink],
+        [24, z - (front ? 2 : 7), 4, 5, ink],
+        [34, z + (front ? -3 : 5), 5, 7],
         [44, z + (front ? 0 : 3), 7, 11],
         [54, z, 7, 12],
         [63, z, 4, 7],
@@ -541,10 +453,6 @@ function mammal(m: Sculpt, species: 'fox' | 'bear') {
         true
       )
     }
-  const [, neckY, neckZ] = m.pivots[neck]
-  const [x, y, z] = at(9.4 * bulk, headY, headZ + 11)
-  const eyes = bear ? m.joint(0, y - neckY, z - neckZ, neck) : neck
-  m.eyes(eyes, x, y, z, 2.35 * unit, bear ? 0x71391c : 0xeab344)
 }
 
 function crocodileMouth(m: Sculpt, jaw: number) {
@@ -633,9 +541,13 @@ function crocodile(m: Sculpt) {
       [39, 25, 26, 19],
       [57, 26, 19, 15],
       [72, 27, 17, 14],
+      [81, 26, 17.6, 14.4],
       [87, 26, 18, 14],
+      [90, 24.5, 17.2, 13.5, hide, 11.5],
       [93, 23, 16, 13, hide, 9],
+      [95, 22, 15.5, 13, hide, 5.2],
       [97, 21, 15, 13, hide, 1.4],
+      [100, 20.7, 14.1, 11.8, hide, 1.3],
       [107, 20, 12, 9, hide, 1],
       [130, 20, 9, 7, hide, 1],
       [138, 20, 9, 9, hide, 1],
@@ -650,17 +562,21 @@ function crocodile(m: Sculpt) {
     24
   )
   m.coatEnd = m.vertexCount
+  // Raise the skull itself under each eye.
+  const { smoothstep } = THREE.MathUtils
+  for (let i = 0; i < m.coatEnd; i++) {
+    const z = m.positions[3 * i + 2] * 100
+    const brow = smoothstep(z, 74, 87) * (1 - smoothstep(z, 90, 104))
+    const rise = 1 - smoothstep(Math.abs(m.flank[i] - 0.735), 0, 0.25)
+    m.positions[3 * i + 1] += 0.056 * brow * rise
+  }
+  m.eyes('crocodile', 1)
   crocodileMouth(m, jaw)
   for (const s of [-1, 1]) {
-    m.oval(1, hide, s * 11, 34, 88, 6.2, 5.6, 10, 12, 10)
-    const eyes = m.vertexCount
-    m.oval(1, ink, s * 14, 35.6, 92, 2.85, 2.35, 3.5, 10, 8)
-    m.oval(1, 0xe6a332, s * 14.76, 35.96, 92.87, 2.05, 1.8, 2.35, 10, 8)
-    m.oval(1, ink, s * 15.66, 36.2, 93.94, 1.1, 1.58, 0.84, 8, 6)
-    m.oval(1, cream, s * 16.58, 36.99, 93.84, 0.21, 0.21, 0.21, 6, 4)
+    const nostrils = m.vertexCount
     m.oval(1, ridge, s * 5, 28, 137, 2.5, 2, 4)
     m.oval(1, ink, s * 5, 29.5, 137, 1.4, 1, 2.4)
-    m.bare(eyes, 'wet')
+    m.bare(nostrils, 'wet')
     for (let i = 0; i < 19; i++) {
       const z = 47 - i * 11
       const taper = Math.max(0, -z - 30)
@@ -712,14 +628,18 @@ export function sculptAnimal(species: Species) {
   else if (species === 'boar') boar(m)
   else if (species === 'wolf') wolf(m)
   else if (species === 'crocodile') crocodile(m)
-  else mammal(m, species)
+  else if (species === 'bear') bear(m)
+  else fox(m)
   const model = m.finish()
   const { geometry } = model
+  if (species === 'bear') shapeBear(geometry, m.coatEnd)
+  else geometry.computeVertexNormals()
   if (isHoofed(species)) blendShoulders(geometry, species)
   let coat: THREE.MeshStandardMaterialParameters
   if (species === 'boar') coat = boarCoat(geometry, m)
   else if (isDeer(species)) coat = deerCoat(geometry, m.flank)
   else if (species === 'crocodile') coat = crocodileSkin(geometry, m)
+  else if (species === 'bear') coat = bearCoat(geometry, m)
   else coat = mammalCoat(geometry, species, m)
   m.mapDetails(geometry)
   return { ...model, coat }

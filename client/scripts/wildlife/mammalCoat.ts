@@ -1,16 +1,15 @@
 import { MathUtils, type BufferGeometry } from 'three'
 import { createNoise2D } from '../../src/lib/utils/simplex-noise'
 import type { Sculpt } from './models'
-import { bearUnit } from './bearMotion'
 import { coatSize, furStrands, surfaceMaps } from './surfaceMaps'
 
 const { smoothstep, lerp } = MathUtils
 const height = 256
+export const foxUnit = 0.61
 const profiles = {
   rabbit: { seed: 183, length: 8, relief: 0.19, contrast: 23 },
   fox: { seed: 1528, length: 14, relief: 0.27, contrast: 27 },
   wolf: { seed: 8947, length: 16, relief: 0.27, contrast: 30 },
-  bear: { seed: 534, length: 18, relief: 0.32, contrast: 27 },
 }
 
 export function mammalCoat(
@@ -19,7 +18,7 @@ export function mammalCoat(
   m: Sculpt
 ) {
   const { position, skinIndex, uv } = geometry.attributes
-  const unit = kind === 'bear' ? bearUnit : kind === 'fox' ? 0.61 : 1
+  const unit = kind === 'fox' ? foxUnit : 1
   const rabbit = kind === 'rabbit'
   for (let i = 0; i < position.count; i++) {
     const y = (position.getY(i) * 100) / unit
@@ -59,8 +58,7 @@ export function mammalCoat(
     const wave = noise(u / 32, v / 34)
     const slope = lerp(0.8, 0.12, smoothstep(y, 36, 80))
     const angle =
-      lerp(lerp(slope, 1.5, Math.max(leg, ruff, ear)), 0.04, tail) +
-      (kind === 'bear' ? 0.46 : 0.32) * wave
+      lerp(lerp(slope, 1.5, Math.max(leg, ruff, ear)), 0.04, tail) + 0.32 * wave
     const span =
       length * (1 + 0.36 * tail + 0.29 * ruff - 0.44 * face - 0.35 * leg)
     return [angle, span, rabbit ? 0.12 : 0.32]
@@ -95,6 +93,11 @@ export function mammalCoat(
       if (z > 48) {
         const mask = Math.hypot((z - 69) / 9, (y - 76 - 0.12 * (z - 69)) / 3.5)
         shade += 0.62 * (1 - smoothstep(mask, 0.28, 1.2))
+        const crease = Math.hypot(
+          (z - 71.6) / 2.4,
+          (y - 76.45 - 0.2 * (z - 71.6)) / 0.65
+        )
+        shade += 0.26 * (1 - smoothstep(crease, 0.45, 1.2))
         shade += 0.31 * smoothstep(z, 71, 81) * smoothstep(ridge, 71, 78)
         shade -= 0.22 * (1 - smoothstep(Math.hypot(z - 68, y - 80), 0, 4.2))
       }
@@ -102,10 +105,17 @@ export function mammalCoat(
       tone = 47 + 144 * warmth + grain
     } else if (rabbit) {
       tone += 9 - 27 * back + 8 * noise(u / 9, v / 9)
-    } else if (kind === 'fox') {
-      tone += 5 - 22 * back + 11 * (1 - smoothstep(z, -86, -56))
+      const socket = Math.hypot((z - 59.6) / 4.3, (y - 59.3) / 3.2)
+      tone += 24 * (1 - smoothstep(socket, 1.3, 2.2))
+      tone -= 109 * (1 - smoothstep(socket, 0.86, 1.4))
     } else {
-      tone += 14 - 35 * back + 20 * noise(u / 14, v / 19)
+      tone += 5 - 22 * back + 11 * (1 - smoothstep(z, -86, -56))
+      const dx = z - 67
+      const dy = y - 84 + 0.32 * dx
+      const socket = Math.hypot(dx / 2.6, dy / 1.75)
+      tone -= 100 * (1 - smoothstep(socket, 0.68, 1.68))
+      tone +=
+        26 * (1 - smoothstep(Math.hypot(dx / 4, (dy - 3.3) / 1.6), 0, 1.3))
     }
     albedo[4 * i] = Math.max(16, tone + 12 * warmth)
     albedo[4 * i + 1] = Math.max(16, tone + 4 * warmth)
