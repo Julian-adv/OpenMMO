@@ -62,17 +62,11 @@ export interface PlayerControlEventActions extends CanvasClickActions {
 
 export function dispatchPlayerControlEvent(
   event: PlayerControlEvent,
-  actions: PlayerControlEventActions,
-  attackRange: number
+  actions: PlayerControlEventActions
 ) {
   switch (event.type) {
     case 'canvas_intent':
-      dispatchCanvasClickIntent(
-        event.intent,
-        event.editorMode,
-        actions,
-        attackRange
-      )
+      dispatchCanvasClickIntent(event.intent, event.editorMode, actions)
       return
     case 'request_move':
     case 'delayed_request_move':

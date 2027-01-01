@@ -397,6 +397,8 @@ pub(super) struct LiveMonsterPose {
     pub(super) updated_at: std::time::Instant,
 }
 
+type MonsterPoses = Arc<std::sync::RwLock<HashMap<String, LiveMonsterPose>>>;
+
 impl LiveMonsterPose {
     pub(super) fn extrapolated(&self, now: std::time::Instant) -> Position {
         let dt = now
@@ -444,7 +446,7 @@ pub struct GameState {
     monsters: Arc<RwLock<monster::MonsterRegistry>>,
     /// Server-driven monster brains.
     monster_brains: Arc<Mutex<monster_ai::ServerBrains>>,
-    chase_poses: Arc<std::sync::RwLock<HashMap<String, LiveMonsterPose>>>,
+    chase_poses: MonsterPoses,
     player_velocities: Arc<std::sync::RwLock<HashMap<PlayerId, LiveVelocity>>>,
     /// player_id → (resolved track title, performance start). Source of the
     /// `elapsed_secs` sent to players entering earshot mid-performance;
@@ -862,11 +864,13 @@ impl GameState {
     ) -> Self {
         let (broadcast_tx, _) = broadcast::channel(1000);
         let dungeon_discovery_cells = Arc::new(dungeon::discovery_cells(&dungeon_defs));
+        let interest = interest::Interest::default();
+        let chase_poses = interest.chase_poses.clone();
 
         Self {
             terrain_io,
             combat_audit: Arc::new(combat_audit::CombatAudit::default()),
-            interest: Arc::new(std::sync::Mutex::new(interest::Interest::default())),
+            interest: Arc::new(std::sync::Mutex::new(interest)),
             players: Arc::new(RwLock::new(HashMap::new())),
             player_ids_by_name: Arc::new(RwLock::new(HashMap::new())),
             movement_regions: Arc::default(),
@@ -934,7 +938,7 @@ impl GameState {
             ambient_spawns_enabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             logins_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             monster_brains: Arc::new(Mutex::new(monster_ai::ServerBrains::new())),
-            chase_poses: Arc::default(),
+            chase_poses,
             player_velocities: Arc::default(),
             housing_io,
             cape_textures,

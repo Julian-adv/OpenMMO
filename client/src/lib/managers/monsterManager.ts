@@ -8,7 +8,11 @@ import { partyRoster } from '../stores/partyStore'
 import { remotePlayerManager } from './remotePlayerManager'
 import { isDeer, isHoofed, type MonsterData } from '../types/Monster'
 import type { ServerMonster } from '../network/networkTypes'
-import { getMonsterDef } from '../data/monsterDefs'
+import {
+  getMonsterDef,
+  monsterGait,
+  monsterWalkStepMeters,
+} from '../data/monsterDefs'
 import { getItemDef, isRangedWeapon } from '../data/itemDefs'
 import { flightMsFor, requestArrow } from '../stores/arrowStore'
 import {
@@ -53,15 +57,12 @@ import {
 type MonsterState = MonsterData['state']
 
 const MONSTER_POSITION_EPSILON = 0.001
-// Server corrections under this size are absorbed by speed, not snapped.
-const SYNC_BLEND_MAX_METERS = 2.5
+const SYNC_STRIDE_METERS = 0.45
+const SYNC_BLEND_MAX_METERS = 12
 const CHASE_SYNC_MS = 500
 const SYNC_CATCHUP_FRACTION = 0.5 // of move speed, while moving
 const SYNC_IDLE_ABSORB_MPS = 2.0
 const COMBAT_IDLE_HOLD_MS = 2500
-// Engagement corrections (hit/attack) absorb fast: the model is already in a
-// combat pose, so lingering meters from where it fights reads worse than a
-// quick slide.
 const SYNC_COMBAT_ABSORB_MPS = 5.0
 // Backstop for a pending death whose hit clip never reports completion.
 const DEAD_PENDING_TIMEOUT_MS = 2000
@@ -92,28 +93,22 @@ class MonsterManager {
     if (this.bodies.delete(id)) passability_remove_monster_body(id)
   }
 
-  /** Where reach to `monsterId` is measured from `from`: the point just
-   *  outside a solid body, else `meshPosition`. */
-  engagePosition(
-    monsterId: string,
-    from: Position,
-    meshPosition: Position
-  ): Position {
+  engagePosition(monster: MonsterData, from: Position): Position {
+    const { id, type } = monster
+    const position = monster.serverCombatPosition ?? monster.position
     const point =
-      this.bodies.has(monsterId) &&
-      monster_body_engage_point(monsterId, from.x, from.z)
-    const monster = this.monsters.get(monsterId)
-    const radius = (monster && getMonsterDef(monster.type)?.bodyRadius) || 0
+      this.bodies.has(id) && monster_body_engage_point(id, from.x, from.z)
+    const radius = getMonsterDef(type)?.bodyRadius ?? 0
     const at = radius
       ? monster_radial_point(
-          point ? point[0] : meshPosition.x,
-          point ? point[1] : meshPosition.z,
+          point ? point[0] : position.x,
+          point ? point[1] : position.z,
           radius,
           from.x,
           from.z
         )
       : point
-    return at ? { x: at[0], y: meshPosition.y, z: at[1] } : meshPosition
+    return at ? { x: at[0], y: position.y, z: at[1] } : position
   }
 
   /** Keep the current height until terrain is available. */
@@ -204,30 +199,6 @@ class MonsterManager {
     )
     if (y === null) return null
     return { x: position.x, y, z: position.z }
-  }
-
-  findMeshPosition(
-    monsterId: string,
-    meshes: THREE.Group[]
-  ): Position | undefined {
-    for (const group of meshes) {
-      if (group) {
-        let found = false
-        group.traverse((child) => {
-          if (child.userData.monsterId === monsterId) {
-            found = true
-          }
-        })
-        if (found) {
-          return {
-            x: group.position.x,
-            y: group.position.y,
-            z: group.position.z,
-          }
-        }
-      }
-    }
-    return undefined
   }
 
   spawnWithId(monster: ServerMonster) {
@@ -615,8 +586,12 @@ class MonsterManager {
     let rotation: number | undefined
     let fromLeft = false
     if (target) {
-      const dx = shortestWrappedDeltaX(monster.position.x, target.x)
-      const dz = target.z - monster.position.z
+      const correction = monster.syncCorrection
+      const dx =
+        shortestWrappedDeltaX(monster.position.x, target.x) -
+        (correction?.stride ? correction.x : 0)
+      const dz =
+        target.z - monster.position.z - (correction?.stride ? correction.z : 0)
       if (dx !== 0 || dz !== 0) rotation = Math.atan2(dx, dz)
       const r = monster.rotation
       fromLeft = dx * Math.cos(r) - dz * Math.sin(r) > 0
@@ -806,11 +781,15 @@ class MonsterManager {
       }
 
       const pinnedToSelf = monster.targetPosition === monster.position
+      const striding = monster.syncCorrection?.stride
       const blended = this.absorbSyncCorrection(monster, deltaTime)
       if (pinnedToSelf && blended) {
         monster.targetPosition = monster.position
       }
+      let changed =
+        blended || impactJustExpired || damageTextFired || combatIdleExpired
       if (
+        !striding &&
         monster.state !== 'dead' &&
         !monster.isDeadPending &&
         this.isMovementState(monster.state) &&
@@ -824,40 +803,35 @@ class MonsterManager {
           this.liveChaseAim(monster, liveTarget) ?? monster.targetPosition
         const reached = this.moveTowards(monster, aim, deltaTime)
         monster.standingStill = reached
+        if (reached && !pinnedToSelf && aim === monster.targetPosition)
+          monster.syncCorrection = undefined
         if (reached && liveTarget && !this.bodies.has(monster.id)) {
           const facing = bearingTo(monster.position, liveTarget)
           if (facing !== undefined) monster.rotation = facing
         }
-        if (
+        changed ||=
           !reached ||
           !wasStanding ||
           monster.position !== prevPos ||
-          monster.rotation !== prevRot ||
-          blended ||
-          impactJustExpired ||
-          damageTextFired ||
-          combatIdleExpired
-        ) {
-          this.monsters.set(monster.id, { ...monster })
-        }
-      } else {
-        const wasStanding = monster.standingStill
+          monster.rotation !== prevRot
+      } else if (!striding) {
+        changed ||= !!monster.standingStill
         monster.standingStill = false
-        if (
-          blended ||
-          impactJustExpired ||
-          damageTextFired ||
-          wasStanding ||
-          combatIdleExpired
-        ) {
-          this.monsters.set(monster.id, { ...monster })
-        }
       }
+      if (changed) this.monsters.set(monster.id, { ...monster })
     }
   }
 
-  private pathFloorFor(monster: MonsterData): number {
-    return dungeonManager.passabilityFloorFor(monster.floorLevel ?? 0)
+  private movementBlocked(monster: MonsterData, x: number, z: number) {
+    const from = monster.position
+    return housingManager.isMovementBlocked(
+      from.x,
+      from.z,
+      x,
+      z,
+      dungeonManager.passabilityFloorFor(monster.floorLevel ?? 0),
+      from.y
+    )
   }
 
   private updateMoveSpeedFromState(monster: MonsterData) {
@@ -897,6 +871,10 @@ class MonsterManager {
       // The frame the kill starts falling: XP held for it can ride the clip.
       const falling = update.state === 'dead' && monster.state !== 'dead'
       monster.state = update.state
+      if (update.state === 'dead') {
+        monster.syncCorrection = undefined
+        monster.serverCombatPosition = undefined
+      }
       if (monster.howledAt !== undefined && !this.canHowl(update.state))
         monster.howledAt = undefined
       this.updateMoveSpeedFromState(monster)
@@ -928,14 +906,12 @@ class MonsterManager {
     rotation: number,
     state: MonsterData['state'],
     targetPosition: { x: number; y: number; z: number },
-    chasing?: { player_id: number; stop_range: number } | null
+    chasing?: { player_id: number; stop_range: number } | null,
+    targetedByPlayer = false
   ) {
     const monster = this.monsters.get(id)
     if (monster) {
-      // Guard: If monster is dead, don't allow state changes back to alive states
-      if (monster.state === 'dead' && state !== 'dead') {
-        return
-      }
+      if (monster.state === 'dead') return
       const hasPendingImpact =
         monster.impactDelay !== undefined && monster.impactDelay > 0
       const shouldDelayNetworkHit = hasPendingImpact && state === 'hit'
@@ -958,12 +934,31 @@ class MonsterManager {
       const jumpDx = shortestWrappedDeltaX(monster.position.x, position.x)
       const jumpDz = position.z - monster.position.z
       const jump = Math.hypot(jumpDx, jumpDz)
+      const inCombat =
+        state === 'attack' ||
+        state === 'hit' ||
+        !!chasing ||
+        (state === 'idle' &&
+          (targetedByPlayer ||
+            hasPendingImpact ||
+            monster.combatIdleUntil !== undefined))
+      const def = getMonsterDef(monster.type)
+      const gait = inCombat && def ? monsterGait(def) : undefined
+      const strideMeters = inCombat
+        ? monsterWalkStepMeters(def, gait, monster.scale)
+        : SYNC_STRIDE_METERS
       const soften =
         jump > MONSTER_POSITION_EPSILON &&
         jump < SYNC_BLEND_MAX_METERS &&
         state !== 'dead' &&
-        monster.state !== 'dead'
-      monster.syncCorrection = soften ? { x: jumpDx, z: jumpDz } : undefined
+        !this.bodies.has(id) &&
+        def?.runSpeed !== 0 &&
+        ((!inCombat && jump < SYNC_STRIDE_METERS) ||
+          !this.movementBlocked(
+            monster,
+            monster.position.x + jumpDx,
+            position.z
+          ))
       const snappedPosition = soften
         ? monster.position
         : (this.snapToMonsterGround(monster, position) ?? position)
@@ -985,6 +980,13 @@ class MonsterManager {
       const snappedTargetPosition = pinTarget
         ? snappedPosition
         : (this.snapToMonsterGround(monster, targetPosition) ?? targetPosition)
+      const previous = monster.syncCorrection
+      const lastSlot = monster.serverCombatPosition
+      const sameSlot =
+        lastSlot && lastSlot.x === position.x && lastSlot.z === position.z
+      const sameAttack =
+        sameSlot && prevState === 'attack' && state === 'attack'
+      monster.syncCorrection = soften ? { x: jumpDx, z: jumpDz } : undefined
       if (isDeer(monster.type)) {
         monster.deerArc =
           !chasing && !pinTarget && this.isMovementState(state)
@@ -998,11 +1000,12 @@ class MonsterManager {
       }
       this.applyMonsterPose(monster, {
         position: snappedPosition,
-        rotation,
+        rotation: sameAttack ? monster.rotation : rotation,
         state: shouldDelayNetworkHit ? undefined : state,
         targetPosition: snappedTargetPosition,
       })
       monster.standingStill = false
+      let stoppedTarget: Position | undefined
       if (this.isMovementState(state)) {
         const liveTarget = monster.chaseAim
           ? this.liveChaseTarget(monster, get(gameStore))
@@ -1013,13 +1016,75 @@ class MonsterManager {
         const aimFacing = bearingTo(snappedPosition, aim)
         if (aimFacing === undefined) {
           monster.standingStill = true
-          if (liveTarget && !this.bodies.has(id)) {
-            const facing = bearingTo(snappedPosition, liveTarget)
-            if (facing !== undefined) monster.rotation = facing
-          }
+          stoppedTarget = liveTarget
         } else if (liveTarget && !this.bodies.has(id)) {
           monster.rotation = aimFacing
         }
+      }
+      const stopped = !this.isMovementState(state) || monster.standingStill
+      let travel = jump
+      monster.serverCombatPosition = undefined
+      if (monster.syncCorrection && stopped && inCombat && strideMeters > 0) {
+        monster.serverCombatPosition = position
+        monster.targetPosition = monster.position
+        // A repeated sync must not round down a step already in progress.
+        if (sameSlot && previous) {
+          monster.syncCorrection = previous
+        } else {
+          travel = Math.floor(jump / strideMeters) * strideMeters
+          if (travel > 0) {
+            const fraction = travel / jump
+            monster.syncCorrection.x *= fraction
+            monster.syncCorrection.z *= fraction
+          } else {
+            monster.syncCorrection = undefined
+          }
+        }
+      }
+      if (
+        monster.syncCorrection &&
+        !monster.syncCorrection.stride &&
+        (travel >= strideMeters || previous?.stride) &&
+        stopped &&
+        !monster.dormant &&
+        !this.isCasting(monster)
+      ) {
+        const singleStep = gait && travel === strideMeters
+        const walk = singleStep ? travel / 0.3 : (def?.walkSpeed ?? 1)
+        const run = def?.runSpeed ?? 5
+        const walking =
+          singleStep ||
+          (state === 'idle' &&
+            !wasChasing &&
+            prevState !== 'run' &&
+            travel <= walk * 0.5)
+        // Keep the swing queued until its approach finishes.
+        monster.syncCorrection.stride = {
+          gait: walking ? 'walk' : 'run',
+          speed: walking
+            ? walk
+            : THREE.MathUtils.clamp(
+                travel / 0.4,
+                run,
+                Math.max(run * 1.5, SYNC_COMBAT_ABSORB_MPS)
+              ),
+          rotation: Math.atan2(jumpDx, jumpDz),
+          attackCounter:
+            previous?.stride?.attackCounter ?? monster.attackCounter ?? 0,
+        }
+      }
+      if (stoppedTarget && !this.bodies.has(id)) {
+        const offset = monster.syncCorrection
+        const facing = bearingTo(
+          offset
+            ? {
+                x: snappedPosition.x + offset.x,
+                z: snappedPosition.z + offset.z,
+              }
+            : snappedPosition,
+          stoppedTarget
+        )
+        if (facing !== undefined) monster.rotation = facing
       }
       this.monsters.set(id, { ...monster })
     }
@@ -1069,26 +1134,20 @@ class MonsterManager {
       chase.aimAtSync
     )
     if (!aim || aim === monster.position) return aim
-    return housingManager.isMovementBlocked(
-      monster.position.x,
-      monster.position.z,
-      unwrapWorldXNear(monster.position.x, aim.x),
-      aim.z,
-      this.pathFloorFor(monster),
-      monster.position.y
-    )
-      ? undefined
-      : aim
+    const x = unwrapWorldXNear(monster.position.x, aim.x)
+    return this.movementBlocked(monster, x, aim.z) ? undefined : aim
   }
 
   private absorbSyncCorrection(monster: MonsterData, deltaTime: number) {
     const c = monster.syncCorrection
     if (!c) return false
-    const rate = this.isMovementState(monster.state)
-      ? this.stepSpeed(monster) * SYNC_CATCHUP_FRACTION
-      : monster.state === 'hit' || monster.state === 'attack'
-        ? SYNC_COMBAT_ABSORB_MPS
-        : SYNC_IDLE_ABSORB_MPS
+    const rate =
+      c.stride?.speed ??
+      (this.isMovementState(monster.state)
+        ? this.stepSpeed(monster) * SYNC_CATCHUP_FRACTION
+        : monster.state === 'hit' || monster.state === 'attack'
+          ? SYNC_COMBAT_ABSORB_MPS
+          : SYNC_IDLE_ABSORB_MPS)
     const remaining = Math.hypot(c.x, c.z)
     const step = (rate * deltaTime) / 1000
     const p = monster.position
@@ -1173,6 +1232,7 @@ class MonsterManager {
     x = wrapWorldX(x)
     const y = this.monsterGroundY(monster, x, z)
     if ((monster.floorLevel ?? 0) >= 0 && y < 0) return true
+    if (!monster.syncCorrection) monster.serverCombatPosition = undefined
     this.applyMonsterPose(monster, { position: { x, y, z } })
     return arrived
   }

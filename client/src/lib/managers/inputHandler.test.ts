@@ -832,12 +832,7 @@ describe('pickMonsters and pickNextMonsterTarget', () => {
   }
 
   function attackIntent(monsterId: string): AttackMonsterIntent {
-    return {
-      type: 'attack_monster',
-      monsterId,
-      hitPoint: { x: 0, y: 1, z: 0 },
-      distance: 1,
-    }
+    return { type: 'attack_monster', monsterId }
   }
 
   it('collects overlapping monsters front-to-back, deduped and skipping gone ones', () => {

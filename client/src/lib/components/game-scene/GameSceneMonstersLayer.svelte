@@ -122,6 +122,7 @@
 <T is={markEffect.group} />
 
 {#each [...monsters.values()] as monster, index (monster.id)}
+  {@const stride = monster.syncCorrection?.stride}
   <Monster
     bind:this={monsterModels[index]}
     id={monster.id}
@@ -129,16 +130,18 @@
     floorLevel={monster.floorLevel ?? 0}
     {heightManager}
     position={displayPosition(monster)}
-    rotation={monster.rotation}
-    monsterState={monster.standingStill &&
-    (monster.state === 'walk' || monster.state === 'run')
-      ? 'idle'
-      : monster.state}
+    rotation={stride?.rotation ?? monster.rotation}
+    correctionSpeed={stride?.speed}
+    monsterState={stride?.gait ??
+      (monster.standingStill &&
+      (monster.state === 'walk' || monster.state === 'run')
+        ? 'idle'
+        : monster.state)}
     combatIdle={Boolean(
       (monster.standingStill && monster.chaseAim) ||
       (monster.state === 'idle' && monster.combatIdleUntil !== undefined)
     )}
-    attackCounter={monster.attackCounter}
+    attackCounter={stride?.attackCounter ?? monster.attackCounter}
     attackFromLeft={monster.attackFromLeft}
     skill={monster.skill}
     hitCounter={monster.hitCounter}

@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { ClickIntent } from '../../managers/inputHandler'
 import { dispatchCanvasClickIntent } from './canvas-click-dispatcher'
-import { PLAYER_ATTACK_RANGE_METERS } from '../../data/combatTiming'
 import { makeCanvasClickActions } from './canvas-click-actions.fixture'
+
+it('selects the monster by id for a live reach check', () => {
+  const actions = makeCanvasClickActions()
+  dispatchCanvasClickIntent(
+    { type: 'attack_monster', monsterId: 'm1' },
+    false,
+    actions
+  )
+  expect(actions.attackMonster).toHaveBeenCalledExactlyOnceWith('m1')
+})
 
 describe('dispatchCanvasClickIntent tip hats', () => {
   it('routes a tip_hat intent to tipHat', () => {
@@ -13,12 +22,7 @@ describe('dispatchCanvasClickIntent tip hats', () => {
       position: { x: 1, y: 0, z: 2 },
     }
 
-    dispatchCanvasClickIntent(
-      intent,
-      false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
-    )
+    dispatchCanvasClickIntent(intent, false, actions)
 
     expect(actions.tipHat).toHaveBeenCalledWith(intent)
   })
@@ -35,12 +39,7 @@ describe('dispatchCanvasClickIntent prop handling', () => {
       position: { x: 1, y: 0, z: 2 },
     }
 
-    dispatchCanvasClickIntent(
-      intent,
-      false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
-    )
+    dispatchCanvasClickIntent(intent, false, actions)
 
     expect(actions.breakProp).toHaveBeenCalledWith(intent)
     expect(actions.openProp).not.toHaveBeenCalled()
@@ -56,12 +55,7 @@ describe('dispatchCanvasClickIntent prop handling', () => {
       position: { x: 1, y: 0, z: 2 },
     }
 
-    dispatchCanvasClickIntent(
-      intent,
-      false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
-    )
+    dispatchCanvasClickIntent(intent, false, actions)
 
     expect(actions.openProp).toHaveBeenCalledWith(intent)
     expect(actions.breakProp).not.toHaveBeenCalled()
@@ -77,12 +71,7 @@ describe('dispatchCanvasClickIntent walk-up interactions', () => {
       position: { x: 1, y: 0, z: 2 },
     }
 
-    dispatchCanvasClickIntent(
-      intent,
-      false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
-    )
+    dispatchCanvasClickIntent(intent, false, actions)
 
     expect(actions.pickupItem).toHaveBeenCalledWith(intent)
   })
@@ -98,12 +87,7 @@ describe('dispatchCanvasClickIntent walk-up interactions', () => {
       position: { x: 30, y: 0, z: 0 },
     }
 
-    dispatchCanvasClickIntent(
-      intent,
-      false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
-    )
+    dispatchCanvasClickIntent(intent, false, actions)
 
     expect(actions.toggleDoor).toHaveBeenCalledWith(intent)
     expect(actions.moveToGround).not.toHaveBeenCalled()
@@ -118,8 +102,7 @@ describe('dispatchCanvasClickIntent ground movement', () => {
     dispatchCanvasClickIntent(
       { type: 'move_to_ground', position, sprinting: false },
       false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
+      actions
     )
 
     expect(actions.moveToGround).toHaveBeenCalledWith(position, false)
@@ -135,12 +118,7 @@ describe('dispatchCanvasClickIntent meals', () => {
       position: { x: 1, y: 0.75, z: 2 },
     }
 
-    dispatchCanvasClickIntent(
-      intent,
-      false,
-      actions,
-      PLAYER_ATTACK_RANGE_METERS
-    )
+    dispatchCanvasClickIntent(intent, false, actions)
 
     expect(actions.eatMeal).toHaveBeenCalledWith(intent)
   })

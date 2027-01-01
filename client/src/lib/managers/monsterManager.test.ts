@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { WORLD_MAX_X, WORLD_MIN_X } from '../terrain/world-wrap'
 
 vi.mock('../wasm/onlinerpg_shared', () => ({
   deer_turn: vi.fn(),
@@ -341,6 +342,263 @@ describe('party melee sounds', () => {
 })
 
 describe('chase arrival visuals', () => {
+  it('keeps a selected idle target in place on a range resync before the first hit', () => {
+    const { id, position } = spawn('selected_idle', 'gnoll')
+    const slot = { x: 0.6, y: 0, z: 0 }
+    monsterManager.updateMonsterFromNetwork(
+      id,
+      slot,
+      0,
+      'idle',
+      slot,
+      null,
+      true
+    )
+    monsterManager.update(500)
+    const held = monsterManager.monsters.get(id)!
+    expect(held.position).toEqual(position)
+    expect(monsterManager.engagePosition(held, position)).toEqual(slot)
+    monsterManager.remove(id)
+  })
+
+  it('holds the model through a swing and combat idle but checks reach at the server pose', () => {
+    const { id, position } = spawn('short_step', 'gnoll')
+    const read = () => monsterManager.monsters.get(id)!
+    const slot = { x: 0.6, y: 0, z: 0 }
+    monsterManager.updateMonsterFromNetwork(id, slot, 0, 'attack', slot)
+    monsterManager.handleMonsterAttackStarted(id, 0, { x: 0, z: 2 })
+    monsterManager.update(500)
+    expect(read()).toMatchObject({
+      state: 'attack',
+      attackCounter: 1,
+      rotation: 0,
+    })
+    expect(read().position).toEqual(position)
+    expect(monsterManager.engagePosition(read(), position)).toEqual(slot)
+    const next = { ...slot, x: 0.3 }
+    monsterManager.updateMonsterFromNetwork(id, next, 0, 'idle', next)
+    monsterManager.update(500)
+    expect(read().position).toEqual(position)
+    expect(monsterManager.engagePosition(read(), position)).toEqual(next)
+    monsterManager.updateMonsterFromNetwork(id, next, 0, 'walk', {
+      ...next,
+      x: 4,
+    })
+    monsterManager.update(100)
+    expect(read().position.x).toBeGreaterThan(0)
+    expect(monsterManager.engagePosition(read(), position)).toEqual(
+      read().position
+    )
+    monsterManager.remove(id)
+  })
+
+  it.each([
+    { type: 'orc', step: 0.7702 },
+    { type: 'orc_bruiser', step: 0.7702 },
+    { type: 'orc_female', step: 0.6895 },
+    { type: 'goblin', step: 0.4884 },
+    { type: 'goblin_boss', step: 0.4884 * 1.4 },
+    { type: 'kobold', step: 0.3846 },
+  ])(
+    'walks one measured $type step before the queued swing',
+    ({ type, step }) => {
+      const { id, position } = spawn('step_limit_' + type, type)
+      const read = () => monsterManager.monsters.get(id)!
+      const sync = (x: number) => {
+        const slot = { x, y: 0, z: 0 }
+        monsterManager.updateMonsterFromNetwork(id, slot, 0, 'attack', slot)
+      }
+      for (const x of [0.3, step - 0.01]) {
+        sync(x)
+        monsterManager.update(400)
+        expect(read().position).toEqual(position)
+        expect(read().syncCorrection).toBeUndefined()
+      }
+      sync(step + 0.01)
+      monsterManager.handleMonsterAttackStarted(id)
+      monsterManager.update(150)
+      expect(read().position.x).toBeCloseTo(step / 2, 5)
+      expect(read().syncCorrection?.stride).toMatchObject({
+        gait: 'walk',
+        attackCounter: 0,
+      })
+      sync(step + 0.01)
+      monsterManager.update(151)
+      expect(read().position.x).toBeCloseTo(step, 5)
+      expect(read().syncCorrection).toBeUndefined()
+      expect(read().attackCounter).toBe(1)
+      expect(monsterManager.engagePosition(read(), position).x).toBeCloseTo(
+        step + 0.01
+      )
+      monsterManager.remove(id)
+    }
+  )
+
+  it.each([
+    { distance: 0.99, steps: 0 },
+    { distance: 1, steps: 1 },
+    { distance: 1.5, steps: 1 },
+    { distance: 2.5, steps: 2 },
+  ])(
+    'takes $steps whole metre steps for a $distance m combat offset',
+    ({ distance, steps }) => {
+      const { id, position } = spawn('whole_steps', 'troll')
+      const slot = { x: distance, y: 0, z: 0 }
+      const read = () => monsterManager.monsters.get(id)!
+      const sync = () =>
+        monsterManager.updateMonsterFromNetwork(
+          id,
+          { ...slot },
+          0,
+          'attack',
+          slot
+        )
+      sync()
+      monsterManager.handleMonsterAttackStarted(id, 0, { x: distance, z: 1 })
+      for (let i = 0; i < 30; i++) {
+        sync()
+        expect(monsterManager.engagePosition(read(), position)).toEqual(slot)
+        monsterManager.update(1000 / 60)
+      }
+      expect(read().syncCorrection).toBeUndefined()
+      expect(read().position.x).toBeCloseTo(steps, 6)
+      expect(read().rotation).toBeCloseTo(Math.atan2(distance - steps, 1))
+      expect(read().attackCounter).toBe(1)
+      monsterManager.remove(id)
+    }
+  )
+
+  it('keeps the diagonal heading across the seam and replans for a new slot', () => {
+    const m = spawn('diagonal_steps', 'troll')
+    m.position.x = WORLD_MAX_X - 0.3
+    const slot = { x: WORLD_MIN_X + 0.6, y: 0, z: 1.2 }
+    monsterManager.updateMonsterFromNetwork(m.id, slot, 0, 'attack', slot)
+    monsterManager.update(300)
+    const read = () => monsterManager.monsters.get(m.id)!
+    expect(read().position.x).toBeCloseTo(WORLD_MIN_X + 0.3)
+    expect(read().position.z).toBeCloseTo(0.8)
+    const next = { ...slot, x: WORLD_MIN_X + 0.3, z: 2.3 }
+    monsterManager.updateMonsterFromNetwork(m.id, next, 0, 'attack', next)
+    monsterManager.update(300)
+    expect(read().position.z).toBeCloseTo(1.8)
+    expect(read().serverCombatPosition).toEqual(next)
+    monsterManager.remove(m.id)
+  })
+
+  it('cancels a pending correction on a nearby hit and waits for contact in place', () => {
+    const { id, position } = spawn('short_hit', 'gnoll')
+    const read = () => monsterManager.monsters.get(id)!
+    const far = { x: 2, y: 0, z: 0 }
+    const near = { x: 0.3, y: 0, z: 0 }
+    monsterManager.updateMonsterFromNetwork(id, far, 0, 'run', far)
+    expect(read().syncCorrection?.stride).toBeDefined()
+    monsterManager.handleStruck(id, 42, 1, 540)
+    monsterManager.updateMonsterFromNetwork(id, near, 0, 'hit', near)
+    monsterManager.update(539)
+    expect(read().syncCorrection).toBeUndefined()
+    expect(read().position).toEqual(position)
+    expect(read().state).not.toBe('hit')
+    monsterManager.update(1)
+    expect(read().state).toBe('hit')
+    expect(read().position).toEqual(position)
+    monsterManager.remove(id)
+  })
+
+  it('runs whole steps toward the attack slot without consuming the first swing', () => {
+    const { id } = spawn('late_slot', 'gnoll')
+    const slot = { x: 3, y: 0, z: 0 }
+    const read = () => monsterManager.monsters.get(id)!
+    const sync = () =>
+      monsterManager.updateMonsterFromNetwork(id, slot, 0, 'attack', slot)
+    sync()
+    expect(read().position.x).toBe(0)
+    monsterManager.handleMonsterAttackStarted(id, 0, { x: 3, z: 1 })
+    for (let i = 0; i < 60 && read().syncCorrection; i++) {
+      const before = read().position.x
+      if (i === 8) sync()
+      expect(read().syncCorrection?.stride).toMatchObject({
+        gait: 'run',
+        rotation: Math.PI / 2,
+        attackCounter: 0,
+      })
+      monsterManager.update(1000 / 60)
+      expect(read().position.x).toBeGreaterThan(before)
+      expect(read().position.x - before).toBeLessThan(0.14)
+    }
+    expect(read().syncCorrection).toBeUndefined()
+    expect(read()).toMatchObject({
+      state: 'attack',
+      attackCounter: 1,
+    })
+    const endX = 3 * 0.77475
+    expect(read().position.x).toBeCloseTo(endX)
+    expect(read().rotation).toBeCloseTo(Math.atan2(3 - endX, 1))
+    expect(read().serverCombatPosition).toEqual(slot)
+    monsterManager.remove(id)
+  })
+
+  it('walks a small idle correction across the seam and stops at the new pose', () => {
+    const m = spawn('walk_correction', 'gnoll')
+    m.position.x = WORLD_MAX_X - 0.3
+    const end = { x: WORLD_MIN_X + 0.3, y: 0, z: 0 }
+    monsterManager.updateMonsterFromNetwork(m.id, end, 0, 'idle', end)
+    expect(m.syncCorrection?.stride?.gait).toBe('walk')
+    monsterManager.update(100)
+    expect(monsterManager.monsters.get(m.id)!.position.x).toBeCloseTo(
+      WORLD_MAX_X - 0.15
+    )
+    monsterManager.update(350)
+    const after = monsterManager.monsters.get(m.id)!
+    expect(after.position.x).toBeCloseTo(end.x)
+    expect(after.syncCorrection).toBeUndefined()
+    monsterManager.remove(m.id)
+  })
+
+  it('takes a large running update in stride and never slides a corpse', () => {
+    const m = spawn('late_runner', 'orc')
+    const hint = { x: 3, y: 0, z: 0 }
+    monsterManager.updateMonsterFromNetwork(m.id, hint, 0, 'run', {
+      ...hint,
+      x: 8,
+    })
+    monsterManager.update(16)
+    const at = monsterManager.monsters.get(m.id)!.position.x
+    expect(at).toBeGreaterThan(0)
+    expect(at).toBeLessThan(0.12)
+    monsterManager.handleMonsterDead(m.id)
+    monsterManager.update(200)
+    expect(monsterManager.monsters.get(m.id)!.position.x).toBe(at)
+    monsterManager.remove(m.id)
+  })
+
+  it('finishes the approach before the delayed flinch without changing the impact time', () => {
+    const m = spawn('late_flinch', 'gnoll')
+    const slot = { x: 3, y: 0, z: 0 }
+    monsterManager.handleStruck(m.id, 42, 1, 540)
+    monsterManager.updateMonsterFromNetwork(m.id, slot, 0, 'hit', slot)
+    const read = () => monsterManager.monsters.get(m.id)!
+    expect(read().syncCorrection?.stride?.gait).toBe('run')
+    monsterManager.update(539)
+    expect(read().position.x).toBeCloseTo(3 * 0.77475)
+    expect(read().state).not.toBe('hit')
+    monsterManager.update(1)
+    expect(read().state).toBe('hit')
+    monsterManager.remove(m.id)
+  })
+
+  it('does not run through a wall or across a teleport', () => {
+    const m = spawn('blocked_correction', 'orc')
+    vi.mocked(passability_is_movement_blocked).mockReturnValueOnce(true)
+    for (const x of [3, 30]) {
+      const pose = { x, y: 0, z: 0 }
+      monsterManager.updateMonsterFromNetwork(m.id, pose, 0, 'idle', pose)
+      const after = monsterManager.monsters.get(m.id)!
+      expect(after.syncCorrection).toBeUndefined()
+      expect(after.position).toEqual(pose)
+    }
+    monsterManager.remove(m.id)
+  })
+
   async function withCurrentPlayer(
     x: number,
     z: number,
@@ -542,7 +800,7 @@ describe('chase arrival visuals', () => {
   })
 
   it('does not flash a sideways server waypoint rotation on chase sync arrival', async () => {
-    await withCurrentPlayer(10, 0, () => {
+    await withCurrentPlayer(10, 0, (player) => {
       const m = spawn('chase_no_sideways_flash', 'orc')
       m.position = { x: 8.8, y: 0, z: 0 }
       m.rotation = Math.PI / 2
@@ -558,6 +816,14 @@ describe('chase arrival visuals', () => {
       const immediate = monsterManager.monsters.get(m.id)!
       expect(immediate.standingStill).toBe(true)
       expect(immediate.rotation).toBeCloseTo(Math.PI / 2, 3)
+      monsterManager.update(200)
+      expect(monsterManager.monsters.get(m.id)!.position.x).toBe(8.8)
+      player.x += 2
+      monsterManager.update(100)
+      const resumed = monsterManager.monsters.get(m.id)!
+      expect(resumed.position.x).toBeGreaterThan(8.8)
+      expect(resumed.serverCombatPosition).toBeUndefined()
+      monsterManager.remove(m.id)
     })
   })
 

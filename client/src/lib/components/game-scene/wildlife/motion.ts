@@ -1,18 +1,32 @@
 import { MathUtils, type Object3D } from 'three'
-import { shortestWrappedDeltaX } from '../../../terrain/world-wrap'
+import { travelDistance } from '../../../utils/autoTravel'
 import type { Position } from '../../../utils/movementUtils'
 
-export function boarRunRate(
+export function movementRate(
   previous: Position | undefined,
   current: Position,
   expected: number
 ) {
   if (!previous || expected <= 0) return 1
-  const travel = Math.hypot(
-    shortestWrappedDeltaX(previous.x, current.x),
-    current.z - previous.z
-  )
+  const travel = travelDistance(previous, current)
   return travel > 2 * expected ? 1 : travel / expected
+}
+
+export function jogClipSpeed(
+  speeds: number[],
+  time: number,
+  duration: number,
+  travel: number
+) {
+  // Sample the contact speed halfway through this frame.
+  const mid = time + travel / (2 * speeds[0])
+  const index = (mid / duration) * speeds.length
+  const left = Math.floor(index)
+  return MathUtils.lerp(
+    speeds[left % speeds.length],
+    speeds[(left + 1) % speeds.length],
+    index - left
+  )
 }
 
 export const hoofedHitDuration = 0.4

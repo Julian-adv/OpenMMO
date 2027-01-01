@@ -39,6 +39,30 @@ struct Subject {
 }
 
 impl Subject {
+    fn entry_snapshot(&self, poses: &super::MonsterPoses) -> Vec<ServerMessage> {
+        let mut messages = self.current_snapshot();
+        // A patrol may have started long before this viewer arrived.
+        if let [ServerMessage::MonsterSpawned { monster }, ServerMessage::MonsterMoved {
+            position,
+            rotation,
+            state: onlinerpg_shared::MonsterState::Walk | onlinerpg_shared::MonsterState::Run,
+            ..
+        }, ..] = messages.as_mut_slice()
+        {
+            if let Some(pose) = poses
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&monster.id)
+            {
+                *position = pose.position;
+                *rotation = pose.rotation;
+                monster.position = *position;
+                monster.rotation = *rotation;
+            }
+        }
+        messages
+    }
+
     fn current_snapshot(&self) -> Vec<ServerMessage> {
         let mut snapshot = self.snapshot.clone();
         for message in &mut snapshot {
@@ -68,6 +92,7 @@ struct View {
 }
 
 pub(super) struct Interest {
+    pub(super) chase_poses: super::MonsterPoses,
     epoch: String,
     generation: u64,
     revision: u64,
@@ -87,6 +112,7 @@ pub(super) struct Interest {
 impl Default for Interest {
     fn default() -> Self {
         Self {
+            chase_poses: Default::default(),
             epoch: uuid::Uuid::new_v4().to_string(),
             generation: 0,
             revision: 0,
@@ -643,7 +669,7 @@ impl Interest {
                     subject: id,
                     revision: subject.revision,
                     change: InterestChange::Enter,
-                    messages: subject.current_snapshot(),
+                    messages: subject.entry_snapshot(&self.chase_poses),
                 });
             } else if !visible && was {
                 subject.subscribers.remove(&viewer);
@@ -1154,6 +1180,61 @@ mod tests {
             onlinerpg_shared::deserialize_server_msg(&bytes),
             Ok(ServerMessage::WorldUpdate { sequence: 6, .. })
         ));
+    }
+
+    #[test]
+    fn viewer_joining_mid_patrol_starts_at_the_live_pose() {
+        use super::super::tests::{make_flat_world_game_state, make_monster};
+
+        let game = make_flat_world_game_state("patrol_entry");
+        let start = Position {
+            x: 1.0,
+            y: 5.0,
+            z: 0.0,
+        };
+        let live = Position { x: 4.0, ..start };
+        let end = Position { x: 7.0, ..start };
+        let mut monster = make_monster("m1", start, 0);
+        monster.state = onlinerpg_shared::MonsterState::Walk;
+        game.interest_lock().publish_monster_movement(
+            &monster,
+            ServerMessage::MonsterMoved {
+                monster_id: monster.id.clone(),
+                position: start,
+                target_position: end,
+                rotation: 0.0,
+                state: monster.state,
+                chasing: None,
+            },
+        );
+        game.chase_poses.write().unwrap().insert(
+            monster.id,
+            super::super::LiveMonsterPose {
+                position: live,
+                rotation: 1.5,
+                vx: 1.0,
+                vz: 0.0,
+                updated_at: std::time::Instant::now(),
+            },
+        );
+        let mut rx = watch(&mut game.interest_lock(), &make_player("viewer", 0.0, 0.0));
+        let entry = events(&mut rx)
+            .into_iter()
+            .find(|e| e.subject == "monster:m1")
+            .unwrap();
+        let [ServerMessage::MonsterSpawned { monster }, ServerMessage::MonsterMoved {
+            position,
+            target_position,
+            rotation,
+            ..
+        }] = entry.messages.as_slice()
+        else {
+            panic!("missing patrol snapshot")
+        };
+        assert_eq!(monster.position, live);
+        assert_eq!(*position, live);
+        assert_eq!(*target_position, end);
+        assert_eq!(*rotation, 1.5);
     }
 
     #[test]

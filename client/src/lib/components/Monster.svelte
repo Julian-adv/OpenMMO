@@ -43,7 +43,7 @@
   import { useMonsterLoader } from '../utils/monsterLoader'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { get } from 'svelte/store'
-  import { boarRunRate } from './game-scene/wildlife/motion'
+  import { jogClipSpeed, movementRate } from './game-scene/wildlife/motion'
   import { HoofedTurn } from './game-scene/wildlife/hoofedTurn'
   import { WolfHowl } from './game-scene/wildlife/wolfHowl'
   import { gameTimeState } from './GameTimeWidget.svelte'
@@ -60,7 +60,11 @@
     MONSTER_SKILLS,
     type MonsterSkillEffects,
   } from '../effects/monster-skills'
-  import { attackClipNames, getMonsterDef } from '../data/monsterDefs'
+  import {
+    attackClipNames,
+    getMonsterDef,
+    monsterGait,
+  } from '../data/monsterDefs'
   import {
     monsterClipNames,
     sharedPackGrounding,
@@ -94,6 +98,7 @@
     rotation: number
     monsterState: MonsterData['state']
     combatIdle?: boolean
+    correctionSpeed?: number
     attackCounter?: number
     attackFromLeft?: boolean
     hitCounter?: number
@@ -122,6 +127,7 @@
     rotation,
     monsterState,
     combatIdle = false,
+    correctionSpeed,
     attackCounter,
     attackFromLeft = false,
     hitCounter,
@@ -154,6 +160,7 @@
   const initialDef = untrack(() => getMonsterDef(type))
   const initialModel = initialDef?.model ?? 'monsters/scp939.glb'
   const initialScale = (initialDef?.scale ?? 1) * untrack(() => scale)
+  const gait = initialDef && monsterGait(initialDef)
   const isBoss = initialDef?.boss === true
   const wildlife = initialModel.startsWith('wildlife/')
   const loadModel = useMonsterLoader()
@@ -196,7 +203,7 @@
   let bodyTrail: BodyTrail | undefined
   let hoofedTurn: HoofedTurn | undefined
   let wolfHowl: WolfHowl | undefined
-  let lastRunPosition: Props['position'] | undefined
+  let lastMovePosition: Props['position'] | undefined
   let displayedYaw = untrack(() => rotation)
   function initFacing(ref: THREE.Group) {
     ref.rotation.y = displayedYaw
@@ -461,14 +468,23 @@
         forceRestart ||
         holdingFirstFrame !== wasHoldingFirstFrame
       ) {
+        const previousClip = currentAction?.getClip().name
+        const leavingGait =
+          gait &&
+          currentAction &&
+          (previousClip === initialDef?.animWalk ||
+            previousClip === initialDef?.animRun)
         const fadeDuration =
           monsterState === 'hit'
             ? 0.03
             : monsterState === 'dead'
               ? (def?.deathFadeSeconds ?? 0.2)
-              : 0.2
+              : gait && (correctionSpeed || leavingGait)
+                ? 0.06
+                : 0.2
 
         if (currentAction && newAction !== currentAction) {
+          if (leavingGait) currentAction.timeScale = 0
           currentAction.fadeOut(fadeDuration)
         }
 
@@ -734,15 +750,39 @@
     const posed = holdPose && !!currentAction && currentAction === posedAction
     if (mixer && !posed) {
       if (holdPose && currentAction) currentAction.time = 0
-      if (initialDef?.id === 'boar') {
+      if (gait && initialDef && currentAction) {
+        if (monsterState === 'walk' || monsterState === 'run') {
+          const walking = monsterState === 'walk'
+          const speed =
+            correctionSpeed ??
+            (walking ? initialDef.walkSpeed : initialDef.runSpeed)
+          const rate = movementRate(
+            lastMovePosition,
+            position,
+            speed * deltaTime
+          )
+          const modelSpeed = (rate * speed) / initialScale
+          const duration = currentAction.getClip().duration
+          const nativeSpeed = walking
+            ? (2 * gait.stepMeters) / duration
+            : jogClipSpeed(
+                gait.runMps,
+                currentAction.time,
+                duration,
+                modelSpeed * deltaTime
+              )
+          currentAction.timeScale = modelSpeed / nativeSpeed
+        }
+        lastMovePosition = position
+      } else if (initialDef?.id === 'boar') {
         if (monsterState === 'run' && currentAction) {
-          currentAction.timeScale = boarRunRate(
-            lastRunPosition,
+          currentAction.timeScale = movementRate(
+            lastMovePosition,
             position,
             initialDef.runSpeed * deltaTime
           )
-          lastRunPosition = position
-        } else lastRunPosition = undefined
+          lastMovePosition = position
+        } else lastMovePosition = undefined
       }
       mixer.update(deltaTime)
       posedAction =

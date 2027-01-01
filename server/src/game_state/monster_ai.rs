@@ -668,8 +668,8 @@ impl super::GameState {
             return;
         }
 
-        let mut live_chases: Vec<(&str, super::LiveMonsterPose)> = Vec::new();
-        let mut stopped_chases: Vec<&str> = Vec::new();
+        let mut moving = Vec::new();
+        let mut stopped = Vec::new();
         let mut howls = Vec::new();
         let night = Self::is_night(&self.current_game_datetime());
         let completed_all = {
@@ -772,7 +772,8 @@ impl super::GameState {
                 if a.wolf_caller && entry.should_howl(previous_order, night, delta_ms, &mut rng) {
                     howls.push((a.id.clone(), position));
                 }
-                if entry.brain.state() == AiState::Chase {
+                // Patrols can travel a whole leg between network updates.
+                if entry.brain.state().is_on_the_move() {
                     let dt = delta_ms / 1000.0;
                     let (vx, vz) = if dt > 1e-3 {
                         (
@@ -782,7 +783,7 @@ impl super::GameState {
                     } else {
                         (0.0, 0.0)
                     };
-                    live_chases.push((
+                    moving.push((
                         a.id.as_str(),
                         super::LiveMonsterPose {
                             position: entry.brain.position,
@@ -793,7 +794,7 @@ impl super::GameState {
                         },
                     ));
                 } else {
-                    stopped_chases.push(a.id.as_str());
+                    stopped.push(a.id.as_str());
                 }
                 ticked += 1;
                 commands.extend(result.into_iter().map(|c| (a.id.clone(), a.floor_level, c)));
@@ -808,20 +809,8 @@ impl super::GameState {
             s.worst_ms = s.worst_ms.max(tick_elapsed.as_secs_f32() * 1000.0);
             ticked == n
         };
-        if completed_all {
-            if !live_chases.is_empty()
-                || !self
-                    .chase_poses
-                    .read()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .is_empty()
-            {
-                let mut poses = self.chase_poses.write().unwrap_or_else(|e| e.into_inner());
-                poses.clear();
-                poses.extend(live_chases.into_iter().map(|(id, p)| (id.to_owned(), p)));
-            }
-        } else if !live_chases.is_empty()
-            || (!stopped_chases.is_empty()
+        if !moving.is_empty()
+            || ((completed_all || !stopped.is_empty())
                 && !self
                     .chase_poses
                     .read()
@@ -829,15 +818,21 @@ impl super::GameState {
                     .is_empty())
         {
             let mut poses = self.chase_poses.write().unwrap_or_else(|e| e.into_inner());
-            for id in stopped_chases {
-                poses.remove(id);
+            if !completed_all {
+                for id in stopped {
+                    poses.remove(id);
+                }
             }
-            for (id, p) in live_chases {
+            let moving_count = moving.len();
+            for (id, p) in moving {
                 if let Some(slot) = poses.get_mut(id) {
                     *slot = p;
                 } else {
                     poses.insert(id.to_owned(), p);
                 }
+            }
+            if completed_all && poses.len() > moving_count {
+                poses.retain(|_, pose| pose.updated_at >= started);
             }
         }
         if brains.stats_since.elapsed() >= STATS_LOG_PERIOD {
@@ -1053,10 +1048,7 @@ impl super::GameState {
                 _ => return,
             }
         };
-        // A brain step through a wall means its path and the cache disagree;
-        // refuse it and pull the brain back so it re-plans from the truth.
-        // Same sealed-cell waiver as the planner, so a monster under furniture
-        // walks out instead of re-planning the refused step forever.
+        // Roll back blocked steps using the planner's sealed-cell waiver.
         let blocked = (from.x != position.x || from.z != position.z) && {
             let cache = self.passability_read();
             let to_x = from.x + shortest_world_delta_x(from.x, position.x);
@@ -1098,6 +1090,10 @@ impl super::GameState {
             let Some(corrected_state) = corrected_state else {
                 return;
             };
+            self.chase_poses
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(monster_id);
             let mut monsters = self.monsters.write().await;
             if let Some(m) = monsters
                 .get_mut(monster_id)
@@ -1149,7 +1145,7 @@ impl super::GameState {
                 entry.brain.position.y = position.y;
             }
         }
-        if state != MonsterState::Run
+        if state.is_stationary()
             && self
                 .chase_poses
                 .read()

@@ -13,11 +13,21 @@ export interface MonsterData {
   id: string
   type: string
   position: { x: number; y: number; z: number }
+  serverCombatPosition?: Position // Reach during and after a visual correction
   rotation: number
   state: 'idle' | 'walk' | 'run' | 'attack' | 'hit' | 'dead'
   targetPosition?: { x: number; y: number; z: number }
   deerArc?: Float32Array
-  syncCorrection?: { x: number; z: number } // server offset still to absorb
+  syncCorrection?: {
+    x: number
+    z: number
+    stride?: {
+      gait: 'walk' | 'run'
+      speed: number
+      rotation: number
+      attackCounter: number
+    }
+  }
   targetPlayerId?: number // Who the monster is attacking
   chaseAim?: {
     playerId: number

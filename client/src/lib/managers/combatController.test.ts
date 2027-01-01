@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { WORLD_MAX_X, WORLD_MIN_X } from '../terrain/world-wrap'
 import { CombatController, type MonsterInfo } from './combatController'
 
 vi.mock('./bgmManager', () => ({
@@ -7,6 +8,25 @@ vi.mock('./bgmManager', () => ({
 }))
 
 describe('CombatController', () => {
+  it('faces the visible monster when its server position is just inside reach', () => {
+    const controller = new CombatController()
+    controller.beginCombat('m1', true)
+    const position = { x: 0, y: 0, z: 2.2 }
+    const serverCombatPosition = { x: 0.3, y: 0, z: 1.9 }
+    const result = controller.update(
+      16,
+      { x: 0, y: 0, z: 0 },
+      { state: 'attack', position, serverCombatPosition },
+      serverCombatPosition,
+      false,
+      1500,
+      'attack',
+      false,
+      2
+    )
+    expect(result).toEqual({ action: 'attacking', rotation: 0 })
+  })
+
   it('uses a hovered ability target without starting an attack or chase', () => {
     const controller = new CombatController()
     const target = controller.getAbilityTarget('hovered', () => ({
@@ -199,6 +219,28 @@ describe('CombatController', () => {
       expect(controller.attackCounter).toBe(0)
     })
 
+    it('rechecks range and obstacles when the same monster is clicked again', () => {
+      const { controller } = attacking()
+      expect(controller.clickAction('m1', 1.5, false, 2, 1533)).toBe('keep')
+      expect(controller.clickAction('m1', 6, false, 2, 1533)).toBe('chase')
+      expect(controller.clickAction('m1', 1.5, true, 2, 1533)).toBe('chase')
+      expect(controller.clickAction('m2', 1.5, false, 2, 1533)).toBe('attack')
+    })
+
+    it('lets a click restart a silent attack without duplicating an active swing', () => {
+      const { controller } = attacking()
+      const click = () => controller.clickAction('m1', 1.5, false, 2, 1533)
+      tick(controller, 1600)
+      expect(click()).toBe('keep')
+      tick(controller, 1000)
+      expect(click()).toBe('restart')
+      controller.restartCombat('m1')
+      expect(click()).toBe('keep')
+      controller.attackConfirmed('m1')
+      expect(tick(controller).action).toBe('attack_cycle')
+      expect(controller.clickAction('m1', 4, false, 2, 1533)).toBe('keep')
+    })
+
     it('advances the animation only for confirmed server attacks', () => {
       const controller = new CombatController()
       controller.beginCombat('m1', true)
@@ -209,6 +251,40 @@ describe('CombatController', () => {
       controller.attackConfirmed('m1')
       expect(tick(controller).action).toBe('attack_cycle')
       expect(controller.attackCounter).toBe(2)
+    })
+
+    it('gives consecutive opening swings distinct animation keys even without an idle frame', () => {
+      const { controller } = attacking()
+      controller.attackConfirmed('m1')
+      expect(tick(controller).action).toBe('attack_cycle')
+      const first = controller.attackCounter
+      expect(controller.beginCombat('m2', true).attackCounter).toBe(0)
+      controller.attackConfirmed('m2')
+      expect(tick(controller).action).toBe('attack_cycle')
+      expect(controller.attackCounter).toBeGreaterThan(first)
+    })
+
+    it('finishes a confirmed killing swing when the server stops before the next frame', () => {
+      const { controller, stop } = attacking()
+      controller.attackConfirmed('m1')
+      controller.attackStopped('m1', controller.attackRequestId)
+      const frame = (ms: number) =>
+        controller.update(
+          ms,
+          player,
+          { state: 'dead' },
+          monster,
+          false,
+          1533,
+          'attack',
+          false,
+          2
+        ).action
+      expect(frame(16)).toBe('attack_cycle')
+      expect(frame(540)).toBe('attacking')
+      expect(frame(1000)).toBe('idle')
+      expect(frame(16)).toBe('none')
+      expect(stop).not.toHaveBeenCalled()
     })
 
     it('restarts the request so the stop for the replaced one is ignored', () => {
@@ -418,6 +494,87 @@ describe('CombatController', () => {
         )
       ).toEqual({ action: 'idle' })
       expect(controller.isInCombat).toBe(false)
+    })
+
+    it.each([{ state: 'dead' }, { state: 'hit', isDeadPending: true }])(
+      'does not chase a killing blow target beyond reach at cooldown expiry: %j',
+      (dying) => {
+        const { controller } = attacking()
+        controller.attackConfirmed('m1')
+        expect(tick(controller).action).toBe('attack_cycle')
+        expect(
+          controller.update(
+            1520,
+            player,
+            dying,
+            { ...monster, x: 2.9 },
+            false,
+            1533,
+            'attack',
+            false,
+            2
+          ).action
+        ).toBe('idle')
+        expect(controller.isInCombat).toBe(false)
+      }
+    )
+
+    it('keeps closing after an early stop falls short, even before the new path arrives', () => {
+      const controller = new CombatController()
+      const target = { ...monster, x: 2.3 }
+      const approach = { moving: true, chaseStopLead: 0.4 }
+      controller.beginCombat('m1', false)
+      expect(tick(controller, 16, target, approach).action).toBe(
+        'reached_attack_range'
+      )
+      controller.beginCombat('m1', true)
+      expect(tick(controller, 400, target).action).toBe('chasing')
+      for (const x of [2.3, 2.3, 2.2, 2.1]) {
+        expect(tick(controller, 16, { ...target, x }, approach).action).toBe(
+          'chasing'
+        )
+      }
+      expect(tick(controller, 16, { ...target, x: 2 }, approach).action).toBe(
+        'reached_attack_range'
+      )
+    })
+
+    it('waits for a new swing after chasing the same monster again', () => {
+      const { controller } = attacking()
+      controller.attackConfirmed('m1')
+      expect(tick(controller).action).toBe('attack_cycle')
+      expect(tick(controller, 1600, { ...monster, x: 3 }).action).toBe(
+        'chasing'
+      )
+      expect(tick(controller, 16, monster, { moving: true }).action).toBe(
+        'reached_attack_range'
+      )
+      expect(controller.beginCombat('m1', true)).toEqual({
+        startRequested: true,
+        attackCounter: 0,
+      })
+      controller.attackConfirmed('m1')
+      expect(tick(controller).action).toBe('attack_cycle')
+    })
+
+    it('reaches and faces a monster across the world seam', () => {
+      const controller = new CombatController()
+      controller.beginCombat('m1', false)
+      const update = () =>
+        controller.update(
+          16,
+          { ...player, x: WORLD_MAX_X - 0.75 },
+          { state: 'idle' },
+          { ...monster, x: WORLD_MIN_X + 0.75 },
+          false,
+          1533,
+          'idle',
+          false,
+          2
+        )
+      expect(update().action).toBe('reached_attack_range')
+      controller.beginCombat('m1', true)
+      expect(update()).toEqual({ action: 'attacking', rotation: Math.PI / 2 })
     })
 
     it('stops earlier when chasing head-on but drops the lead after a range rejection', () => {

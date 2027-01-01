@@ -310,7 +310,8 @@ export const combatHandlers: HandlerMap = {
       data.rotation,
       data.state,
       data.target_position,
-      data.chasing
+      data.chasing,
+      combatController.targetMonsterId === data.monster_id
     )
   },
   MonsterRemoved(data) {

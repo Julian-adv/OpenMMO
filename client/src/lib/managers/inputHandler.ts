@@ -14,7 +14,6 @@ import {
   min_fishable_depth_m,
 } from '../wasm/onlinerpg_shared'
 import type { Position } from '../utils/movementUtils'
-import { shortestWrappedDeltaX } from '../terrain/world-wrap'
 import type { WallDirection } from '../utils/house-geometry'
 
 function isAltKeyCode(code: string): boolean {
@@ -131,12 +130,7 @@ export type ObjectClickKind =
   | 'watch_rack'
 
 export type ClickIntent =
-  | {
-      type: 'attack_monster'
-      monsterId: string
-      hitPoint: Position
-      distance: number
-    }
+  | { type: 'attack_monster'; monsterId: string }
   | {
       type: 'toggle_door'
       houseId: string
@@ -276,7 +270,6 @@ export interface PickMonstersContext {
   camera: THREE.Camera
   monsterMeshes: THREE.Object3D[]
   monsterHoverMeshes?: THREE.Object3D[]
-  playerPosition: Position
   isMonsterGone: (monsterId: string) => boolean
 }
 
@@ -570,15 +563,7 @@ class InputHandler {
     const monsterId = owner?.userData.monsterId as string | undefined
     if (!monsterId || seen?.has(monsterId) || context.isMonsterGone(monsterId))
       return null
-    const hitPoint = hit.point
-    const dx = shortestWrappedDeltaX(context.playerPosition.x, hitPoint.x)
-    const dz = hitPoint.z - context.playerPosition.z
-    return {
-      type: 'attack_monster',
-      monsterId,
-      hitPoint: { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z },
-      distance: Math.hypot(dx, dz),
-    }
+    return { type: 'attack_monster', monsterId }
   }
 
   /** Collect every alive monster under the click for right-click target cycling. */

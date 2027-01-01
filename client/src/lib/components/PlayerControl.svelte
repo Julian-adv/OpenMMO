@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PlayerCharge, PlayerInteraction } from '../network/networkTypes'
   import { ServerMovement } from './player-control/server-movement'
+  import { MonsterChase } from './player-control/monster-chase'
   import {
     registerWatchClickHandler,
     setWatchMarker,
@@ -826,8 +827,11 @@
     )
   }
 
-  /** Shared by click attacks and the chase tick. */
-  function attackLineBlocked(from: Position, to: Position, floor: number) {
+  function attackLineBlocked(
+    from: TravelDestination,
+    to: Position,
+    floor: number
+  ) {
     return housingManager.attackLineBlocked(
       from.x,
       from.z,
@@ -840,6 +844,7 @@
 
   // The server already ends the attack for these actions.
   function clearCombat() {
+    chase.clear()
     combatController.cancelCombat({ notifyServer: false })
   }
 
@@ -851,14 +856,26 @@
     return true
   }
 
-  /** Take the monster as a target and walk at it, attacking on arrival. */
-  /** A solid body's centre is sealed, so walk to its surface instead. */
-  function chaseAndAttack(monsterId: string, goal: Position) {
+  function attackMonster(monsterId: string) {
+    const monster = monsterManager.monsters.get(monsterId)
+    if (!currentPlayer || !monster || monsterManager.isGone(monsterId)) return
+    const from = currentPlayer.position
+    const aim = monsterManager.engagePosition(monster, from)
+    const action = combatController.clickAction(
+      monsterId,
+      travelDistance(from, aim),
+      attackLineBlocked(from, aim, currentPassabilityFloor()),
+      equippedAttackRange(),
+      attackCooldownMs()
+    )
+    if (action === 'keep') return
+    if (action !== 'chase') {
+      initiateAttack(monsterId, action === 'restart')
+      return
+    }
     if (refuseWithoutAmmo()) return
+    if (!combatController.isInCombat) chase.clear()
     combatController.beginCombat(monsterId, false)
-    const aim = currentPlayer
-      ? monsterManager.engagePosition(monsterId, currentPlayer.position, goal)
-      : goal
     handleClickToMove(aim, { preserveCombatTarget: true })
   }
 
@@ -879,33 +896,12 @@
       daggerSkillState.update((state) => ({ ...state, queued: false }))
   }
 
-  // Initiate attack on a monster
-  function initiateAttack(monsterId: string) {
+  function initiateAttack(monsterId: string, restart = false) {
     if (refuseWithoutAmmo()) return
     cancelAutoTravel()
 
     const monsterInfo = monsterManager.monsters.get(monsterId)
 
-    // A wall between us refuses the blow server-side, so walk at the monster
-    // instead of swinging into a rejection.
-    if (
-      monsterInfo &&
-      currentPlayer &&
-      attackLineBlocked(
-        currentPlayer.position,
-        monsterManager.engagePosition(
-          monsterId,
-          currentPlayer.position,
-          monsterInfo.position
-        ),
-        currentPassabilityFloor()
-      )
-    ) {
-      chaseAndAttack(monsterId, monsterInfo.position)
-      return
-    }
-
-    // Without this the first swing keeps the old facing until the next cycle.
     if (monsterInfo) {
       faceTowards(monsterInfo.position.x, monsterInfo.position.z)
     }
@@ -923,12 +919,16 @@
         : null,
       playerRotation,
       previousPlayerState: playerState,
-      beginCombat: (id, inRange) => combatController.beginCombat(id, inRange),
+      beginCombat: (id, inRange) =>
+        restart
+          ? combatController.restartCombat(id)
+          : combatController.beginCombat(id, inRange),
       stopAndFace,
       startPlayerAttack: startCombatAttack,
     })
 
     if (result.kind === 'ignored_unattackable_target') return
+    chase.clear()
     if (wasMoving) combatController.holdInitialStopLead()
 
     currentSpeed = 0
@@ -1004,7 +1004,7 @@
     })
   }
 
-  let chaseGoal: Position | null = null
+  const chase = new MonsterChase()
   let chargeDash: ChargeDash | null = null
 
   function serverHoldsPosition() {
@@ -1014,7 +1014,7 @@
   /** The server moved us: drop every local plan to walk somewhere. */
   function dropLocalMovement() {
     playerControlMachine.clearQueuedEvents()
-    chaseGoal = null
+    chase.clear()
     abandonLocalActions()
     pendingExit = null
     serverMovement.clear(false)
@@ -1118,15 +1118,16 @@
           ? currentPlayer.position
           : officialPosition
     const monster = monsterManager.monsters.get(targetId)
-    const mesh = monsterManager.findMeshPosition(targetId, monsterMeshes)
-    const target =
-      mesh && monsterManager.engagePosition(targetId, playerPos, mesh)
+    const target = monster && monsterManager.engagePosition(monster, playerPos)
     const blocked =
       !!target &&
       attackLineBlocked(playerPos, target, currentPassabilityFloor())
     const headOn =
       serverMovement.active &&
+      pose &&
+      pose.speed > 0 &&
       monster?.state === 'run' &&
+      !monster.standingStill &&
       monster.chaseAim?.playerId === currentPlayer.id
     const result = combatController.update(
       deltaTime,
@@ -1142,7 +1143,7 @@
     )
     switch (result.action) {
       case 'idle':
-        chaseGoal = null
+        chase.clear()
         stopMovement()
         transitionToIdle()
         break
@@ -1150,15 +1151,10 @@
         initiateAttack(targetId)
         break
       case 'chasing':
-        if (
-          result.newTarget &&
-          !isAbilityPending(VALHALLA_CHARGE.id) &&
-          (!chaseGoal ||
-            travelDistance(chaseGoal, result.newTarget) > 1.5 ||
-            !serverMovement.active)
-        ) {
-          chaseGoal = { ...result.newTarget }
-          startServerMove(chaseGoal, null, true, { preserveCombatTarget: true })
+        if (result.newTarget && !isAbilityPending(VALHALLA_CHARGE.id)) {
+          startServerMove(result.newTarget, null, true, {
+            preserveCombatTarget: true,
+          })
         }
         break
       case 'attacking': {
@@ -1222,7 +1218,6 @@
       return
     }
     clearCombat()
-    chaseGoal = null
     if (playerControlMachine.stateName !== 'keyboard_moving')
       transitionTo('keyboard_moving')
     keyboardSender.update(
@@ -1238,27 +1233,45 @@
     sprinting: boolean,
     { stopAtEntrance = false, preserveCombatTarget = false } = {}
   ) {
-    if (!preserveCombatTarget) {
+    let chaseRequest = null
+    if (preserveCombatTarget) {
+      const monsterId = combatController.targetMonsterId
+      if (!monsterId || !currentPlayer) return
+      const floor = currentPassabilityFloor()
+      const plan = chase.plan({
+        monsterId,
+        from: currentPlayer.position,
+        aim: target,
+        stopRange: chaseStopRangeMeters(),
+        active: serverMovement.active,
+        routeQuality,
+        lineBlocked: (p) => attackLineBlocked(p, target, floor),
+        now: performance.now(),
+      })
+      if (plan.kind === 'wait') return
+      if (plan.kind === 'blocked') {
+        combatController.cancelCombat()
+        stopMovement()
+        reportSkillFailure(translate('travel.blocked'), 'combat')
+        return
+      }
+      chaseRequest = { monsterId, stopRange: plan.stopRange }
+      target = plan.target
+    } else {
       clearCombat()
-      chaseGoal = null
     }
     interactionRevision++
     keyboardSender.reset()
     clickSprinting = sprinting
     playerControlMachine.transition({ name: 'moving', approach })
     settlingCartPush = null
-    const chaseMonsterId = preserveCombatTarget
-      ? combatController.targetMonsterId
-      : null
     serverMovement.request(
       target.x,
       target.z,
       sprinting,
       stopAtEntrance,
       target.y,
-      chaseMonsterId
-        ? { monsterId: chaseMonsterId, stopRange: chaseStopRangeMeters() }
-        : null
+      chaseRequest
     )
     updatePlayerState()
   }
@@ -1320,9 +1333,8 @@
     // Approach moves (chase, walk-up) carry no modifier: follow the preference.
     clickSprinting =
       (options.sprinting ?? sprintRequested(false)) && sprintAvailable()
-    // A drunk walker weaves on free moves only; a walk-up still has to
-    // arrive where its target is.
-    if (!options.approach) {
+    const freeMove = !options.approach && !options.preserveCombatTarget
+    if (freeMove) {
       const radius = staggerRadius(get(activeDebuffs), Date.now())
       if (radius > 0) clickPosition = staggerTarget(clickPosition, radius)
     }
@@ -1333,6 +1345,7 @@
     )
       return
     if (
+      freeMove &&
       !(
         options.stopAtHouseEntrance &&
         housingManager.findHouseAtPoint(
@@ -1341,7 +1354,6 @@
           clickPosition.z
         )
       ) &&
-      !options.approach &&
       routeQuality(clickPosition) === 'none'
     )
       return
@@ -2206,28 +2218,11 @@
     idleAfterSwing(PROP_SWING_RETURN_MS)
   }
 
-  // Sticky hover keeps the target ring up while the pointer sits in the
-  // hovered monster's margin; a click there should attack, not walk, even
-  // though the ray misses the actual silhouette.
   function hoveredMonsterAttackIntent(): ClickIntent | null {
     const hover = get(hoverTarget)
     if (hover?.kind !== 'monster' || isMonsterGone(hover.monsterId)) return null
-    const monster = monsterManager.monsters.get(hover.monsterId)
-    if (!monster || !currentPlayer) return null
-    const p = currentPlayer.position
-    const aim = monsterManager.engagePosition(
-      hover.monsterId,
-      p,
-      monster.position
-    )
-    const dx = shortestWrappedDeltaX(p.x, aim.x)
-    const dz = aim.z - p.z
-    return {
-      type: 'attack_monster',
-      monsterId: hover.monsterId,
-      hitPoint: { x: p.x + dx, y: aim.y, z: aim.z },
-      distance: Math.sqrt(dx * dx + dz * dz),
-    }
+    if (!monsterManager.monsters.has(hover.monsterId)) return null
+    return { type: 'attack_monster', monsterId: hover.monsterId }
   }
 
   // Same coherence for NPCs: a click in the sticky margin interacts instead
@@ -2522,7 +2517,6 @@
         camera,
         monsterMeshes,
         monsterHoverMeshes,
-        playerPosition: currentPlayer.position,
         isMonsterGone,
       },
       rect
@@ -2642,12 +2636,7 @@
 
   function createPlayerControlEventActions(): PlayerControlEventActions {
     return {
-      attackInRange: (monsterId) => {
-        // initiateAttack transitions to attacking, which drops any moving data
-        // (no separate runtime reset needed).
-        initiateAttack(monsterId)
-      },
-      chaseAndAttack,
+      attackMonster,
       toggleDoor,
       toggleDungeonDoor,
       interactObject,
@@ -2750,11 +2739,7 @@
       const m = movingState()
       if (m) m.approach = null
     }
-    dispatchQueuedPlayerControlEvent(
-      event,
-      createPlayerControlEventActions(),
-      equippedAttackRange()
-    )
+    dispatchQueuedPlayerControlEvent(event, createPlayerControlEventActions())
   }
 
   const playerControlMachine = createLocalPlayerControlMachine({

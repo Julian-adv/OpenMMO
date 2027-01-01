@@ -1,4 +1,6 @@
 import monstersJson from '../../../../data/monsters.json'
+import walkClipsJson from '../../../../data/monster_walk_clips.json'
+import gaitsJson from '../../../../data/monster_gaits.json'
 
 export interface MonsterDefinition {
   id: string
@@ -147,6 +149,29 @@ const monsterDefs = monstersJson as Record<string, MonsterDefinition>
 
 export function getMonsterDef(type: string): MonsterDefinition | undefined {
   return monsterDefs[type]
+}
+
+const walkCycleMs: Record<string, number> = walkClipsJson
+interface MonsterGait {
+  stepMeters: number
+  runMps: number[]
+}
+const gaits: Partial<Record<string, MonsterGait>> = gaitsJson
+
+export function monsterGait(def: MonsterDefinition) {
+  return gaits[def.model]
+}
+
+export function monsterWalkStepMeters(
+  def: MonsterDefinition | undefined,
+  gait: MonsterGait | undefined,
+  scale = 1
+): number {
+  if (!def) return 0.5
+  const step = gait
+    ? gait.stepMeters * (def.scale ?? 1) * scale
+    : (def.walkSpeed * (walkCycleMs[def.id] ?? 1000)) / 2000
+  return Math.min(1, step)
 }
 
 export function splitClipNames(value: string | undefined): string[] {

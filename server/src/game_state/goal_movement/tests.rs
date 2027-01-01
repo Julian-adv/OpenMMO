@@ -2664,3 +2664,47 @@ async fn chase_move_goal_uses_live_chase_pose_when_monster_registry_is_stale() {
     );
     assert_eq!(last_status(&mut rx).await, (0, Some(MoveStatus::Arrived)));
 }
+
+#[tokio::test]
+async fn chase_does_not_stop_at_a_patrolling_monsters_last_broadcast() {
+    let game = make_flat_world_game_state("chase_patrol");
+    let mut player = make_player("Chaser", 0.0, 0.0);
+    game.add_player(player.clone()).await;
+    let spawn = Position {
+        x: 6.0,
+        y: 5.0,
+        z: 0.0,
+    };
+    let mut monster = make_monster("m1", spawn, 0);
+    monster.monster_type = "gnoll".into();
+    game.monsters.write().await.insert("m1".into(), monster);
+    let goal = MoveGoal {
+        chase_monster_id: Some("m1".into()),
+        stop_range: Some(1.75),
+        ..MoveGoal::default()
+    };
+
+    for _ in 0..100 {
+        game.tick_monster_ai_by(200.0).await;
+        let broadcast = game.monsters.read().await["m1"].position;
+        let live = game.brain_position_now("m1").await.unwrap();
+        let gap = xz_gap(live, broadcast);
+        if gap < 0.6 {
+            continue;
+        }
+        player.position = Position {
+            x: broadcast.x - (live.x - broadcast.x) * 1.6 / gap,
+            z: broadcast.z - (live.z - broadcast.z) * 1.6 / gap,
+            ..broadcast
+        };
+        let stop = game.chase_stop_target(&player, &goal).await.unwrap();
+        assert!(
+            xz_gap(player.position, stop.target) > stop.range,
+            "premature arrival: player={:?} broadcast={broadcast:?} live={live:?} stop={:?}",
+            player.position,
+            stop.target
+        );
+        return;
+    }
+    panic!("the monster never moved between broadcasts");
+}

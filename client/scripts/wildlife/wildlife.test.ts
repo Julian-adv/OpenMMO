@@ -1,4 +1,4 @@
-import { boarRunRate } from '../../src/lib/components/game-scene/wildlife/motion'
+import { movementRate } from '../../src/lib/components/game-scene/wildlife/motion'
 import { HoofedTurn } from '../../src/lib/components/game-scene/wildlife/hoofedTurn'
 import { WolfHowl } from '../../src/lib/components/game-scene/wildlife/wolfHowl'
 import { assert, beforeAll, expect, it, vi } from 'vitest'
@@ -1145,7 +1145,7 @@ it.each([0.9, 1.1])(
     const end = new THREE.Vector3(0, 0, step * rate)
     sample(0)
     const planted = hoof.getWorldPosition(new THREE.Vector3())
-    sample(0.2 * boarRunRate(start, end, step))
+    sample(0.2 * movementRate(start, end, step))
     const moved = hoof.getWorldPosition(new THREE.Vector3()).add(end)
     expect(moved.distanceTo(planted)).toBeLessThan(0.001)
   }

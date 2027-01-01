@@ -1,9 +1,12 @@
 import type { Position } from '../utils/movementUtils'
+import { shortestWrappedDeltaX } from '../terrain/world-wrap'
 import { startBattleMusic, stopBattleMusic } from './bgmManager'
 import { createEvent } from '../network/networkEvents'
 
 export interface MonsterInfo {
   state?: string
+  position?: Position
+  serverCombatPosition?: Position
   isDeadPending?: boolean
   health?: number
 }
@@ -25,10 +28,13 @@ const RANGE_RETRIES = 2
 const RETRY_CLOSER_M = 0.5
 const STOP_SETTLE_LEAD_M = 0.5
 const STOP_LEAD_HOLD_MS = 350
+const ATTACK_REPLY_GRACE_MS = 750
 
 export class CombatController {
   private _targetMonsterId: string | null = null
   private _attackTimer = 0
+  // Zero means waiting. A target switch may never render that waiting frame.
+  private _swingSequence = 0
   private _attackCounter = 0
   private _lastChaseUpdate = 0
   private _attackRequested = false
@@ -38,6 +44,7 @@ export class CombatController {
   private _rejected: { monsterId: string; reason: string } | null = null
   private _rangeRejected = false
   private _rangeRetries = RANGE_RETRIES
+  private _allowEarlyStop = true
   private _pendingStopLead = 0
   private _pendingStopLeadMs = 0
   readonly attackStopRequested = createEvent<(requestId: number) => void>()
@@ -80,20 +87,36 @@ export class CombatController {
     return null
   }
 
+  clickAction(
+    monsterId: string,
+    distance: number,
+    lineBlocked: boolean,
+    attackRange: number,
+    cooldownMs: number
+  ): 'keep' | 'chase' | 'attack' | 'restart' {
+    const active = this._attackRequested && this._targetMonsterId === monsterId
+    const reach = this.effectiveReach(attackRange, monsterId)
+    if (active && this._attackCounter > 0 && this._attackTimer < cooldownMs)
+      return 'keep'
+    if (lineBlocked || distance > reach + (active ? this._pendingStopLead : 0))
+      return 'chase'
+    if (!active) return 'attack'
+    return this._attackTimer > cooldownMs + ATTACK_REPLY_GRACE_MS
+      ? 'restart'
+      : 'keep'
+  }
+
   beginCombat(monsterId: string, inRange: boolean): CombatStart {
     const wasInCombat = this.isInCombat
     const targetChanged = monsterId !== this._targetMonsterId
     const startRequested = inRange && (targetChanged || !this._attackRequested)
-    if (!inRange) {
-      this.stopAttack(false)
-      this.clearStopLead()
-      this._lastChaseUpdate = Date.now()
+    if (!inRange) this.prepareChase(Date.now())
+    if (targetChanged || startRequested) {
+      this.resetSwing()
+      this._allowEarlyStop = !startRequested
     }
     if (targetChanged) {
-      this._attackCounter = 0
-      this._attackTimer = 0
-      this._pendingSwing = false
-      this.clearStopLead()
+      if (inRange) this.clearStopLead()
       this.resetRangeRetries()
     }
     this._targetMonsterId = monsterId
@@ -106,8 +129,7 @@ export class CombatController {
     return { attackCounter: this._attackCounter, startRequested }
   }
 
-  /** A new attack request even when one on `monsterId` is running, so the
-   *  server's stop for the old one cannot end it. */
+  /** Issue a fresh request ID so a late stop cannot cancel it. */
   restartCombat(monsterId: string): CombatStart {
     this.stopAttack(false)
     return this.beginCombat(monsterId, true)
@@ -123,9 +145,7 @@ export class CombatController {
     const wasInCombat = this.isInCombat
     this.stopAttack(notifyServer)
     this._targetMonsterId = null
-    this._attackCounter = 0
-    this._attackTimer = 0
-    this._pendingSwing = false
+    this.resetSwing()
     this._serverStopped = false
     this.clearStopLead()
     this.resetRangeRetries()
@@ -147,9 +167,15 @@ export class CombatController {
     this._rangeRetries = RANGE_RETRIES
   }
 
+  private resetSwing() {
+    this._attackCounter = 0
+    this._attackTimer = 0
+    this._pendingSwing = false
+  }
+
   attackConfirmed(monsterId: string) {
     if (!this._attackRequested || monsterId !== this._targetMonsterId) return
-    this._attackCounter++
+    this._attackCounter = ++this._swingSequence
     this._attackTimer = 0
     this._pendingSwing = true
     this.clearStopLead()
@@ -183,25 +209,23 @@ export class CombatController {
     this._serverStopped = true
   }
 
-  private startChase(
-    monsterObjPos: Position,
-    now = Date.now()
-  ): CombatUpdateResult {
+  private prepareChase(now: number) {
     this.stopAttack(false)
     this.clearStopLead()
     this._lastChaseUpdate = now
-    return {
-      action: 'chasing',
-      newTarget: {
-        x: monsterObjPos.x,
-        y: monsterObjPos.y,
-        z: monsterObjPos.z,
-      },
-    }
   }
 
-  effectiveReach(attackRange: number): number {
-    return this._rangeRetries < RANGE_RETRIES
+  private startChase(target: Position, now = Date.now()): CombatUpdateResult {
+    this.prepareChase(now)
+    return { action: 'chasing', newTarget: { ...target } }
+  }
+
+  effectiveReach(
+    attackRange: number,
+    monsterId = this._targetMonsterId
+  ): number {
+    return monsterId === this._targetMonsterId &&
+      this._rangeRetries < RANGE_RETRIES
       ? attackRange - RETRY_CLOSER_M
       : attackRange
   }
@@ -219,11 +243,6 @@ export class CombatController {
     chaseStopLead = 0
   ): CombatUpdateResult {
     if (!this._targetMonsterId) return { action: 'none' }
-    if (this._serverStopped) {
-      this.cancelCombat({ notifyServer: false })
-      return { action: 'idle' }
-    }
-
     const isFinishingAttack =
       (currentPlayerState === 'attack' || this._pendingSwing) &&
       this._attackCounter > 0 &&
@@ -232,12 +251,8 @@ export class CombatController {
     const targetDead =
       monsterInfo?.state === 'dead' || monsterInfo?.isDeadPending === true
 
-    if (!monsterInfo || (targetDead && !isFinishingAttack)) {
-      this.cancelCombat()
-      return { action: 'idle' }
-    }
-
-    if (!monsterObjPos) {
+    const combatEnded = this._serverStopped || targetDead
+    if (!monsterInfo || !monsterObjPos || (combatEnded && !isFinishingAttack)) {
       this.cancelCombat()
       return { action: 'idle' }
     }
@@ -253,13 +268,16 @@ export class CombatController {
     }
 
     const reach = this.effectiveReach(attackRange)
-    const dx = monsterObjPos.x - playerPos.x
+    const dx = shortestWrappedDeltaX(playerPos.x, monsterObjPos.x)
     const dz = monsterObjPos.z - playerPos.z
     const dist = Math.sqrt(dx * dx + dz * dz)
 
     if (isMoving) {
+      // A failed early stop must close to actual reach before trying again.
+      if (chaseStopLead > 0 && dist > reach + chaseStopLead)
+        this._allowEarlyStop = true
       const stopReach =
-        this._rangeRetries === RANGE_RETRIES
+        this._allowEarlyStop && this._rangeRetries === RANGE_RETRIES
           ? reach + Math.max(0, chaseStopLead)
           : reach
       if (dist <= stopReach && !lineBlocked) {
@@ -276,7 +294,13 @@ export class CombatController {
       return { action: 'chasing' }
     }
 
-    const rotation = Math.atan2(dx, dz)
+    const visible = monsterInfo.serverCombatPosition && monsterInfo.position
+    const rotation = visible
+      ? Math.atan2(
+          shortestWrappedDeltaX(playerPos.x, visible.x),
+          visible.z - playerPos.z
+        )
+      : Math.atan2(dx, dz)
 
     if (this._pendingSwing) {
       this._attackTimer += deltaTime
@@ -303,12 +327,12 @@ export class CombatController {
 
     this._attackTimer += deltaTime
 
-    if (!inRange && this._attackTimer >= cooldownMs) {
-      return this.startChase(monsterObjPos)
-    }
-    if (targetDead && this._attackTimer >= cooldownMs) {
-      this.cancelCombat()
-      return { action: 'idle' }
+    if (this._attackTimer >= cooldownMs) {
+      if (combatEnded) {
+        this.cancelCombat()
+        return { action: 'idle' }
+      }
+      if (!inRange) return this.startChase(monsterObjPos)
     }
 
     return { action: 'attacking', rotation }

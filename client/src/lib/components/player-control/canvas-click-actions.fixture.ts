@@ -3,8 +3,7 @@ import type { CanvasClickActions } from './canvas-click-dispatcher'
 
 export function makeCanvasClickActions() {
   return {
-    attackInRange: vi.fn(),
-    chaseAndAttack: vi.fn(),
+    attackMonster: vi.fn(),
     toggleDoor: vi.fn(),
     toggleDungeonDoor: vi.fn(),
     interactObject: vi.fn(),

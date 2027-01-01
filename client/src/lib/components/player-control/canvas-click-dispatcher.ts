@@ -22,10 +22,7 @@ type WatchRackIntent = Extract<ClickIntent, { type: 'watch_rack' }>
 type ObjectDoorIntent = Extract<ClickIntent, { type: 'object_door' }>
 
 export interface CanvasClickActions {
-  /** Player is within the weapon's reach — attack immediately. */
-  attackInRange(monsterId: string): void
-  /** Out of range — chase the monster, attacking on arrival. */
-  chaseAndAttack(monsterId: string, hitPoint: Position): void
+  attackMonster(monsterId: string): void
   /** Walk up to a clicked house door, toggling it on arrival. */
   toggleDoor(intent: DoorIntent): void
   /** Walk up to a clicked dungeon door (entrance at depth 0, or an interior
@@ -64,23 +61,16 @@ export interface CanvasClickActions {
   toggleObjectDoor(intent: ObjectDoorIntent): void
 }
 
-/** `attackRange` is the equipped weapon's reach (`weaponRangeMeters`), so a
- *  bow shoots from where the click landed instead of walking into melee. */
 export function dispatchCanvasClickIntent(
   intent: ClickIntent,
   isMapEditorMode: boolean,
-  actions: CanvasClickActions,
-  attackRange: number
+  actions: CanvasClickActions
 ): void {
   if (isMapEditorMode && intent.type !== 'move_to_ground') return
 
   switch (intent.type) {
     case 'attack_monster':
-      if (intent.distance < attackRange) {
-        actions.attackInRange(intent.monsterId)
-      } else {
-        actions.chaseAndAttack(intent.monsterId, intent.hitPoint)
-      }
+      actions.attackMonster(intent.monsterId)
       return
     case 'toggle_door':
       actions.toggleDoor(intent)

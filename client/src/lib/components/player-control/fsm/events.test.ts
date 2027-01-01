@@ -97,7 +97,7 @@ describe('dispatchPlayerControlEvent', () => {
       approach,
     }
 
-    dispatchPlayerControlEvent(event, actions, 2)
+    dispatchPlayerControlEvent(event, actions)
 
     expect(actions.requestMove).toHaveBeenCalledWith(
       { x: 1, y: 2, z: 3 },
@@ -113,8 +113,7 @@ describe('dispatchPlayerControlEvent', () => {
         position: { x: 1, y: 2, z: 3 },
         preserveCombatTarget: true,
       },
-      actions,
-      2
+      actions
     )
     expect(actions.requestMove).toHaveBeenCalledWith(
       { x: 1, y: 2, z: 3 },
@@ -125,12 +124,8 @@ describe('dispatchPlayerControlEvent', () => {
   it('routes animation events', () => {
     const actions = makeActions()
 
-    dispatchPlayerControlEvent({ type: 'anim_pickup_grab' }, actions, 2)
-    dispatchPlayerControlEvent(
-      { type: 'anim_interaction_finished' },
-      actions,
-      2
-    )
+    dispatchPlayerControlEvent({ type: 'anim_pickup_grab' }, actions)
+    dispatchPlayerControlEvent({ type: 'anim_interaction_finished' }, actions)
 
     expect(actions.onPickupGrab).toHaveBeenCalledOnce()
     expect(actions.onInteractionFinished).toHaveBeenCalledOnce()
@@ -146,8 +141,7 @@ describe('dispatchPlayerControlEvent', () => {
 
     dispatchPlayerControlEvent(
       { type: 'canvas_intent', intent, editorMode: false },
-      actions,
-      2
+      actions
     )
 
     expect(actions.moveToGround).toHaveBeenCalledWith(
