@@ -12,7 +12,13 @@ import type { MonsterDefinition } from '../../src/lib/data/monsterDefs'
 import { sculptAnimal, type Species } from './models'
 import { isDeer, isHoofed } from '../../src/lib/types/Monster'
 import { deerFall, deerFallDuration, deerHit } from './deerReactions'
-import { foxDeath, foxDeathDuration, foxLegs } from './foxMotion'
+import {
+  foxDeath,
+  foxDeathDuration,
+  foxLegs,
+  foxRun,
+  foxStride,
+} from './foxMotion'
 import { deerRun } from './deerRun'
 import { rabbitHop, rabbitStride } from './rabbitHop'
 import {
@@ -38,7 +44,7 @@ const strideLengths: Record<Species, [number, number]> = {
   doe: deerStrides,
   stag: deerStrides,
   boar: boarStrides,
-  fox: [0.48, 1.1],
+  fox: [0.48, foxStride],
   wolf: wolfStrides,
   bear: [1, bearStride],
   crocodile: [0.36, crocodileStride],
@@ -59,16 +65,16 @@ function stride(
       : deerWalk(bones, phase, kind === 'stag')
   if (kind === 'wolf') return wolfStride(bones, phase, running)
   if (kind === 'bear') return bearMotion(bones, phase, running)
+  if (kind === 'fox' && running) return foxRun(bones, phase)
   if (kind === 'crocodile' && running) return crocodileRun(bones, phase)
 
   const low = kind === 'crocodile'
   const t = phase * tau
-  const swing = running ? 0.56 : 0.32
   const height = bones[3].position.y
   for (let i = 0; i < 4; i++) {
     const leg = bones[kind === 'fox' ? foxLegs[i].index : i + 3]
     const step = t + (i === 0 || i === 3 ? 0 : Math.PI)
-    leg.rotation.x = swing * Math.sin(step)
+    leg.rotation.x = 0.32 * Math.sin(step)
     leg.position.y +=
       height *
       (Math.cos(leg.rotation.x) - 1 + 0.17 * Math.max(0, -Math.cos(step)))

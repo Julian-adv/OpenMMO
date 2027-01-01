@@ -1,11 +1,14 @@
 import { MathUtils } from 'three'
 import type { Ring, Sculpt } from './models'
-import { joinShoulder, legSides, torsoSides } from './shoulder'
+import { joinShoulder, torsoSections } from './shoulder'
 import { wolfLegs } from './wolfMotion'
 
 const fur = 0xffffff
 const dark = 0x241e1b
 const { smoothstep } = MathUtils
+
+const torsoSides = torsoSections.wolf
+const legSides = torsoSides / 2 + 4
 
 function pawRings(z: number): Ring[] {
   return [
@@ -222,7 +225,7 @@ export function wolf(m: Sculpt) {
     shapePaw(m, pawStart, paw, widthScale)
     if (front) {
       const shoulder = m.joint(x, kneeY - 58, kneeZ - 28, chest)
-      joinShoulder(m, leg, chest, shoulder, shoulderRow)
+      joinShoulder(m, leg, chest, shoulder, shoulderRow, 'wolf')
     }
     claws(m, index + 2, x, footZ, widthScale)
   }

@@ -17,7 +17,7 @@ export function mammalCoat(
   kind: keyof typeof profiles,
   m: Sculpt
 ) {
-  const { position, skinIndex, uv } = geometry.attributes
+  const { position, uv } = geometry.attributes
   const unit = kind === 'fox' ? foxUnit : 1
   const rabbit = kind === 'rabbit'
   for (let i = 0; i < position.count; i++) {
@@ -25,23 +25,25 @@ export function mammalCoat(
     const z = (position.getZ(i) * 100) / unit
     let u = rabbit ? 2.65 * z : z
     let v = rabbit ? 2.14 * y : y
-    if (i < m.coatEnd) {
-      let body = rabbit ? 6 + 60 * m.flank[i] : 22 + 66 * m.flank[i]
-      const face = rabbit ? smoothstep(z, 4, 17) : smoothstep(z, 28, 60)
+    if (rabbit && i < m.coatEnd) {
+      v = lerp(6 + 60 * m.flank[i], v, smoothstep(z, 4, 17))
+    } else if (i < m.coatEnd) {
+      const breadth =
+        kind === 'fox'
+          ? lerp(38, 66, smoothstep(z, -60, -34))
+          : lerp(34, 66, smoothstep(z, -74, -38))
+      const body = 55 + (m.flank[i] - 0.5) * breadth
+      const face = smoothstep(z, 28, 60)
       if (kind === 'wolf') {
         const x = Math.abs(position.getX(i)) * 100
         u -= 0.55 * x * face * (1 - smoothstep(z, 49, 64))
         v -= 0.45 * x
-        const breadth = lerp(34, 66, smoothstep(z, -74, -38))
-        body = 55 + (m.flank[i] - 0.5) * breadth
       }
       v = lerp(body, v, face)
-      if (kind === 'wolf') {
-        const shoulder = smoothstep(z, -5, 12) * (1 - smoothstep(z, 41, 52))
-        v = lerp(v, y, shoulder * (1 - smoothstep(y, 54, 72)))
-      }
-    } else if (kind === 'fox' && skinIndex.getX(i) === 2) {
-      v = 35 + (m.flank[i] - 0.5) * 34
+      const shoulder = smoothstep(z, -5, 12) * (1 - smoothstep(z, 41, 52))
+      v = lerp(v, y, shoulder * (1 - smoothstep(y, 54, 72)))
+    } else if (kind === 'fox' && y >= 85) {
+      u = 96 + 30 * m.flank[i]
     } else if (kind === 'wolf' && y >= 83) {
       u = 98 + 25 * m.flank[i]
     }
@@ -127,6 +129,11 @@ export function mammalCoat(
       tone -= 109 * (1 - smoothstep(socket, 0.86, 1.4))
     } else {
       tone += 5 - 22 * back + 11 * (1 - smoothstep(z, -86, -56))
+      if (z > 92) {
+        const hollow = Math.hypot((z - 96) / 7, (y - 100) / 6.7) + 0.08 * patch
+        tone -= 91 * (1 - smoothstep(hollow, 0.25, 1.15))
+        tone += 28 * smoothstep(hollow, 0.82, 1.28)
+      }
       const dx = z - 67
       const dy = y - 84 + 0.32 * dx
       const socket = Math.hypot(dx / 2.6, dy / 1.75)

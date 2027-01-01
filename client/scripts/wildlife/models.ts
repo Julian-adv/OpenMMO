@@ -3,7 +3,8 @@ import { crocodileLegs, crocodileRig } from './crocodileMotion'
 import { bear, shapeBear } from './bearModel'
 import { bearCoat } from './bearCoat'
 import * as THREE from 'three'
-import { foxLegs } from './foxMotion'
+import { foxLegs, wristFraction } from './foxMotion'
+import { joinShoulder, torsoSections } from './shoulder'
 import { wolf } from './wolfModel'
 import { eyeProjector, type EyeKind } from './eyes'
 import { foxUnit, mammalCoat } from './mammalCoat'
@@ -80,19 +81,21 @@ export class Sculpt {
   loft(
     rings: Ring[],
     coat: number,
-    belly = coat,
+    belly: number | ((axis: number, tint: number) => number) = coat,
     joint: number | ((height: number) => [number, number, number]) = 0,
     x: number | number[] = 0,
     upright = false,
     sides = 16,
     blend?: [start: number, end: number]
   ) {
-    const underside = new THREE.Color(belly)
+    const underside = new THREE.Color(typeof belly === 'number' ? belly : coat)
     const color = new THREE.Color()
     const vertex = new THREE.Color()
     for (const [row, ring] of rings.entries()) {
       const [axis, center, width, depth, tint, lowerDepth = depth] = ring
-      color.setHex(tint ?? coat)
+      const base = tint ?? coat
+      color.setHex(base)
+      if (typeof belly === 'function') underside.setHex(belly(axis, base))
       const centerX = typeof x === 'number' ? x : x[row]
       const start = this.positions.length / 3
       const [primary, secondary, influence] =
@@ -125,7 +128,7 @@ export class Sculpt {
     }
   }
 
-  stitch(patch: Set<number>, rim: number[], steps: number) {
+  stitch(patch: Set<number>, rim: number[], steps: number, colorPower = 1) {
     const faces: number[] = []
     for (let i = 0; i < this.indices.length; i += 3) {
       const a = this.indices[i]
@@ -138,10 +141,11 @@ export class Sculpt {
     let previous = rim.map((_, i) => start + i)
     for (let j = 1; j <= steps; j++) {
       const t = j / steps
+      const tint = t ** colorPower
       const next =
         j === steps
           ? rim
-          : rim.map((end, i) => this.bridgeVertex(start + i, end, t))
+          : rim.map((end, i) => this.bridgeVertex(start + i, end, t, tint))
       for (let i = 0; i < rim.length; i++) {
         const k = (i + 1) % rim.length
         faces.push(
@@ -158,7 +162,7 @@ export class Sculpt {
     this.indices = faces
   }
 
-  private bridgeVertex(base: number, end: number, t: number) {
+  private bridgeVertex(base: number, end: number, t: number, tint: number) {
     const vertex = this.vertexCount
     for (let axis = 0; axis < 3; axis++) {
       const a = 3 * base + axis
@@ -166,7 +170,9 @@ export class Sculpt {
       this.positions.push(
         THREE.MathUtils.lerp(this.positions[a], this.positions[b], t)
       )
-      this.colors.push(THREE.MathUtils.lerp(this.colors[a], this.colors[b], t))
+      this.colors.push(
+        THREE.MathUtils.lerp(this.colors[a], this.colors[b], tint)
+      )
     }
     this.flank.push(this.flank[base])
     this.joints.push(0, 0, 0, 0)
@@ -397,17 +403,31 @@ function fox(m: Sculpt) {
   }
   const trunk = m.joint(...at(0, 57, 0))
   const tip = m.joint(...at(0, -28, -30), tail)
+  const backJoint = m.joint(0, 0, 0, trunk)
   const body: Ring[] = [
-    [-51, 57, 0, 0],
-    [-47, 57, 9, 12],
-    [-40, 57, 14, 17],
+    [-111, 23, 0, 0, cream],
+    [-107, 21.3, 3, 3, cream],
+    [-101, 19.6, 6.3, 6, cream],
+    [-94, 19, 9, 8.6, cream],
+    [-87, 20.5, 10.4, 10.2],
+    [-81, 23.6, 11.1, 11.8],
+    [-75, 29, 11.4, 13.7],
+    [-69, 35.7, 11.1, 14.6],
+    [-63, 43, 10.2, 14.1],
+    [-58, 49.4, 9.3, 12.6],
+    [-54, 54.8, 8.7, 11.1],
+    [-50, 58.8, 9.1, 10.6],
+    [-46, 59.1, 11.2, 13.1],
+    [-40, 57.6, 14, 17],
     [-31, 58, 15, 19],
     [-21, 58, 14, 17, back],
     [-10, 57, 13, 16, back],
     [3, 55, 15, 20, back],
-    [17, 55, 17, 23, back],
-    [28, 56, 18, 26],
-    [36, 59, 16, 24],
+    [10, 56, 16, 20, back],
+    [17, 57, 17, 20, back],
+    [28, 59, 18, 22],
+    [36, 62, 16, 22],
+    [39, 63, 15, 21],
     [42, headY - 12, 14, 19],
     [47, headY - 6, 12, 16],
     [headZ, headY, 12, 13],
@@ -427,11 +447,23 @@ function fox(m: Sculpt) {
       c,
     ]),
     fur,
-    cream,
-    (z) => [neck, trunk, smoothstep(z / unit, 33, 53)],
+    (z, tint) => {
+      if (z <= -50 * unit) return tint
+      return z <= -46 * unit ? 0xe29455 : cream
+    },
+    (axis) => {
+      const z = axis / unit
+      if (z < -61) return [tail, tip, smoothstep(z, -85, -61)]
+      if (z < -39) return [trunk, tail, smoothstep(z, -61, -39)]
+      if (z < 33) {
+        const arch = smoothstep(z, -39, -9) * (1 - smoothstep(z, -9, 17))
+        return [backJoint, trunk, arch]
+      }
+      return [neck, trunk, smoothstep(z, 33, 53)]
+    },
     0,
     false,
-    24
+    torsoSections.fox
   )
   m.coatEnd = m.vertexCount
   m.eyes('fox', m.joint(...at(0, 11, 28), neck))
@@ -445,60 +477,98 @@ function fox(m: Sculpt) {
     3.3 * unit
   )
   m.bare(nose, 'wet')
-  for (const s of [-1, 1]) {
-    const ear = m.joint(...at(s * 7.5, 20, 15), neck)
-    m.loft(
-      [
-        [(headY + 6) * unit, (headZ - 2) * unit, 5 * unit, 4 * unit],
-        [(headY + 12) * unit, (headZ - 2) * unit, 6 * unit, 3 * unit],
-        [111 * unit, (headZ - 4) * unit, 3 * unit, 2 * unit, ink],
-        [116 * unit, (headZ - 5) * unit, 0, 0, ink],
-      ],
-      ink,
-      0xc58e7a,
-      (y) => [ear, neck, smoothstep(y / unit, 90, 99)],
-      s * 7.5 * unit,
-      true
-    )
-  }
-  const plume: Ring[] = [
-    [-111, 23, 0, 0],
-    [-103, 20, 5, 5],
-    [-93, 19, 8, 8],
-    [-82, 23, 10, 11],
-    [-72, 32, 10, 14],
-    [-63, 43, 9, 14],
-    [-55, 54, 8, 11],
-    [-43, 62, 6, 6],
-    [-38, 62, 0, 0],
+  const pinna: [
+    y: number,
+    x: number,
+    z: number,
+    width: number,
+    depth: number,
+    color?: number,
+  ][] = [
+    [86, 5.5, 54, 3.6, 3, fur],
+    [90, 6.5, 54, 6.4, 4.9, fur],
+    [93, 7.5, 53.8, 7.7, 5.1, 0xa64420],
+    [96, 8.3, 53.5, 7.5, 4.6, 0x642d1b],
+    [100, 9.3, 53, 6.4, 3.7, 0x342123],
+    [104, 10, 52.4, 4.6, 2.8],
+    [107, 10.5, 51.8, 2.8, 1.9],
+    [109, 10.8, 51.4, 1.4, 1],
+    [110, 11, 51.2, 0, 0],
   ]
-  m.loft(
-    plume.map(([z, y, w, h]) => [
-      z * unit,
-      y * unit,
-      w * unit,
-      h * unit,
-      z <= -93 ? cream : fur,
-    ]),
-    fur,
-    fur,
-    (z) => [tail, tip, smoothstep(z / unit, -87, -57)]
-  )
-  for (const { index, x, z: restZ, kneeZ, front } of foxLegs) {
+  const earRings: Ring[] = pinna.map(([y, , , w, d, c]) => [
+    y * unit,
+    0,
+    w * unit,
+    d * unit,
+    c,
+  ])
+  const scale = unit / 100
+  const sides = 24
+  for (const side of [-1, 1]) {
+    const ear = m.joint(...at(side * 7.5, 20, 15), neck)
+    const start = m.vertexCount
+    m.loft(
+      earRings,
+      ink,
+      (y) => {
+        if (y <= 93 * unit) return fur
+        return y > 107 * unit ? ink : 0xf6c196
+      },
+      (y) => [ear, neck, smoothstep(y / unit, 90, 99)],
+      0,
+      true,
+      sides
+    )
+    for (let i = start; i < m.vertexCount; i++) {
+      const row = Math.floor((i - start) / sides)
+      const [y, x, z, , d] = pinna[row]
+      const cup = (1 - smoothstep(m.flank[i], 0, 0.36)) * smoothstep(y, 92, 99)
+      const across = m.positions[3 * i]
+      const depth = m.positions[3 * i + 2] - 1.35 * d * scale * cup
+      m.positions[3 * i] = side * x * scale + 0.8 * across + side * 0.6 * depth
+      m.positions[3 * i + 2] = z * scale + 0.8 * depth - side * 0.6 * across
+    }
+  }
+  const shoulderRow = body.findIndex(([z]) => z === 28)
+  for (let row = -2; row <= 2; row++) {
+    const i = (shoulderRow + row + 0.75) * torsoSections.fox
+    m.positions[3 * i + 1] += (5 - row * row) * scale
+  }
+  for (const limb of foxLegs) {
+    const { index, x, z: restZ, kneeZ, front } = limb
     const z = restZ / unit
+    const ankle = front
+      ? m.joint(
+          0,
+          (limb.footY - limb.kneeY) * wristFraction,
+          (limb.footZ - kneeZ) * wristFraction,
+          index + 1
+        )
+      : m.joint(0, 0, 0, index + 1)
     const rings: Ring[] = [
       [0, z + 3, 0, 0, ink],
       [1, z + 3, 5, 8, ink],
       [5, z + 3, 5.5, 8, ink],
       [9, z, 4, 5, ink],
-      [19, z - (front ? 1 : 6), 3.5, 4, ink],
-      [24, z - (front ? 2 : 7), 4, 5, ink],
-      [34, kneeZ / unit, 5, 7],
-      [44, z + (front ? 0 : 3), 7, 11],
-      [54, z, 7, 12],
-      [63, z, 4, 7],
-      [67, z, 0, 0],
     ]
+    if (front)
+      rings.push(
+        [14, z - 1, 3.5, 4, ink],
+        [16, z - 1.1, 3.5, 4, ink],
+        [19, z - 1, 3.5, 4, ink],
+        [21, z - 1.5, 4, 5, ink],
+        [24, z - 2, 4.2, 5.2]
+      )
+    else
+      rings.push(
+        [19, z - 6, 3.5, 4, ink],
+        [24, z - 7, 4, 5, ink],
+        [34, kneeZ / unit, 5, 7],
+        [44, z + 3, 7, 11],
+        [54, z, 7, 12],
+        [63, z, 4, 7],
+        [67, z, 0, 0]
+      )
     m.loft(
       rings.map(([y, p, w, d, c]) => [
         y * unit,
@@ -511,13 +581,23 @@ function fox(m: Sculpt) {
       fur,
       (height) => {
         const y = height / unit
-        if (y < 19) return [index + 1, index + 2, smoothstep(y, 4, 13)]
+        if (front) {
+          if (y < 10) return [ankle, index + 2, smoothstep(y, 4, 9)]
+          if (y <= 21) return [index + 1, ankle, smoothstep(y, 7, 25)]
+        } else {
+          if (y < 19) return [index + 1, index + 2, smoothstep(y, 4, 13)]
+          if (y <= 24) return [ankle, index + 1, 1]
+        }
         if (y > 44) return [trunk, index, smoothstep(y, 44, 64)]
         return [index, index + 1, smoothstep(y, 24, 44)]
       },
       x,
       true
     )
+    if (front) {
+      const shoulder = m.joint(x, limb.kneeY - 57 * unit, kneeZ, trunk)
+      joinShoulder(m, limb, trunk, shoulder, shoulderRow, 'fox')
+    }
   }
 }
 

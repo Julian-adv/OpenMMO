@@ -263,65 +263,81 @@ it.each(['Idle', 'Run'])(
   }
 )
 
-it('wolf blends the tail into the hips across a continuous coat', () => {
-  const { geometry } = instance('wolf', 'Run').mesh
-  const { skinIndex, skinWeight, uv } = geometry.attributes
-  const indices = geometry.index!.array
-  const hipWeight = (i: number) =>
-    skinIndex.getX(i) === 4 && skinIndex.getY(i) === 2
-      ? skinWeight.getX(i)
-      : undefined
-  let crossings = 0
-  for (let i = 0; i < indices.length; i += 3) {
-    const triangle = [indices[i], indices[i + 1], indices[i + 2]]
-    const weights = triangle.map(hipWeight)
-    if (!weights.some((w) => w !== undefined && w < 0.5)) continue
-    if (!weights.some((w) => w !== undefined && w >= 0.5)) continue
-    crossings++
-    for (const axis of ['getX', 'getY'] as const) {
-      const values = triangle.map((j) => uv[axis](j))
-      expect(Math.max(...values) - Math.min(...values)).toBeLessThan(0.1)
+it.each([
+  ['wolf', 4],
+  ['fox', 15],
+] as const)(
+  '%s blends the tail into the hips across a continuous coat',
+  (kind, hip) => {
+    const { geometry } = instance(kind, 'Run').mesh
+    const { skinIndex, skinWeight, uv } = geometry.attributes
+    const indices = geometry.index!.array
+    const hipWeight = (i: number) =>
+      skinIndex.getX(i) === hip && skinIndex.getY(i) === 2
+        ? skinWeight.getX(i)
+        : undefined
+    let crossings = 0
+    for (let i = 0; i < indices.length; i += 3) {
+      const triangle = [indices[i], indices[i + 1], indices[i + 2]]
+      const weights = triangle.map(hipWeight)
+      if (!weights.some((w) => w !== undefined && w < 0.5)) continue
+      if (!weights.some((w) => w !== undefined && w >= 0.5)) continue
+      crossings++
+      for (const axis of ['getX', 'getY'] as const) {
+        const values = triangle.map((j) => uv[axis](j))
+        expect(Math.max(...values) - Math.min(...values)).toBeLessThan(0.1)
+      }
     }
+    expect(crossings).toBeGreaterThan(0)
   }
-  expect(crossings).toBeGreaterThan(0)
-})
+)
 
 const wolfForepawLanding = [0, 7 / 32]
 
-it('both wolf forelegs share a continuous surface with the chest', () => {
-  const { mesh, bones, sample } = instance('wolf', 'Run')
-  const { geometry } = mesh
-  const { skinIndex, skinWeight, position } = geometry.attributes
-  const indices = geometry.index!.array
-  const neighbors = Array.from({ length: position.count }, () => [] as number[])
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i]
-    const b = indices[i + 1]
-    const c = indices[i + 2]
-    neighbors[a].push(b, c)
-    neighbors[b].push(a, c)
-    neighbors[c].push(a, b)
-  }
-  const chest = indices.find(
-    (i) => skinIndex.getX(i) === 3 && skinWeight.getX(i) > 0.9
-  )!
-  const connected = new Set([chest])
-  for (const i of connected) for (const j of neighbors[i]) connected.add(j)
-
-  const shoulders = bones[3].children
-  expect(shoulders).toHaveLength(2)
-  for (const [side, { index }] of wolfLegs.slice(0, 2).entries()) {
-    const shin = indices.find(
-      (i) => skinIndex.getX(i) === index + 1 && skinWeight.getX(i) > 0.8
+it.each(['wolf', 'fox'] as const)(
+  '%s forelegs share a continuous surface with the chest',
+  (kind) => {
+    const { mesh, bones, sample } = instance(kind, 'Run')
+    const wolf = kind === 'wolf'
+    const trunk = wolf ? 3 : 15
+    const legs = wolf ? wolfLegs : foxLegs
+    const landing = wolf ? wolfForepawLanding : [0, 5 / 32]
+    const { geometry } = mesh
+    const { skinIndex, skinWeight, position } = geometry.attributes
+    const indices = geometry.index!.array
+    const neighbors = Array.from(
+      { length: position.count },
+      () => [] as number[]
+    )
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i]
+      const b = indices[i + 1]
+      const c = indices[i + 2]
+      neighbors[a].push(b, c)
+      neighbors[b].push(a, c)
+      neighbors[c].push(a, b)
+    }
+    const chest = indices.find(
+      (i) => skinIndex.getX(i) === trunk && skinWeight.getX(i) > 0.9
     )!
-    expect(connected.has(shin)).toBe(true)
-    const shoulder = shoulders[side]
-    sample(wolfForepawLanding[side] + 12 / 32)
-    const back = shoulder.position.z
-    sample(wolfForepawLanding[side] + 29 / 32)
-    expect(shoulder.position.z - back).toBeGreaterThan(0.1)
+    const connected = new Set([chest])
+    for (const i of connected) for (const j of neighbors[i]) connected.add(j)
+
+    const shoulders = bones[trunk].children.slice(wolf ? 0 : 1)
+    expect(shoulders).toHaveLength(2)
+    for (const [side, { index }] of legs.slice(0, 2).entries()) {
+      const shin = indices.find(
+        (i) => skinIndex.getX(i) === index + 1 && skinWeight.getX(i) > 0.8
+      )!
+      expect(connected.has(shin)).toBe(true)
+      const shoulder = shoulders[side]
+      sample(landing[side] + 12 / 32)
+      const back = shoulder.position.z
+      sample(landing[side] + 29 / 32)
+      expect(shoulder.position.z - back).toBeGreaterThan(0.1)
+    }
   }
-})
+)
 
 it('wolf stands with its wrists below the elbows and its paws planted', () => {
   const { bones, sample } = instance('wolf', 'Idle')
@@ -616,6 +632,75 @@ it('bear folds its forelegs before the hips fall and the head settles', () => {
       chin = Math.min(chin, mesh.getVertexPosition(i, vertex).y)
   }
   expect(Math.abs(chin)).toBeLessThan(0.02)
+})
+
+it('fox gallops with staggered landings and plants each paw at run speed', () => {
+  const { bones, mesh, sample, duration } = instance('fox', 'Run')
+  const stride = duration * getMonsterDef('fox')!.runSpeed
+  const planted = new Map<number, THREE.Vector3>()
+  const landings: number[] = []
+  for (let i = 0; i < 64; i++) {
+    const phase = i / 64
+    sample(phase)
+    mesh.computeBoundingBox()
+    expect(mesh.boundingBox!.min.y).toBeGreaterThan(-0.001)
+    for (const { index, footY } of foxLegs) {
+      const paw = bones[index + 2].getWorldPosition(new THREE.Vector3())
+      if (paw.y > footY / 100 + 0.0001) {
+        planted.delete(index)
+        continue
+      }
+      paw.z += phase * stride
+      const start = planted.get(index)
+      if (start) expect(paw.distanceTo(start)).toBeLessThan(0.001)
+      else {
+        landings.push(index)
+        planted.set(index, paw)
+      }
+    }
+  }
+  expect(landings).toEqual([3, 6, 12, 9])
+})
+
+it('fox gathers under an arched back and stretches out in flight', () => {
+  const { bones, mesh, sample } = instance('fox', 'Run')
+  const [front, trailing, hind] = foxLegs.map(({ index }) => bones[index + 2])
+  const paw = (bone: THREE.Bone) => bone.getWorldPosition(new THREE.Vector3())
+  const trunk = bones[15]
+  sample(11 / 32)
+  const arch = trunk.children[0].position.y
+  const length = trunk.scale.z
+  expect(paw(hind).z).toBeGreaterThan(paw(front).z)
+  expect(Math.abs(paw(hind).x - paw(front).x)).toBeGreaterThan(0.05)
+  sample(26 / 32)
+  mesh.computeBoundingBox()
+  expect(mesh.boundingBox!.min.y).toBeGreaterThan(0.05)
+  expect(trunk.children[0].position.y).toBeLessThan(arch - 0.04)
+  expect(trunk.scale.z).toBeGreaterThan(length + 0.15)
+  expect(paw(front).z - paw(hind).z).toBeGreaterThan(0.85)
+  expect(paw(front).z - paw(trailing).z).toBeGreaterThan(0.15)
+})
+
+it('fox folds each wrist while keeping its elbows below the shoulders', () => {
+  const { bones, sample } = instance('fox', 'Run')
+  const position = (joint: THREE.Object3D) =>
+    joint.getWorldPosition(new THREE.Vector3())
+  for (const { index, lower } of foxLegs.filter((leg) => leg.front)) {
+    const wrist = bones[index + 1].children[1]
+    let maxFlex = 0
+    for (let i = 0; i < 64; i++) {
+      sample(i / 64)
+      const shoulder = position(bones[index])
+      const elbow = position(bones[index + 1])
+      const paw = position(bones[index + 2])
+      const joint = position(wrist)
+      expect(shoulder.y - elbow.y).toBeGreaterThan(0.03)
+      const length = elbow.distanceTo(joint) + joint.distanceTo(paw)
+      expect(Math.abs(length - lower / 100)).toBeLessThan(0.001)
+      maxFlex = Math.max(maxFlex, wrist.rotation.x)
+    }
+    expect(maxFlex).toBeGreaterThan(1.5)
+  }
 })
 
 it('fox rears, braces on its forelegs and kicks on impact before the tail settles', () => {
