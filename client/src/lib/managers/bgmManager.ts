@@ -245,12 +245,29 @@ export function startBgm() {
 let battleLingerTimer: ReturnType<typeof setTimeout> | undefined
 let battleFadeTimer: ReturnType<typeof setInterval> | undefined
 let battleQuietTimer: ReturnType<typeof setTimeout> | undefined
-/** Tracked apart from `mode` so the setting can switch battle music on mid-fight. */
-let inCombat = false
+let hitTimer: ReturnType<typeof setTimeout> | undefined
+let attacking = false
+
+function inCombat() {
+  return attacking || hitTimer !== undefined
+}
+
+export function playBattleMusicOnHit() {
+  if (disposed || attacking) return
+  const firstHit = hitTimer === undefined
+  clearTimeout(hitTimer)
+  hitTimer = setTimeout(() => {
+    hitTimer = undefined
+    syncBattleMusic()
+  }, BATTLE_LINGER_MS)
+  if (firstHit) syncBattleMusic()
+}
 
 export function startBattleMusic() {
   if (disposed) return
-  inCombat = true
+  attacking = true
+  clearTimeout(hitTimer)
+  hitTimer = undefined
   if (!get(battleMusicEnabled) && performanceEnded) {
     dropPerformance()?.()
     resumeNormalBgm()
@@ -259,7 +276,7 @@ export function startBattleMusic() {
 }
 
 function syncBattleMusic(lingerMs = 0) {
-  if (inCombat && get(battleMusicEnabled)) enterBattle()
+  if (inCombat() && get(battleMusicEnabled)) enterBattle()
   else leaveBattle(lingerMs)
 }
 
@@ -327,7 +344,7 @@ function resumeBattleMusic() {
 }
 
 export function stopBattleMusic() {
-  inCombat = false
+  attacking = false
   syncBattleMusic(BATTLE_LINGER_MS)
 }
 
@@ -360,7 +377,7 @@ function fadeOutBattleMusic() {
       el.pause()
       el.volume = startVol
       currentBgmTrack.set('')
-      if (inCombat) resumeNormalBgm()
+      if (inCombat()) resumeNormalBgm()
       else scheduleNormalBgmResume()
     }
   )
@@ -733,7 +750,9 @@ export function disposeBgm() {
   disposed = true
   battleFile = null
   started = false
-  inCombat = false
+  attacking = false
+  clearTimeout(hitTimer)
+  hitTimer = undefined
   unsubscribeVolume()
   unsubscribeMuted()
   unsubscribeBattleEnabled()

@@ -352,6 +352,52 @@ describe('bgmManager fetches tracks whole and plays them from a blob', () => {
   })
 })
 
+describe('battle music on hit', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  it('fades after the last hit without restarting the track', async () => {
+    bgm.playBattleMusicOnHit()
+    await vi.advanceTimersByTimeAsync(4000)
+    const battle = FakeAudio.created[0]
+    expect(battle.play).toHaveBeenCalledOnce()
+    const volume = battle.volume
+
+    bgm.playBattleMusicOnHit()
+    await vi.advanceTimersByTimeAsync(4500)
+    expect(battle.paused).toBe(false)
+    expect(battle.volume).toBe(volume)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(battle.paused).toBe(true)
+  })
+
+  it('keeps playing while fighting back', async () => {
+    bgm.playBattleMusicOnHit()
+    await vi.advanceTimersByTimeAsync(1000)
+    bgm.startBattleMusic()
+    bgm.playBattleMusicOnHit()
+    await vi.advanceTimersByTimeAsync(9000)
+    const battle = FakeAudio.created[0]
+    expect(battle.paused).toBe(false)
+    expect(battle.play).toHaveBeenCalledOnce()
+
+    bgm.stopBattleMusic()
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(battle.paused).toBe(true)
+  })
+
+  it('respects the setting during the hit window', async () => {
+    bgm.battleMusicEnabled.set(false)
+    bgm.playBattleMusicOnHit()
+    expect(fetchMock).not.toHaveBeenCalled()
+    bgm.battleMusicEnabled.set(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(FakeAudio.created[0].play).toHaveBeenCalledOnce()
+  })
+})
+
 describe('battle music setting', () => {
   it('keeps the playlist and a nearby performance playing through combat when off', async () => {
     bgm.battleMusicEnabled.set(false)

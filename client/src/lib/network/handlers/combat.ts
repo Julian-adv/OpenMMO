@@ -44,6 +44,7 @@ import {
   isFocalPlayer,
 } from '../../stores/gameStore'
 import { remotePlayerManager } from '../../managers/remotePlayerManager'
+import { playBattleMusicOnHit } from '../../managers/bgmManager'
 import {
   playPlayerDeathSound,
   playPlayerHurtSound,
@@ -117,6 +118,7 @@ function emitPlayerHit(
     }
     const player = getGameState().currentPlayer
     if (player?.id === playerId) {
+      if (player.health > 0) playBattleMusicOnHit()
       updatePlayer(playerId, { hitCounter: (player.hitCounter ?? 0) + 1 })
     }
   }
