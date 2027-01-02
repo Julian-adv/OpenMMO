@@ -1,5 +1,36 @@
-import { SkinnedMesh, type Group, type MeshStandardMaterial } from 'three'
+import {
+  MathUtils,
+  SkinnedMesh,
+  type Group,
+  type MeshStandardMaterial,
+} from 'three'
 import { isDeer } from '../../../types/Monster'
+
+const FADE_SECONDS = 0.5
+const START_OPACITY = 0.25
+
+export function startWildlifeFade(scene: Group) {
+  const mesh = scene.children[0]
+  if (!(mesh instanceof SkinnedMesh) || Array.isArray(mesh.material)) return
+  const coat: MeshStandardMaterial = mesh.material
+  const fading = coat.clone()
+  fading.transparent = true
+  fading.opacity = START_OPACITY
+  mesh.material = fading
+  let elapsed = 0
+  return {
+    update(seconds: number) {
+      elapsed += seconds
+      const progress = MathUtils.smoothstep(elapsed, 0, FADE_SECONDS)
+      fading.opacity = MathUtils.lerp(START_OPACITY, 1, progress)
+      return elapsed >= FADE_SECONDS
+    },
+    dispose() {
+      mesh.material = coat
+      fading.dispose()
+    },
+  }
+}
 
 let deerCoat: WeakRef<MeshStandardMaterial> | undefined
 

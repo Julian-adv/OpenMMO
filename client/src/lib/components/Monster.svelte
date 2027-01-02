@@ -45,6 +45,7 @@
   import { get } from 'svelte/store'
   import { transitionMixerAction } from '../utils/animationFade'
   import { jogClipSpeed, movementRate } from './game-scene/wildlife/motion'
+  import { startWildlifeFade } from './game-scene/wildlife/model'
   import { HoofedTurn } from './game-scene/wildlife/hoofedTurn'
   import { WolfHowl } from './game-scene/wildlife/wolfHowl'
   import { gameTimeState } from './GameTimeWidget.svelte'
@@ -206,10 +207,16 @@
   let bodyTrail: BodyTrail | undefined
   let hoofedTurn: HoofedTurn | undefined
   let wolfHowl: WolfHowl | undefined
+  let spawnFade: ReturnType<typeof startWildlifeFade>
   let lastMovePosition: Props['position'] | undefined
   let displayedYaw = untrack(() => rotation)
   function initFacing(ref: THREE.Group) {
     ref.rotation.y = displayedYaw
+  }
+  function initModel(ref: THREE.Group) {
+    initFacing(ref)
+    if (wildlife && model && monsterState !== 'dead')
+      spawnFade = startWildlifeFade(model)
   }
   /** The clip a dormant statue has fully posed in; its mixer then rests. */
   let posedAction: THREE.AnimationAction | undefined
@@ -292,6 +299,7 @@
   const damageText = new DamageTextEmitter()
   onDestroy(() => damageText.dispose())
   onDestroy(() => {
+    spawnFade?.dispose()
     if (weaponObject) disposeMeshMaterials(weaponObject)
     if (!model) return
     if (materialsCloned) disposeMeshMaterials(model)
@@ -639,6 +647,10 @@
   })
 
   export function update(deltaTime: number, camera?: THREE.Camera) {
+    if (spawnFade && (monsterState === 'dead' || spawnFade.update(deltaTime))) {
+      spawnFade.dispose()
+      spawnFade = undefined
+    }
     wolfHowl?.restore()
     if (speech && (speechLeft -= deltaTime) <= 0) speech = null
     // Sync the pose before the refraction pass.
@@ -1004,7 +1016,7 @@
   <T.Group
     bind:ref={group}
     userData={{ monsterId: id }}
-    oncreate={initFacing}
+    oncreate={initModel}
     position={[position.x, position.y, position.z]}
     scale={[initialScale, initialScale, initialScale]}
   >

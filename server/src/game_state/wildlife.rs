@@ -9,9 +9,13 @@ use onlinerpg_shared::{
     wrap_world_x,
 };
 use onlinerpg_terrain::splat::GroundCover;
+use rand::seq::SliceRandom;
+use std::f32::consts::{FRAC_PI_4, TAU};
 
 pub(super) const MAX_GROUP_SIZE: usize = 5;
 const SOLO_CHANCE: f64 = 0.15;
+const SITE_RADIUS: f32 = 8.0;
+const FOLLOW_DISTANCE: f32 = 2.4;
 const CELL: f32 = 16.0;
 const STEP: f32 = 4.0;
 // Leave room for a player anywhere in the 4m discovery square.
@@ -30,36 +34,58 @@ struct SpawnPlan {
     follower: &'static str,
     minimum: usize,
     count: usize,
+    slots: [u8; 8],
 }
 
-fn spawn_plan(kind: &'static str, cell: (i32, i32)) -> SpawnPlan {
+fn spawn_plan(kind: &'static str, rng: &mut impl rand::Rng) -> SpawnPlan {
     let (leader, follower, minimum) = match kind {
         "wolf" => ("wolf", "wolf", 3),
         "stag" | "doe" => ("stag", "doe", 2),
         _ => (kind, kind, 1),
     };
-    let mut rng = Rng::new(tile_seed_grass(cell.0, cell.1) ^ 0x5a17);
-    if minimum == 1 || rng.next_f64() < SOLO_CHANCE {
+    let mut slots = [0, 1, 2, 3, 4, 5, 6, 7];
+    if minimum == 1 || rng.gen_bool(SOLO_CHANCE) {
         return SpawnPlan {
             leader: kind,
             follower: kind,
             minimum: 1,
             count: 1,
+            slots,
         };
     }
+    slots.shuffle(rng);
     SpawnPlan {
         leader,
         follower,
         minimum,
-        count: minimum + (rng.next_f64() * 3.0) as usize,
+        count: rng.gen_range(minimum..=minimum + 2),
+        slots,
     }
 }
 
+#[derive(Clone, Copy)]
 struct Site {
     cell: (i32, i32),
     point: Position,
     roll: f64,
     yaw: f32,
+}
+
+impl Site {
+    fn offset(&self, angle: f32, distance: f32) -> Position {
+        let (dx, dz) = angle.sin_cos();
+        Position {
+            x: wrap_world_x(self.point.x + dx * distance),
+            z: self.point.z + dz * distance,
+            ..self.point
+        }
+    }
+}
+
+enum Probe {
+    Habitat,
+    SameSpecies(&'static str),
+    Follower(&'static str),
 }
 
 fn site(i: i32, j: i32) -> Option<Site> {
@@ -78,7 +104,7 @@ fn site(i: i32, j: i32) -> Option<Site> {
         cell,
         point,
         roll: rng.next_f64(),
-        yaw: rng.next_f64() as f32 * std::f32::consts::TAU,
+        yaw: rng.next_f64() as f32 * TAU,
     })
 }
 
@@ -153,8 +179,7 @@ impl GameState {
                 let p = candidate.point;
                 if p.dist_xz_sq(&here) > RADIUS * RADIUS
                     || previous.is_some_and(|prev| p.dist_xz_sq(&prev) <= RADIUS * RADIUS)
-                    || crate::land_grades::near_settlement(p.x, p.z, 100.0)
-                    || self.in_no_spawn_zone(&p)
+                    || !self.wildlife_allowed(&p)
                 {
                     continue;
                 }
@@ -167,43 +192,77 @@ impl GameState {
                         return;
                     }
                 }
-                let Some((kind, position)) = self.wildlife_at(&candidate).await else {
+                let Some((kind, point)) = self.wildlife_at(&candidate, Probe::Habitat).await else {
                     continue;
                 };
-                self.spawn_wildlife_site(to, &candidate, kind, position)
+                let plan = spawn_plan(kind, &mut rand::thread_rng());
+                let anchor = Site { point, ..candidate };
+                let placement = self
+                    .wildlife_placement(to, anchor, kind, plan.count, Rng::new(rand::random()))
                     .await;
+                self.spawn_wildlife_site(to, &placement, &plan).await;
             }
         }
     }
 
-    async fn spawn_wildlife_site(
+    fn wildlife_allowed(&self, point: &Position) -> bool {
+        !crate::land_grades::near_settlement(point.x, point.z, 100.0)
+            && !self.in_no_spawn_zone(point)
+    }
+
+    async fn wildlife_placement(
         &self,
         viewer: &Position,
-        site: &Site,
+        anchor: Site,
         kind: &'static str,
-        position: Position,
-    ) {
-        let plan = spawn_plan(kind, site.cell);
+        count: usize,
+        mut rng: Rng,
+    ) -> Site {
+        let radius = if count == 1 {
+            SITE_RADIUS
+        } else {
+            SITE_RADIUS - FOLLOW_DISTANCE
+        };
+        let min_distance_sq = anchor.point.dist_xz_sq(viewer).min((RADIUS - STEP).powi(2));
+        let range = min_distance_sq..=EVENT_DELIVERY_RADIUS.powi(2);
+        let angle = rng.next_f64() as f32 * TAU;
+        for i in 0..3 {
+            let distance = radius * (rng.next_f64() as f32).sqrt();
+            let point = anchor.offset(angle + i as f32 * TAU / 3.0, distance);
+            if !range.contains(&point.dist_xz_sq(viewer)) || !self.wildlife_allowed(&point) {
+                continue;
+            }
+            let probe = Site {
+                point,
+                yaw: rng.next_f64() as f32 * TAU,
+                ..anchor
+            };
+            if let Some((_, point)) = self.wildlife_at(&probe, Probe::SameSpecies(kind)).await {
+                return Site { point, ..probe };
+            }
+        }
+        anchor
+    }
+
+    async fn spawn_wildlife_site(&self, viewer: &Position, site: &Site, plan: &SpawnPlan) {
+        let position = site.point;
         let mut positions = [position; MAX_GROUP_SIZE];
         let mut count = 1;
-        for slot in [0, 4, 2, 6, 1, 5, 3, 7] {
+        for slot in plan.slots {
             if count == plan.count {
                 break;
             }
-            let (dx, dz) = (site.yaw + slot as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-            let point = Position {
-                x: wrap_world_x(position.x + dx * 2.4),
-                z: position.z + dz * 2.4,
-                ..position
-            };
+            let point = site.offset(site.yaw + slot as f32 * FRAC_PI_4, FOLLOW_DISTANCE);
             if point.dist_xz_sq(viewer) > EVENT_DELIVERY_RADIUS.powi(2)
-                || crate::land_grades::near_settlement(point.x, point.z, 100.0)
-                || self.in_no_spawn_zone(&point)
+                || !self.wildlife_allowed(&point)
             {
                 continue;
             }
             let probe = Site { point, ..*site };
-            if let Some((_, at)) = self.wildlife_position(&probe, Some(plan.follower)).await {
+            if let Some((_, at)) = self
+                .wildlife_at(&probe, Probe::Follower(plan.follower))
+                .await
+            {
                 positions[count] = at;
                 count += 1;
             }
@@ -215,7 +274,10 @@ impl GameState {
         let mut monsters = self.monsters.write().await;
         if monsters.wildlife_cells.contains_key(&site.cell)
             || !monsters.can_spawn(viewer, 0, count)
-            || positions.iter().any(|at| !monsters.can_spawn(at, 0, count))
+            || positions.iter().any(|at| {
+                !monsters.can_spawn(at, 0, count)
+                    || monsters.alive_within(at, 0, 1.5).next().is_some()
+            })
         {
             return;
         }
@@ -242,18 +304,11 @@ impl GameState {
         }
     }
 
-    async fn wildlife_at(&self, site: &Site) -> Option<(&'static str, Position)> {
-        self.wildlife_position(site, None).await
-    }
-
-    async fn wildlife_position(
-        &self,
-        site: &Site,
-        follower: Option<&'static str>,
-    ) -> Option<(&'static str, Position)> {
+    async fn wildlife_at(&self, site: &Site, probe: Probe) -> Option<(&'static str, Position)> {
         let Position { x, z, .. } = site.point;
         let cover = self.splat_sampler.ground_cover_at(x, z).await.ok()?;
-        let can_be_crocodile = follower.is_none() && site.roll < 0.8 && z.abs() <= 9000.0;
+        let can_be_crocodile =
+            !matches!(probe, Probe::Follower(_)) && site.roll < 0.8 && z.abs() <= 9000.0;
         if !suitable_ground(cover.slot, can_be_crocodile) {
             return None;
         }
@@ -272,8 +327,13 @@ impl GameState {
         }
         let p = Position { x, y, z };
         let bank = lowland && self.near_water(&p).await;
-        let kind =
-            follower.or_else(|| species(site.roll, cover, tree_sq < 81.0 || y > 90.0, bank))?;
+        let kind = match probe {
+            Probe::Follower(kind) => kind,
+            _ => species(site.roll, cover, tree_sq < 81.0 || y > 90.0, bank)?,
+        };
+        if matches!(probe, Probe::SameSpecies(expected) if expected != kind) {
+            return None;
+        }
         if kind == "wolf" && tree_sq < 3.55_f32.powi(2) {
             return None;
         }
@@ -334,7 +394,7 @@ impl GameState {
 
     async fn near_water(&self, p: &Position) -> bool {
         for i in 0..8 {
-            let (dx, dz) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let (dx, dz) = (i as f32 * FRAC_PI_4).sin_cos();
             let sample = self
                 .ground_and_depth_at(wrap_world_x(p.x + 6.0 * dx), p.z + 6.0 * dz)
                 .await;
@@ -353,14 +413,18 @@ mod tests {
     use crate::game_state::tests::{drain, make_flat_world_game_state, make_player, pid};
     use crate::types::{MonsterState, ServerMessage};
     use onlinerpg_shared::monster_ai::AiState;
+    use rand::{rngs::StdRng, SeedableRng};
+    use std::collections::HashSet;
 
-    fn group_site(kind: &'static str, size: usize) -> Site {
-        let cell = (0..100)
-            .map(|x| (x, 0))
-            .find(|&cell| spawn_plan(kind, cell).count == size)
+    fn group_site(kind: &'static str, size: usize) -> (Site, SpawnPlan) {
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut plan = (0..100)
+            .map(|_| spawn_plan(kind, &mut rng))
+            .find(|plan| plan.count == size)
             .unwrap();
-        Site {
-            cell,
+        plan.slots = [0, 4, 2, 6, 1, 5, 3, 7];
+        let site = Site {
+            cell: (0, 0),
             point: Position {
                 x: 0.0,
                 y: 5.0,
@@ -368,13 +432,13 @@ mod tests {
             },
             roll: 0.0,
             yaw: 0.0,
-        }
+        };
+        (site, plan)
     }
 
     async fn spawn_group(game: &GameState, kind: &'static str, size: usize) -> Vec<String> {
-        let site = group_site(kind, size);
-        game.spawn_wildlife_site(&site.point, &site, kind, site.point)
-            .await;
+        let (site, plan) = group_site(kind, size);
+        game.spawn_wildlife_site(&site.point, &site, &plan).await;
         let monsters = game.monsters.read().await;
         let ids = &monsters.wildlife_cells[&site.cell];
         assert_eq!(ids.len(), size);
@@ -401,8 +465,9 @@ mod tests {
     fn group_rolls_keep_solitary_encounters_rare() {
         for kind in ["wolf", "stag", "doe"] {
             let mut counts = [0; 6];
-            for i in 0..10000 {
-                counts[spawn_plan(kind, (i, 1)).count] += 1;
+            let mut rng = StdRng::seed_from_u64(42);
+            for _ in 0..10000 {
+                counts[spawn_plan(kind, &mut rng).count] += 1;
             }
             assert!((1400..1600).contains(&counts[1]), "{counts:?}");
             let low = if kind == "wolf" { 3 } else { 2 };
@@ -415,19 +480,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn returning_to_a_wolf_site_varies_the_pack_within_its_habitat() {
+        let game = make_flat_world_game_state("wildlife_repeat");
+        let (mut anchor, _) = group_site("wolf", 3);
+        anchor.roll = 0.95;
+        let (kind, point) = game.wildlife_at(&anchor, Probe::Habitat).await.unwrap();
+        assert_eq!(kind, "wolf");
+        anchor.point = point;
+        let viewer = Position { z: 28.0, ..point };
+        let mut rng = StdRng::seed_from_u64(123);
+        let mut sizes = HashSet::new();
+        let mut slots = HashSet::new();
+        let mut locations = HashSet::new();
+        let mut headings = HashSet::new();
+        for seed in 0..32 {
+            let plan = spawn_plan(kind, &mut rng);
+            let placement = game
+                .wildlife_placement(&viewer, anchor, kind, plan.count, Rng::new(seed))
+                .await;
+            assert_eq!(placement.cell, anchor.cell);
+            assert!(placement.point.dist_xz_sq(&viewer) >= 25.0 * 25.0);
+            locations.insert((placement.point.x.to_bits(), placement.point.z.to_bits()));
+            headings.insert(placement.yaw.to_bits());
+            game.spawn_wildlife_site(&viewer, &placement, &plan).await;
+            let monsters = game.monsters.read().await;
+            let ids = monsters.wildlife_cells[&anchor.cell].clone();
+            sizes.insert(ids.len());
+            if ids.len() > 1 {
+                slots.insert(plan.slots[0]);
+            }
+            for id in &ids {
+                let wolf = &monsters[id];
+                assert_eq!(wolf.monster_type, "wolf");
+                assert!(wolf.position.dist_xz_sq(&point) <= SITE_RADIUS.powi(2));
+                assert!(wolf.position.dist_xz_sq(&viewer) <= EVENT_DELIVERY_RADIUS.powi(2));
+            }
+            drop(monsters);
+            game.despawn_monsters(ids).await;
+        }
+        assert!(locations.len() > 20);
+        assert!(headings.len() > 20);
+        assert!(sizes.len() > 1);
+        assert!(slots.len() > 1);
+    }
+
+    #[tokio::test]
     async fn group_registration_is_atomic_and_keeps_the_site_until_last_removal() {
         let game = make_flat_world_game_state("wildlife_groups");
-        let site = group_site("wolf", 5);
-        let spawn = || game.spawn_wildlife_site(&site.point, &site, "wolf", site.point);
+        let (site, plan) = group_site("wolf", 5);
+        let spawn = || game.spawn_wildlife_site(&site.point, &site, &plan);
         tokio::join!(spawn(), spawn());
         let members = game.monsters.read().await.wildlife_cells[&site.cell].clone();
         assert_eq!(members.len(), 5);
-        let mut herd = group_site("doe", 4);
-        herd.cell = (100..200)
-            .map(|x| (x, 0))
-            .find(|&cell| spawn_plan("doe", cell).count == 4)
-            .unwrap();
-        game.spawn_wildlife_site(&site.point, &herd, "doe", herd.point)
+        let (mut herd, herd_plan) = group_site("doe", 4);
+        herd.cell = (1, 0);
+        herd.point.x = 12.0;
+        game.spawn_wildlife_site(&site.point, &herd, &herd_plan)
             .await;
         assert_eq!(game.monsters.read().await.len(), 5);
         game.despawn_monsters(members[..4].to_vec()).await;
@@ -718,7 +826,14 @@ mod tests {
             roll: 0.1,
             yaw: 0.0,
         };
-        assert_eq!(game.wildlife_at(&site).await.unwrap().0, "rabbit");
+        assert_eq!(
+            game.wildlife_at(&site, Probe::Habitat).await.unwrap().0,
+            "rabbit"
+        );
+        assert!(game
+            .wildlife_at(&site, Probe::SameSpecies("bear"))
+            .await
+            .is_none());
         let mut trees = TREE_V1_MAGIC.to_le_bytes().to_vec();
         trees.extend(1u32.to_le_bytes());
         trees.extend(0u32.to_le_bytes());
@@ -727,11 +842,14 @@ mod tests {
         trees.extend([0, 0]);
         game.terrain_io.write_trees(0, 0, &trees).await.unwrap();
         game.tree_sampler.invalidate_tile(0, 0).await;
-        assert_eq!(game.wildlife_at(&site).await.unwrap().0, "bear");
+        assert_eq!(
+            game.wildlife_at(&site, Probe::Habitat).await.unwrap().0,
+            "bear"
+        );
         trees[12..14].copy_from_slice(&32_768u16.to_le_bytes());
         game.terrain_io.write_trees(0, 0, &trees).await.unwrap();
         game.tree_sampler.invalidate_tile(0, 0).await;
-        assert!(game.wildlife_at(&site).await.is_none());
+        assert!(game.wildlife_at(&site, Probe::Habitat).await.is_none());
         let open = Site {
             point: Position {
                 x: 15.0,
@@ -742,7 +860,10 @@ mod tests {
         game.splat_sampler
             .update_tile(0, 0, &[0, 0, 0, 245].repeat(64 * 64))
             .await;
-        assert_eq!(game.wildlife_at(&open).await.unwrap().0, "fox");
+        assert_eq!(
+            game.wildlife_at(&open, Probe::Habitat).await.unwrap().0,
+            "fox"
+        );
     }
 
     #[tokio::test]
