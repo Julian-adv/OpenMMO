@@ -1,5 +1,5 @@
 import { MathUtils, type Bone } from 'three'
-import { foldLeg, footSwing, leg, placeFoot } from './leg'
+import { bentLowerLeg, foldLeg, footSwing, leg, placeFoot } from './leg'
 
 const { clamp, inverseLerp, smoothstep } = MathUtils
 
@@ -92,12 +92,10 @@ function stepWolf(
       recovery * (running ? 0.67 : 0.38)
     if (running) offset = -6 - 11 * lift
   }
-  // Solve to the paw, then split the lower segment at the wrist or hock.
-  const along = limb.shinLength + limb.pasternLength * Math.cos(flex)
-  const across = limb.pasternLength * Math.sin(flex)
+  const lower = bentLowerLeg(limb.shinLength, limb.pasternLength, flex)
   placeFoot(
     bones,
-    { ...limb, lower: Math.hypot(along, across) },
+    { ...limb, lower: lower.length },
     limb.footY + height,
     limb.footZ - limb.stagger + reach + offset,
     pitch,
@@ -106,7 +104,7 @@ function stepWolf(
     { cushion: 7, support: front ? 0.65 * (1 - smoothstep(lift, 0, 0.45)) : 0 }
   )
   const shin = bones[limb.index + 1]
-  shin.rotation.x += limb.shinAngle - Math.atan2(across, along) - limb.shin
+  shin.rotation.x += limb.shinAngle - lower.angle - limb.shin
   shin.children[0].rotation.x = flex - limb.flex
   if (front) {
     const paw = bones[limb.index + 2]

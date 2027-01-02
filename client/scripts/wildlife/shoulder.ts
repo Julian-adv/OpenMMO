@@ -47,9 +47,9 @@ export function joinShoulder(
   const steps = 5
   m.stitch(patch, rim, steps, fox ? 2 : 1)
   for (let i = 0; i < legSides; i++) {
-    const a = (i * 2 * Math.PI) / legSides
-    const outer = smoothstep(side * Math.cos(a), -0.36, 1)
-    const inner = fox ? smoothstep(-side * Math.cos(a), 0, 1) : 0
+    const lateral = side * Math.cos((i * 2 * Math.PI) / legSides)
+    const outer = smoothstep(lateral, -0.36, 1)
+    const inner = fox ? smoothstep(-lateral, 0, 1) : 0
     const bulge = 0.041 * outer - 0.018 * inner ** 3
     const lower = 3 * (base + i)
     const upper = 3 * rim[i]

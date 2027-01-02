@@ -34,6 +34,13 @@ export function footSwing(step: number, stance: number, stride: number) {
   return { swing, reach, lift: Math.sin(Math.PI * swing) ** 2 }
 }
 
+export function bentLowerLeg(shin: number, pastern: number, flex: number) {
+  if (flex === 0) return { length: shin + pastern, angle: 0 }
+  const along = shin + pastern * Math.cos(flex)
+  const across = pastern * Math.sin(flex)
+  return { length: Math.hypot(along, across), angle: Math.atan2(across, along) }
+}
+
 export function placeFoot(
   bones: Bone[],
   rest: ReturnType<typeof leg>,
