@@ -712,7 +712,7 @@ impl GameState {
             monster_pos = live_pos;
             monster_rot = live_rot;
             let closing = closing_speed_xz(&monster_pos, vx, vz, &player.position);
-            closing_lead = (closing * 0.12).min(0.35);
+            closing_lead = (closing * 0.10).min(0.20);
         }
         let target = onlinerpg_shared::monster_body::reach_point(
             body,

@@ -845,4 +845,47 @@ describe('chase arrival visuals', () => {
     expect(updated.standingStill).toBe(true)
     expect(updated.rotation).toBeCloseTo(Math.PI / 2, 3)
   })
+
+  it('keeps a stopped combat monster planted on sub-step chase or idle offsets instead of sliding', async () => {
+    await withCurrentPlayer(1.5, 0, (player) => {
+      const m = spawn('no_substep_slide', 'orc')
+      try {
+        m.state = 'run'
+        monsterManager.updateMonsterFromNetwork(
+          m.id,
+          { x: 0.15, y: 0, z: 0 },
+          Math.PI / 2,
+          'idle',
+          { x: 0.15, y: 0, z: 0 }
+        )
+        monsterManager.update(200)
+        expect(monsterManager.monsters.get(m.id)!.position.x).toBe(0)
+        expect(
+          monsterManager.monsters.get(m.id)!.syncCorrection
+        ).toBeUndefined()
+
+        monsterManager.updateMonsterFromNetwork(
+          m.id,
+          { x: 0.15, y: 0, z: 0 },
+          Math.PI / 2,
+          'run',
+          { x: 0.35, y: 0, z: 0 },
+          { player_id: 42, stop_range: 1.15 }
+        )
+        monsterManager.update(200)
+        const held = monsterManager.monsters.get(m.id)!
+        expect(held.standingStill).toBe(true)
+        expect(held.position.x).toBe(0)
+        expect(
+          monsterManager.engagePosition(held, { x: 1.5, y: 0, z: 0 }).x
+        ).toBeCloseTo(0.15)
+
+        player.x = 2.5
+        monsterManager.update(100)
+        expect(monsterManager.monsters.get(m.id)!.position.x).toBeGreaterThan(0)
+      } finally {
+        monsterManager.remove(m.id)
+      }
+    })
+  })
 })

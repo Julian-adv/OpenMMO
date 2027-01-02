@@ -43,6 +43,7 @@
   import { useMonsterLoader } from '../utils/monsterLoader'
   import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
   import { get } from 'svelte/store'
+  import { transitionMixerAction } from '../utils/animationFade'
   import { jogClipSpeed, movementRate } from './game-scene/wildlife/motion'
   import { HoofedTurn } from './game-scene/wildlife/hoofedTurn'
   import { WolfHowl } from './game-scene/wildlife/wolfHowl'
@@ -200,6 +201,8 @@
 
   let mixer = $state<THREE.AnimationMixer | undefined>(undefined)
   let currentAction = $state<THREE.AnimationAction | undefined>(undefined)
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const activeActions = new Set<THREE.AnimationAction>()
   let bodyTrail: BodyTrail | undefined
   let hoofedTurn: HoofedTurn | undefined
   let wolfHowl: WolfHowl | undefined
@@ -483,50 +486,39 @@
                 ? 0.06
                 : 0.2
 
-        if (currentAction && newAction !== currentAction) {
-          if (leavingGait) currentAction.timeScale = 0
-          currentAction.fadeOut(fadeDuration)
-        }
-
-        if (monsterState === 'dead') {
-          if (clipName === (def?.animDie ?? 'Die')) {
-            newAction.setLoop(THREE.LoopOnce, 1)
-            newAction.clampWhenFinished = true
-          } else {
-            // Post-death pose clip should loop / stay idle
-            newAction.setLoop(THREE.LoopRepeat, Infinity)
-            newAction.clampWhenFinished = false
-          }
-        } else if (monsterState === 'hit') {
-          newAction.setLoop(THREE.LoopOnce, 1)
-          newAction.clampWhenFinished = true
-        } else if (
+        const isDieClip =
+          monsterState === 'dead' && clipName === (def?.animDie ?? 'Die')
+        const playOnce =
+          isDieClip ||
+          monsterState === 'hit' ||
           (monsterState === 'attack' && clipName === attackClip) ||
           holdingFirstFrame
-        ) {
-          newAction.setLoop(THREE.LoopOnce, 1)
-          newAction.clampWhenFinished = true
-        } else {
-          newAction.setLoop(THREE.LoopRepeat, Infinity)
-          newAction.clampWhenFinished = false
+        newAction.setLoop(
+          playOnce ? THREE.LoopOnce : THREE.LoopRepeat,
+          playOnce ? 1 : Infinity
+        )
+        newAction.clampWhenFinished = playOnce
+        if (!playOnce && monsterState !== 'dead') {
           isDeadAnimationFinished = false
         }
 
-        if (monsterState === 'dead' && clipName === (def?.animDie ?? 'Die')) {
-          planCorpseShift(newAction, clip)
-        }
-        newAction.reset()
+        if (isDieClip) planCorpseShift(newAction, clip)
         posedAction = undefined
         if (monsterState === 'dead' && !currentAction) {
-          // Already dead on our very first play (AOI re-entry corpse): every
-          // def reuses the die clip as the dead pose, so jump to its final
-          // frame instead of replaying the fall, then evaluate so the ground
-          // offset measures the lying body.
+          newAction.reset()
           poseLastFrame(newAction, clip)
+          activeActions.add(newAction)
           settleCorpse()
           advanceCorpseShift(CORPSE_SHIFT_SECONDS)
         } else {
-          newAction.fadeIn(fadeDuration).play()
+          transitionMixerAction(activeActions, newAction, fadeDuration, {
+            preserveLoopTime: !forceRestart && !playOnce,
+            beforeFadeOut: leavingGait
+              ? (action) => {
+                  if (action === currentAction) action.timeScale = 0
+                }
+              : undefined,
+          })
         }
         currentAction = newAction
       }
@@ -541,6 +533,7 @@
       if (!currentAction && firstClip) {
         const newAction = mixer.clipAction(firstClip)
         newAction.play()
+        activeActions.add(newAction)
         currentAction = newAction
       }
     }
@@ -772,8 +765,10 @@
                 modelSpeed * deltaTime
               )
           currentAction.timeScale = modelSpeed / nativeSpeed
+          lastMovePosition = position
+        } else {
+          lastMovePosition = undefined
         }
-        lastMovePosition = position
       } else if (initialDef?.id === 'boar') {
         if (monsterState === 'run' && currentAction) {
           currentAction.timeScale = movementRate(

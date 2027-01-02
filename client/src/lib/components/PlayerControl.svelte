@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { PlayerCharge, PlayerInteraction } from '../network/networkTypes'
-  import { ServerMovement } from './player-control/server-movement'
+  import {
+    holdBackwardStopPosition,
+    ServerMovement,
+  } from './player-control/server-movement'
   import { MonsterChase } from './player-control/monster-chase'
   import {
     registerWatchClickHandler,
@@ -807,7 +810,7 @@
     return blind ? Math.min(range, weaponRangeMeters(null)) : range
   }
 
-  const HEAD_ON_STOP_LEAD_M = 0.4
+  const HEAD_ON_STOP_LEAD_M = 0.15
   const CHASE_STOP_INSET_M = 0.25
 
   function chaseStopRangeMeters(): number {
@@ -1112,7 +1115,7 @@
     const targetId = combatController.targetMonsterId
     if (!targetId || !officialPosition) return
     const playerPos =
-      serverMovement.active && pose
+      (serverMovement.active || serverMovement.stopping) && pose
         ? pose.position
         : serverMovement.awaitingStop
           ? currentPlayer.position
@@ -3091,7 +3094,7 @@
         serverMovement.clear(false)
         return
       }
-      if (!serverMovement.acceptPath(path)) return
+      if (!serverMovement.acceptPath(path, currentPlayer.position)) return
       officialPosition = { ...path.position }
       syncOwnFloor(path.floor_level, path.position.x, path.position.z)
     })
@@ -3105,31 +3108,43 @@
           serverMovement.clear(false)
           return
         }
-        if (
-          serverMovement.acceptStopped(
-            progress,
-            {
-              position: currentPlayer.position,
-              rotation: playerRotation,
-              speed: currentSpeed,
-            },
-            playerControlMachine.stateName === 'attacking'
-          )
-        ) {
-          officialPosition = { ...progress.position }
+        if (progress.status === 'stopped' && serverMovement.awaitingStop) {
+          const attacking = playerControlMachine.stateName === 'attacking'
+          const stoppedPosition = attacking
+            ? holdBackwardStopPosition(
+                currentPlayer.position,
+                progress.position,
+                playerRotation
+              )
+            : progress.position
           if (
-            !serverMovement.active &&
-            playerControlMachine.stateName !== 'object_interacting'
-          ) {
-            syncOwnFloor(
-              progress.floor_level,
-              progress.position.x,
-              progress.position.z
+            serverMovement.acceptStopped(
+              stoppedPosition === progress.position
+                ? progress
+                : { ...progress, position: stoppedPosition },
+              {
+                position: currentPlayer.position,
+                rotation: playerRotation,
+                speed: currentSpeed,
+              },
+              attacking
             )
-            if (serverMovement.stopping) return
-            applyStoppedPlayerPosition(progress.position, progress.rotation)
+          ) {
+            officialPosition = { ...progress.position }
+            if (
+              !serverMovement.active &&
+              playerControlMachine.stateName !== 'object_interacting'
+            ) {
+              syncOwnFloor(
+                progress.floor_level,
+                progress.position.x,
+                progress.position.z
+              )
+              if (serverMovement.stopping) return
+              applyStoppedPlayerPosition(stoppedPosition, progress.rotation)
+            }
+            return
           }
-          return
         }
         if (!serverMovement.acceptProgress(progress)) return
         officialPosition = { ...progress.position }
@@ -3143,6 +3158,24 @@
           progress.status !== 'moving' &&
           progress.status !== 'searching'
         ) {
+          const chaseTargetId = combatController.targetMonsterId
+          if (
+            progress.status === 'arrived' &&
+            chaseTargetId &&
+            !movingState()?.approach
+          ) {
+            const arrivedPos = holdBackwardStopPosition(
+              currentPlayer.position,
+              progress.position,
+              playerRotation
+            )
+            writePlayerPosition(arrivedPos, progress.rotation)
+            playerRotation = progress.rotation
+            serverMovement.finish()
+            combatController.holdInitialStopLead()
+            initiateAttack(chaseTargetId)
+            return
+          }
           if (!['arrived', 'partial', 'blocked'].includes(progress.status)) {
             const movement = movingState()
             if (movement) movement.approach = null

@@ -624,6 +624,23 @@ impl MonsterBrain {
                 || target_moved
                 || slot_behind_target);
 
+        if !self.cell_yield && closing_speed > HEAD_ON_CLOSING_MIN_MPS {
+            if needs_repath && target_moved {
+                self.detour_goal = None;
+            }
+            if self
+                .chase_stop_range_with_closing(closing_speed)
+                .is_some_and(|r| self.position.dist_xz_sq(&target_pos) <= r * r)
+                && !self.attack_line_blocked_to(&target_pos, path_provider)
+            {
+                self.set_facing(self.position.bearing_xz_to(&target_pos));
+                self.clear_chase_backoff();
+                self.clear_chase_path();
+                self.enter_hold(commands);
+                return BehaviorStatus::Running;
+            }
+        }
+
         if needs_repath {
             if target_moved {
                 self.detour_goal = None;
@@ -675,6 +692,7 @@ impl MonsterBrain {
         if wait_for_head_on {
             self.set_facing(self.position.bearing_xz_to(&target_pos));
             self.clear_chase_backoff();
+            self.clear_chase_path();
             self.enter_hold(commands);
             return BehaviorStatus::Running;
         }
@@ -759,11 +777,8 @@ impl MonsterBrain {
         self.min_engage_range(self.attack_range) - ENGAGE_INSET_METERS
     }
 
-    /// No closer approach is coming — standing at the cell the separation grid
-    /// handed us with the path spent, or held with nowhere to step (queued
-    /// behind a stander, or the target walled off) — so the full reach counts.
     fn as_close_as_we_get(&self) -> bool {
-        self.state == AiState::Hold
+        matches!(self.state, AiState::Hold | AiState::Walk | AiState::Run)
             || (self.current_waypoint_idx >= self.waypoints.len()
                 && (self.chase_goal_cell.is_none()
                     || self.chase_goal_cell == Some(cell_of(self.position.x, self.position.z))))

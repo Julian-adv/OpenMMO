@@ -3451,3 +3451,37 @@ fn a_stag_does_not_combine_separate_pursuits() {
         }
     }
 }
+
+#[test]
+fn staggered_chaser_already_in_attack_range_swings_in_place_instead_of_micro_chasing() {
+    let mut brain = brain_at("orc_stagger", 6.8, 10.0);
+    brain.state = AiState::Chase;
+    brain.run_speed = 5.0;
+    brain.move_speed = 5.0;
+    brain.attack_range = 2.0;
+    brain.target_player_id = Some(1.into());
+    brain.install_path(vec![PathWaypoint {
+        x: 5.0,
+        z: 10.0,
+        floor: 0,
+    }]);
+
+    let players = attacker_at(5.0, 10.0);
+    let tree = chase_attack_tree();
+    let mut rng = SmallRng::seed_from_u64(42);
+
+    brain.handle_hit_with_behavior_tree(&1.into(), true, 1);
+    assert_eq!(brain.state(), AiState::Hit);
+
+    let cmds = brain.tick_with_behavior_tree(
+        DEFAULT_HIT_STAGGER_MS + 10.0,
+        &players,
+        &[],
+        &tree,
+        &DirectPath,
+        &mut rng,
+    );
+    assert_eq!(brain.state(), AiState::Attack);
+    assert!((brain.position.x - 6.8).abs() < 1e-4);
+    assert!(cmds.iter().any(|c| matches!(c, AiCommand::Attack { .. })));
+}

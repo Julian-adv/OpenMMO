@@ -208,6 +208,7 @@
     snowDigs,
   } from '../stores/roadSnowStore'
   import { currentDungeonId, sceneFloorLevel } from '../stores/dungeonStore'
+  import { transitionMixerAction } from '../utils/animationFade'
   import { pickRandom } from '../utils/randomUtils'
   import {
     equippedArmor,
@@ -481,9 +482,9 @@
     combatMeleePromise,
   ])
 
-  // Animation system - following gpt-all-in-one.html approach
   let mixer = $state<THREE.AnimationMixer | null>(null)
   let currentAction = $state<THREE.AnimationAction | null>(null)
+  const activeActions = new Set<THREE.AnimationAction>()
   let modelRoot = $state<THREE.Group | null>(null)
   let horseMount = $state<HorseMount | null>(null)
   let boatMount = $state<BoatMount | null>(null)
@@ -1663,7 +1664,9 @@
     const castClip = activeCastClip()
     if (attackCounter !== heldSwingCounter) heldSwingCounter = undefined
     const stanceClip =
-      playerState === 'attack' && heldSwingCounter !== undefined
+      playerState === 'attack' &&
+      (heldSwingCounter !== undefined ||
+        (isCurrentPlayer && attackCounter === 0))
         ? swingIdleClip()
         : undefined
     const stabLandsAt = chargeStabLandsAt()
@@ -1710,9 +1713,6 @@
     } else if (playerState === 'attack') {
       clip =
         stanceClip ??
-        (isCurrentPlayer && attackCounter === 0
-          ? validAnimations[AnimationIndex.COMBAT_IDLE]
-          : undefined) ??
         (daggerCastAt() !== undefined &&
         getItemDef(equippedMainHandItemId ?? '')?.weaponType ===
           DAGGER_SKILL.weaponType
@@ -1826,6 +1826,17 @@
       currentAction.time = danceBeatTime(anchor, clip.duration)
   }
 
+  function defaultFadeSeconds(clip: THREE.AnimationClip) {
+    if (clip === daggerClip) return 0.065
+    if (playerState === 'attack' && clip !== swingIdleClip()) return 0.1
+    if (
+      clip.name === EXCAVATE_EMOTE_ANIM ||
+      currentAction?.getClip().name === EXCAVATE_EMOTE_ANIM
+    )
+      return 0.85
+    return 0.3
+  }
+
   function startAction(
     clip: THREE.AnimationClip,
     playOnce: boolean,
@@ -1833,27 +1844,14 @@
   ) {
     if (!mixer) return
     const newAction = mixer.clipAction(clip)
-    newAction.reset()
     newAction.loop = playOnce ? THREE.LoopOnce : THREE.LoopRepeat
     newAction.clampWhenFinished = playOnce
-    newAction.paused = false
-
-    if (currentAction && newAction !== currentAction) {
-      newAction.crossFadeFrom(
-        currentAction,
-        fadeSeconds !== undefined
-          ? fadeSeconds
-          : clip === daggerClip
-            ? 0.065
-            : clip.name === EXCAVATE_EMOTE_ANIM ||
-                currentAction.getClip().name === EXCAVATE_EMOTE_ANIM
-              ? 0.85
-              : 0.3,
-        false
-      )
-    }
-
-    newAction.play()
+    transitionMixerAction(
+      activeActions,
+      newAction,
+      fadeSeconds ?? defaultFadeSeconds(clip),
+      { preserveLoopTime: !playOnce }
+    )
     currentAction = newAction
   }
 

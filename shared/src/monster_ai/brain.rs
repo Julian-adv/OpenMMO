@@ -362,11 +362,15 @@ impl MonsterBrain {
         self.chase_retry_left_ms = 0.0;
     }
 
-    pub fn pause_chase(&mut self) -> Vec<AiCommand> {
-        self.target_player_id = None;
+    pub(super) fn clear_chase_path(&mut self) {
         self.waypoints.clear();
         self.current_waypoint_idx = 0;
         self.chase_goal_cell = None;
+    }
+
+    pub fn pause_chase(&mut self) -> Vec<AiCommand> {
+        self.target_player_id = None;
+        self.clear_chase_path();
         self.detour_goal = None;
         self.target_position = None;
         let mut commands = Vec::new();
@@ -1041,6 +1045,8 @@ impl MonsterBrain {
             self.stagger_left_ms = self.stagger_left_ms_now().max(ms);
             self.state = AiState::Hit;
             self.state_timer_ms = 0.0;
+            self.target_position = None;
+            self.clear_chase_path();
             vec![self.make_move_cmd()]
         } else if self.state.is_engaged() || self.state == AiState::Hit {
             // Already engaged: idling here stopped a charging monster and

@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ServerMovement } from './server-movement'
+import {
+  holdBackwardStopPosition,
+  isBackwardStopCorrection,
+  ServerMovement,
+} from './server-movement'
 import type { MovePath, MoveProgress } from '../../network/networkTypes'
 import { WORLD_MAX_X, WORLD_MIN_X } from '../../terrain/world-wrap'
 import { projectPlayerState, projectStoppedPlayerState } from './fsm/projection'
@@ -1011,4 +1015,30 @@ it('displays approved turn timing even when position does not change', () => {
   const pose = movement.sample(() => false)
   expect(pose?.position).toEqual(approved.position)
   expect(pose?.rotation).toBeCloseTo(Math.PI / 4)
+})
+
+it('detects small backward stop corrections and blends held origins into the next path', () => {
+  const from = { x: 2.2, y: 0, z: 0 }
+  expect(
+    isBackwardStopCorrection(from, { x: 2.0, y: 0, z: 0 }, Math.PI / 2)
+  ).toBe(true)
+  expect(
+    isBackwardStopCorrection(from, { x: 2.4, y: 0, z: 0 }, Math.PI / 2)
+  ).toBe(false)
+  expect(
+    isBackwardStopCorrection(from, { x: 1.5, y: 0, z: 0 }, Math.PI / 2)
+  ).toBe(false)
+  expect(
+    holdBackwardStopPosition(from, { x: 2.0, y: 1, z: 0 }, Math.PI / 2)
+  ).toEqual({ x: 2.2, y: 1, z: 0 })
+  expect(
+    holdBackwardStopPosition(from, { x: 2.4, y: 1, z: 0 }, Math.PI / 2)
+  ).toEqual({ x: 2.4, y: 1, z: 0 })
+
+  const { movement } = setup()
+  movement.request(3, 3, false)
+  movement.acceptPath(path(), { x: 0.2, y: 0, z: 0 })
+  expect(movement.sample(() => false)?.position.x).toBeCloseTo(0.2, 5)
+  vi.advanceTimersByTime(120)
+  expect(movement.sample(() => false)?.position.x).toBeCloseTo(0.36, 5)
 })

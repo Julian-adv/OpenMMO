@@ -23,6 +23,7 @@ import { dungeonManager } from './dungeonManager'
 import { SLEEP_SINK_MS } from '../effects/dormant-sleep'
 import { housingManager } from './housingManager'
 import { chaseDistanceCorrection, computeChaseAim } from './chase-aim'
+import { travelDistance } from '../utils/autoTravel'
 import type { Position } from '../utils/movementUtils'
 import type { TerrainHeightManager } from './terrainHeightManager'
 import {
@@ -801,7 +802,18 @@ class MonsterManager {
         const liveTarget = this.liveChaseTarget(monster, gameState)
         const aim =
           this.liveChaseAim(monster, liveTarget) ?? monster.targetPosition
-        const reached = this.moveTowards(monster, aim, deltaTime)
+        let holdShortStep = false
+        if (wasStanding && monster.chaseAim) {
+          const def = getMonsterDef(monster.type)
+          const minStep = monsterWalkStepMeters(
+            def,
+            def ? monsterGait(def) : undefined,
+            monster.scale
+          )
+          holdShortStep = travelDistance(monster.position, aim) < minStep
+        }
+        const reached =
+          holdShortStep || this.moveTowards(monster, aim, deltaTime)
         monster.standingStill = reached
         if (reached && !pinnedToSelf && aim === monster.targetPosition)
           monster.syncCorrection = undefined
@@ -917,6 +929,7 @@ class MonsterManager {
       const shouldDelayNetworkHit = hasPendingImpact && state === 'hit'
 
       const wasChasing = Boolean(monster.chaseAim)
+      const wasStandingStill = Boolean(monster.standingStill)
       const prevState = monster.state
       monster.chaseAim = chasing
         ? { playerId: chasing.player_id, stopRange: chasing.stop_range }
@@ -941,6 +954,7 @@ class MonsterManager {
         (state === 'idle' &&
           (targetedByPlayer ||
             hasPendingImpact ||
+            prevState === 'run' ||
             monster.combatIdleUntil !== undefined))
       const def = getMonsterDef(monster.type)
       const gait = inCombat && def ? monsterGait(def) : undefined
@@ -1004,8 +1018,10 @@ class MonsterManager {
         state: shouldDelayNetworkHit ? undefined : state,
         targetPosition: snappedTargetPosition,
       })
+      const wasStationary = !this.isMovementState(prevState) || wasStandingStill
       monster.standingStill = false
       let stoppedTarget: Position | undefined
+      let heldShortChase = false
       if (this.isMovementState(state)) {
         const liveTarget = monster.chaseAim
           ? this.liveChaseTarget(monster, get(gameStore))
@@ -1014,31 +1030,46 @@ class MonsterManager {
         if (liveAim && state === 'run') this.syncChase(monster, liveAim)
         const aim = liveAim ?? snappedTargetPosition
         const aimFacing = bearingTo(snappedPosition, aim)
-        if (aimFacing === undefined) {
+        heldShortChase =
+          aimFacing !== undefined &&
+          wasStationary &&
+          Boolean(monster.chaseAim) &&
+          jump < strideMeters &&
+          travelDistance(snappedPosition, aim) < strideMeters
+        if (aimFacing === undefined || heldShortChase) {
           monster.standingStill = true
           stoppedTarget = liveTarget
+          if (heldShortChase) {
+            monster.chaseAim!.pace = undefined
+            monster.syncCorrection = undefined
+          }
         } else if (liveTarget && !this.bodies.has(id)) {
           monster.rotation = aimFacing
         }
       }
       const stopped = !this.isMovementState(state) || monster.standingStill
       let travel = jump
-      monster.serverCombatPosition = undefined
-      if (monster.syncCorrection && stopped && inCombat && strideMeters > 0) {
-        monster.serverCombatPosition = position
-        monster.targetPosition = monster.position
-        // A repeated sync must not round down a step already in progress.
-        if (sameSlot && previous) {
-          monster.syncCorrection = previous
-        } else {
-          travel = Math.floor(jump / strideMeters) * strideMeters
-          if (travel > 0) {
-            const fraction = travel / jump
-            monster.syncCorrection.x *= fraction
-            monster.syncCorrection.z *= fraction
+      monster.serverCombatPosition = heldShortChase ? position : undefined
+      if (monster.syncCorrection && stopped && strideMeters > 0) {
+        if (inCombat) {
+          monster.serverCombatPosition = position
+          monster.targetPosition = monster.position
+          if (sameSlot && previous) {
+            monster.syncCorrection = previous
           } else {
-            monster.syncCorrection = undefined
+            travel = Math.floor(jump / strideMeters) * strideMeters
+            if (travel > 0) {
+              const fraction = travel / jump
+              monster.syncCorrection.x *= fraction
+              monster.syncCorrection.z *= fraction
+            } else {
+              monster.syncCorrection = undefined
+            }
           }
+        } else if (jump < strideMeters && !previous?.stride) {
+          monster.serverCombatPosition = position
+          monster.targetPosition = monster.position
+          monster.syncCorrection = undefined
         }
       }
       if (
@@ -1141,6 +1172,13 @@ class MonsterManager {
   private absorbSyncCorrection(monster: MonsterData, deltaTime: number) {
     const c = monster.syncCorrection
     if (!c) return false
+    if (
+      !c.stride &&
+      (!this.isMovementState(monster.state) || monster.standingStill)
+    ) {
+      monster.syncCorrection = undefined
+      return false
+    }
     const rate =
       c.stride?.speed ??
       (this.isMovementState(monster.state)
