@@ -5,9 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use tracing::info;
 
-/// One entry in the global world-drop table: a rare bonus item that any loot
-/// source (monster kill, chest, broken prop) can spill in addition to its
-/// normal loot. The CSV row key doubles as the item definition id to spawn.
+/// A bonus drop from an eligible kill, chest or broken prop.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WorldDropEntry {
     /// Item definition id to spawn (also the CSV row key).
@@ -116,10 +114,21 @@ impl WorldDropDefs {
         self.entries.iter().find(|e| e.id == item_def_id)
     }
 
-    /// Roll every entry independently and return the item ids that dropped.
-    /// `source_level` is the effective level of what yielded the loot — a
-    /// killed monster's depth-scaled level — and lets an entry pay out less
-    /// on weak prey. `None` (chest, prop) rolls every entry at full chance.
+    #[cfg(test)]
+    pub fn guaranteed(item_def_id: &str) -> Self {
+        Self {
+            entries: Arc::new(vec![WorldDropEntry {
+                id: item_def_id.into(),
+                chance: 1.0,
+                low_level_chance: None,
+                low_level_max_level: None,
+                min_level: None,
+                max_level: None,
+            }]),
+        }
+    }
+
+    /// Use the monster's effective level, or `None` for chests and props.
     pub fn roll<R: Rng>(&self, rng: &mut R, source_level: Option<u8>) -> Vec<String> {
         roll_independent(
             self.entries

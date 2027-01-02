@@ -348,11 +348,7 @@ struct PlayerAttackTarget {
 }
 
 impl super::GameState {
-    /// Put a kill's loot — the weapon drop and any rare world drops — on the
-    /// ground once the killing blow lands, claimed by `owner`, and hand over
-    /// a rolled dungeon key. The wait
-    /// lives server-side: a ground item is pickable the moment it exists, so
-    /// a client that skips the animation must not reach it early.
+    /// Delay loot and key grants until impact so clients cannot pick up items early.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_kill_loot_after_impact(
         &self,
@@ -1514,10 +1510,7 @@ impl super::GameState {
             self.alert_wildlife(monster_id, *player_id).await;
         }
         if is_dead {
-            // Loot lands where the monster fell, which is not where the
-            // registry has it: that only advances on the brain's tick, and
-            // a bow kills a monster mid-charge, metres along from its last
-            // sync. Read the brain before `brain_death` drops it.
+            // A moving target can be ahead of its last registry position.
             let corpse_position = self
                 .brain_position_now(monster_id)
                 .await
@@ -1527,7 +1520,9 @@ impl super::GameState {
             let def = self.monster_defs.get(monster_type);
             // Depth-scaled dungeon monsters count as their effective level.
             let effective_level = monster_level_override.or(def.map(|d| d.level));
+            let drops_loot = !matches!(lifecycle, MonsterLifecycle::Wildlife { .. });
             let dropped_weapon_item_def_id = def
+                .filter(|_| drops_loot)
                 .filter(|def| {
                     def.weapon_drop_chance >= 1.0
                         || rand::thread_rng().gen::<f32>() < def.weapon_drop_chance
@@ -1564,54 +1559,53 @@ impl super::GameState {
             )
             .await;
 
-            let weapon_drop = if let Some(item_def_id) = dropped_weapon_item_def_id {
-                let instance_id = self.next_instance_id().await;
-                // Scatter off the corpse, then clamp onto walkable dungeon
-                // floor: pickup is a pure proximity check, so an item
-                // behind a wall would be lost.
-                let drop_position = self
-                    .loot_drop_position(
-                        corpse_position,
-                        monster_floor_level,
-                        dropped_weapon_position(corpse_position),
+            if drops_loot {
+                let weapon_drop = if let Some(item_def_id) = dropped_weapon_item_def_id {
+                    let instance_id = self.next_instance_id().await;
+                    // Keep scattered weapons on walkable floor.
+                    let drop_position = self
+                        .loot_drop_position(
+                            corpse_position,
+                            monster_floor_level,
+                            dropped_weapon_position(corpse_position),
+                        )
+                        .await;
+                    Some(GroundItem {
+                        instance_id,
+                        item_def_id,
+                        position: drop_position,
+                        floor_level: monster_floor_level,
+                        quantity: 1,
+                        enchant: 0,
+                        dropped_by: None,
+                        claimed_by: Some(loot_owner),
+                        cape_color: None,
+                        cape_texture: None,
+                    })
+                } else {
+                    None
+                };
+                let monster_drops = def.map_or_else(Vec::new, |def| {
+                    crate::world_drop_defs::roll_independent(
+                        def.drop_entries().iter().map(|(id, c)| (id.as_str(), *c)),
+                        &mut rand::thread_rng(),
                     )
+                });
+                let key_grant = self
+                    .on_dungeon_monster_dead(monster_id, &loot_owner, monster_position, auth)
                     .await;
-                Some(GroundItem {
-                    instance_id,
-                    item_def_id,
-                    position: drop_position,
-                    floor_level: monster_floor_level,
-                    quantity: 1,
-                    enchant: 0,
-                    dropped_by: None,
-                    claimed_by: Some(loot_owner),
-                    cape_color: None,
-                    cape_texture: None,
-                })
-            } else {
-                None
-            };
-            let monster_drops = def.map_or_else(Vec::new, |def| {
-                crate::world_drop_defs::roll_independent(
-                    def.drop_entries().iter().map(|(id, c)| (id.as_str(), *c)),
-                    &mut rand::thread_rng(),
-                )
-            });
-            let key_grant = self
-                .on_dungeon_monster_dead(monster_id, &loot_owner, monster_position, auth)
-                .await;
-            // All kill loot waits for the blow to land.
-            self.spawn_kill_loot_after_impact(
-                weapon_drop,
-                monster_drops,
-                corpse_position,
-                monster_floor_level,
-                effective_level,
-                loot_owner,
-                key_grant,
-                loot_delay,
-                lifecycle != MonsterLifecycle::EstateDefense,
-            );
+                self.spawn_kill_loot_after_impact(
+                    weapon_drop,
+                    monster_drops,
+                    corpse_position,
+                    monster_floor_level,
+                    effective_level,
+                    loot_owner,
+                    key_grant,
+                    loot_delay,
+                    lifecycle != MonsterLifecycle::EstateDefense,
+                );
+            }
 
             self.drain_hunger_for_kill(player_id).await;
             if let (Some(def), Some(effective_level)) = (def, effective_level) {

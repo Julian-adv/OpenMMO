@@ -2,6 +2,50 @@ use super::*;
 use onlinerpg_shared::ability::{AbilityId, AbilityRejectReason};
 use std::time::Duration;
 
+#[tokio::test(start_paused = true)]
+async fn wildlife_skips_guaranteed_world_drops() {
+    let mut game = make_flat_world_game_state("wildlife_loot");
+    game.world_drop_defs = crate::world_drop_defs::WorldDropDefs::guaranteed("healing_potion");
+    let (hunter, mut rx) = add_hungry_player(&game, "hunter", 1000).await;
+    let position = pos3(101.0, 5.0, 50.0);
+    for (kind, lifecycle) in [
+        ("wolf", MonsterLifecycle::Wildlife { cell: (0, 0) }),
+        ("scp939", MonsterLifecycle::Ambient),
+    ] {
+        let monster = game
+            .spawn_monster(kind.into(), position, 0.0, 0, lifecycle, None, false)
+            .await
+            .unwrap();
+        game.damage_monster(
+            &hunter,
+            "hunter",
+            super::combat::StruckMonster {
+                monster_id: &monster.id,
+                monster_type: kind,
+                position: monster.position,
+                floor_level: 0,
+                level_override: None,
+            },
+            monster.health,
+            Duration::ZERO,
+            None,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(drain(&mut rx).iter().any(|msg| matches!(
+            msg, ServerMessage::XpGained { xp_amount, .. } if *xp_amount > 0
+        )));
+        let ground = game.ground_items.read().await;
+        if lifecycle == MonsterLifecycle::Ambient {
+            assert!(ground
+                .values()
+                .any(|drop| drop.item.item_def_id == "healing_potion"));
+        } else {
+            assert!(ground.is_empty());
+        }
+    }
+}
+
 #[tokio::test]
 async fn monster_events_do_not_cross_floors() {
     let game_state = make_test_game_state("monster_floor_segregation");
