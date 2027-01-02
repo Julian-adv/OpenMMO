@@ -107,6 +107,7 @@
     type HoverTarget,
   } from '../managers/inputHandler'
   import { getNpcCapabilities } from '../data/traderDefs'
+  import { stallManager } from '../managers/stallManager'
   import { tipHatManager } from '../managers/tipHatManager'
   import { mealManager } from '../managers/mealManager'
   import { replacedMealBuff } from '../data/debuffPresentation'
@@ -1975,10 +1976,17 @@
     )
   }
 
-  /** Step up to the table; the server decides shop front or stall panel. */
+  /** Step up to the table. The server picks shop front or stall panel; Edda's opens the pawnshop. */
   function tradeAtStall(intent: Extract<ClickIntent, { type: 'stall' }>) {
-    approachAndAct({ position: intent.position, ...STALL_TRADE_APPROACH }, () =>
-      networkManager.sendOpenStall(intent.stallId)
+    const owner = stallManager.stalls.get(intent.stallId)?.owner
+    const npc =
+      owner === undefined ? undefined : get(gameStore).otherPlayers.get(owner)
+    approachAndAct(
+      { position: intent.position, ...STALL_TRADE_APPROACH },
+      () =>
+        npc?.isOfficialNpc && npc.name === npcNameById('pawnbroker')
+          ? openPawnshop(npc.id)
+          : networkManager.sendOpenStall(intent.stallId)
     )
   }
 

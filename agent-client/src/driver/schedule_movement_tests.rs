@@ -1146,7 +1146,7 @@ fn npc_schedule(json: &str) -> Vec<ScheduleEntry> {
 }
 
 #[test]
-fn edda_sleeps_eats_at_home_and_returns_to_the_counter() {
+fn edda_sleeps_eats_at_home_and_returns_to_the_plaza() {
     let schedule = npc_schedule(include_str!("../../data/npcs/pawnbroker/schedule.json"));
     for minute in 0..1440 {
         let (index, _) =
@@ -1169,7 +1169,7 @@ fn edda_sleeps_eats_at_home_and_returns_to_the_counter() {
                 assert!(crate::item_defs::get(dish).unwrap().is_dish(dish));
             }
             _ => {
-                assert_eq!(entry.pos, [-1486.5, 0.9, 4823.5]);
+                assert_eq!(entry.pos, [-1468.0, 1.2, 4754.6]);
                 assert!(entry.action.is_none());
             }
         }
