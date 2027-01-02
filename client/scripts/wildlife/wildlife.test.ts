@@ -57,14 +57,18 @@ function instance(kind: Species, motion: string) {
   const scene = clone(template.scene)
   const mesh = scene.children[0] as THREE.SkinnedMesh
   const mixer = new THREE.AnimationMixer(scene)
-  const clip = template.animations.find((c) => c.name === motion)!
-  mixer.clipAction(clip).play()
+  const action = (name: string) =>
+    mixer.clipAction(template.animations.find((c) => c.name === name)!)
+  const { duration } = action(motion).play().getClip()
   return {
+    action,
+    mixer,
+    scene,
     mesh,
     bones: mesh.skeleton.bones,
-    duration: clip.duration,
+    duration,
     sample(phase: number) {
-      mixer.setTime(phase * clip.duration)
+      mixer.setTime(phase * duration)
       scene.updateMatrixWorld(true)
     },
   }
@@ -168,6 +172,54 @@ it.each(['Walk', 'Run'])(
         expect(front.y).toBeCloseTo(0.02, 4)
         expect(front.z + phase * 0.6).toBeCloseTo(0.7, 4)
       }
+    }
+  }
+)
+
+it('rabbit rears, buckles and kicks before settling on its side', () => {
+  const { bones, mesh, sample } = instance('rabbit', 'Die')
+  const [body, head] = bones
+  const [eyes, nearEar, farEar] = head.children
+  const joint = (i: number) => bones[i].getWorldPosition(new THREE.Vector3())
+  sample(0)
+  const planted = joint(hindleg.index + 2)
+  sample(0.16)
+  expect(joint(hindleg.index + 2).distanceTo(planted)).toBeLessThan(0.001)
+  expect(joint(foreleg.index + 2).y).toBeGreaterThan(0.19)
+  sample(0.39)
+  expect(joint(foreleg.index).y).toBeLessThan(joint(hindleg.index).y - 0.03)
+  expect(eyes.scale.y).toBeLessThan(0.1)
+  sample(0.68)
+  const ear = farEar.quaternion.clone()
+  const kick = joint(hindleg.index + 2)
+  sample(0.999)
+  expect(kick.z).toBeLessThan(joint(hindleg.index + 2).z - 0.09)
+  expect(body.rotation.z).toBeGreaterThan(1.4)
+  expect(nearEar.rotation.x).toBeLessThan(-0.9)
+  expect(ear.angleTo(farEar.quaternion)).toBeGreaterThan(0.25)
+  const vertex = new THREE.Vector3()
+  const { skinIndex } = mesh.geometry.attributes
+  let cheek = Infinity
+  for (let i = 0; i < skinIndex.count; i++) {
+    if (skinIndex.getX(i) === 1)
+      cheek = Math.min(cheek, mesh.getVertexPosition(i, vertex).y)
+  }
+  expect(Math.abs(cheek)).toBeLessThan(0.005)
+})
+
+it.each([0.25, 0.375, 0.5, 0.625])(
+  'keeps rabbit toes above ground when falling from hop phase %s',
+  (phase) => {
+    const { mesh, scene, mixer, action, sample } = instance('rabbit', 'Run')
+    const fade = getMonsterDef('rabbit')!.deathFadeSeconds!
+    sample(phase)
+    action('Run').fadeOut(fade)
+    action('Die').fadeIn(fade).play()
+    for (let frame = 0; frame < 8; frame++) {
+      mixer.update(fade / 8)
+      scene.updateMatrixWorld(true)
+      mesh.computeBoundingBox()
+      expect(mesh.boundingBox!.min.y).toBeGreaterThan(-0.005)
     }
   }
 )
@@ -900,6 +952,7 @@ it.each(['doe', 'stag'] as const)(
 )
 
 it.each([
+  ['rabbit', [foreleg, hindleg]],
   ['bear', bearLegs],
   ['doe', deerLegs],
   ['stag', deerLegs],

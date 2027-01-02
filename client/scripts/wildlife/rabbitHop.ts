@@ -7,6 +7,16 @@ const strideCm = 100 * rabbitStride
 // Rest positions in cm. Each left/right pair moves together in the YZ plane.
 export const foreleg = leg(3, 16, 9, 10, 3, 2, 10)
 export const hindleg = leg(6, 17, -11, 10, -2.5, 2.4, -12)
+export const toeOffset = 9
+
+// Bake a second pivot so the toes don't swing underground during crossfades.
+export function placeToes(bones: Bone[]) {
+  const paw = bones[hindleg.index + 2]
+  const toes = bones[hindleg.index + 3]
+  toes.quaternion.copy(paw.quaternion)
+  toes.position.copy(paw.position)
+  toes.translateZ(toeOffset / 100)
+}
 
 function ramp(t: number) {
   if (t <= 0) return 0
@@ -67,5 +77,6 @@ export function rabbitHop(bones: Bone[], phase: number) {
       (60 - travel) * settle,
     roll
   )
+  placeToes(bones)
   body.position.z += (travel / strideCm - phase) * rabbitStride
 }

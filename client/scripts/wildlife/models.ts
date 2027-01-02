@@ -12,7 +12,7 @@ import { crocodileSkin } from './crocodileSkin'
 import { boar, deer } from './hoofedModel'
 import { deerCoat } from './hoofedCoat'
 import { boarCoat } from './boarCoat'
-import { foreleg, hindleg } from './rabbitHop'
+import { foreleg, hindleg, toeOffset } from './rabbitHop'
 
 export const species = [
   'rabbit',
@@ -36,6 +36,9 @@ export type Ring = [
   lowerDepth?: number,
 ]
 type Pivot = [x: number, y: number, z: number]
+type JointBinding =
+  | number
+  | ((axis: number) => [primary: number, secondary: number, weight: number])
 const ink = 0x211c1c
 const cream = 0xffedd1
 const tau = Math.PI * 2
@@ -82,7 +85,7 @@ export class Sculpt {
     rings: Ring[],
     coat: number,
     belly: number | ((axis: number, tint: number) => number) = coat,
-    joint: number | ((height: number) => [number, number, number]) = 0,
+    joint: JointBinding = 0,
     x: number | number[] = 0,
     upright = false,
     sides = 16,
@@ -188,7 +191,7 @@ export class Sculpt {
   }
 
   oval(
-    joint: number,
+    joint: JointBinding,
     color: number,
     x: number,
     y: number,
@@ -268,6 +271,8 @@ function rabbit(m: Sculpt) {
     m.joint(0, leg.kneeY, leg.kneeZ)
     m.joint(0, leg.footY, leg.footZ)
   }
+  const toeZ = hindleg.footZ + toeOffset
+  const toes = m.joint(0, hindleg.footY, toeZ)
   m.loft(
     [
       [-22, 16, 0, 0],
@@ -293,7 +298,7 @@ function rabbit(m: Sculpt) {
     [8, 16]
   )
   m.coatEnd = m.vertexCount
-  m.eyes('rabbit', 1)
+  m.eyes('rabbit', m.joint(0, 4.7, 12.5, 1))
   m.oval(2, cream, 0, 17, -23, 4, 4.5, 4)
   for (const s of [-1, 1]) {
     m.loft(
@@ -306,7 +311,7 @@ function rabbit(m: Sculpt) {
       ],
       0x876246,
       0xe89c91,
-      1,
+      m.joint(s * 4, 8, 7, 1),
       s * 4,
       true
     )
@@ -373,7 +378,20 @@ function rabbit(m: Sculpt) {
       s * 7.5,
       true
     )
-    m.oval(hindleg.index + 2, cream, s * 7.5, 2.4, -6, 3.6, 2.4, 9)
+    m.oval(
+      (z) => [
+        toes,
+        hindleg.index + 2,
+        THREE.MathUtils.smoothstep(z, hindleg.footZ, toeZ),
+      ],
+      cream,
+      s * 7.5,
+      2.4,
+      -6,
+      3.6,
+      2.4,
+      9
+    )
   }
   const nose = m.vertexCount
   m.oval(1, 0x643737, 0, 25.4, 29, 1.45, 1, 0.9)

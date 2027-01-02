@@ -20,6 +20,7 @@ import {
   foxStride,
 } from './foxMotion'
 import { deerRun } from './deerRun'
+import { rabbitDeath, rabbitDeathDuration } from './rabbitDeath'
 import { rabbitHop, rabbitStride } from './rabbitHop'
 import {
   boarStrike,
@@ -160,6 +161,8 @@ export function buildModel(kind: Species, def: MonsterDefinition) {
   const height = head.position.y
 
   function deathClip() {
+    if (kind === 'rabbit')
+      return clip('Die', rabbitDeathDuration, (p) => rabbitDeath(mesh, p))
     if (kind === 'boar')
       return clip('Die', boarFallDuration, (p) => boarFall(bones, p))
     if (deer)
@@ -174,7 +177,7 @@ export function buildModel(kind: Species, def: MonsterDefinition) {
     return clip('Die', 0.72, (p) => {
       const fall = THREE.MathUtils.smoothstep(p, 0, 0.9)
       body.rotation.z = (fall * Math.PI) / 2
-      body.position.y = Math.sin(body.rotation.z) * (low ? 0.43 : height * 0.36)
+      body.position.y = Math.sin(body.rotation.z) * 0.43
       body.position.x = fall * height * 0.6
       head.rotation.x = 0.28 * fall
     })
