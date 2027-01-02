@@ -53,6 +53,15 @@ pub struct LiftStop {
     pub lever: Position,
 }
 
+/// The teleport crystal to take from the current floor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrystalStop {
+    /// The upper of its two floors.
+    pub depth: u8,
+    /// Beside the crystal, within reach of it.
+    pub landing: Position,
+}
+
 /// Which chest a sighting is. The two render differently, so the agent is
 /// told which it is looking at, the same as a player can see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +112,21 @@ impl Dungeon {
 
     pub fn redrawn(&self, variant: u32) -> Self {
         Self::with_variant(&self.def, variant)
+    }
+
+    /// What kills pay here where it differs from other dungeons.
+    pub fn reward_note(&self) -> String {
+        let mut note = String::new();
+        if self.def.xp_percent != 100 {
+            note.push_str(&format!(
+                ", {}x kill XP",
+                f64::from(self.def.xp_percent) / 100.0
+            ));
+        }
+        if self.def.no_loot {
+            note.push_str(", no loot");
+        }
+        note
     }
 
     pub fn key_item_id(&self, depth: u8) -> String {
@@ -203,6 +227,20 @@ impl Dungeon {
             boarding: at(shaft.lift_boarding_cell()),
             landing: at(shaft.lift_landing_cell()),
             lever: at(lever),
+        })
+    }
+
+    /// The crystal that leads from `current_depth` toward `target_depth`.
+    pub fn crystal_towards(&self, current_depth: u8, target_depth: u8) -> Option<CrystalStop> {
+        let layout = self.layout_at(current_depth)?;
+        let (depth, shaft) = match target_depth.cmp(&current_depth) {
+            std::cmp::Ordering::Greater => (current_depth, layout.down_shaft?),
+            std::cmp::Ordering::Less => (current_depth - 1, layout.up_shaft),
+            std::cmp::Ordering::Equal => return None,
+        };
+        shaft.crystal.then(|| CrystalStop {
+            depth,
+            landing: cell_center(&self.entrance, current_depth, shaft.crystal_landing_cell()),
         })
     }
 
@@ -443,7 +481,9 @@ pub(crate) mod tests {
             .into_iter()
             .find(|d| {
                 let last = d.layouts().last().unwrap();
-                let cell = last.chest.unwrap();
+                let Some(cell) = last.chest else {
+                    return false;
+                };
                 let room = last.room_at(cell.0, cell.1).unwrap();
                 let kinds: Vec<PropKind> = last
                     .props

@@ -15,11 +15,7 @@ import {
 } from './dungeon-geo-masonry'
 import { dungeonFloorClearance } from './dungeon-floor-clearance'
 import { buildDungeonFloorRubble } from './dungeon-geo-rubble'
-import {
-  DUNGEON_TEMPLE_THEME,
-  dungeonCaveSeed,
-  dungeonCaveTheme,
-} from './dungeon-cave-themes'
+import { dungeonCaveSeed, dungeonCaveTheme } from './dungeon-cave-themes'
 import {
   shaftRect,
   rectContains,
@@ -78,7 +74,6 @@ export function buildDungeonFloorGroup(
   const grid = ctx.grid
   const cave = dungeonCaveTheme(dungeonId, layout.depth)
   const caveSeed = dungeonCaveSeed(dungeonId, layout.depth)
-  const temple = cave === DUNGEON_TEMPLE_THEME
   const roomIndexAt = (x: number, z: number) =>
     layout.rooms.findIndex((r) => rectContains(r, x, z))
   const roomAt = (x: number, z: number) => roomIndexAt(x, z) >= 0
@@ -103,7 +98,7 @@ export function buildDungeonFloorGroup(
   const down = layout.downShaft
   const downEntry = down ? shaftStepCell(down, ctx, 0, 0) : null
   const inDownHole = (x: number, z: number): boolean => {
-    if (!down || !shaftContains(down, ctx, x, z)) return false
+    if (!down || down.crystal || !shaftContains(down, ctx, x, z)) return false
     if (down.lift) return true
     const onEntryRow = down.alongZ ? z === downEntry!.z : x === downEntry!.x
     return !onEntryRow
@@ -116,7 +111,7 @@ export function buildDungeonFloorGroup(
   // Slab skirts only cover exposed edges, avoiding internal shadow seams.
   const solidAt = (x: number, z: number) => carvedAt(x, z) && !inDownHole(x, z)
   const floorTexAt = (x: number, z: number) =>
-    !temple && (roomAt(x, z) || inAnyShaft(x, z))
+    !cave.themedRooms && (roomAt(x, z) || inAnyShaft(x, z))
       ? DUNGEON_FLOOR_TEXTURE_IDX
       : cave.floorTexture
   const slabs = new Map<number, ReturnType<typeof quadMeshBuilder>>()
@@ -195,7 +190,7 @@ export function buildDungeonFloorGroup(
   }
   for (const [tex, slab] of slabs) slab.finish(entries, tex)
 
-  if (down && !down.lift) {
+  if (down && !down.lift && !down.crystal) {
     collectShaftStairs(entries, down, ctx, 0, -ctx.floorHeight, false, true)
   }
 
@@ -218,7 +213,7 @@ export function buildDungeonFloorGroup(
 
   // Keep the up-shaft separate for occlusion fading.
   const upEntries: GeoEntry[] = []
-  if (!layout.upShaft.lift)
+  if (!layout.upShaft.lift && !layout.upShaft.crystal)
     collectShaftStairs(
       upEntries,
       layout.upShaft,
@@ -353,7 +348,7 @@ export function buildDungeonFloorGroup(
     diagLo: [number, number],
     diagHi: [number, number]
   ): [number, number] =>
-    tex !== cave.wallTexture || temple
+    tex !== cave.wallTexture || cave.themedRooms
       ? [lo, hi]
       : [
           roomAt(diagLo[0], diagLo[1]) ? lo + WALL_THICKNESS : lo,

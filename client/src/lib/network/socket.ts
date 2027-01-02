@@ -734,6 +734,10 @@ class NetworkManager {
     this.sendMessage({ PullDungeonLift: { entrance_id: entranceId, depth } })
   }
 
+  sendUseDungeonCrystal(entranceId: string, depth: number) {
+    this.sendMessage({ UseDungeonCrystal: { entrance_id: entranceId, depth } })
+  }
+
   sendOpenDungeonProp(entranceId: string, depth: number, propId: number) {
     this.sendMessage({
       OpenDungeonProp: {

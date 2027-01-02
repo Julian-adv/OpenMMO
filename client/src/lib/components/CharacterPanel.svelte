@@ -46,7 +46,7 @@
   import { earnedTitles } from '../stores/titleStore'
   import { gameStore, visibleMana } from '../stores/gameStore'
   import { tempHealth } from '../stores/playerHealthDisplay'
-  import { titleName } from '../data/titleDefs'
+  import { titleName, titleStrBonus } from '../data/titleDefs'
   import {
     characterPanelTab,
     type CharacterPanelTab,
@@ -280,7 +280,7 @@
             </div>
             <div class="stat-row">
               <span class="stat-label">{$t('stat.str')}</span>
-              <span class="stat-value">{attributes.str}</span>
+              <span class="stat-value">{withBonus('str')}</span>
             </div>
             <div class="stat-row">
               <span class="stat-label">{$t('stat.dex')}</span>
@@ -470,7 +470,14 @@
                       checked={$gameStore.currentPlayer?.title === id}
                       onchange={() => networkManager.sendSetActiveTitle(id)}
                     />
-                    <span>{$titleName(id)}</span>
+                    <span>
+                      {$titleName(id)}
+                      {#if titleStrBonus(id)}
+                        <span class="title-bonus"
+                          >{$t('stat.str')} +{titleStrBonus(id)}</span
+                        >
+                      {/if}
+                    </span>
                   </label>
                 {/each}
               </div>
@@ -590,6 +597,10 @@
     font-size: 12px;
     color: #d5e5f6;
     cursor: pointer;
+  }
+
+  .title-bonus {
+    color: #68d391;
   }
 
   .title-none {

@@ -63,6 +63,8 @@ export interface DungeonShaft {
     landing: [number, number]
     lever: [number, number]
   } | null
+  /** Set on a teleport crystal: its square base and where users arrive. */
+  crystal?: { size: number; landing: [number, number] } | null
 }
 
 /** Where a lift's car is (shared `dungeon::LiftState`). */
@@ -138,6 +140,7 @@ export interface DungeonProp {
     | 'mine_crystal_cluster'
     | 'temple_column'
     | 'temple_fallen_column'
+    | 'cave_crystal'
   /** Vertical stack count (1 or 2); chests are always 1. */
   stack: number
   /** Yaw in whole degrees (0..360). */
@@ -305,7 +308,8 @@ export function dungeonCellCenter(
 
 /** Grid cell of a shaft's exit landing (deeper floor). */
 function shaftExitCell(shaft: DungeonShaft): { x: number; z: number } {
-  if (shaft.lift) return { x: shaft.lift.landing[0], z: shaft.lift.landing[1] }
+  const landing = (shaft.lift ?? shaft.crystal)?.landing
+  if (landing) return { x: landing[0], z: landing[1] }
   const run = shaft.reversed ? 0 : constants().shaftLen - 1
   return shaft.alongZ
     ? { x: shaft.x, z: shaft.z + run }
@@ -672,6 +676,7 @@ class DungeonManager {
     return (
       !!shaft &&
       !shaft.lift &&
+      !shaft.crystal &&
       shaftContains(shaft, constants(), x - this.originX, z - this.originZ)
     )
   }
@@ -715,7 +720,7 @@ class DungeonManager {
     const depth = get(currentDungeonDepth)
     if (depth < 1) return null
     const shaft = this.layoutAt(depth)?.downShaft
-    if (!shaft || shaft.lift) return null
+    if (!shaft || shaft.lift || shaft.crystal) return null
     if (y >= this.floorY(depth) - SHAFT_SNAP_Y_EPS) return null
     const r = shaftRect(shaft, constants())
     const x0 = this.originX + r.x
@@ -1108,7 +1113,7 @@ class DungeonManager {
 
   /** Grid cell of a shaft's entry landing (shallower floor). */
   shaftEntryCell(shaft: DungeonShaft): { x: number; z: number } {
-    if (shaft.lift) return shaftExitCell(shaft)
+    if (shaft.lift || shaft.crystal) return shaftExitCell(shaft)
     const run = shaft.reversed ? constants().shaftLen - 1 : 0
     return shaft.alongZ
       ? { x: shaft.x, z: shaft.z + run }

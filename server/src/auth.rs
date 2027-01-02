@@ -244,6 +244,7 @@ impl AuthService {
         Self::ensure_world_time_schema(&conn)?;
         Self::ensure_dungeon_chest_schema(&conn)?;
         Self::ensure_dungeon_discovery_schema(&conn)?;
+        Self::ensure_dungeon_kill_schema(&conn)?;
         Self::ensure_titles_schema(&conn)?;
         Self::ensure_pets_schema(&conn)?;
         Self::ensure_trade_ledger_schema(&conn)?;

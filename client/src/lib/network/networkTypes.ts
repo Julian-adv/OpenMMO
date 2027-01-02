@@ -358,6 +358,9 @@ export type ClientMessage =
   | {
       PullDungeonLift: { entrance_id: string; depth: number }
     }
+  | {
+      UseDungeonCrystal: { entrance_id: string; depth: number }
+    }
   | { DebugTeleport: { position: Position } }
   | { DebugDropItem: { item_def_id: string } }
   | { DebugSetTime: { hour: number; minute: number } }

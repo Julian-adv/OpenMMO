@@ -62,7 +62,7 @@ pub(super) fn try_generate_floor(
         corridors,
         end_room,
         down_along_z,
-        lift_down: true,
+        way_down: super::Way::Lift,
         extra_spawns: if fork { FORK_EXTRA_SPAWNS } else { 0 },
         max_mouths: Some(max_mouths),
         pillars: Vec::new(),

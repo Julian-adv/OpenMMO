@@ -7,6 +7,11 @@ pub fn monster_xp(level: u8, guard: u8) -> u32 {
     base + guard_bonus
 }
 
+/// A kill's XP at a dungeon's `xpPercent`.
+pub fn scaled_xp(base_xp: u32, percent: u32) -> u32 {
+    (u64::from(base_xp) * u64::from(percent) / 100).min(u64::from(u32::MAX)) as u32
+}
+
 /// Party XP bonus per eligible member beyond the first. A full 5-member
 /// party pools exactly double the solo award.
 pub const PARTY_XP_BONUS_PER_EXTRA_PERCENT: u64 = 25;
@@ -219,6 +224,13 @@ mod tests {
         assert_eq!(boosted_xp(1, 1.05), 2);
         assert_eq!(boosted_xp(0, 1.05), 0);
         assert_eq!(boosted_xp(u32::MAX, 1.05), u32::MAX);
+    }
+
+    #[test]
+    fn scaled_xp_takes_a_percentage() {
+        assert_eq!(scaled_xp(1665, 100), 1665);
+        assert_eq!(scaled_xp(1665, 250), 4162);
+        assert_eq!(scaled_xp(u32::MAX, 250), u32::MAX);
     }
 
     #[test]

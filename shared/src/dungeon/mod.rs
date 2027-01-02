@@ -24,8 +24,10 @@
 //! same cells on both adjacent floors; the entry landing belongs to the
 //! shallower floor, the exit landing to the deeper one, and A* walks
 //! them via the existing housing stairwell intermediate-key machinery.
-//! Mine floors join through lifts instead (`lift`), which no path crosses.
+//! Mine floors join through lifts (`lift`) and crystal caves through crystals
+//! (`crystal`), which no path crosses.
 
+mod crystal;
 mod doors;
 mod gen;
 mod lift;
@@ -37,6 +39,7 @@ mod statues;
 mod tests;
 mod yard;
 
+pub use crystal::CRYSTAL_SIZE;
 pub use doors::{
     closed_door_segs, door_position, interior_doors, locked_door_ids, InteriorDoorSpec,
     ENTRANCE_DOOR_ID,
@@ -202,9 +205,11 @@ pub struct StairShaft {
     pub reversed: bool,
     /// A `LIFT_SIZE` square lift instead of a flight of stairs.
     pub lift: bool,
+    /// A `CRYSTAL_SIZE` square crystal instead of a flight of stairs.
+    pub crystal: bool,
 }
 
-/// `lift` shows only when set: [`layout_hash`] reads this form.
+/// `lift` and `crystal` show only when set: [`layout_hash`] reads this form.
 impl std::fmt::Debug for StairShaft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut st = f.debug_struct("StairShaft");
@@ -214,6 +219,9 @@ impl std::fmt::Debug for StairShaft {
             .field("reversed", &self.reversed);
         if self.lift {
             st.field("lift", &true);
+        }
+        if self.crystal {
+            st.field("crystal", &true);
         }
         st.finish()
     }
@@ -227,6 +235,13 @@ impl StairShaft {
                 z: self.z,
                 w: LIFT_SIZE,
                 d: LIFT_SIZE,
+            }
+        } else if self.crystal {
+            Room {
+                x: self.x,
+                z: self.z,
+                w: CRYSTAL_SIZE,
+                d: CRYSTAL_SIZE,
             }
         } else if self.along_z {
             Room {
@@ -259,11 +274,14 @@ impl StairShaft {
         }
     }
 
-    /// Entry landing cell (shallower floor), first lateral column. A lift has
-    /// one landing on both floors, in front of the car.
+    /// Entry landing cell (shallower floor), first lateral column. A lift or
+    /// a crystal has one landing on both floors, in front of it.
     pub fn entry_cell(&self) -> (i32, i32) {
         if self.lift {
             return self.lift_landing_cell();
+        }
+        if self.crystal {
+            return self.crystal_landing_cell();
         }
         self.step_cell(0, 0)
     }
@@ -272,6 +290,9 @@ impl StairShaft {
     pub fn exit_cell(&self) -> (i32, i32) {
         if self.lift {
             return self.lift_landing_cell();
+        }
+        if self.crystal {
+            return self.crystal_landing_cell();
         }
         self.step_cell(SHAFT_LEN - 1, 0)
     }
@@ -352,6 +373,8 @@ pub enum PropKind {
     /// Black-violet crystal cluster over 2×2 mine room cells; the client
     /// grows it with depth.
     MineCrystalCluster,
+    /// Purple crystals over 2×2 cave cells against a wall; not mined.
+    CaveCrystal,
     /// Fluted column standing free in a temple chamber. It bars the way but
     /// not the view.
     TempleColumn,
@@ -387,13 +410,20 @@ impl PropKind {
         matches!(self, PropKind::MineOreHeap | PropKind::MineCrystalCluster)
     }
 
+    fn yields_loot(self) -> bool {
+        matches!(self, PropKind::Barrel | PropKind::Crate | PropKind::Chest) || self.is_minable()
+    }
+
     /// Cells covered along X and Z at yaw 0.
     fn footprint(self) -> (i32, i32) {
         match self {
             PropKind::MineCart | PropKind::MineRail | PropKind::MineRailCart => (1, 2),
             PropKind::MineToolRack => (2, 1),
             PropKind::TempleFallenColumn => (1, 3),
-            PropKind::MineOreHeap | PropKind::MineRubble | PropKind::MineCrystalCluster => (2, 2),
+            PropKind::MineOreHeap
+            | PropKind::MineRubble
+            | PropKind::MineCrystalCluster
+            | PropKind::CaveCrystal => (2, 2),
             _ => (1, 1),
         }
     }
@@ -549,15 +579,25 @@ impl FloorLayout {
     }
 
     /// Where a mover stands to reach `cell`: the cell itself, unless the chest
-    /// seals it for good — then a neighbour — or a lift comes and goes there.
+    /// or a crystal seals it, or a lift comes and goes there.
     pub fn stand_cell(&self, cell: (i32, i32)) -> (i32, i32) {
         if let Some(lift) = self.lift_at(cell.0, cell.1) {
             return lift.lift_landing_cell();
+        }
+        if let Some((crystal, _)) = self.crystals().find(|(s, _)| s.contains(cell.0, cell.1)) {
+            return crystal.crystal_landing_cell();
         }
         if self.chest != Some(cell) {
             return cell;
         }
         self.approach_cells(cell).next().unwrap_or(cell)
+    }
+
+    /// Clear everything that yields items, and the guardian with its chest.
+    fn strip_loot(&mut self) {
+        self.chest = None;
+        self.spawns.retain(|s| !s.is_boss);
+        self.props.retain(|p| !p.kind.yields_loot());
     }
 
     pub fn in_shaft(&self, x: i32, z: i32) -> bool {
@@ -1015,7 +1055,12 @@ pub fn generate_dungeon_variant(entrance_id: &str, variant: u32) -> Vec<FloorLay
         0 => seed,
         v => crate::fnv::fnv1a64(seed, v.to_le_bytes()),
     };
-    gen::generate_dungeon_with(seed, layout_seed, floors, boss, dir, group, style)
+    let mut layouts =
+        gen::generate_dungeon_with(seed, layout_seed, floors, boss, dir, group, style);
+    if def.is_some_and(|d| d.no_loot) {
+        layouts.iter_mut().for_each(FloorLayout::strip_loot);
+    }
+    layouts
 }
 
 /// `dungeon_passability` with every interior door open: doors ship shut but
@@ -1031,8 +1076,8 @@ fn passability_with_doors_open(entrance: &Position, floors: &[FloorLayout]) -> R
     rp
 }
 
-/// Whether the descent from the surface to the chest is walkable with every
-/// interior door open.
+/// Whether the descent from the surface to the chest, or to the last room of a
+/// chestless dungeon, is walkable with every interior door open.
 pub fn layout_is_traversable(entrance: &Position, floors: &[FloorLayout]) -> bool {
     let Some(first) = floors.first() else {
         return false;
@@ -1064,7 +1109,10 @@ pub fn layout_is_traversable(entrance: &Position, floors: &[FloorLayout]) -> boo
         let goal = match (&f.down_shaft, f.chest) {
             (Some(down), _) => down.entry_cell(),
             (None, Some(chest)) => f.stand_cell(chest),
-            (None, None) => return false,
+            (None, None) => match f.rooms.last() {
+                Some(room) => room.center(),
+                None => return false,
+            },
         };
         let floor = passability_floor_for_depth(f.depth);
         reachable(
@@ -1363,7 +1411,7 @@ pub fn floor_passability_cells_full(
 
     // Open only this floor's landing to the room; keep the ramp walkable lengthwise.
     let mut wall_shaft = |shaft: &StairShaft, legit_is_exit: bool| {
-        if shaft.lift {
+        if !shaft.is_stairs() {
             return;
         }
         let r = shaft.rect();
@@ -1434,6 +1482,15 @@ pub fn floor_passability_cells_full(
         }
         if let Some((x, z)) = lift.lift_lever_cell() {
             or_edge_bit(&mut cells, x, z, EDGE_ALL);
+        }
+    }
+
+    for (crystal, _) in layout.crystals() {
+        let r = crystal.rect();
+        for z in r.z..r.z + r.d {
+            for x in r.x..r.x + r.w {
+                or_edge_bit(&mut cells, x, z, EDGE_ALL);
+            }
         }
     }
 
@@ -1562,7 +1619,7 @@ pub fn dungeon_passability(entrance: &Position, layouts: &[FloorLayout]) -> Runt
         ));
     }
     for layout in layouts {
-        if let Some(down) = layout.down_shaft.as_ref().filter(|s| !s.lift) {
+        if let Some(down) = layout.down_shaft.as_ref().filter(|s| s.is_stairs()) {
             stairwells.push(shaft_info(
                 down,
                 passability_floor_for_depth(layout.depth),

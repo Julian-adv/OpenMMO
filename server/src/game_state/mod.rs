@@ -215,7 +215,9 @@ pub(crate) use deals::band_invariant_holds;
 #[cfg(test)]
 pub(crate) use debuff::{COLD_DEBUFF_ID, WET_DEBUFF_ID};
 mod abilities;
+mod crystal;
 mod dungeon;
+mod dungeon_kills;
 mod dungeon_layout;
 mod estate_return;
 mod estate_storage;
@@ -567,6 +569,7 @@ pub struct GameState {
     notice_cooldowns: Arc<std::sync::Mutex<cooldowns::Cooldowns<(i64, notice_board::Write)>>>,
     mail_cooldowns: Arc<std::sync::Mutex<cooldowns::Cooldowns<i64>>>,
     shout_cooldowns: Arc<std::sync::Mutex<cooldowns::Cooldowns<PlayerId>>>,
+    crystal_cooldowns: Arc<std::sync::Mutex<cooldowns::Cooldowns<PlayerId>>>,
     notice_papers: Arc<std::sync::Mutex<notice_board::NoticePaperCache>>,
     /// The one altar-summoned raid allowed at a time; lost on restart.
     field_raid: Arc<tokio::sync::Mutex<Option<field_raid::FieldRaid>>>,
@@ -682,6 +685,10 @@ pub struct GameState {
     /// `save_batch`; drained by the periodic flush and the shutdown
     /// snapshot, re-queued if the batch fails.
     pending_discovery_saves: Arc<RwLock<Vec<(i64, String)>>>,
+    /// Kills toward dungeon titles, per player and entrance id.
+    dungeon_kills: Arc<RwLock<HashMap<PlayerId, HashMap<String, u32>>>>,
+    /// Counts changed since the last save.
+    pending_dungeon_kills: Arc<RwLock<dungeon_kills::DungeonKillSaves>>,
     /// Cell → entrances whose discovery region overlaps it, built once at
     /// startup. `check_dungeon_discovery` looks up the mover's cell before
     /// taking any lock and then tests only the listed entrances, so the
@@ -959,6 +966,7 @@ impl GameState {
             notice_cooldowns: Arc::default(),
             mail_cooldowns: Arc::default(),
             shout_cooldowns: Arc::default(),
+            crystal_cooldowns: Arc::default(),
             notice_papers: Arc::default(),
             field_raid: Arc::new(tokio::sync::Mutex::new(None)),
             field_boss_sites: Arc::new(std::sync::RwLock::new(Vec::new())),
@@ -1014,6 +1022,8 @@ impl GameState {
             player_titles: Arc::new(RwLock::new(HashMap::new())),
             dungeon_discoveries: Arc::new(RwLock::new(HashMap::new())),
             pending_discovery_saves: Arc::new(RwLock::new(Vec::new())),
+            dungeon_kills: Arc::new(RwLock::new(HashMap::new())),
+            pending_dungeon_kills: Arc::new(RwLock::new(HashMap::new())),
             dungeon_discovery_cells,
             hunger: Arc::new(RwLock::new(HashMap::new())),
             mana: Arc::new(RwLock::new(HashMap::new())),

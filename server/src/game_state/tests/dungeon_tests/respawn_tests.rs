@@ -145,7 +145,7 @@ async fn scheduled_respawn_survives_population_changes_and_reentry() {
     game_state
         .teleport_player(&companion, next_band, 0.0, -6)
         .await;
-    game_state.tick_dungeons().await;
+    game_state.tick_dungeons(false).await;
     assert_eq!(
         game_state.dungeons.read().await[DUNGEON].floors[&1].slots[slot].respawn_at_ms,
         deadline
@@ -153,7 +153,7 @@ async fn scheduled_respawn_survives_population_changes_and_reentry() {
 
     let arrival = enter_floor(&game_state, "arrival", DUNGEON, 1).await;
     let another = enter_floor(&game_state, "another", DUNGEON, 1).await;
-    game_state.tick_dungeons().await;
+    game_state.tick_dungeons(false).await;
     assert_eq!(
         game_state.dungeons.read().await[DUNGEON].floors[&1].slots[slot].respawn_at_ms,
         deadline
@@ -163,7 +163,7 @@ async fn scheduled_respawn_survives_population_changes_and_reentry() {
         game_state.remove_player(&player).await;
     }
     enter_floor(&game_state, "returning", DUNGEON, 1).await;
-    game_state.tick_dungeons().await;
+    game_state.tick_dungeons(false).await;
     let dungeons = game_state.dungeons.read().await;
     let state = &dungeons[DUNGEON].floors[&1].slots[slot];
     assert_eq!(state.respawn_at_ms, deadline);
@@ -186,7 +186,7 @@ async fn crowded_boss_floor_stays_cleared_after_reentry() {
         game_state.remove_player(&player).await;
     }
     enter_floor(&game_state, "returning", DUNGEON, 15).await;
-    game_state.tick_dungeons().await;
+    game_state.tick_dungeons(false).await;
     let dungeons = game_state.dungeons.read().await;
     let boss = &dungeons[DUNGEON].floors[&15].slots[slot];
     assert_eq!(boss.respawn_at_ms, BOSS_RESPAWN_NEVER);

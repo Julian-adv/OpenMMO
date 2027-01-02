@@ -62,6 +62,7 @@
     floorStatues,
     sceneFloorLevel,
   } from '../../stores/dungeonStore'
+  import { getDungeonEntrance } from '../../data/dungeonDefs'
   import {
     myFishing,
     fishingCatches,
@@ -234,6 +235,9 @@
   let localHouseId = $derived($playerInsideHouseId)
   let localDungeonDepth = $derived($currentDungeonDepth)
   let isUnderground = $derived(localDungeonDepth >= 1)
+  const inCrystalCave = $derived(
+    getDungeonEntrance($currentDungeonId)?.layoutStyle === 'crystal'
+  )
   let nearShelter = $state(false)
 
   function isRemotePlayerVisible(
@@ -413,6 +417,14 @@
     rangeSq: 12 * 12,
     speed: CRYSTAL_GLOW_SPEED,
     pulse: 0.2,
+  }
+  const CAVE_CRYSTAL_GLOW: GlowStyle = {
+    color: new THREE.Color('#c470f4'),
+    intensity: 30,
+    distance: 24,
+    rangeSq: 24 * 24,
+    speed: CRYSTAL_GLOW_SPEED,
+    pulse: 0.15,
   }
   const TREE_GLOW: GlowStyle = {
     color: new THREE.Color('#ffb866'),
@@ -763,6 +775,7 @@
     let glowStyle = CRYSTAL_GLOW
     if (!torchEffectsDisabled && isUnderground) {
       glowPositions = crystalGlowPositions?.() ?? NO_POSITIONS
+      if (inCrystalCave) glowStyle = CAVE_CRYSTAL_GLOW
     } else if (
       !torchEffectsDisabled &&
       localHouseId == null &&

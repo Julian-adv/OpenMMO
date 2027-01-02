@@ -32,7 +32,7 @@ import {
 import { monsterManager } from '../../managers/monsterManager'
 import { bridgeManager } from '../../managers/bridgeManager'
 import { queueXpArrival, releaseXpArrival } from '../../managers/xpArrival'
-import { playerEffectiveStats } from '../../stores/inventoryStore'
+import { localStr, playerEffectiveStats } from '../../stores/inventoryStore'
 import { queueLevelUp } from '../../stores/levelUpEffectStore'
 import { capeDyeDialog } from '../../stores/capeDyeStore'
 import { capeTextureDialog } from '../../stores/capeTextureStore'
@@ -474,7 +474,9 @@ export const playerHandlers: HandlerMap = {
     respawnOptions.set(data)
   },
   EffectiveStatsUpdated(data) {
+    localStr.set(Number(data.str))
     playerEffectiveStats.set({
+      str: Number(data.str),
       guard: Number(data.guard),
       cha: Number(data.cha),
       int: Number(data.int),

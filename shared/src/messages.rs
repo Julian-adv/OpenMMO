@@ -851,6 +851,12 @@ pub enum ClientMessage {
         entrance_id: String,
         depth: u8,
     },
+    /// Touch the crystal joining `depth` and the floor below it; the server
+    /// moves the sender to the other floor.
+    UseDungeonCrystal {
+        entrance_id: String,
+        depth: u8,
+    },
     /// Open an interactive dungeon chest prop (plays its lid animation). The
     /// server validates floor, proximity and prop kind, records the open for
     /// the dungeon instance and broadcasts it nearby. The chest stays solid
@@ -1756,6 +1762,7 @@ impl ClientMessage {
             | MineDungeonProp { .. }
             | PushDungeonCart { .. }
             | PullDungeonLift { .. }
+            | UseDungeonCrystal { .. }
             | OpenDungeonProp { .. }
             | InteractObject { .. }
             | InspectAltar { .. }
@@ -2041,6 +2048,12 @@ pub enum ServerMessage {
     DungeonLiftFloor {
         position: Position,
         floor_level: i8,
+    },
+    /// The recipient's own kills toward the dungeon's title, on entering it
+    /// and after every kill.
+    DungeonKills {
+        entrance_id: String,
+        kills: u32,
     },
     /// Nearby: a rolling cart reached `player_id`, still in its path.
     CartStruckPlayer {
@@ -3012,6 +3025,7 @@ pub enum ServerMessage {
     /// Sent on join and after any equipment change so the client never
     /// duplicates the server formula.
     EffectiveStatsUpdated {
+        str: i32,
         guard: i32,
         cha: i32,
         int: i32,
@@ -3704,6 +3718,7 @@ impl ServerMessage {
             | Self::CharacterError { .. }
             | Self::DungeonDiscoveries { .. }
             | Self::DungeonLiftFloor { .. }
+            | Self::DungeonKills { .. }
             | Self::WhisperMessage { .. }
             | Self::ShoutMessage { .. }
             | Self::SystemMessage { .. }

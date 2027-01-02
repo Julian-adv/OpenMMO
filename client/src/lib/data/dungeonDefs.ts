@@ -21,6 +21,10 @@ export interface DungeonEntranceDef {
   /** Floor plan generator; blank = rooms, `mine` = corridors and forks,
    *  `temple` = wide marble chambers. */
   layoutStyle?: string
+  /** Kill XP in percent; blank = 100. */
+  xpPercent?: number
+  /** Kills and floors here yield no items or gold. */
+  noLoot?: boolean
 }
 
 const entrancesById: Record<string, DungeonEntranceDef> = dungeonsJson

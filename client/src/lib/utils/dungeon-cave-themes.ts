@@ -15,6 +15,7 @@ function theme(
     hallColumn,
     entrance,
     roomDoor,
+    bareRooms = false,
     breakSounds = {},
   }: {
     masonry?: boolean
@@ -24,6 +25,8 @@ function theme(
     entrance?: { door: string; column: string }
     /** Rooms walled in this theme's stone, with doors of this texture. */
     roomDoor?: string
+    /** Rooms in this theme's rock too, without doors. */
+    bareRooms?: boolean
     breakSounds?: Record<string, PropSound>
   } = {}
 ) {
@@ -44,7 +47,10 @@ function theme(
     treasureChest,
     /** Drawn over a hall's rock pillars, which still block as rock. */
     hallColumn,
-    roomWallTexture: roomDoor ? texture('wall') : DUNGEON_WALL_TEXTURE_IDX,
+    /** Rooms take the theme's own wall and floor. */
+    themedRooms: !!roomDoor || bareRooms,
+    roomWallTexture:
+      roomDoor || bareRooms ? texture('wall') : DUNGEON_WALL_TEXTURE_IDX,
     roomDoorTexture: roomDoor
       ? dungeonTexture(roomDoor)
       : DUNGEON_DOOR_TEXTURE_IDX,
@@ -83,9 +89,18 @@ export const DUNGEON_TEMPLE_THEME = theme('temple', {
   breakSounds: { crate: 'breakStatue', barrel: 'breakPottery' },
 })
 
-const TEMPLES = new Set(
-  DUNGEON_ENTRANCES.filter((def) => def.layoutStyle === 'temple').map(
-    (def) => def.id
+/** Violet rock for every floor of a `layoutStyle=crystal` dungeon. */
+export const DUNGEON_CRYSTAL_THEME = theme('crystal', { bareRooms: true })
+
+const styleThemes = {
+  temple: DUNGEON_TEMPLE_THEME,
+  crystal: DUNGEON_CRYSTAL_THEME,
+}
+const THEMES_BY_DUNGEON = new Map(
+  DUNGEON_ENTRANCES.flatMap(({ id, layoutStyle }) =>
+    layoutStyle === 'temple' || layoutStyle === 'crystal'
+      ? [[id, styleThemes[layoutStyle]] as const]
+      : []
   )
 )
 
@@ -98,8 +113,10 @@ export function dungeonCaveSeed(dungeonId: string, depth: number): number {
 }
 
 export function dungeonCaveTheme(dungeonId: string, depth: number) {
-  if (TEMPLES.has(dungeonId)) return DUNGEON_TEMPLE_THEME
-  return DUNGEON_CAVE_THEMES[
-    dungeonCaveSeed(dungeonId, depth) % DUNGEON_CAVE_THEMES.length
-  ]
+  return (
+    THEMES_BY_DUNGEON.get(dungeonId) ??
+    DUNGEON_CAVE_THEMES[
+      dungeonCaveSeed(dungeonId, depth) % DUNGEON_CAVE_THEMES.length
+    ]
+  )
 }

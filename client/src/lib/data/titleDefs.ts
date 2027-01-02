@@ -8,6 +8,9 @@ interface TitleDef {
   nameKo: string
   source: string
   order: number
+  dungeonId?: string
+  kills?: number
+  strBonus?: number
 }
 
 const defs = titlesJson as Record<string, TitleDef>
@@ -31,6 +34,18 @@ export const titleName = derived(
 /** Non-reactive lookup for one-off text (chat lines). */
 export function titleNameNow(id: string): string {
   return get(titleName)(id)
+}
+
+/** Kills that earn a dungeon's title, if it has one. */
+export function dungeonKillGoal(dungeonId: string): number | undefined {
+  return Object.values(defs).find(
+    (def) => def.source === 'dungeon_kills' && def.dungeonId === dungeonId
+  )?.kills
+}
+
+/** STR lent while the title is shown. */
+export function titleStrBonus(id: string): number {
+  return defs[id]?.strBonus ?? 0
 }
 
 /** Disgraces show in red above the name. */

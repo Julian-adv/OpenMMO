@@ -239,6 +239,7 @@ Poly Haven에서 받은 .gltf를 Blender에서 .glb로 다시 export
 | 회색 석회암 | `cave-limestone-wall.webp` | `cave-limestone-floor.webp` |
 | 이끼 암반 | `cave-moss-wall.webp` | `cave-moss-floor.webp` |
 | 회색 석재 블록·어두운 타일 | `cave-masonry-wall.webp` | `cave-masonry-floor.webp` |
+| 자줏빛 수정 암반(메아리의 전당) | `cave-crystal-wall.webp` | `cave-crystal-floor.webp` |
 | **[미사용]** 갈색 셰일 | `cave-shale-wall.webp` | `cave-shale-floor.webp` |
 
 2026-09-18 석재 블록 벽 뒷면: 기존 `cave-limestone-wall.webp`를 뒷면과 위·옆 단면에 재사용한다. 앞면의 블록·줄눈과 재질을 분리하고 실제 벽 크기에 맞춰 반복해 자연 암반 무늬를 표시한다. 출처·요금제·생성일·라이선스는 위 석회암 텍스처와 동일하며 추가 이미지 생성은 없다. 벽 하단은 바닥까지 수직으로 이어진다.
@@ -258,6 +259,8 @@ Poly Haven에서 받은 .gltf를 Blender에서 .glb로 다시 export
 2026-09-18 석재 블록 벽 재생성: `cave-masonry-wall.webp`는 큰 돌 면과 짙은 줄눈이 먼저 보이도록 새로 생성했다. 블록 중심부의 얼룩·잔무늬·세로 물자국을 줄이고, 넓게 닳은 모서리와 틈새의 때·소량의 이끼를 남겼다. 새 이미지의 4개 가로줄에서 온전한 블록 8개를 골라 매핑하며, 블록별 좌우 반전과 색조 변화로 반복감을 줄인다. 기존 44×22cm 블록 메시와 22% 불투명도의 평면 가림 처리를 유지한다. **[미사용]** 직전의 얼룩이 많은 회색 벽 텍스처는 같은 경로에서 교체했으며 `dungeon-weathering-prompts.json`의 해당 벽 항목을 미사용으로 표시했다.
 
 [새 석재 블록 벽 비교](../devlog/images/dungeon-stone-blocks-v10.webp) — 2026-09-18 자체 캡처, 프로젝트 소유 문서 이미지. 왼쪽과 가운데는 같은 메시 크기·카메라·조명에서 이전 텍스처와 새 텍스처를 비교하며, 오른쪽은 새 텍스처의 22% 평면 가림 상태다. 자체 캐릭터 마커를 사용한 별도 Three.js 렌더이며 게임 플레이 스크린샷은 아니다.
+
+2027-01-03 수정 암반: `layoutStyle=crystal` 전용 `cave-crystal-wall.webp`, `cave-crystal-floor.webp`. 기존 `cave-limestone-*`의 명암만 남겨 자주색 단계(어두움 `#1c0a24`, 중간 `#6c3288`, 밝음 `#d8a4f4`)로 다시 칠했다. Pillow `autocontrast(cutoff=1)`와 `colorize`로 처리하고 WebP q82로 저장했다. 추가 이미지 생성은 없고 출처·요금제·라이선스는 원본 석회암 텍스처와 같다. 벽 수정과 이동 수정은 모델 파일 없이 `client/src/lib/utils/dungeon-crystals.ts`가 만드는 메시이며 프로젝트 자체 제작, 프로젝트와 동일 라이선스다.
 
 2026-11-23 신전 석재: 돌의 정원(`layoutStyle=temple`) 전용 벽 `cave-temple-wall.webp`와 바닥 `cave-temple-floor.webp`. OpenAI Codex built-in ImageGen, ChatGPT Pro 20x. 먼저 [원화](../images/props/stone-garden-temple-concept.jpg)를 두 장(온전한 대리석 신전, 오래 묻힌 폐허 신전) 그렸고 사용자가 폐허 쪽을 골랐다. 벽과 바닥은 기존 `cave-masonry-*`를 편집 대상으로, 원화를 색과 풍화의 참고로 넣어 만들었다. 블록 메시가 텍스처의 줄눈 배치를 그대로 읽으므로 줄눈 위치(벽 4단 엇갈림, 바닥 4×4)는 유지했다. 프롬프트와 처리 기록은 [dungeon-temple-prompts.json](dungeon-temple-prompts.json).
 

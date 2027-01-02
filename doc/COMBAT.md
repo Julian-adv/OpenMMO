@@ -592,7 +592,7 @@ xp = 1 + level²  +  guard_bonus
 | 13 | +6 |
 | 10 + i | 2i |
 
-일반 공식: `guard_bonus = max(guard - 10, 0) × 2`. `level`은 장소 레벨 보정이 반영된 레벨이다.
+일반 공식: `guard_bonus = max(guard - 10, 0) × 2`. `level`은 장소 레벨 보정이 반영된 레벨이다. `dungeons.csv`에 `xpPercent`가 있는 던전에서는 이 값에 그 비율을 곱하고 내림한다([DUNGEON.md](DUNGEON.md)).
 
 **예시:**
 

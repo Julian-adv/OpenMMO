@@ -748,6 +748,7 @@ fn lift_check_includes_unsynced_and_future_legs_but_skips_completed_legs() {
         along_z: false,
         reversed: false,
         lift: true,
+        crystal: false,
     };
     let at = |x, z| cell_center(&entrance, 1, (x, z));
     let wp = |p: Position| PathWaypoint {

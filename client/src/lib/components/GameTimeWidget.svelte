@@ -32,11 +32,13 @@
   import { locale, t } from '../i18n'
   import { placeName } from '../i18n/places'
   import { getDungeonEntrance } from '../data/dungeonDefs'
+  import { dungeonKillGoal } from '../data/titleDefs'
   import { formatCalendarDate } from '../data/gameCalendar'
   import { calendarShown } from '../stores/inventoryStore'
   import {
     currentDungeonDepth,
     currentDungeonId,
+    dungeonKills,
     isUnderground,
   } from '../stores/dungeonStore'
   import { getSolarDaylightWindow } from '../utils/celestialSimulation'
@@ -338,6 +340,10 @@
   })
 
   const dungeon = $derived(getDungeonEntrance($currentDungeonId))
+  const killGoal = $derived(dungeon && dungeonKillGoal(dungeon.id))
+  const kills = $derived(
+    $dungeonKills?.entranceId === dungeon?.id ? ($dungeonKills?.kills ?? 0) : 0
+  )
 </script>
 
 <div class="time-widget" class:compact={!$calendarShown}>
@@ -356,6 +362,28 @@
           <span class="dungeon-name">
             {placeName(dungeon.id, dungeon.name, $locale)}
           </span>
+          {#if dungeon.xpPercent || dungeon.noLoot}
+            <span class="dungeon-reward">
+              {#if dungeon.xpPercent}
+                <span
+                  >{$t('dungeon.xpMultiplier', {
+                    multiplier: dungeon.xpPercent / 100,
+                  })}</span
+                >
+              {/if}
+              {#if dungeon.noLoot}
+                <span>{$t('dungeon.noLoot')}</span>
+              {/if}
+              {#if killGoal}
+                <span
+                  >{$t('dungeon.kills', {
+                    kills: kills.toLocaleString($locale),
+                    goal: killGoal.toLocaleString($locale),
+                  })}</span
+                >
+              {/if}
+            </span>
+          {/if}
         {/if}
       </span>
     {:else}
@@ -541,6 +569,17 @@
     overflow: hidden;
     font-size: 13px;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dungeon-reward {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    margin-left: auto;
+    font-size: 10px;
+    line-height: 1.2;
+    text-align: right;
     white-space: nowrap;
   }
 

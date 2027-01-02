@@ -20,6 +20,14 @@ pub struct TitleDef {
     /// A title this one outranks: earning it auto-replaces that one when shown.
     #[serde(default)]
     pub supersedes: Option<String>,
+    /// `dungeon_kills`: where the kills count, and how many earn the title.
+    #[serde(rename = "dungeonId", default)]
+    pub dungeon_id: Option<String>,
+    #[serde(default)]
+    pub kills: Option<u32>,
+    /// STR lent while the title is shown.
+    #[serde(rename = "strBonus", default)]
+    pub str_bonus: u8,
 }
 
 static DEFS: LazyLock<HashMap<String, TitleDef>> = LazyLock::new(|| {
@@ -63,6 +71,23 @@ pub fn field_raid_titles(
 pub fn fishing_catch_title(item_id: &str) -> Option<&'static TitleDef> {
     DEFS.values()
         .find(|def| def.source == "fishing" && def.item_id.as_deref() == Some(item_id))
+}
+
+static DUNGEON_KILL_TITLES: LazyLock<HashMap<&str, (&TitleDef, u32)>> = LazyLock::new(|| {
+    DEFS.values()
+        .filter(|def| def.source == "dungeon_kills")
+        .filter_map(|def| Some((def.dungeon_id.as_deref()?, (def, def.kills?))))
+        .collect()
+});
+
+/// The title for clearing a dungeon's monsters by number, and that number.
+pub fn dungeon_kill_title(dungeon_id: &str) -> Option<(&'static TitleDef, u32)> {
+    DUNGEON_KILL_TITLES.get(dungeon_id).copied()
+}
+
+/// STR lent by showing `title`.
+pub fn str_bonus(title: Option<&str>) -> u8 {
+    title.and_then(title_def).map_or(0, |def| def.str_bonus)
 }
 
 /// Order earned title ids as the definitions list them.
@@ -117,6 +142,15 @@ pub fn validate(
                         .any(|g| g.id == grade)
                 }),
                 "title '{}' names no estate defense grade",
+                def.id
+            ),
+            "dungeon_kills" => assert!(
+                def.kills.is_some_and(|kills| kills > 0)
+                    && def
+                        .dungeon_id
+                        .as_deref()
+                        .is_some_and(|id| onlinerpg_shared::dungeon::entrance(id).is_some()),
+                "title '{}' needs a dungeonId and a kill count",
                 def.id
             ),
             "disgrace" => {}

@@ -10,6 +10,7 @@ type BreakPropIntent = Extract<ClickIntent, { type: 'break_prop' }>
 type OpenPropIntent = Extract<ClickIntent, { type: 'open_prop' }>
 type MinePropIntent = Extract<ClickIntent, { type: 'mine_prop' }>
 type PullLiftIntent = Extract<ClickIntent, { type: 'pull_lift' }>
+type UseCrystalIntent = Extract<ClickIntent, { type: 'use_crystal' }>
 type PushCartIntent = Extract<ClickIntent, { type: 'push_cart' }>
 type CastFishingIntent = Extract<ClickIntent, { type: 'cast_fishing' }>
 type TipHatIntent = Extract<ClickIntent, { type: 'tip_hat' }>
@@ -44,6 +45,7 @@ export interface CanvasClickActions {
   pushCart(intent: PushCartIntent): void
   /** Walk onto a lift's car, or to its lever when the car is away, and pull. */
   pullLift(intent: PullLiftIntent): void
+  useCrystal(intent: UseCrystalIntent): void
   moveToGround(position: Position, sprinting: boolean): void
   /** Stop, face the water, and cast the equipped rod (server validates). */
   castFishing(intent: CastFishingIntent): void
@@ -98,6 +100,9 @@ export function dispatchCanvasClickIntent(
       return
     case 'pull_lift':
       actions.pullLift(intent)
+      return
+    case 'use_crystal':
+      actions.useCrystal(intent)
       return
     case 'push_cart':
       actions.pushCart(intent)

@@ -815,18 +815,23 @@ async fn main() -> ExitCode {
     ));
 
     // Dungeon spawn-slot refill tick (respawns on occupied floors)
-    let game_state_for_dungeons = Arc::clone(&game_state);
-    background.spawn(run_ticks(
-        "dungeon_refill",
-        Duration::from_secs(30),
-        drain_shutdown.clone(),
-        &health,
-        health::Deadline::FromPeriod,
-        move || {
-            let game_state = Arc::clone(&game_state_for_dungeons);
-            async move { game_state.tick_dungeons().await }
-        },
-    ));
+    for (name, secs, fixed) in [
+        ("dungeon_refill", 30, false),
+        ("dungeon_fast_refill", 5, true),
+    ] {
+        let game_state = Arc::clone(&game_state);
+        background.spawn(run_ticks(
+            name,
+            Duration::from_secs(secs),
+            drain_shutdown.clone(),
+            &health,
+            health::Deadline::FromPeriod,
+            move || {
+                let game_state = Arc::clone(&game_state);
+                async move { game_state.tick_dungeons(fixed).await }
+            },
+        ));
+    }
 
     let game_state_for_raid = Arc::clone(&game_state);
     background.spawn(run_ticks(

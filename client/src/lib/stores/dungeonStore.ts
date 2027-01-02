@@ -15,6 +15,12 @@ export const sceneFloorLevel = derived(
 /** Entrance id of the dungeon the player is in (null = none). */
 export const currentDungeonId = writable<string | null>(null)
 
+/** Our kills toward the dungeon's title, as last sent by the server. */
+export const dungeonKills = writable<{
+  entranceId: string
+  kills: number
+} | null>(null)
+
 /** Someone turned to stone, standing on a dungeon floor
  *  (ServerMessage::DungeonStatues). */
 export interface FloorStatue {

@@ -164,13 +164,23 @@ impl SharedState {
             }
             line.push_str(&self.format_room_props(p));
             if let Some(d) = dungeon.as_ref() {
+                if let Some(goal) = crate::title_defs::dungeon_kill_goal(&d.id) {
+                    let kills = self.dungeon_kills.get(&d.id).copied().unwrap_or(0);
+                    line.push_str(&format!(
+                        "\nYour kills here: {kills} of {goal} for its title"
+                    ));
+                }
                 if let Some(layout) = d.layouts().get(depth as usize - 1) {
                     let me = world_to_cell(&d.entrance, p.position.x, p.position.z);
                     let up_cell = layout.up_shaft.exit_cell();
                     let down_cell = layout.down_shaft.map(|shaft| shaft.entry_cell());
-                    let way = |lift: bool| if lift { "lift" } else { "stairs" };
-                    let up_way = way(layout.up_shaft.lift);
-                    let down_way = way(layout.down_shaft.is_some_and(|s| s.lift));
+                    let way = |shaft: StairShaft| match shaft {
+                        StairShaft { lift: true, .. } => "lift",
+                        StairShaft { crystal: true, .. } => "crystal",
+                        _ => "stairs",
+                    };
+                    let up_way = way(layout.up_shaft);
+                    let down_way = layout.down_shaft.map_or("stairs", way);
                     let up_tag = format!(" [{up_way} up]");
                     let down_tag = format!(" [{down_way} down]");
                     use std::fmt::Write as _;
@@ -202,10 +212,10 @@ impl SharedState {
                         }
                     }
                     let up = cell_center(&d.entrance, depth, up_cell);
-                    let up_name = if layout.up_shaft.lift {
-                        "Lift"
-                    } else {
-                        "Stairs"
+                    let up_name = match up_way {
+                        "lift" => "Lift",
+                        "crystal" => "Crystal",
+                        _ => "Stairs",
                     };
                     let _ = write!(line, "\n{up_name} up at ({:.1}, {:.1})", up.x, up.z);
                     if let Some(cell) = down_cell {
@@ -218,9 +228,15 @@ impl SharedState {
                              on its own.",
                         );
                     }
+                    if layout.crystals().next().is_some() {
+                        line.push_str(
+                            "\nMoving to another floor walks to the crystal and touches it, \
+                             which teleports you.",
+                        );
+                    }
                     line.push_str(
                         "\nEverything outside rooms and corridors is solid rock — aim \
-                         moves at room centers, stairs or lifts.",
+                         moves at room centers, stairs, lifts or crystals.",
                     );
                 }
             }
@@ -243,11 +259,12 @@ impl SharedState {
                 Some((
                     dist,
                     format!(
-                        "Dungeon: {} entrance at ({:.0}, {:.0}), {dist:.0}m away, {} floors deep",
+                        "Dungeon: {} entrance at ({:.0}, {:.0}), {dist:.0}m away, {} floors deep{}",
                         d.name,
                         d.entrance.x,
                         d.entrance.z,
-                        d.max_depth()
+                        d.max_depth(),
+                        d.reward_note()
                     ),
                 ))
             })

@@ -119,6 +119,7 @@ pub fn msg_name(msg: &onlinerpg_shared::ServerMessage) -> &'static str {
         ServerMessage::DungeonPropBroken { .. } => "DungeonPropBroken",
         ServerMessage::DungeonCartPushed { .. } => "DungeonCartPushed",
         ServerMessage::DungeonLift { .. } => "DungeonLift",
+        ServerMessage::DungeonKills { .. } => "DungeonKills",
         ServerMessage::DungeonLiftFloor { .. } => "DungeonLiftFloor",
         ServerMessage::CartStruckPlayer { .. } => "CartStruckPlayer",
         ServerMessage::DungeonPropOpened { .. } => "DungeonPropOpened",

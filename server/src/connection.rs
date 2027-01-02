@@ -704,6 +704,7 @@ async fn handle_client_message(
         | ClientMessage::MineDungeonProp { .. }
         | ClientMessage::PushDungeonCart { .. }
         | ClientMessage::PullDungeonLift { .. }
+        | ClientMessage::UseDungeonCrystal { .. }
         | ClientMessage::OpenDungeonProp { .. }
         | ClientMessage::DebugTeleport { .. }
         | ClientMessage::DebugDropItem { .. }
@@ -1305,6 +1306,14 @@ async fn handle_dungeon_and_interaction_message(
         ClientMessage::PullDungeonLift { entrance_id, depth } => {
             if let Some(id) = &state.require_in_game("lift pull") {
                 game_state.pull_dungeon_lift(id, &entrance_id, depth).await;
+            }
+        }
+
+        ClientMessage::UseDungeonCrystal { entrance_id, depth } => {
+            if let Some(id) = &state.require_in_game("crystal use") {
+                game_state
+                    .use_dungeon_crystal(id, &entrance_id, depth)
+                    .await;
             }
         }
 

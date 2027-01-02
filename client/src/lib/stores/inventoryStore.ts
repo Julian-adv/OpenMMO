@@ -91,8 +91,8 @@ export function displacedByEquip(
 /** The local player's gold in the smallest currency unit (copper). */
 export const playerGold = writable(0)
 
-/** Server-computed stats, updated on join and equipment changes. */
-export type EffectiveStatKey = 'guard' | 'cha' | 'int'
+/** Server-computed stats, updated on join, equipment and title changes. */
+export type EffectiveStatKey = 'str' | 'guard' | 'cha' | 'int'
 export const playerEffectiveStats = writable<
   | (Pick<CharacterAttributes, EffectiveStatKey> & {
       maxHpBonus: number

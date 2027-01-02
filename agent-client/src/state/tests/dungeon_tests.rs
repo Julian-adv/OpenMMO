@@ -73,10 +73,16 @@ fn floor_maps_show_landmarks_and_reachable_coordinates() {
             assert_eq!(labels.len(), layout.rooms.len(), "{where_}");
             let up = layout.up_shaft.exit_cell();
             let down = layout.down_shaft.map(|shaft| shaft.entry_cell());
-            let way =
-                |lift: bool, to: &str| format!("[{} {to}]", if lift { "lift" } else { "stairs" });
-            let up_tag = way(layout.up_shaft.lift, "up");
-            let down_tag = way(layout.down_shaft.is_some_and(|s| s.lift), "down");
+            let way = |shaft: Option<StairShaft>, to: &str| {
+                let kind = match shaft {
+                    Some(s) if s.lift => "lift",
+                    Some(s) if s.crystal => "crystal",
+                    _ => "stairs",
+                };
+                format!("[{kind} {to}]")
+            };
+            let up_tag = way(Some(layout.up_shaft), "up");
+            let down_tag = way(layout.down_shaft, "down");
             for (room, label) in layout.rooms.iter().zip(labels) {
                 let inside = |(x, z)| room.contains(x, z);
                 assert_eq!(label.contains(&up_tag), inside(up), "{where_}: {label}");

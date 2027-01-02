@@ -64,3 +64,6 @@ garden_serpent_11_15,garden,garden_serpent,11,15,1,true
 garden_excavator_16_20,garden,garden_excavator,16,20,1,true
 garden_handmaiden_21_29,garden,garden_handmaiden,21,29,1,true
 garden_breaker_21_29,garden,garden_breaker,21,29,1,true
+echo_orc_1,echo,echo_orc,1,1,1,false
+echo_ogre_2,echo,echo_ogre,2,2,1,false
+echo_golem_3,echo,echo_golem,3,3,1,false
