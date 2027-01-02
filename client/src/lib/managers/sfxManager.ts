@@ -317,6 +317,43 @@ export function playMonsterDeathSound(url: string) {
   playAudioFromPool(url, MONSTER_DEATH_VOLUME, MONSTER_DEATH_POOL_SIZE)
 }
 
+const WILDLIFE_WITH_MISS_SOUND = new Set([
+  'bear',
+  'boar',
+  'crocodile',
+  'fox',
+  'wolf',
+])
+
+export function playWildlifeMissSound(
+  kind: string,
+  gain: number,
+  delayMs: number
+) {
+  if (
+    !WILDLIFE_WITH_MISS_SOUND.has(kind) ||
+    gain <= 0 ||
+    !canUseAudio() ||
+    getSfxMultiplier() <= 0 ||
+    globalThis.document?.hidden
+  )
+    return
+
+  const url = `/sounds/${kind}-miss.ogg`
+  preloadMonsterSound(url)
+  const play = () => {
+    if (globalThis.document?.hidden) return
+    playAudioFromPool(
+      url,
+      0.4 * gain,
+      MONSTER_SOUND_POOL_SIZE,
+      0.95 + Math.random() * 0.1
+    )
+  }
+  if (delayMs > 0) window.setTimeout(play, delayMs)
+  else play()
+}
+
 let wolfHowl: SoundVoice | undefined
 
 export function playWolfHowl(gain: number) {

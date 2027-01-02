@@ -223,6 +223,23 @@ Starter 유료 플랜으로 생성했다. [유료 플랜 상업 이용 라이선
 **[미사용]** 첫 버전은 `wolf-howl-4.mp3`의 도입부와 `wolf-howl-2.mp3`의 뒷부분을 이었다.
 원본과 가공 기록은 `assets/sfx/wolf-howl-2027-01-01/`의 MP3와 `generation.json`에 보관했다.
 
+## 야생동물의 공격이 빗나갈 때
+
+2027-01-01에 OpenAI Sound로 생성했다. ChatGPT Pro 20x 구독으로 만들었으며 OpenAI 출력물 이용 조건을 따른다.
+원본 WAV와 생성·가공 기록(`generation.json`)은 `assets/sfx/wildlife-miss-2027-01-01/`에 보관했다.
+
+| 동물 | 게임 파일 | 소리 | 길이 |
+| --- | --- | --- | --- |
+| 늑대 | `wolf-miss.ogg` | 낮게 한 번 짖는 소리 | 0.21초 |
+| 여우 | `fox-miss.ogg` | 높고 짧은 경고음 | 0.17초 |
+| 멧돼지 | `boar-miss.ogg` | 거친 콧소리 | 0.34초 |
+| 곰 | `bear-miss.ogg` | 낮게 으르렁거리는 소리 | 0.68초 |
+| 악어 | `crocodile-miss.ogg` | 턱을 탁 닫는 소리 | 0.26초 |
+
+각 소리를 한 번씩 잘라 음높이와 음량을 조정하고 모노 44.1 kHz Ogg Vorbis q5로 저장했다.
+근접 공격이 빗나가면 타격 시점에 거리에 따라 음량을 줄이고 재생 속도를 95~105% 사이에서 무작위로 정한다.
+암사슴, 수사슴, 토끼는 빗나갈 때 소리를 내지 않는다.
+
 ## 야생동물 사망음
 
 2027-01-01에 [ElevenLabs Sound Effects API](https://elevenlabs.io/sound-effects)의

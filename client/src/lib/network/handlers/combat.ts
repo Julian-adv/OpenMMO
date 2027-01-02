@@ -50,6 +50,7 @@ import {
   playPropSound,
   playSwordHitSound,
   playSwordMissSound,
+  playWildlifeMissSound,
   playWolfHowl,
 } from '../../managers/sfxManager'
 import { monsterManager } from '../../managers/monsterManager'
@@ -193,6 +194,23 @@ export function reactToMonsterBlow(
     if (groan) playPlayerHurtSound(target.gender, delayMs)
     emitPlayerHit(playerId, isCurrentPlayer, delayMs)
   }
+}
+
+function playMonsterMissSound(monsterId: string, delayMs: number) {
+  const monster = monsterManager.monsters.get(monsterId)
+  const def = monster && getMonsterDef(monster.type)
+  if (def?.attackSound) return
+  if (monster && def?.model.startsWith('wildlife/')) {
+    playWildlifeMissSound(
+      monster.type,
+      listenerGain(monster.position, monster.floorLevel ?? 0),
+      delayMs
+    )
+    return
+  }
+
+  const material = def?.weapon ? getItemDef(def.weapon)?.material : undefined
+  playSwordMissSound(getMaterialMissSoundUrl(material), delayMs)
 }
 
 function markMonsterSkillSpots(
@@ -522,8 +540,7 @@ export const combatHandlers: HandlerMap = {
     const targetPos = isCurrentPlayer
       ? gameState.currentPlayer?.position
       : remotePlayerManager.players.get(data.player_id)?.position
-    const monster = monsterManager.monsters.get(data.monster_id)
-    // A ground strike's swing and eruption already played; this is its impact.
+    // Ground strikes already played their swing and eruption.
     if (!data.ranged) {
       monsterManager.handleMonsterAttackStarted(data.monster_id, 250, targetPos)
     }
@@ -539,17 +556,8 @@ export const combatHandlers: HandlerMap = {
       data.current_health,
       impactDelayMs
     )
-    const monsterDef = monster && getMonsterDef(monster.type)
-    if (!data.hit && !data.ranged && !monsterDef?.attackSound) {
-      // Whoosh with the monster's weapon material; unarmed types fall
-      // through to the default miss sound.
-      const monsterWeapon = monsterDef?.weapon
-      playSwordMissSound(
-        getMaterialMissSoundUrl(
-          monsterWeapon ? getItemDef(monsterWeapon)?.material : undefined
-        ),
-        impactDelayMs
-      )
+    if (!data.hit && !data.ranged) {
+      playMonsterMissSound(data.monster_id, impactDelayMs)
     }
     updatePlayer(data.player_id, {
       health: data.current_health,

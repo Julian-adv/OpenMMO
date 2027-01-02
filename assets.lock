@@ -1,5 +1,5 @@
 repo jake-song-openmmo/onlinerpg-assets
-revision af51bdd2f0164e58ad423ebf21c3c75ef1c77e23
+revision 6cb7cbff2ffbc53485eecaffdb34033e5fb99832
 file 74b7a9f450eb4c14e99f037b1cfe735eabdc64b3a94023418dabb24b6889e6f7 assets/all_animation.blend
 file 1043a18aae65ebfcca9aeb7ba70acd97be2886d2b9f51c608624372f2417ba86 assets/animations/Annoyed Head Shake.fbx
 file 5edac6dfec09f450747fa2d9ad9dc64b10e717f2fa5a01729f0d4ebc00396cdd assets/animations/Clapping.fbx
@@ -2814,6 +2814,12 @@ file ed56753309a2c563b80774a06545354b30ecaae755220fe602c723e0b6381c82 assets/sfx
 file 616ef4047bcbe21a7e80e151ad7676d1b63727c3150c39bf59c77e8c5c421730 assets/sfx/wildlife-2027-01-01/stag-2.mp3
 file d7f487ddc3ea6ebb488563e3bf816838180adeb598aa94331a67995597ff13fe assets/sfx/wildlife-2027-01-01/whine-2.mp3
 file 59ba4287b1a1249ba46ad8a410f77bbe62b82b5c6ea09fc2439d7298e9e9abac assets/sfx/wildlife-2027-01-01/wolf-1.mp3
+file 67a1d98b5dc0a152f583267758d632e870d77ea112988322310604875c4b11a3 assets/sfx/wildlife-miss-2027-01-01/bear.wav
+file 4e51781a363c2092be93fe5d593722fd92ff4dcdbc5f5ace5c7c16de55b13c1c assets/sfx/wildlife-miss-2027-01-01/boar.wav
+file c7ce1ff8e28b3df409735f3007e5c2b2b657d1cfff1c1e54e7515a2a4b308032 assets/sfx/wildlife-miss-2027-01-01/crocodile.wav
+file 9e59c6125e4ead2577e2414de92f18d815b253dd78cda18fa59f59eaf4f25fa0 assets/sfx/wildlife-miss-2027-01-01/fox.wav
+file 829bf3a48ff2973250a590f57d645095bc31c94c0a23a68b28cd0e91e130cec6 assets/sfx/wildlife-miss-2027-01-01/generation.json
+file 39b417e77b7e96971f6cd8fb2d1550169fb8b51fe8bdd6ae2127969e1476bdbc assets/sfx/wildlife-miss-2027-01-01/wolf.wav
 file 7ab46c7a67862be09cd1f6452cc6de9e3c215ffc09ebf91479eb1877d980991b assets/sfx/wolf-howl-2027-01-01/generation.json
 file 260e9af03bbbfea5fa5ada50b5922a1da2e3d75b3a5d632bde71e1f2610f4203 assets/sfx/wolf-howl-2027-01-01/wolf-howl-2.mp3
 file 20ae5eb1b5b5af235d37cbbfcb1c2e3df947c929061d6e9e49cac80e3fdf8ff6 assets/sfx/wolf-howl-2027-01-01/wolf-howl-4.mp3
