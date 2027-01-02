@@ -800,6 +800,31 @@ async fn helm_of_brilliance_raises_reported_int() {
 }
 
 #[tokio::test]
+async fn great_swords_raise_critical_chance_and_stack_with_the_rift_ring() {
+    let game = make_test_game_state("great_sword_critical");
+    let id = pid("two_hander");
+    game.add_player(make_player("two_hander", 0.0, 0.0)).await;
+    let inv = PlayerInventory {
+        bag: vec![
+            bag_item(1, "great_sword", 1),
+            bag_item(2, "rune_blade", 1),
+            bag_item(3, "steel_longsword", 1),
+            bag_item(4, "rift_ring", 1),
+        ],
+        ..Default::default()
+    };
+    game.inventories.write().await.insert(id, inv);
+    game.equip_item(&id, 3).await;
+    assert_eq!(game.effective_stats(&id).await.critical_chance_percent, 5);
+    game.equip_item(&id, 1).await;
+    assert_eq!(game.effective_stats(&id).await.critical_chance_percent, 25);
+    game.equip_item(&id, 2).await;
+    assert_eq!(game.effective_stats(&id).await.critical_chance_percent, 25);
+    game.equip_item(&id, 4).await;
+    assert_eq!(game.effective_stats(&id).await.critical_chance_percent, 30);
+}
+
+#[tokio::test]
 async fn rift_ring_bonus_applies_once_across_both_ring_slots() {
     let game = make_test_game_state("rift_ring_critical");
     let id = pid("ring_wearer");

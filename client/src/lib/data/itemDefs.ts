@@ -316,7 +316,9 @@ export function statLabels(
       lines.push(
         translate('item.criticalChance', { value: criticalChance[1] }, language)
       )
-      lines.push(translate('item.nonStackingEffect', {}, language))
+      // Only an item that fits two slots can be worn twice.
+      if (def.equipSlot === 'ring')
+        lines.push(translate('item.nonStackingEffect', {}, language))
     } else if (carry)
       lines.push(translate('item.carryCapacity', { value: carry[1] }, language))
     else if (token === 'sustenance')
