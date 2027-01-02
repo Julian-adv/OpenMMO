@@ -245,8 +245,8 @@ async fn the_ten_thousandth_kill_earns_a_title_that_lends_strength() {
         .read()
         .await
         .values()
-        .cloned()
         .take(2)
+        .cloned()
         .collect();
 
     slay(&game, &killer, &monsters[0]).await;
