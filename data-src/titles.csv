@@ -1,27 +1,28 @@
-id,name,nameKo,source,bossId,itemId,solo,order,supersedes
-goblin_slayer,Slayer of the Goblin Chief,고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,false,10,
-goblin_slayer_solo,Who Slew the Goblin Chief Alone,홀로 고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,true,11,goblin_slayer
-orc_slayer,Slayer of the Orc Warlord,오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,false,20,
-orc_slayer_solo,Who Slew the Orc Warlord Alone,홀로 오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,true,21,orc_slayer
-ogre_slayer,Slayer of the Ogre Warlord,오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,false,30,
-ogre_slayer_solo,Who Slew the Ogre Warlord Alone,홀로 오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,true,31,ogre_slayer
-sturgeon_angler,Who Landed the Golden Sturgeon,황금 철갑상어를 낚은 자,fishing,,golden_sturgeon,false,40,
-skeleton_slayer,Slayer of the Skeleton Knight,스켈레톤 기사를 쓰러뜨린 자,boss_kill,skeleton_knight,,false,50,
-skeleton_slayer_solo,Who Slew the Skeleton Knight Alone,홀로 스켈레톤 기사를 쓰러뜨린 자,boss_kill,skeleton_knight,,true,51,skeleton_slayer
-barkan_slayer,Slayer of Barkan,바르칸을 쓰러뜨린 자,boss_kill,barkan,,false,52,
-barkan_slayer_solo,Who Slew Barkan Alone,홀로 바르칸을 쓰러뜨린 자,boss_kill,barkan,,true,53,barkan_slayer
-thief_king_slayer,Slayer of the Thief King,도적 왕을 쓰러뜨린 자,boss_kill,thief_king,,false,54,
-thief_king_slayer_solo,Who Slew the Thief King Alone,홀로 도적 왕을 쓰러뜨린 자,boss_kill,thief_king,,true,55,thief_king_slayer
-shadow_master_slayer,Slayer of the Shadow Master,그림자 길드장을 쓰러뜨린 자,boss_kill,shadow_master,,false,56,
-shadow_master_slayer_solo,Who Slew the Shadow Master Alone,홀로 그림자 길드장을 쓰러뜨린 자,boss_kill,shadow_master,,true,57,shadow_master_slayer
-foreman_slayer,Slayer of the Rampaging Foreman,폭주한 작업반장을 쓰러뜨린 자,boss_kill,mine_foreman,,false,58,
-foreman_slayer_solo,Who Slew the Rampaging Foreman Alone,홀로 폭주한 작업반장을 쓰러뜨린 자,boss_kill,mine_foreman,,true,59,foreman_slayer
-medusa_slayer,Slayer of Medusa,메두사를 쓰러뜨린 자,boss_kill,medusa,,false,60,
-medusa_slayer_solo,Who Slew Medusa Alone,홀로 메두사를 쓰러뜨린 자,boss_kill,medusa,,true,61,medusa_slayer
-terraclash_raider,Who Brought Down Terraclash,테라클래시를 무너뜨린 자,field_raid,terraclash,,false,62,
-terraclash_final_blow,Who Dealt Terraclash the Final Blow,테라클래시에 마지막 일격을 가한 자,field_raid_last_hit,terraclash,,false,63,terraclash_raider
-estate_defender_1,Who Held the Banner,깃발을 지킨 자,estate_defense,defense_1,,false,70,
-estate_defender_2,Who Held the Banner Against the Horde,무리에 맞서 깃발을 지킨 자,estate_defense,defense_2,,false,71,estate_defender_1
-estate_defender_3,Who Held the Banner Against the Stone Host,돌의 군세에 맞서 깃발을 지킨 자,estate_defense,defense_3,,false,72,estate_defender_2
-estate_defender_4,Who Held the Banner Against the Serpent Brood,뱀의 무리에 맞서 깃발을 지킨 자,estate_defense,defense_4,,false,73,estate_defender_3
-estate_disgrace,Who Lost the Banner,깃발을 빼앗긴 자,disgrace,,,false,90,
+id,name,nameKo,source,bossId,itemId,solo,order,supersedes,dungeonId,kills,strBonus
+goblin_slayer,Slayer of the Goblin Chief,고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,false,10,,,,
+goblin_slayer_solo,Who Slew the Goblin Chief Alone,홀로 고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,true,11,goblin_slayer,,,
+orc_slayer,Slayer of the Orc Warlord,오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,false,20,,,,
+orc_slayer_solo,Who Slew the Orc Warlord Alone,홀로 오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,true,21,orc_slayer,,,
+ogre_slayer,Slayer of the Ogre Warlord,오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,false,30,,,,
+ogre_slayer_solo,Who Slew the Ogre Warlord Alone,홀로 오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,true,31,ogre_slayer,,,
+sturgeon_angler,Who Landed the Golden Sturgeon,황금 철갑상어를 낚은 자,fishing,,golden_sturgeon,false,40,,,,
+skeleton_slayer,Slayer of the Skeleton Knight,스켈레톤 기사를 쓰러뜨린 자,boss_kill,skeleton_knight,,false,50,,,,
+skeleton_slayer_solo,Who Slew the Skeleton Knight Alone,홀로 스켈레톤 기사를 쓰러뜨린 자,boss_kill,skeleton_knight,,true,51,skeleton_slayer,,,
+barkan_slayer,Slayer of Barkan,바르칸을 쓰러뜨린 자,boss_kill,barkan,,false,52,,,,
+barkan_slayer_solo,Who Slew Barkan Alone,홀로 바르칸을 쓰러뜨린 자,boss_kill,barkan,,true,53,barkan_slayer,,,
+thief_king_slayer,Slayer of the Thief King,도적 왕을 쓰러뜨린 자,boss_kill,thief_king,,false,54,,,,
+thief_king_slayer_solo,Who Slew the Thief King Alone,홀로 도적 왕을 쓰러뜨린 자,boss_kill,thief_king,,true,55,thief_king_slayer,,,
+shadow_master_slayer,Slayer of the Shadow Master,그림자 길드장을 쓰러뜨린 자,boss_kill,shadow_master,,false,56,,,,
+shadow_master_slayer_solo,Who Slew the Shadow Master Alone,홀로 그림자 길드장을 쓰러뜨린 자,boss_kill,shadow_master,,true,57,shadow_master_slayer,,,
+foreman_slayer,Slayer of the Rampaging Foreman,폭주한 작업반장을 쓰러뜨린 자,boss_kill,mine_foreman,,false,58,,,,
+foreman_slayer_solo,Who Slew the Rampaging Foreman Alone,홀로 폭주한 작업반장을 쓰러뜨린 자,boss_kill,mine_foreman,,true,59,foreman_slayer,,,
+medusa_slayer,Slayer of Medusa,메두사를 쓰러뜨린 자,boss_kill,medusa,,false,60,,,,
+medusa_slayer_solo,Who Slew Medusa Alone,홀로 메두사를 쓰러뜨린 자,boss_kill,medusa,,true,61,medusa_slayer,,,
+terraclash_raider,Who Brought Down Terraclash,테라클래시를 무너뜨린 자,field_raid,terraclash,,false,62,,,,
+terraclash_final_blow,Who Dealt Terraclash the Final Blow,테라클래시에 마지막 일격을 가한 자,field_raid_last_hit,terraclash,,false,63,terraclash_raider,,,
+estate_defender_1,Who Held the Banner,깃발을 지킨 자,estate_defense,defense_1,,false,70,,,,
+estate_defender_2,Who Held the Banner Against the Horde,무리에 맞서 깃발을 지킨 자,estate_defense,defense_2,,false,71,estate_defender_1,,,
+estate_defender_3,Who Held the Banner Against the Stone Host,돌의 군세에 맞서 깃발을 지킨 자,estate_defense,defense_3,,false,72,estate_defender_2,,,
+estate_defender_4,Who Held the Banner Against the Serpent Brood,뱀의 무리에 맞서 깃발을 지킨 자,estate_defense,defense_4,,false,73,estate_defender_3,,,
+echo_hall_10000,Who Silenced Ten Thousand Echoes,만 번의 메아리를 잠재운 자,dungeon_kills,,,false,80,,echo_hall,10000,1
+estate_disgrace,Who Lost the Banner,깃발을 빼앗긴 자,disgrace,,,false,90,,,,

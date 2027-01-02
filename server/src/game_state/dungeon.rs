@@ -1485,6 +1485,7 @@ impl GameState {
         self.reconcile_view(player_id).await;
         self.populate_dungeon_floor(entrance_id, depth).await;
         self.send_floor_statues(player_id, entrance_id, depth).await;
+        self.send_dungeon_kills(player_id, entrance_id).await;
     }
 
     /// Claim free slots, spawn their monsters, and record the ids.
@@ -1694,17 +1695,27 @@ impl GameState {
         self.despawn_monsters(ids).await;
     }
 
-    /// Periodic tick: refill expired spawn slots on occupied floors so
-    /// monsters respawn while players camp a floor.
-    pub async fn tick_dungeons(&self) {
+    /// Periodic tick: refill occupied floors that have a slot due, in the
+    /// dungeons with a respawn time of their own (`fixed`) or in the others.
+    pub async fn tick_dungeons(&self, fixed: bool) {
+        let now = Self::now_ms();
         let occupied: Vec<(String, u8)> = {
             let dungeons = self.dungeons.read().await;
             dungeons
                 .iter()
+                .filter(|(id, _)| {
+                    let def = self.dungeon_defs.get(id);
+                    def.is_some_and(|d| d.respawn_secs.is_some()) == fixed
+                })
                 .flat_map(|(id, rt)| {
                     rt.floors
                         .iter()
                         .filter(|(_, fr)| !fr.players.is_empty())
+                        .filter(|(_, fr)| {
+                            fr.slots
+                                .iter()
+                                .any(|s| s.alive_monster_id.is_none() && now >= s.respawn_at_ms)
+                        })
                         .map(|(depth, _)| (id.clone(), *depth))
                 })
                 .collect()
@@ -1789,10 +1800,17 @@ impl GameState {
         let respawn_at_ms = if entry.is_boss {
             BOSS_RESPAWN_NEVER
         } else {
-            let respawn_ms = monster_respawn_ms(
-                self.dungeon_band_population(&entry.entrance_id, entry.depth)
-                    .await,
-            );
+            let fixed = self
+                .dungeon_defs
+                .get(&entry.entrance_id)
+                .and_then(|def| def.respawn_secs);
+            let respawn_ms = match fixed {
+                Some(secs) => u64::from(secs) * 1000,
+                None => monster_respawn_ms(
+                    self.dungeon_band_population(&entry.entrance_id, entry.depth)
+                        .await,
+                ),
+            };
             Self::now_ms() + respawn_ms
         };
 

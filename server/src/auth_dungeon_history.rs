@@ -35,6 +35,55 @@ impl AuthService {
         Ok(())
     }
 
+    pub(super) fn ensure_dungeon_kill_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS character_dungeon_kills (
+                character_id INTEGER NOT NULL,
+                entrance_id TEXT NOT NULL,
+                kills INTEGER NOT NULL,
+                PRIMARY KEY (character_id, entrance_id),
+                FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+            )",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Kills toward dungeon titles, by entrance id.
+    pub fn load_dungeon_kills(&self, character_id: i64) -> Result<Vec<(String, u32)>, AuthError> {
+        let conn = self.open_connection()?;
+        let mut stmt = conn.prepare(
+            "SELECT entrance_id, kills FROM character_dungeon_kills WHERE character_id = ?1",
+        )?;
+        let kills = stmt
+            .query_map(params![character_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(kills)
+    }
+
+    /// Totals only grow, so a late write never lowers one.
+    pub fn save_dungeon_kills(
+        &self,
+        rows: &std::collections::HashMap<(i64, String), u32>,
+    ) -> Result<(), AuthError> {
+        let conn = self.open_connection()?;
+        let tx = conn.unchecked_transaction()?;
+        {
+            // Skip characters deleted before the save.
+            let mut upsert = tx.prepare(
+                "INSERT INTO character_dungeon_kills (character_id, entrance_id, kills) \
+                 SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM characters WHERE id = ?1) \
+                 ON CONFLICT(character_id, entrance_id) \
+                 DO UPDATE SET kills = MAX(kills, excluded.kills)",
+            )?;
+            for ((character_id, entrance_id), kills) in rows {
+                upsert.execute(params![character_id, entrance_id, kills])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn dungeon_chest_opens_on(
         conn: &Connection,
         character_id: i64,

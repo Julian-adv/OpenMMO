@@ -376,7 +376,9 @@ pub const NPC_TOKEN_FILENAME: &str = "npc_token";
 /// v216: PawnTerms includes the prepaid listing fee.
 /// v217: WolfHowled plays a nearby pack or nighttime call.
 /// v218: Ground item pickups include the fetching pet’s name.
-pub const PROTOCOL_VERSION: u32 = 218;
+/// v219: dungeon crystals and kill counts (`UseDungeonCrystal`, `DungeonKills`);
+/// `EffectiveStatsUpdated.str`.
+pub const PROTOCOL_VERSION: u32 = 219;
 
 /// Fingerprint of the dungeon layout generator this build compiled, stamped by
 /// `build.rs`. Layouts never travel the wire — both sides generate them from
@@ -957,6 +959,7 @@ mod tests {
                 effective: false,
             },
             ServerMessage::EffectiveStatsUpdated {
+                str: 10,
                 guard: 13,
                 cha: 10,
                 int: 11,

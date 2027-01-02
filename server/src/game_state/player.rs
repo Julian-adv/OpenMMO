@@ -286,6 +286,7 @@ impl super::GameState {
         self.remove_player_blocks(player_id).await;
         self.remove_player_friends(player_id).await;
         self.remove_player_titles(player_id).await;
+        self.remove_dungeon_kills(player_id).await;
         self.forget_whisper_partner(player_id).await;
         self.forget_player_skills(player_id).await;
         self.remove_dungeon_discoveries(player_id).await;
@@ -780,6 +781,7 @@ impl super::GameState {
         }
         self.remove_character_stall(character_id).await;
         self.discard_pending_discovery_saves(character_id).await;
+        self.discard_pending_dungeon_kills(character_id).await;
         drop(persistence);
         if impact.had_family {
             self.settle_families(auth).await;
@@ -931,6 +933,8 @@ impl super::GameState {
     /// Save before unregistering; a deployed stall retains its owner's inventory.
     pub async fn persist_and_detach_player(&self, player_id: &PlayerId, auth: &AuthService) {
         let _persistence = self.persistence_lock.lock().await;
+        self.flush_dungeon_kills(auth, Some(player_id.character_id()))
+            .await;
 
         let mut characters = Vec::new();
         let mut stall_inventory = None;
@@ -994,6 +998,7 @@ impl super::GameState {
             .await;
         self.flush_weapon_enchant_failures(auth).await;
         self.flush_loot_tally(auth).await;
+        self.flush_dungeon_kills(auth, None).await;
         self.flush_field_raid_events(auth).await;
     }
 
@@ -1053,6 +1058,7 @@ impl super::GameState {
         self.flush_offline_stall_owners(auth).await;
         self.flush_weapon_enchant_failures(auth).await;
         self.flush_loot_tally(auth).await;
+        self.flush_dungeon_kills(auth, None).await;
         self.flush_field_raid_events(auth).await;
         self.flush_statues(auth).await;
 

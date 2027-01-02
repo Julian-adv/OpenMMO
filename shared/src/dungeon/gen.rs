@@ -13,8 +13,8 @@ use super::doors::wall_openings;
 use super::registry::LayoutStyle;
 use super::{
     is_locked_depth, FloorLayout, PropKind, PropSpec, Room, SpawnEntry, SpawnSpec, StairShaft,
-    BOSS_MONSTER_TYPE, GRID, LIFT_SIZE, MAX_DRAWN_FLOORS, MAX_FLOORS, MIN_DRAWN_FLOORS, SHAFT_LEN,
-    SHAFT_W,
+    BOSS_MONSTER_TYPE, CRYSTAL_SIZE, GRID, LIFT_SIZE, MAX_DRAWN_FLOORS, MAX_FLOORS,
+    MIN_DRAWN_FLOORS, SHAFT_LEN, SHAFT_W,
 };
 use crate::housing::WallDirection;
 
@@ -42,6 +42,9 @@ const PROP_STACK_PCT: i32 = 35;
 
 const DEPTH_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
 
+pub(super) mod crystal;
+#[cfg(test)]
+pub(super) use crystal::MOBS_PER_ROOM;
 pub(super) mod mine;
 pub(super) mod temple;
 
@@ -75,6 +78,7 @@ fn entrance_meta(seed: u64, entrance_dir: Option<WallDirection>) -> (u8, StairSh
             along_z,
             reversed,
             lift: false,
+            crystal: false,
         }
     } else {
         StairShaft {
@@ -83,6 +87,7 @@ fn entrance_meta(seed: u64, entrance_dir: Option<WallDirection>) -> (u8, StairSh
             along_z,
             reversed,
             lift: false,
+            crystal: false,
         }
     };
     (drawn, shaft)
@@ -143,6 +148,7 @@ fn generate_floor(
         LayoutStyle::Rooms => FLOOR_ATTEMPTS,
         LayoutStyle::Mine => mine::FLOOR_ATTEMPTS,
         LayoutStyle::Temple => temple::FLOOR_ATTEMPTS,
+        LayoutStyle::Crystal => crystal::FLOOR_ATTEMPTS,
     };
     for _ in 0..attempts {
         let layout = match style {
@@ -152,6 +158,9 @@ fn generate_floor(
             }
             LayoutStyle::Temple => {
                 temple::try_generate_floor(&mut rng, depth, is_last, up_shaft, table)
+            }
+            LayoutStyle::Crystal => {
+                crystal::try_generate_floor(&mut rng, depth, is_last, up_shaft, table)
             }
         };
         if let Some(layout) = layout {
@@ -201,7 +210,7 @@ fn try_generate_floor(
         corridors,
         end_room,
         down_along_z,
-        lift_down: false,
+        way_down: Way::Stairs,
         extra_spawns: 0,
         max_mouths: None,
         pillars: Vec::new(),
@@ -266,6 +275,14 @@ fn shaft_room_size(
 /// An L corridor between two room centers: `(from, to, x leg first)`.
 type Corridor = (usize, usize, bool);
 
+/// What a floor's way down is.
+#[derive(Clone, Copy)]
+enum Way {
+    Stairs,
+    Lift,
+    Crystal,
+}
+
 /// Rooms and the routed corridors between them, before carving.
 struct FloorPlan {
     /// Room 0 wraps the up shaft.
@@ -274,8 +291,7 @@ struct FloorPlan {
     /// Holds the down shaft, or the chest on the final floor.
     end_room: usize,
     down_along_z: bool,
-    /// The way down is a lift.
-    lift_down: bool,
+    way_down: Way,
     extra_spawns: usize,
     /// Most corridor mouths each room may show.
     max_mouths: Option<Vec<usize>>,
@@ -301,7 +317,7 @@ fn finish_floor(
         corridors,
         end_room,
         down_along_z,
-        lift_down,
+        way_down,
         extra_spawns,
         max_mouths,
         pillars,
@@ -309,10 +325,13 @@ fn finish_floor(
     } = plan;
     let down_shaft = if is_last {
         None
-    } else if lift_down {
-        Some(place_lift_in_room(rng, &rooms[end_room], down_along_z))
     } else {
-        Some(place_shaft_in_room(rng, &rooms[end_room], down_along_z))
+        let room = &rooms[end_room];
+        Some(match way_down {
+            Way::Stairs => place_shaft_in_room(rng, room, down_along_z),
+            Way::Lift => place_lift_in_room(rng, room, down_along_z),
+            Way::Crystal => place_crystal_in_room(rng, room),
+        })
     };
 
     // Carve rooms, shafts, then corridors.
@@ -446,6 +465,7 @@ fn place_shaft_in_room(rng: &mut ChaCha8Rng, room: &Room, along_z: bool) -> Stai
         along_z,
         reversed: rng.gen_range(0..2) == 1,
         lift: false,
+        crystal: false,
     }
 }
 
@@ -456,6 +476,19 @@ fn place_lift_in_room(rng: &mut ChaCha8Rng, room: &Room, along_z: bool) -> Stair
         along_z,
         reversed: false,
         lift: true,
+        crystal: false,
+    }
+}
+
+fn place_crystal_in_room(rng: &mut ChaCha8Rng, room: &Room) -> StairShaft {
+    const MARGIN: i32 = crystal::CRYSTAL_MARGIN;
+    StairShaft {
+        x: rng.gen_range(room.x + MARGIN..=room.x + room.w - MARGIN - CRYSTAL_SIZE),
+        z: rng.gen_range(room.z + MARGIN..=room.z + room.d - MARGIN - CRYSTAL_SIZE),
+        along_z: true,
+        reversed: false,
+        lift: false,
+        crystal: true,
     }
 }
 
@@ -539,7 +572,7 @@ fn carve_corridor(carved: &mut [bool], from: (i32, i32), to: (i32, i32), x_first
 }
 
 fn is_shaft_interior(layout: &FloorLayout, x: i32, z: i32) -> bool {
-    if layout.lift_at(x, z).is_some() {
+    if layout.lift_at(x, z).is_some() || layout.crystals().any(|(s, _)| s.contains(x, z)) {
         return true;
     }
     if layout.up_shaft.contains(x, z) {
@@ -807,15 +840,7 @@ fn roll_spawns(
     for _ in 0..count.min(candidates.len()) {
         let idx = pick_index(rng, candidates.len());
         let (x, z) = candidates.swap_remove(idx);
-        let mut roll = rng.gen_range(0..total_weight);
-        let mut chosen = &table[0];
-        for entry in table {
-            if roll < entry.weight {
-                chosen = entry;
-                break;
-            }
-            roll -= entry.weight;
-        }
+        let chosen = pick_entry(rng, table, total_weight);
         spawns.push(SpawnSpec {
             x,
             z,
@@ -826,6 +851,18 @@ fn roll_spawns(
     }
 
     spawns
+}
+
+/// A weighted draw from a spawn table whose weights add up to `total`.
+fn pick_entry<'a>(rng: &mut ChaCha8Rng, table: &'a [SpawnEntry], total: u32) -> &'a SpawnEntry {
+    let mut roll = rng.gen_range(0..total);
+    for entry in table {
+        if roll < entry.weight {
+            return entry;
+        }
+        roll -= entry.weight;
+    }
+    &table[0]
 }
 
 pub(super) fn cell_in_any_room(layout: &FloorLayout, x: i32, z: i32) -> bool {
@@ -939,16 +976,21 @@ fn prop_cell_ok(
     true
 }
 
-/// Cells to keep clear of props: stair landings and the rows at a lift's ends.
+/// Cells to keep clear of props: stair and crystal landings and the rows at a
+/// lift's ends.
 fn collect_landing_cells(layout: &FloorLayout) -> Vec<(i32, i32)> {
     let mut landings: Vec<(i32, i32)> = Vec::new();
     for (lift, _) in layout.lifts() {
         landings.extend(lift.lift_ends());
     }
-    if !layout.up_shaft.lift {
+    for (crystal, _) in layout.crystals() {
+        let (x, z) = crystal.crystal_landing_cell();
+        landings.extend((0..CRYSTAL_SIZE).map(|i| (x + i, z)));
+    }
+    if layout.up_shaft.is_stairs() {
         landings.extend((0..SHAFT_W).map(|w| layout.up_shaft.step_cell(SHAFT_LEN - 1, w)));
     }
-    if let Some(down) = layout.down_shaft.as_ref().filter(|s| !s.lift) {
+    if let Some(down) = layout.down_shaft.as_ref().filter(|s| s.is_stairs()) {
         landings.extend((0..SHAFT_W).map(|w| down.step_cell(0, w)));
     }
     landings
@@ -1269,6 +1311,7 @@ fn fallback_floor(
                     along_z: true,
                     reversed: false,
                     lift: false,
+                    crystal: false,
                 };
                 if !cand.rect().expanded(1).intersects(&up_zone) {
                     found = Some(cand);
@@ -1332,7 +1375,12 @@ mod fast_reachability_tests {
 
     #[test]
     fn local_ring_check_never_false_positives() {
-        let styles = [LayoutStyle::Rooms, LayoutStyle::Mine, LayoutStyle::Temple];
+        let styles = [
+            LayoutStyle::Rooms,
+            LayoutStyle::Mine,
+            LayoutStyle::Temple,
+            LayoutStyle::Crystal,
+        ];
         let mut visited = vec![false; (GRID * GRID) as usize];
         let mut queue = std::collections::VecDeque::new();
         for style in styles {

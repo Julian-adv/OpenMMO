@@ -179,6 +179,7 @@
     CART_PUSH_APPROACH,
     LIFT_APPROACH,
     LIFT_LEVER_REACH,
+    CRYSTAL_REACH,
     ALTAR_APPROACH,
     OBJECT_DOOR_APPROACH,
     STALL_TRADE_APPROACH,
@@ -2105,6 +2106,40 @@
     )
   }
 
+  /** Click a teleport crystal: walk within reach, then use it. */
+  function useCrystal(intent: Extract<ClickIntent, { type: 'use_crystal' }>) {
+    if (!currentPlayer) return
+    const depth = get(currentDungeonDepth)
+    const layout = dungeonManager.layoutAt(depth)
+    const shaft = depth === intent.depth ? layout?.downShaft : layout?.upShaft
+    if (!shaft?.crystal) return
+    const [x, z] = shaft.crystal.landing
+    const ready = (at: Pick<Position, 'x' | 'z'>) =>
+      Math.hypot(
+        shortestWrappedDeltaX(intent.position.x, at.x),
+        at.z - intent.position.z
+      ) <= CRYSTAL_REACH
+    const use = () =>
+      networkManager.sendUseDungeonCrystal(intent.entranceId, intent.depth)
+    if (
+      ready(currentPlayer.position) &&
+      getInteractionExitKind(playerState) === 'none'
+    ) {
+      if (serverMovement.active) stopMovement()
+      use()
+      return
+    }
+    approachAndAct(
+      {
+        position: dungeonManager.cellCenter(depth, { x, z }),
+        ...LIFT_APPROACH,
+      },
+      use,
+      false,
+      ready
+    )
+  }
+
   /** Face `rotation` while standing, on screen and for others. */
   function turnInPlace(rotation: number) {
     playerRotation = rotation
@@ -2683,6 +2718,7 @@
       mineProp,
       pushCart,
       pullLift,
+      useCrystal,
       openProp,
       moveToGround: (position, sprinting) => {
         const snapped = dungeonManager.snapDescentWallClick(

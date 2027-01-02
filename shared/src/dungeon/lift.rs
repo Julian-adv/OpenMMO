@@ -109,8 +109,8 @@ impl FloorLifts {
     }
 }
 
-/// A lift also sends its size and the cells it is worked from, so the client
-/// needs no copy of them.
+/// A lift or crystal also sends its size and the cells it is worked from, so
+/// the client needs no copy of them.
 impl Serialize for StairShaft {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -121,6 +121,11 @@ impl Serialize for StairShaft {
             lever: (i32, i32),
         }
         #[derive(Serialize)]
+        struct Crystal {
+            size: i32,
+            landing: (i32, i32),
+        }
+        #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Shaft {
             x: i32,
@@ -128,6 +133,7 @@ impl Serialize for StairShaft {
             along_z: bool,
             reversed: bool,
             lift: Option<Lift>,
+            crystal: Option<Crystal>,
         }
         Shaft {
             x: self.x,
@@ -139,6 +145,10 @@ impl Serialize for StairShaft {
                 boarding: self.lift_boarding_cell(),
                 landing: self.lift_landing_cell(),
                 lever,
+            }),
+            crystal: self.crystal.then(|| Crystal {
+                size: super::CRYSTAL_SIZE,
+                landing: self.crystal_landing_cell(),
             }),
         }
         .serialize(s)

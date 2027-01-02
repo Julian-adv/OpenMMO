@@ -74,7 +74,7 @@ impl Parties {
 }
 
 /// The dungeon a player stands in, by entrance id; `None` above ground.
-fn dungeon_id_at(player: &Player) -> Option<&'static str> {
+pub(super) fn dungeon_id_at(player: &Player) -> Option<&'static str> {
     dungeon_at(&player.position, player.floor_level).map(|entrance| entrance.id.as_str())
 }
 

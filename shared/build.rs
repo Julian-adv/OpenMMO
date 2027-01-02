@@ -14,12 +14,15 @@ fn main() {
         std::path::PathBuf::from("src/dungeon/yards.json"),
     ];
     println!("cargo:rerun-if-changed=src/dungeon");
-    let dir = std::fs::read_dir("src/dungeon").expect("shared/src/dungeon");
-    inputs.extend(
-        dir.map(|e| e.expect("dungeon dir entry").path())
-            .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-            .filter(|p| p.file_name().is_some_and(|n| n != SKIP)),
-    );
+    for dir in ["src/dungeon", "src/dungeon/gen"] {
+        inputs.extend(
+            std::fs::read_dir(dir)
+                .expect(dir)
+                .map(|e| e.expect("dungeon dir entry").path())
+                .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+                .filter(|p| p.file_name().is_some_and(|n| n != SKIP)),
+        );
+    }
     inputs.sort();
 
     let mut hash = FNV_OFFSET;

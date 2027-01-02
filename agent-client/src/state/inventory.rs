@@ -83,7 +83,10 @@ impl SharedState {
     /// Carried weight and carry limit, mirroring the server's
     /// `calc_total_weight` / `max_carry_weight` minus the wet-armour drag.
     pub fn carry_load(&self) -> Option<(f32, f32)> {
-        let str = self.characters.first()?.attributes.r#str;
+        let str = match self.self_str {
+            Some(str) => str,
+            None => self.characters.first()?.attributes.r#str,
+        };
         let carried = self
             .self_bag
             .iter()

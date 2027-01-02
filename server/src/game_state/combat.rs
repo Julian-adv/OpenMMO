@@ -4,6 +4,7 @@ use crate::item_defs::ItemEffect;
 
 #[derive(Debug, Clone, Copy)]
 pub struct EffectiveStats {
+    pub str: i32,
     pub guard: i32,
     pub cha: i32,
     pub int: i32,
@@ -14,6 +15,7 @@ pub struct EffectiveStats {
 impl From<EffectiveStats> for ServerMessage {
     fn from(s: EffectiveStats) -> Self {
         ServerMessage::EffectiveStatsUpdated {
+            str: s.str,
             guard: s.guard,
             cha: s.cha,
             int: s.int,
@@ -564,6 +566,7 @@ impl super::GameState {
                 .get(player_id)
                 .map(|(xp, a)| {
                     let stats = EffectiveStats {
+                        str: i32::from(a.r#str),
                         guard: i32::from(a.guard),
                         cha: i32::from(a.cha),
                         int: i32::from(a.int),
@@ -574,6 +577,7 @@ impl super::GameState {
                 })
                 .unwrap_or((
                     EffectiveStats {
+                        str: 10,
                         guard: 10,
                         cha: 10,
                         int: 10,
@@ -1613,6 +1617,10 @@ impl super::GameState {
                     .await;
             }
 
+            if let Some(dungeon) = dungeon {
+                self.count_dungeon_kill(&loot_owner, dungeon, auth).await;
+            }
+
             self.drain_hunger_for_kill(player_id).await;
             if let (Some(def), Some(effective_level)) = (def, effective_level) {
                 let base_xp = xp::scaled_xp(
@@ -1625,11 +1633,12 @@ impl super::GameState {
                 self.grant_monster_kill_xp(&grants, monster_id).await;
             }
 
-            // Remove the corpse after 60 seconds.
+            // A corpse lies for a minute, or until its slot refills if sooner.
+            let corpse_secs = dungeon.and_then(|d| d.respawn_secs).map_or(60, u64::from);
             let game_state = self.clone();
             let id_to_remove = monster_id.to_owned();
             tokio::spawn(async move {
-                tokio::time::sleep(tokio::time::Duration::from_secs(60)).await;
+                tokio::time::sleep(tokio::time::Duration::from_secs(corpse_secs)).await;
                 let still_dead = game_state
                     .monsters
                     .read()
@@ -1637,7 +1646,7 @@ impl super::GameState {
                     .get(&id_to_remove)
                     .is_some_and(|monster| monster.state == MonsterState::Dead);
                 if still_dead {
-                    debug!("Monster {} removed after 60s corpse time", id_to_remove);
+                    debug!("Monster {} removed after its corpse time", id_to_remove);
                     game_state.despawn_monsters(vec![id_to_remove]).await;
                 }
             });

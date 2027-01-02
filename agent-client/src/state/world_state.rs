@@ -627,7 +627,15 @@ impl SharedState {
                     } else {
                         ""
                     };
-                    format!("{}. {}{mark}", i + 1, crate::title_defs::title_name(id))
+                    let bonus = match crate::title_defs::title_str_bonus(id) {
+                        0 => String::new(),
+                        n => format!(" [STR +{n} while shown]"),
+                    };
+                    format!(
+                        "{}. {}{bonus}{mark}",
+                        i + 1,
+                        crate::title_defs::title_name(id)
+                    )
                 })
                 .collect();
             lines.push(format!(

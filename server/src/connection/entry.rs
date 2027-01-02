@@ -233,12 +233,13 @@ pub(super) async fn enter_game(
     // Skills and dungeon history load before any registration: a failed
     // read must refuse the session, or an empty fallback would overwrite
     // trained skills on save and re-grant already-opened chest rewards.
-    let (skill_rows, chest_opens, discovered_dungeons, titles, family, pet) = {
+    let (skill_rows, chest_opens, discovered_dungeons, dungeon_kills, titles, family, pet) = {
         let auth = Arc::clone(auth_service);
         let loaded = crate::game_state::auth_db(move || {
             Ok((
                 auth.load_skills(character_id)?,
                 auth.load_dungeon_history(character_id)?,
+                auth.load_dungeon_kills(character_id)?,
                 auth.load_titles(character_id)?,
                 auth.family_of(character_id)?,
                 auth.load_active_pet(character_id)?,
@@ -246,8 +247,8 @@ pub(super) async fn enter_game(
         })
         .await;
         match loaded {
-            Ok((rows, (opens, ids), titles, family, pet)) => {
-                (rows, opens, ids, titles, family, pet)
+            Ok((rows, (opens, ids), kills, titles, family, pet)) => {
+                (rows, opens, ids, kills, titles, family, pet)
             }
             Err(err) => {
                 warn!(
@@ -275,6 +276,9 @@ pub(super) async fn enter_game(
         ));
     let mut attributes = selected_character.attributes.clone();
     attributes.guard = attributes.guard.max(npc_def.map_or(0, |def| def.min_guard));
+    attributes.r#str = attributes
+        .r#str
+        .saturating_add(crate::title_defs::str_bonus(titles.1.as_deref()));
 
     let mut player = new_player(
         PlayerId::of_character(character_id),
@@ -448,6 +452,9 @@ pub(super) async fn enter_game(
         .await;
     game_state
         .set_dungeon_discoveries(&id, discovered_dungeons)
+        .await;
+    game_state
+        .set_dungeon_kills(&id, character_id, dungeon_kills)
         .await;
 
     if !game_state

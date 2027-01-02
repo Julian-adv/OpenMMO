@@ -44,14 +44,14 @@
 ## 정의 — `data-src/titles.csv`
 
 ```
-id,name,nameKo,source,bossId,itemId,solo,order,supersedes
-goblin_slayer,Slayer of the Goblin Chief,고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,false,10,
-goblin_slayer_solo,Who Slew the Goblin Chief Alone,홀로 고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,true,11,goblin_slayer
-orc_slayer,Slayer of the Orc Warlord,오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,false,20,
-orc_slayer_solo,Who Slew the Orc Warlord Alone,홀로 오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,true,21,orc_slayer
-ogre_slayer,Slayer of the Ogre Warlord,오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,false,30,
-ogre_slayer_solo,Who Slew the Ogre Warlord Alone,홀로 오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,true,31,ogre_slayer
-sturgeon_angler,Who Landed the Golden Sturgeon,황금 철갑상어를 낚은 자,fishing,,golden_sturgeon,false,40,
+id,name,nameKo,source,bossId,itemId,solo,order,supersedes,dungeonId,kills,strBonus
+goblin_slayer,Slayer of the Goblin Chief,고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,false,10,,,,
+goblin_slayer_solo,Who Slew the Goblin Chief Alone,홀로 고블린 족장을 쓰러뜨린 자,boss_kill,goblin_boss,,true,11,goblin_slayer,,,
+orc_slayer,Slayer of the Orc Warlord,오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,false,20,,,,
+orc_slayer_solo,Who Slew the Orc Warlord Alone,홀로 오크 군주를 쓰러뜨린 자,boss_kill,orc_boss,,true,21,orc_slayer,,,
+ogre_slayer,Slayer of the Ogre Warlord,오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,false,30,,,,
+ogre_slayer_solo,Who Slew the Ogre Warlord Alone,홀로 오거 군주를 쓰러뜨린 자,boss_kill,ogre_boss,,true,31,ogre_slayer,,,
+sturgeon_angler,Who Landed the Golden Sturgeon,황금 철갑상어를 낚은 자,fishing,,golden_sturgeon,false,40,,,,
 ```
 
 칭호는 등급 이름이 아니라 **한 줄짜리 이야기**다("홀로 오거 군주를 쓰러뜨린 자"). 몬스터
@@ -68,9 +68,18 @@ sturgeon_angler,Who Landed the Golden Sturgeon,황금 철갑상어를 낚은 자
 - 서버는 시작할 때 `bossId`를 `MonsterDefs`와, `itemId`를 `ItemDefs`와 대조해 없으면
   패닉한다(`dungeon_defs.rs`가 `chestDrops`를 검증하는 것과 같은 자세).
 
-첫 세트는 보스당 둘(쓰러뜨린 자·홀로)로 시작한다. **누적 처치**(10회·100회)와 **서버 최초 처치**는 후보로만
+첫 세트는 보스당 둘(쓰러뜨린 자·홀로)로 시작한다. 보스 **누적 처치**(10회·100회)와 **서버 최초 처치**는 후보로만
 둔다. 서버 최초는 "이미 누가 잡았는가"를 재시작 너머로 기억해야 하므로 영속 마커가 하나 더
 필요하다 — 하고 싶어지면 그때 `titles` 테이블에 `first_holder` 같은 것을 붙인다.
+
+## 던전 처치 수 칭호
+
+`source=dungeon_kills`(2027-01-03). `dungeonId` 던전에서 몬스터를 `kills`마리 잡으면 받는다. 첫 칭호는 메아리의 전당 10,000마리(`echo_hall_10000`)다.
+
+- 처치는 전리품 주인과 같은 기준으로 한 사람에게만 센다. 운영 NPC는 세지 않는다.
+- 이 칭호가 걸린 던전에서만 센다. 수는 `character_dungeon_kills(character_id, entrance_id, kills)`에 저장한다. 메모리에서 세고 다른 저장과 함께 묶어 쓰므로, 서버가 비정상 종료하면 마지막 저장 뒤의 처치는 빠진다. 칭호 부여는 바로 쓴다.
+- `DungeonKills { entrance_id, kills }`를 층에 들어올 때와 처치할 때 본인에게 보낸다. 웹 클라이언트는 던전 상태 줄에 목표와 함께 보인다.
+- `strBonus`는 그 칭호를 **보이고 있는 동안만** STR에 더한다. 명중·피해·소지 무게 등 STR을 쓰는 모든 계산에 들어간다. 다른 칭호로 바꾸거나 떼면 사라진다. `estate_disgrace`가 칭호를 가리는 동안에도 빠진다. 성능 효과가 있는 칭호는 지금 이것뿐이다.
 
 ## 필드 레이드 호칭
 

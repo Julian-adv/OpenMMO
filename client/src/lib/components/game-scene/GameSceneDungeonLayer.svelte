@@ -46,6 +46,11 @@
     type RailCurveSample,
   } from '../../utils/dungeon-mine-rail'
   import { applyCrystalGlow } from '../../effects/crystal-glow'
+  import {
+    buildCaveCrystals,
+    buildTeleportCrystal,
+    TELEPORT_CRYSTAL_HEIGHT,
+  } from '../../utils/dungeon-crystals'
   import { translate } from '../../i18n'
   import { rotatedRectAabb } from '../../utils/objectFootprint'
   import type { DoorLeaf, InteriorDoor } from '../../utils/dungeon-geometry'
@@ -179,6 +184,7 @@
    *  pool + the unified shadow light. Swapped on floor rebuild, cleared on exit. */
   let wallTorchPositions: THREE.Vector3[] = []
   let crystalGlowPositions: THREE.Vector3[] = []
+  let caveGlowPositions: THREE.Vector3[] = []
   /** Lid-open clips by chest model, captured as each loads and shared by its
    *  clones (each gets its own AnimationMixer). */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -419,6 +425,35 @@
     lift.car.visible = lift.onUpperFloor || height < floorHeight
   }
 
+  // ── Teleport crystals ────────────────────────────────────
+  const teleportCrystalGroup = new THREE.Group()
+  root.add(teleportCrystalGroup)
+
+  function addTeleportCrystals(
+    layout: DungeonFloorLayout,
+    depth: number,
+    origin: THREE.Vector3
+  ) {
+    teleportCrystalGroup.position.copy(origin)
+    for (const [shaft, upper] of [
+      [layout.upShaft, depth - 1],
+      [layout.downShaft, depth],
+    ] as const) {
+      const crystal = buildTeleportCrystal(shaft)
+      if (!crystal) continue
+      crystal.userData = {
+        crystalDepth: upper,
+        propEntranceId: dungeonManager.dungeonId,
+        hoverName: translate('prop.teleportCrystal'),
+        hoverLabelY: TELEPORT_CRYSTAL_HEIGHT,
+        hoverRingRadius: 1.1,
+        hoverCenter: { x: 0, y: 0, z: 0 },
+        hoverFloorLevel: -depth,
+      }
+      teleportCrystalGroup.add(crystal)
+    }
+  }
+
   /** World box of a door's leaves, taken after they moved. */
   function refreshDoorBox(door: InteriorDoor) {
     door.aabb.makeEmpty()
@@ -451,6 +486,10 @@
       disposeDungeonGroup(lift.lever)
     }
     lifts = []
+    for (const crystal of [...teleportCrystalGroup.children]) {
+      teleportCrystalGroup.remove(crystal)
+      disposeObjectTree(crystal)
+    }
   }
 
   /** Detach the current floor's props. Their GLB geometry/materials are shared
@@ -466,6 +505,7 @@
     wallPosts = []
     wallTorchPositions = []
     crystalGlowPositions = []
+    caveGlowPositions = []
     for (const m of propMixers) m.stopAllAction()
     propMixers = []
     railCarts = []
@@ -1217,6 +1257,7 @@
 
     for (let index = 0; index < specs.length; index++) {
       const prop = specs[index]
+      if (prop.kind === 'cave_crystal') continue
       if (broken.has(index) && isBreakable(prop.kind)) {
         await addBrokenProp(group, entries, index, prop, key)
       } else {
@@ -1257,6 +1298,14 @@
     }
     clearProps()
     railCurveGeometry = railCurveGeo
+    const caveCrystals = buildCaveCrystals(specs)
+    group.add(...caveCrystals.meshes)
+    caveGlowPositions = [
+      ...caveCrystals.glows,
+      ...teleportCrystalGroup.children.map(
+        ({ position: { x, z } }) => new THREE.Vector3(x, 1.8, z)
+      ),
+    ].map((p) => p.add(group.position))
     // Move the freshly built clones into the stable props group, matching its
     // offset to the temp group's so world positions are preserved.
     propsGroup.position.copy(group.position)
@@ -1276,7 +1325,7 @@
   }
 
   function refreshCrystalGlow(depth: number) {
-    crystalGlowPositions = [...propEntries.values()]
+    const clusters = [...propEntries.values()]
       .filter((e) => e.kind === 'mine_crystal_cluster' && !e.broken)
       .map(
         ({ clones: [c] }) =>
@@ -1286,6 +1335,7 @@
             dungeonManager.originZ + c.position.z
           )
       )
+    crystalGlowPositions = [...clusters, ...caveGlowPositions]
   }
 
   /** Swap every prop the server says is broken but that's still rendered
@@ -1632,6 +1682,7 @@
       refreshDoorBox(door)
     }
     addLifts(built.lifts, currentGroup.position)
+    addTeleportCrystals(layout, depth, currentGroup.position)
     void buildProps(layout, key, depth)
   })
 
@@ -1983,7 +2034,7 @@
   /** Raycast targets for clicking breakable props (barrels/crates). Only the
    *  breakable clones have raycast enabled, so chests/debris won't intercept. */
   export function getPropMeshes(): THREE.Object3D[] {
-    return [propsGroup, liftLeverGroup]
+    return [propsGroup, liftLeverGroup, teleportCrystalGroup]
   }
 
   /**

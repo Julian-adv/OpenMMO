@@ -160,6 +160,15 @@ impl GameState {
     pub(crate) async fn send_resumed_state(&self, id: &PlayerId) {
         self.send_bow_mark_state(id).await;
         self.send_player_titles(id).await;
+        let dungeon = self
+            .players
+            .read()
+            .await
+            .get(id)
+            .and_then(super::party::dungeon_id_at);
+        if let Some(dungeon) = dungeon {
+            self.send_dungeon_kills(id, dungeon).await;
+        }
         let party = self
             .parties
             .read()

@@ -250,6 +250,13 @@ export type ClickIntent =
       position: Position
     }
   | {
+      /** A teleport crystal; `depth` is the upper of its two floors. */
+      type: 'use_crystal'
+      entranceId: string
+      depth: number
+      position: Position
+    }
+  | {
       type: 'move_to_ground'
       position: Position
       sprinting: boolean
@@ -812,6 +819,19 @@ class InputHandler {
             type: 'pull_lift',
             entranceId: lever.userData.propEntranceId as string,
             depth: lever.userData.liftDepth as number,
+            position: { x, y, z },
+          }
+        }
+        const crystal = findAncestorWithUserData(
+          propHits[0].object,
+          'crystalDepth'
+        )
+        if (crystal) {
+          const { x, y, z } = crystal.getWorldPosition(new THREE.Vector3())
+          return {
+            type: 'use_crystal',
+            entranceId: crystal.userData.propEntranceId as string,
+            depth: crystal.userData.crystalDepth as number,
             position: { x, y, z },
           }
         }

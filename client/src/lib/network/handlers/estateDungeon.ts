@@ -73,7 +73,11 @@ import {
   editorGrassDataManager,
   editorSplatManager,
 } from '../../stores/editorStore'
-import { discoveredDungeonIds, floorStatues } from '../../stores/dungeonStore'
+import {
+  discoveredDungeonIds,
+  dungeonKills,
+  floorStatues,
+} from '../../stores/dungeonStore'
 import { formatCalendarDate } from '../../data/gameCalendar'
 import type {
   ServerStatue,
@@ -455,6 +459,9 @@ export const estateDungeonHandlers: HandlerMap = {
     if (watchMode || !player) return
     syncOwnFloor(data.floor_level, data.position.x, data.position.z)
     ctx.events.playerRelocated.emit(data.position, player.rotation)
+  },
+  DungeonKills(data) {
+    dungeonKills.set({ entranceId: data.entrance_id, kills: data.kills })
   },
   CartStruckPlayer(data) {
     reactToMonsterBlow(data.player_id, true, data.damage, data.health, 0)

@@ -55,7 +55,7 @@ use crate::dungeon::Dungeon;
 use onlinerpg_shared::ability::AbilityId;
 use onlinerpg_shared::dungeon::{
     cell_center, dungeon_cache_key, passability_floor_for_level, path_max_nodes, set_floor_cells,
-    world_to_cell,
+    world_to_cell, StairShaft,
 };
 use onlinerpg_shared::furniture::{self, FurniturePlacement};
 use onlinerpg_shared::housing::{HouseData, WallDirection};
@@ -408,11 +408,15 @@ pub struct SharedState {
     pub self_temp_health: u32,
     /// Earned title ids (doc/TITLES.md); the shown one rides `self_player.title`.
     pub self_titles: Vec<String>,
+    /// Our kills toward a dungeon's title, by entrance id.
+    pub dungeon_kills: HashMap<String, u32>,
     pub bookmarks: Vec<onlinerpg_shared::bookmark::Bookmark>,
     pub bookmarks_synced: bool,
     /// Our own hunger (satiation, band) from `HungerUpdate`; stays None for
     /// exempt NPCs.
     pub self_hunger: Option<(u32, onlinerpg_shared::hunger::HungerState)>,
+    /// STR with the shown title's bonus, from `EffectiveStatsUpdated`.
+    pub self_str: Option<u8>,
     /// Hunger's carry-limit multiplier from `HungerUpdate`.
     pub self_carry_mult: f32,
     /// What we dropped at our feet mid-cast: a catch too heavy for the bag.
@@ -792,9 +796,11 @@ impl SharedState {
             self_mana: None,
             self_temp_health: 0,
             self_titles: Vec::new(),
+            dungeon_kills: HashMap::new(),
             bookmarks: Vec::new(),
             bookmarks_synced: false,
             self_hunger: None,
+            self_str: None,
             self_carry_mult: 1.0,
             slipped_award: None,
             catch_slipped: false,

@@ -299,14 +299,17 @@ impl GameState {
 
     /// Put `title` over the player's head for everyone around.
     pub(super) async fn show_title(&self, player_id: &PlayerId, title: Option<String>) {
+        let old;
         let at = {
             let mut players = self.players.write().await;
             let Some(p) = players.get_mut(player_id) else {
                 return;
             };
-            p.title = title.clone();
+            old = std::mem::replace(&mut p.title, title.clone());
             (p.position, p.floor_level)
         };
+        self.swap_title_bonus(player_id, old.as_deref(), title.as_deref())
+            .await;
         // The owner is inside their own radius, so this reaches them too.
         self.publish_nearby(
             &at.0,
@@ -318,6 +321,19 @@ impl GameState {
             None,
         )
         .await;
+    }
+
+    /// A shown title lends its bonus to the attributes combat reads.
+    async fn swap_title_bonus(&self, player_id: &PlayerId, old: Option<&str>, new: Option<&str>) {
+        let (lost, gained) = (title_defs::str_bonus(old), title_defs::str_bonus(new));
+        if lost == gained {
+            return;
+        }
+        if let Some((_, attrs)) = self.player_characters.write().await.get_mut(player_id) {
+            attrs.r#str = attrs.r#str.saturating_sub(lost).saturating_add(gained);
+        }
+        self.send_direct_message(player_id, self.effective_stats(player_id).await.into())
+            .await;
     }
 
     /// `/title` — list, `/title N` to show the Nth, `/title off` for none.

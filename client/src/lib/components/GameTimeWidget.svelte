@@ -32,11 +32,13 @@
   import { locale, t } from '../i18n'
   import { placeName } from '../i18n/places'
   import { getDungeonEntrance } from '../data/dungeonDefs'
+  import { dungeonKillGoal } from '../data/titleDefs'
   import { formatCalendarDate } from '../data/gameCalendar'
   import { calendarShown } from '../stores/inventoryStore'
   import {
     currentDungeonDepth,
     currentDungeonId,
+    dungeonKills,
     isUnderground,
   } from '../stores/dungeonStore'
   import { getSolarDaylightWindow } from '../utils/celestialSimulation'
@@ -338,6 +340,10 @@
   })
 
   const dungeon = $derived(getDungeonEntrance($currentDungeonId))
+  const killGoal = $derived(dungeon && dungeonKillGoal(dungeon.id))
+  const kills = $derived(
+    $dungeonKills?.entranceId === dungeon?.id ? ($dungeonKills?.kills ?? 0) : 0
+  )
 </script>
 
 <div class="time-widget" class:compact={!$calendarShown}>
@@ -367,6 +373,14 @@
               {/if}
               {#if dungeon.noLoot}
                 <span>{$t('dungeon.noLoot')}</span>
+              {/if}
+              {#if killGoal}
+                <span
+                  >{$t('dungeon.kills', {
+                    kills: kills.toLocaleString($locale),
+                    goal: killGoal.toLocaleString($locale),
+                  })}</span
+                >
               {/if}
             </span>
           {/if}

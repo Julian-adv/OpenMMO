@@ -939,6 +939,10 @@ impl SharedState {
                 }
                 return EventUrgency::Noise;
             }
+            ServerMessage::DungeonKills { entrance_id, kills } => {
+                self.dungeon_kills.insert(entrance_id.clone(), *kills);
+                return EventUrgency::Noise;
+            }
             ServerMessage::DungeonLiftFloor {
                 position,
                 floor_level,
@@ -1943,6 +1947,9 @@ impl SharedState {
             }
             ServerMessage::TempHealthUpdate { amount } => {
                 self.self_temp_health = *amount;
+            }
+            ServerMessage::EffectiveStatsUpdated { str, .. } => {
+                self.self_str = u8::try_from(*str).ok();
             }
             ServerMessage::HungerUpdate {
                 satiation,

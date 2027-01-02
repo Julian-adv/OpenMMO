@@ -247,31 +247,62 @@ fn blackvein_mine_has_twenty_five_floors_and_its_own_monsters() {
 }
 
 #[test]
-fn hall_of_echoes_keeps_three_connected_lootless_floors_every_night() {
+fn hall_of_echoes_keeps_six_packed_rooms_on_three_floors_every_night() {
     let def = entrance("echo_hall").unwrap();
     assert!(def.no_loot);
     assert_eq!(def.xp_percent, 250);
+    assert_eq!(def.respawn_secs, Some(15));
     for night in 0..200 {
         let floors = generate_dungeon_variant(&def.id, night);
-        assert_eq!(floors.len(), 3, "night {night}");
+        let at = format!("night {night}");
+        assert_eq!(floors.len(), 3, "{at}");
         assert_eq!(locked_depths(floors.len() as u8).count(), 0);
+        assert!(floors[0].up_shaft.is_stairs(), "{at}");
         for (floor, next) in floors.iter().zip(&floors[1..]) {
-            assert_eq!(floor.down_shaft, Some(next.up_shaft), "night {night}");
+            assert_eq!(floor.down_shaft, Some(next.up_shaft), "{at}");
+            assert!(next.up_shaft.crystal, "{at}");
         }
         for floor in &floors {
-            assert!(floor.chest.is_none(), "night {night}");
+            assert!(floor.chest.is_none(), "{at}");
+            assert_eq!(floor.rooms.len(), 6, "{at}");
+            assert_eq!(super::doors::wall_openings(floor).len(), 10, "{at}");
+            assert!(interior_doors(floor).is_empty(), "{at}");
             let kind = ["echo_orc", "echo_ogre", "echo_golem"][usize::from(floor.depth) - 1];
-            assert!(floor.spawns.len() >= 3, "night {night}");
             assert!(floor
                 .spawns
                 .iter()
-                .all(|s| !s.is_boss && s.aggressive && s.monster_type == kind));
-            assert!(floor.props.iter().all(|p| !p.kind.is_interactive()));
+                .all(|s| !s.is_boss && !s.aggressive && s.monster_type == kind));
+            for (i, room) in floor.rooms.iter().enumerate() {
+                assert!(room.w >= 18 && room.d >= 18, "{at}");
+                let mobs = floor.spawns.iter().filter(|s| room.contains(s.x, s.z));
+                let expected = if i == 0 { 0 } else { super::gen::MOBS_PER_ROOM };
+                assert_eq!(mobs.count(), expected, "{at} room {i}");
+            }
+            assert!(floor.props.len() >= 12, "{at}: {}", floor.props.len());
+            assert!(floor.props.iter().all(|p| p.kind == PropKind::CaveCrystal));
         }
-        assert!(
-            layout_is_traversable(&def.position(), &floors),
-            "night {night}"
-        );
+        assert!(layout_is_traversable(&def.position(), &floors), "{at}");
+    }
+}
+
+#[test]
+fn a_crystal_is_sealed_on_both_floors_with_open_floor_in_front() {
+    let def = entrance("echo_hall").unwrap();
+    for night in 0..50 {
+        for floor in generate_dungeon_variant(&def.id, night) {
+            let cells = floor_passability_cells(&floor);
+            let at = |(x, z): (i32, i32)| cells[(x + z * GRID) as usize];
+            for (crystal, _) in floor.crystals() {
+                let r = crystal.rect();
+                for z in r.z..r.z + r.d {
+                    for x in r.x..r.x + r.w {
+                        assert_eq!(at((x, z)), EDGE_ALL);
+                    }
+                }
+                assert_eq!(at(crystal.crystal_landing_cell()), 0);
+                assert_eq!(crystal.entry_cell(), crystal.exit_cell());
+            }
+        }
     }
 }
 
@@ -1672,6 +1703,7 @@ fn stair_landings_allow_side_and_diagonal_entry_in_every_direction() {
                 along_z,
                 reversed,
                 lift: false,
+                crystal: false,
             };
             floors[0].up_shaft = StairShaft {
                 x: 10,

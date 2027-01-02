@@ -373,6 +373,7 @@ export const HOUSING_TEXTURES: HousingTextureEntry[] = [
     fitSegment: true,
     internal: true,
   },
+  ...caveTextures({ id: 'crystal', color: 0x6c3288, roughness: 0.7 }),
 ]
 
 /** Per-texture-index material cache (module-level singleton). */

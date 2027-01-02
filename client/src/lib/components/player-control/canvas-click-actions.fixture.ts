@@ -13,6 +13,7 @@ export function makeCanvasClickActions() {
     mineProp: vi.fn(),
     pushCart: vi.fn(),
     pullLift: vi.fn(),
+    useCrystal: vi.fn(),
     openProp: vi.fn(),
     moveToGround: vi.fn(),
     castFishing: vi.fn(),

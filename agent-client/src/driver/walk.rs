@@ -15,7 +15,7 @@ use tokio::time::Instant;
 
 use super::long_route::{toward, LongRoute, MAX_LEG};
 use super::skill_dodge::{try_auto_drink_potion, AutoPotion};
-use crate::dungeon::{DoorApproach, Dungeon, LiftStop};
+use crate::dungeon::{CrystalStop, DoorApproach, Dungeon, LiftStop};
 use crate::geom::PlanarDelta;
 use crate::state::{SharedState, WorldCache};
 
@@ -435,7 +435,7 @@ async fn walk_inner(
     let mut proactive_door_checked = false;
     let mut long_route = LongRoute::default();
     let mut request_is_planned = false;
-    let relocations = state.lock().await.relocations;
+    let mut relocations = state.lock().await.relocations;
     loop {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Walked::Lost(LostReason::Timeout);
@@ -589,16 +589,34 @@ async fn walk_inner(
                 PlanarDelta::to_xz(&me.position, x, z).dist <= REROUTE_THRESHOLD
             });
         let schedule_failed = schedule && terminal && (request_is_final || stuck);
-        if let Some(stop) = lift_ahead(&s, target_floor) {
+        let lift = lift_ahead(&s, target_floor);
+        let crystal = crystal_ahead(&s, target_floor);
+        if lift.is_some() || crystal.is_some() {
             drop(s);
-            let ridden = Box::pin(ride_lift(
-                state,
-                stop,
-                door_opts,
-                warned_no_potion,
-                owned_request,
-            ))
-            .await;
+            let ridden = if let Some(stop) = lift {
+                Box::pin(ride_lift(
+                    state,
+                    stop,
+                    door_opts,
+                    warned_no_potion,
+                    owned_request,
+                ))
+                .await
+            } else if let Some((dungeon_id, stop)) = crystal {
+                let used = Box::pin(use_crystal(
+                    state,
+                    dungeon_id,
+                    stop,
+                    door_opts,
+                    warned_no_potion,
+                    owned_request,
+                ))
+                .await;
+                relocations = state.lock().await.relocations;
+                used
+            } else {
+                Walked::Arrived
+            };
             if ridden != Walked::Arrived {
                 return ridden;
             }
@@ -950,6 +968,85 @@ async fn ride_lift(
                 return walked;
             }
             pulled_at = None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// How long a touched crystal has to move us.
+const CRYSTAL_WAIT: Duration = Duration::from_secs(10);
+
+/// The crystal that leads from our dungeon floor toward `target_floor`.
+fn crystal_ahead(s: &SharedState, target_floor: u8) -> Option<(String, CrystalStop)> {
+    let (dungeon, here, target) = dungeon_leg(s, target_floor)?;
+    let stop = dungeon.crystal_towards(here, target)?;
+    Some((dungeon.id.clone(), stop))
+}
+
+/// Walk to the crystal, touch it and wait to stand on its other floor.
+async fn use_crystal(
+    state: &Arc<Mutex<SharedState>>,
+    entrance_id: String,
+    stop: CrystalStop,
+    opts: DoorWalkOpts<'_>,
+    warned_no_potion: &mut bool,
+    owned_request: &mut Option<u32>,
+) -> Walked {
+    let (start, floor) = {
+        let s = state.lock().await;
+        (s.self_floor_level, s.passability_floor())
+    };
+    let upper = -(stop.depth as i8);
+    let other = if start == upper { upper - 1 } else { upper };
+    let to = WalkTo::Place {
+        x: stop.landing.x,
+        z: stop.landing.z,
+        floor,
+    };
+    let walk_opts = WalkOpts {
+        background: opts.background,
+        sprint: opts.sprint,
+        stop_after: opts.stop_after,
+        auto_potion: opts.auto_potion,
+        warned_no_potion: Some(&mut *warned_no_potion),
+        ..Default::default()
+    };
+    let walked = walk_inner(state, &to, walk_opts, owned_request).await;
+    if walked != Walked::Arrived {
+        return walked;
+    }
+    let touch = ClientMessage::UseDungeonCrystal {
+        entrance_id,
+        depth: stop.depth,
+    };
+    let sent = state
+        .lock()
+        .await
+        .send_flagged_command(touch, opts.background)
+        .await;
+    if sent.is_err() {
+        return Walked::Error;
+    }
+    let touched = Instant::now();
+    loop {
+        {
+            let mut s = state.lock().await;
+            try_auto_drink_potion(&mut s, opts.auto_potion, warned_no_potion).await;
+            if s.self_floor_level == other {
+                return Walked::Arrived;
+            }
+            if s.self_floor_level != start {
+                return Walked::Lost(LostReason::Desynced);
+            }
+            if let Some(reason) = opts.stop_reason(&s) {
+                return Walked::Lost(reason);
+            }
+            if s.self_player.as_ref().is_none_or(|p| p.health == 0) {
+                return Walked::Lost(LostReason::PlayerDied);
+            }
+            if opts.expired(Instant::now()) || touched.elapsed() >= CRYSTAL_WAIT {
+                return Walked::Lost(LostReason::Timeout);
+            }
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -1755,6 +1852,58 @@ mod tests {
 
     fn move_progress(request_id: u32, x: f32, status: MoveStatus) -> ServerMessage {
         move_progress_at(request_id, p(x, 0.0, 0.0), 0, status)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_walk_to_another_hall_floor_touches_the_crystal() {
+        let (mut s, _, mut rx) = dungeon_state();
+        let hall = s
+            .world_cache
+            .read()
+            .unwrap()
+            .dungeon_by_id("echo_hall")
+            .unwrap();
+        let down = hall.crystal_towards(1, 3).unwrap();
+        assert!(hall.crystal_towards(1, 0).is_none(), "stairs lead outside");
+        assert!(hall.lift_towards(1, 2).is_none());
+        let crystal = hall.layouts()[0].down_shaft.unwrap();
+        stand_at(&mut s, &hall, 1, crystal.crystal_landing_cell());
+        let state = Arc::new(Mutex::new(s));
+        let driver = state.clone();
+        let below = hall.arrival_position(2).unwrap();
+        let task = tokio::spawn(async move {
+            let Some(ClientMessage::UseDungeonCrystal {
+                entrance_id,
+                depth: 1,
+            }) = rx.recv().await
+            else {
+                panic!("expected a touch of the crystal");
+            };
+            assert_eq!(entrance_id, "echo_hall");
+            let mut s = driver.lock().await;
+            let player_id = s.self_player_id.unwrap();
+            s.push_event(ServerMessage::PlayerTeleported {
+                player_id,
+                position: below,
+                rotation: 0.0,
+                floor_level: -2,
+            });
+        });
+        let walked = walk(
+            &state,
+            &WalkTo::Place {
+                x: below.x,
+                z: below.z,
+                floor: hall.passability_floor(2),
+            },
+            false,
+            None,
+        )
+        .await;
+        task.await.unwrap();
+        assert_eq!(walked, Walked::Arrived);
+        assert_eq!(down.depth, 1);
+        assert_eq!(state.lock().await.self_floor_level, -2);
     }
 
     #[tokio::test(start_paused = true)]

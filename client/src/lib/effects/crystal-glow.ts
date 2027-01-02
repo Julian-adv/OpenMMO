@@ -29,13 +29,10 @@ export function crystalGlowPhase(p: { x: number; z: number }) {
 type N = any
 
 /** The clusters' blue glow on `core`, pulsing up `height` at `speed`. */
-function shimmer(core: N, height: N, speed: number) {
+function shimmer(core: N, height: N, speed: number, glow = GLOW_COLOR) {
   const phase = positionWorld.x.mul(PHASE_X).add(positionWorld.z.mul(PHASE_Z))
   const wave = sin(height.mul(4).sub(time.mul(speed)).add(phase))
-  return color(GLOW_COLOR)
-    .mul(core)
-    .mul(wave.mul(0.35).add(0.65))
-    .mul(GLOW_STRENGTH)
+  return color(glow).mul(core).mul(wave.mul(0.35).add(0.65)).mul(GLOW_STRENGTH)
 }
 
 const glowing = new WeakSet<THREE.Object3D>()
@@ -63,6 +60,35 @@ export function applyCrystalGlow(template: THREE.Object3D) {
     material.emissiveNode = shimmer(core, positionLocal.y, CRYSTAL_GLOW_SPEED)
     o.material = material
   })
+}
+
+const caveCrystals: Partial<Record<'wall' | 'teleport', THREE.Material>> = {}
+
+/** Violet crystal of the crystal caves; the ones that teleport glow brighter. */
+export function caveCrystalMaterial(teleport = false): THREE.Material {
+  const key = teleport ? 'teleport' : 'wall'
+  return (caveCrystals[key] ??= buildCaveCrystalMaterial(teleport))
+}
+
+function buildCaveCrystalMaterial(teleport: boolean) {
+  const material = new MeshStandardNodeMaterial({
+    color: teleport ? '#dca4ff' : '#9440b8',
+    roughness: 0.18,
+    metalness: 0.1,
+    flatShading: true,
+  })
+  const core = smoothstep(
+    -0.2,
+    0.6,
+    mx_noise_float(positionGeometry.mul(vec3(3, 1.2, 3)))
+  )
+  material.emissiveNode = shimmer(
+    core.mul(0.6).add(teleport ? 0.55 : 0.15),
+    positionWorld.y,
+    teleport ? CRYSTAL_GLOW_SPEED * 2 : CRYSTAL_GLOW_SPEED,
+    teleport ? '#d850f4' : '#a42fd4'
+  )
+  return material
 }
 
 const SHARD_COLOR = '#2b2340'

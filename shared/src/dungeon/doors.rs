@@ -213,8 +213,11 @@ const DOOR_MIN_LEN: i32 = 2;
 
 /// Give each corridor mouth a door with `INTERIOR_DOOR_PCT`% chance, hashed
 /// from the opening's coordinates so the list is stable per layout. A locked
-/// floor's stair-room exit always gets one.
+/// floor's stair-room exit always gets one. A crystal cave has none.
 pub fn interior_doors(layout: &FloorLayout) -> Vec<InteriorDoorSpec> {
+    if layout.crystals().next().is_some() {
+        return Vec::new();
+    }
     wall_openings(layout)
         .into_iter()
         .filter(|d| {
