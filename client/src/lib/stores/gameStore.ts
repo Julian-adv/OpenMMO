@@ -162,13 +162,7 @@ const initialGameState: GameState = {
 export const gameStore = writable<GameState>(initialGameState)
 gameStore.subscribe((state) => playerHealthDisplay.sync(state.currentPlayer))
 
-export function currentPlayerPosition() {
-  return get(gameStore).currentPlayer?.position
-}
-
-/** What the cursor is over (texted object, ground item or monster), or null.
- *  Single source of truth: each hover overlay reads the variant it renders,
- *  so no two can be showing at once. */
+/** Only one hover overlay can be visible at a time. */
 export const hoverTarget = writable<HoverTarget | null>(null)
 
 /** Placed object (e.g. signpost) under the cursor. Drives the speech bubble. */

@@ -8,6 +8,7 @@ import {
   it,
   vi,
 } from 'vitest'
+import { PET_KINDS } from '../network/networkTypes'
 import { initSharedWasm } from '../utils/ability.fixture'
 import { battle_hymn_stats } from '../wasm/onlinerpg_shared'
 import {
@@ -21,7 +22,7 @@ import {
   preloadDungeonSounds,
   preloadMonsterSound,
   playMonsterSound,
-  playPetCall,
+  playPetAlertSound,
   playWolfHowl,
   sfxMuted,
   sfxVolume,
@@ -265,42 +266,19 @@ describe('muted SFX deferral', () => {
     vi.unstubAllGlobals()
   })
 
-  it('limits nearby pet calls but lets each visible pet alert play', () => {
-    vi.useFakeTimers()
-    try {
-      playPetCall('puppy', 0)
-      playPetCall('kitten', 'alert')
-      sfxMuted.set(false)
-      playPetCall('kitten', 12)
-      vi.stubGlobal('document', { hidden: true })
-      playPetCall('crow', 0)
-      playPetCall('puppy', 'alert')
-      expect(loadedUrls).toHaveLength(0)
+  it('plays each pet alert unless muted or the tab is hidden', () => {
+    playPetAlertSound('kitten')
+    sfxMuted.set(false)
+    vi.stubGlobal('document', { hidden: true })
+    playPetAlertSound('puppy')
+    expect(loadedUrls).toHaveLength(0)
 
-      vi.stubGlobal('document', { hidden: false })
-      playPetCall('kitten', 6)
-      expect(playbacks[0].volume).toBeCloseTo(0.35 * 0.5 * 0.25)
-      vi.advanceTimersByTime(11_999)
-      playPetCall('puppy', 0)
-      expect(playbacks).toHaveLength(1)
-      vi.advanceTimersByTime(1)
-      playPetCall('puppy', 0)
-      vi.advanceTimersByTime(4_000)
-      playPetCall('crow', 'alert')
-      vi.advanceTimersByTime(4_000)
-      playPetCall('kitten', 'alert')
-      vi.advanceTimersByTime(4_000)
-      playPetCall('puppy', 1)
-      expect(playbacks.map(({ audio }) => audio.url)).toEqual([
-        '/sounds/pet-kitten.ogg',
-        '/sounds/pet-puppy.ogg',
-        '/sounds/pet-crow.ogg',
-        '/sounds/pet-kitten.ogg',
-      ])
-      expect(playbacks[2].volume).toBeCloseTo(0.35 * 0.5)
-    } finally {
-      vi.useRealTimers()
-    }
+    vi.stubGlobal('document', { hidden: false })
+    for (const kind of PET_KINDS) playPetAlertSound(kind)
+    expect(playbacks.map(({ audio }) => audio.url)).toEqual(
+      PET_KINDS.map((kind) => `/sounds/pet-${kind}.ogg`)
+    )
+    expect(playbacks[0].volume).toBeCloseTo(0.35 * 0.5)
   })
 
   it('attenuates wolf howls and lets a call finish before playing another', () => {

@@ -118,32 +118,28 @@ describe('pet companion', () => {
     })
   })
 
-  it.each(PET_KINDS)('spaces out calls from visible %s pets', async (kind) => {
-    const play = vi.spyOn(sfx, 'playPetCall').mockImplementation(() => {})
-    const pet = new PetCompanion(kind)
-    const yard = { x: 100, z: 200 }
-    const listener = vi.fn(() => yard)
-    try {
-      pet.updateCall(100, listener)
-      await pet.ready
-      pet.root.visible = false
-      pet.updateCall(100, listener)
-      pet.root.visible = true
-      pet.root.position.set(3, 0, 4)
-      pet.updateCall(9, listener, yard)
-      expect(listener).not.toHaveBeenCalled()
-      pet.updateCall(21, listener, yard)
-      expect(play).toHaveBeenCalledWith(kind, 5)
-      pet.updateCall(34, listener)
-      expect(play).toHaveBeenCalledTimes(1)
-      pet.root.position.set(WORLD_MIN_X + 1, 0, 0)
-      pet.updateCall(41, () => ({ x: WORLD_MAX_X - 1, z: 0 }))
-      expect(play).toHaveBeenLastCalledWith(kind, 2)
-    } finally {
-      pet.dispose()
-      play.mockRestore()
+  it.each(PET_KINDS)(
+    'keeps %s quiet while following and wandering',
+    async (kind) => {
+      const play = vi
+        .spyOn(sfx, 'playPetAlertSound')
+        .mockImplementation(() => {})
+      const pet = new PetCompanion(kind)
+      try {
+        await pet.ready
+        const owner = new THREE.Vector3()
+        for (let t = 0; t < 90; t++) {
+          owner.x += 1
+          pet.update(1, owner, 0, true)
+        }
+        for (let t = 0; t < 90; t++) pet.wander(1, 0)
+        expect(play).not.toHaveBeenCalled()
+      } finally {
+        pet.dispose()
+        play.mockRestore()
+      }
     }
-  })
+  )
 
   it.each(PET_KINDS)(
     '%s approaches a dropped treat and resumes wandering',

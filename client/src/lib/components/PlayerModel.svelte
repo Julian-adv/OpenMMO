@@ -56,9 +56,18 @@
   import { updateValkyrieWings } from '../effects/valkyrie-wings'
   import { createSecondaryMotionScheduler } from '../effects/secondary-motion-scheduler'
   import { t, translate, type MessageKey } from '../i18n'
-  import { visibleMana } from '../stores/gameStore'
   import {
-    playPetCall,
+    addChatMessage,
+    gameStore,
+    hoveredPlayerId,
+    localInvisible,
+    visibleMana,
+    type ChatBubble as ChatBubbleData,
+    type PlayerDamageInfo,
+    type PlayerGoldInfo,
+  } from '../stores/gameStore'
+  import {
+    playPetAlertSound,
     playPrimalRoarSound,
     playPropSound,
   } from '../managers/sfxManager'
@@ -189,7 +198,6 @@
     chargeLandsAt,
   } from '../stores/chargeStrikeStore'
   import { PLAYER_ATTACK_IMPACT_DELAY_MS } from '../data/combatTiming'
-  import { currentPlayerPosition, gameStore } from '../stores/gameStore'
   import {
     miningPlayers,
     PICKAXE_ITEM,
@@ -207,7 +215,7 @@
     SNOW_SHOVEL_ITEM,
     snowDigs,
   } from '../stores/roadSnowStore'
-  import { currentDungeonId, sceneFloorLevel } from '../stores/dungeonStore'
+  import { currentDungeonId } from '../stores/dungeonStore'
   import { transitionMixerAction } from '../utils/animationFade'
   import { pickRandom } from '../utils/randomUtils'
   import {
@@ -264,16 +272,6 @@
   import { TorchFireParticles } from '../effects/fire-particles'
   import ChatBubble from './ChatBubble.svelte'
   import { DamageTextEmitter } from '../effects/damage-text-pool'
-  import type {
-    ChatBubble as ChatBubbleData,
-    PlayerDamageInfo,
-    PlayerGoldInfo,
-  } from '../stores/gameStore'
-  import {
-    addChatMessage,
-    hoveredPlayerId,
-    localInvisible,
-  } from '../stores/gameStore'
   import { Petrify, SeeThrough } from '../effects/see-through'
   import type { TerrainHeightManager } from '../managers/terrainHeightManager'
   import TargetRing from './TargetRing.svelte'
@@ -2355,8 +2353,6 @@
     }
     if (onScreen && petCompanion && !petCompanion.crow)
       petCompanion.alignToGround(petGroundY)
-    if (petCompanion && floorLevel === $sceneFloorLevel && treatId == null)
-      petCompanion.updateCall(deltaTime, currentPlayerPosition)
     if (petLabel && petCompanion && camera) {
       petLabel.visible = petCompanion.loaded && petCompanion.root.visible
       if (petLabel.visible) {
@@ -2749,7 +2745,7 @@
             suffixColor="#ffcd7e"
             bubble={hunger ? foodIcon : undefined}
             notice={warning ? weightIcon : undefined}
-            onBubbleShow={() => playPetCall(pet.kind, 'alert')}
+            onBubbleShow={() => playPetAlertSound(pet.kind)}
             color="#ffe4a3"
           />
         {/if}

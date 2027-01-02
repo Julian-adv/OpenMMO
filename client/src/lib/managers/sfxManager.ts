@@ -424,23 +424,14 @@ export function playDungeonSound(kind: DungeonSound) {
   playSound(DUNGEON_SOUNDS[kind])
 }
 
-const distanceGain = (distance: number, range: number) =>
-  Math.max(0, 1 - distance / range) ** 2
-
-let nextPetCallAt = 0
-
-export function playPetCall(kind: PetKind, distance: number | 'alert') {
-  const gain = distance === 'alert' ? 1 : distanceGain(distance, 12)
-  if (gain <= 0 || globalThis.document?.hidden || !canUseAudio()) return
-  const now = performance.now()
-  if (distance !== 'alert' && now < nextPetCallAt) return
-  const voice = playAudioFromPool(
+export function playPetAlertSound(kind: PetKind) {
+  if (globalThis.document?.hidden || !canUseAudio()) return
+  playAudioFromPool(
     `/sounds/pet-${kind}.ogg`,
-    0.35 * gain,
+    0.35,
     1,
     0.96 + Math.random() * 0.08
   )
-  if (voice) nextPetCallAt = now + 12_000
 }
 
 function pauseSounds(specs: readonly SoundSpec[]) {
@@ -448,6 +439,9 @@ function pauseSounds(specs: readonly SoundSpec[]) {
     pools.get(url)?.stopAll()
   }
 }
+
+const distanceGain = (distance: number, range: number) =>
+  Math.max(0, 1 - distance / range) ** 2
 
 export function playDungeonDripSound(distance: number, seed: number) {
   const gain = distanceGain(distance, 10)
